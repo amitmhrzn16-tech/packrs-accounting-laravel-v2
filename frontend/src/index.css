@@ -1,13 +1,10 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
-/* Minimal global styles — Ant Design handles the rest */
+/* Ant Design is the primary UI framework — no Tailwind base/preflight */
 
 body {
   margin: 0;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  background: #f5f5f5;
 }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -15,17 +12,18 @@ body {
 ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.12); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.2); }
 
-.page-fade-in {
-  animation: fadeInUp 0.35s ease-out;
+/* Responsive helpers for auth split-panel */
+@media (min-width: 1024px) {
+  .auth-left-panel { display: flex !important; }
+  .auth-mobile-brand { display: none !important; }
 }
+
 @keyframes fadeInUp {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
-.card-hover { transition: all 0.3s ease; }
-.card-hover:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(0,0,0,0.08); }
-
-.auth-gradient {
-  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #6366f1 100%);
+@keyframes float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
 }

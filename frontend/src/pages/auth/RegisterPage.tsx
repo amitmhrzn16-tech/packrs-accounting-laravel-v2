@@ -73,7 +73,7 @@ export default function RegisterPage() {
             display: 'flex',
           },
         }}
-        className="lg:flex"
+        className="auth-left-panel"
       >
         {/* Decorative gradient blobs */}
         <div
@@ -259,7 +259,7 @@ export default function RegisterPage() {
                 display: 'block',
               },
             }}
-            className="lg:hidden"
+            className="auth-mobile-brand"
           >
             <div
               style={{

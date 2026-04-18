@@ -45,7 +45,7 @@ export default function LoginPage() {
             display: 'flex',
           },
         }}
-        className="lg:flex"
+        className="auth-left-panel"
       >
         {/* Decorative gradient blobs */}
         <div
@@ -209,7 +209,7 @@ export default function LoginPage() {
                 display: 'block',
               },
             }}
-            className="lg:hidden"
+            className="auth-mobile-brand"
           >
             <div
               style={{
