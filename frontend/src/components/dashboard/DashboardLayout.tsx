@@ -1,45 +1,36 @@
 import React, { useState } from 'react'
 import { useParams, useNavigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
-import { Layout, Dropdown, Avatar, Button, Space, Typography, theme } from 'antd'
+import { Dropdown, Avatar, Button, Typography } from 'antd'
+import type { MenuProps } from 'antd'
 import { MenuFoldOutlined, MenuUnfoldOutlined, SettingOutlined, LogoutOutlined } from '@ant-design/icons'
 import { Sidebar } from './Sidebar'
-
-const { Header, Content, Sider } = Layout
 
 export default function DashboardLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const { user, logout } = useAuth()
   const { companyId } = useParams()
   const navigate = useNavigate()
-  const location = useLocation()
-  const { token } = theme.useToken()
 
   const handleLogout = () => {
     logout()
     navigate('/login')
   }
 
-  const userMenuItems: any[] = [
+  const userMenuItems: MenuProps['items'] = [
     {
       key: 'email',
       label: user?.email,
       disabled: true,
     },
-    {
-      type: 'divider' as const,
-      key: 'd1',
-    },
+    { type: 'divider' },
     {
       key: 'settings',
       label: 'Account Settings',
       icon: <SettingOutlined />,
       onClick: () => navigate('/dashboard/account'),
     },
-    {
-      type: 'divider' as const,
-      key: 'd2',
-    },
+    { type: 'divider' },
     {
       key: 'logout',
       label: 'Logout',
@@ -49,42 +40,47 @@ export default function DashboardLayout() {
     },
   ]
 
-  return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Sider
-        width={250}
-        collapsed={sidebarCollapsed}
-        onCollapse={(collapsed) => setSidebarCollapsed(collapsed)}
-        style={{
-          background: '#fff',
-          overflow: 'auto',
-          position: 'fixed',
-          left: 0,
-          top: 0,
-          bottom: 0,
-        }}
-      >
-        <Sidebar
-          companyId={companyId}
-          open={!sidebarCollapsed}
-          onClose={() => setSidebarCollapsed(true)}
-        />
-      </Sider>
+  const sidebarWidth = sidebarCollapsed ? 0 : 250
 
-      <Layout
+  return (
+    <div style={{ display: 'flex', minHeight: '100vh', background: '#f5f5f5' }}>
+      {/* Sidebar */}
+      <div
         style={{
-          marginLeft: sidebarCollapsed ? 80 : 250,
-          transition: 'margin-left 0.2s',
+          width: sidebarWidth,
+          minWidth: sidebarWidth,
+          background: '#fff',
+          borderRight: '1px solid #f0f0f0',
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          bottom: 0,
+          overflow: 'auto',
+          transition: 'width 0.2s, min-width 0.2s',
+          zIndex: 20,
         }}
       >
-        <Header
+        {!sidebarCollapsed && (
+          <Sidebar
+            companyId={companyId}
+            open={!sidebarCollapsed}
+            onClose={() => setSidebarCollapsed(true)}
+          />
+        )}
+      </div>
+
+      {/* Main content */}
+      <div style={{ flex: 1, marginLeft: sidebarWidth, transition: 'margin-left 0.2s' }}>
+        {/* Header */}
+        <div
           style={{
             background: '#fff',
-            paddingInline: 24,
-            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.03)',
+            padding: '0 24px',
+            height: 64,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
             position: 'sticky',
             top: 0,
             zIndex: 19,
@@ -94,54 +90,46 @@ export default function DashboardLayout() {
             type="text"
             icon={sidebarCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
             onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            style={{ fontSize: '16px', width: 64, height: 64 }}
+            style={{ fontSize: 16 }}
           />
 
           <Dropdown menu={{ items: userMenuItems }} placement="bottomRight" trigger={['click']}>
-            <Button
-              type="text"
+            <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: 12,
-                padding: '8px 12px',
-                border: 'none',
+                gap: 10,
+                cursor: 'pointer',
+                padding: '6px 12px',
+                borderRadius: 8,
               }}
             >
               <Avatar
                 style={{
-                  background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
-                  fontSize: '14px',
+                  background: 'linear-gradient(135deg, #4f46e5, #7c3aed)',
                   fontWeight: 600,
+                  fontSize: 14,
                 }}
               >
                 {user?.name?.charAt(0).toUpperCase()}
               </Avatar>
-              <div style={{ textAlign: 'left', display: { xs: 'none', sm: 'block' } }}>
-                <Typography.Text style={{ display: 'block', fontWeight: 600, fontSize: '14px' }}>
+              <div>
+                <Typography.Text style={{ display: 'block', fontWeight: 600, fontSize: 14 }}>
                   {user?.name}
                 </Typography.Text>
-                <Typography.Text
-                  type="secondary"
-                  style={{ display: 'block', fontSize: '12px', textTransform: 'capitalize' }}
-                >
+                <Typography.Text type="secondary" style={{ display: 'block', fontSize: 12, textTransform: 'capitalize' }}>
                   {user?.role?.replace('_', ' ')}
                 </Typography.Text>
               </div>
-            </Button>
+            </div>
           </Dropdown>
-        </Header>
+        </div>
 
-        <Content
-          style={{
-            padding: '24px',
-            background: '#fafafa',
-            overflow: 'auto',
-          }}
-        >
+        {/* Page content */}
+        <div style={{ padding: 24 }}>
           <Outlet />
-        </Content>
-      </Layout>
-    </Layout>
+        </div>
+      </div>
+    </div>
   )
 }
