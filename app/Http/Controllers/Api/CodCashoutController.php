@@ -1,0 +1,163 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\CodCashout;
+use Illuminate\Http\Request;
+
+class CodCashoutController extends Controller
+{
+    /**
+     * List COD cashouts with filters.
+     */
+    public function index(Request $request, $companyId)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'start_date' => 'nullable|date_format:Y-m-d',
+            'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
+            'status' => 'nullable|in:pending,completed,rejected',
+            'vendor_name' => 'nullable|string|max:255',
+            'per_page' => 'nullable|integer|between:1,100',
+        ]);
+
+        $query = CodCashout::where('company_id', $companyId)
+            ->with('createdByUser');
+
+        if (!empty($validated['start_date'])) {
+            $query->whereDate('date', '>=', $validated['start_date']);
+        }
+
+        if (!empty($validated['end_date'])) {
+            $query->whereDate('date', '<=', $validated['end_date']);
+        }
+
+        if (!empty($validated['status'])) {
+            $query->where('status', $validated['status']);
+        }
+
+        if (!empty($validated['vendor_name'])) {
+            $query->where('vendor_name', 'like', "%{$validated['vendor_name']}%");
+        }
+
+        $perPage = $validated['per_page'] ?? 20;
+        $cashouts = $query->orderBy('date', 'desc')
+            ->orderBy('created_at', 'desc')
+            ->paginate($perPage);
+
+        return response()->json($cashouts);
+    }
+
+    /**
+     * Create a new COD cashout entry.
+     */
+    public function store(Request $request, $companyId)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'vendor_name' => 'required|string|max:255',
+            'date' => 'required|date_format:Y-m-d',
+            'collection_amount' => 'required|numeric|min:0',
+            'cashout_amount' => 'required|numeric|min:0',
+            'commission' => 'nullable|numeric|min:0',
+            'total_cod_payment' => 'nullable|numeric|min:0',
+            'inside_valley_charges' => 'nullable|numeric|min:0',
+            'outside_valley_charges' => 'nullable|numeric|min:0',
+            'banking_charges' => 'nullable|numeric|min:0',
+            'cancellation_charges' => 'nullable|numeric|min:0',
+            'additional_charges' => 'nullable|numeric|min:0',
+            'additional_charges_label' => 'nullable|string|max:255',
+            'payment_method' => 'nullable|string|max:100',
+            'reference_no' => 'nullable|string|max:100',
+            'description' => 'nullable|string|max:1000',
+            'status' => 'required|in:pending,completed,rejected',
+            'attachment_url' => 'nullable|url',
+        ]);
+
+        $validated['company_id'] = $companyId;
+        $validated['created_by'] = $request->user()->id;
+
+        $codCashout = CodCashout::create($validated);
+        $codCashout->load('createdByUser');
+
+        return response()->json($codCashout, 201);
+    }
+
+    /**
+     * Get a specific COD cashout entry.
+     */
+    public function show(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $codCashout = CodCashout::where('company_id', $companyId)
+            ->with('createdByUser')
+            ->findOrFail($id);
+
+        return response()->json($codCashout);
+    }
+
+    /**
+     * Update a COD cashout entry.
+     */
+    public function update(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $codCashout = CodCashout::where('company_id', $companyId)
+            ->findOrFail($id);
+
+        $validated = $request->validate([
+            'vendor_name' => 'sometimes|required|string|max:255',
+            'date' => 'sometimes|required|date_format:Y-m-d',
+            'collection_amount' => 'sometimes|required|numeric|min:0',
+            'cashout_amount' => 'sometimes|required|numeric|min:0',
+            'commission' => 'sometimes|nullable|numeric|min:0',
+            'total_cod_payment' => 'sometimes|nullable|numeric|min:0',
+            'inside_valley_charges' => 'sometimes|nullable|numeric|min:0',
+            'outside_valley_charges' => 'sometimes|nullable|numeric|min:0',
+            'banking_charges' => 'sometimes|nullable|numeric|min:0',
+            'cancellation_charges' => 'sometimes|nullable|numeric|min:0',
+            'additional_charges' => 'sometimes|nullable|numeric|min:0',
+            'additional_charges_label' => 'sometimes|nullable|string|max:255',
+            'payment_method' => 'sometimes|nullable|string|max:100',
+            'reference_no' => 'sometimes|nullable|string|max:100',
+            'description' => 'sometimes|nullable|string|max:1000',
+            'status' => 'sometimes|required|in:pending,completed,rejected',
+            'attachment_url' => 'sometimes|nullable|url',
+        ]);
+
+        $codCashout->update($validated);
+        $codCashout->load('createdByUser');
+
+        return response()->json($codCashout);
+    }
+
+    /**
+     * Delete a COD cashout entry.
+     */
+    public function destroy(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $codCashout = CodCashout::where('company_id', $companyId)
+            ->findOrFail($id);
+
+        $codCashout->delete();
+
+        return response()->json(['message' => 'COD cashout entry deleted successfully']);
+    }
+}

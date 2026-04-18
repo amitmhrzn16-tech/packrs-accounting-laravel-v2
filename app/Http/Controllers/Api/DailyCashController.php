@@ -1,0 +1,223 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\DailyCash;
+use App\Models\Transaction;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class DailyCashController extends Controller
+{
+    /**
+     * List daily cash entries with filters.
+     */
+    public function index(Request $request, $companyId)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'date' => 'nullable|date_format:Y-m-d',
+            'staff_id' => 'nullable|string',
+            'status' => 'nullable|in:pending,approved,rejected',
+            'per_page' => 'nullable|integer|between:1,100',
+        ]);
+
+        $query = DailyCash::where('company_id', $companyId)
+            ->with('staff', 'createdByUser');
+
+        if (!empty($validated['date'])) {
+            $query->whereDate('date', $validated['date']);
+        }
+
+        if (!empty($validated['staff_id'])) {
+            $query->where('staff_id', $validated['staff_id']);
+        }
+
+        if (!empty($validated['status'])) {
+            $query->where('status', $validated['status']);
+        }
+
+        $perPage = $validated['per_page'] ?? 20;
+        $entries = $query->orderBy('date', 'desc')
+            ->orderBy('created_at', 'desc')
+            ->paginate($perPage);
+
+        return response()->json($entries);
+    }
+
+    /**
+     * Create a new daily cash entry and linked transaction.
+     */
+    public function store(Request $request, $companyId)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'staff_id' => 'required|string|exists:staff,id',
+            'date' => 'required|date_format:Y-m-d',
+            'amount' => 'required|numeric|min:0.01',
+            'description' => 'nullable|string|max:1000',
+            'payment_method' => 'nullable|string|max:100',
+            'category_id' => 'nullable|string|exists:categories,id',
+            'reference_no' => 'nullable|string|max:100',
+            'status' => 'required|in:pending,approved,rejected',
+        ]);
+
+        try {
+            return DB::transaction(function () use ($request, $companyId, $validated) {
+                // Create daily cash entry
+                $validated['company_id'] = $companyId;
+                $validated['created_by'] = $request->user()->id;
+
+                $dailyCash = DailyCash::create($validated);
+
+                // Create linked transaction
+                if ($validated['status'] === 'approved') {
+                    $transaction = Transaction::create([
+                        'company_id' => $companyId,
+                        'type' => 'income',
+                        'amount' => $validated['amount'],
+                        'category_id' => $validated['category_id'],
+                        'particulars' => $validated['description'] ?? 'Daily cash entry',
+                        'date' => $validated['date'],
+                        'payment_method' => $validated['payment_method'],
+                        'reference_no' => $validated['reference_no'],
+                        'source' => 'daily_cash',
+                        'created_by_id' => $request->user()->id,
+                        'status' => 'completed',
+                    ]);
+
+                    $dailyCash->transaction_id = $transaction->id;
+                    $dailyCash->save();
+                }
+
+                $dailyCash->load('staff', 'createdByUser');
+
+                return response()->json($dailyCash, 201);
+            });
+        } catch (\Exception $e) {
+            return response()->json([
+                'message' => 'Failed to create daily cash entry',
+                'error' => $e->getMessage(),
+            ], 400);
+        }
+    }
+
+    /**
+     * Get a specific daily cash entry.
+     */
+    public function show(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $dailyCash = DailyCash::where('company_id', $companyId)
+            ->with('staff', 'createdByUser')
+            ->findOrFail($id);
+
+        return response()->json($dailyCash);
+    }
+
+    /**
+     * Update or change status of a daily cash entry.
+     */
+    public function update(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $dailyCash = DailyCash::where('company_id', $companyId)
+            ->findOrFail($id);
+
+        $validated = $request->validate([
+            'staff_id' => 'sometimes|required|string|exists:staff,id',
+            'date' => 'sometimes|required|date_format:Y-m-d',
+            'amount' => 'sometimes|required|numeric|min:0.01',
+            'description' => 'sometimes|nullable|string|max:1000',
+            'payment_method' => 'sometimes|nullable|string|max:100',
+            'category_id' => 'sometimes|nullable|string|exists:categories,id',
+            'reference_no' => 'sometimes|nullable|string|max:100',
+            'status' => 'sometimes|required|in:pending,approved,rejected',
+        ]);
+
+        try {
+            return DB::transaction(function () use ($request, $dailyCash, $validated) {
+                $oldStatus = $dailyCash->status;
+                $newStatus = $validated['status'] ?? $oldStatus;
+
+                // Handle status transitions
+                if ($oldStatus !== 'approved' && $newStatus === 'approved') {
+                    // Create transaction when approving
+                    $transaction = Transaction::create([
+                        'company_id' => $dailyCash->company_id,
+                        'type' => 'income',
+                        'amount' => $validated['amount'] ?? $dailyCash->amount,
+                        'category_id' => $validated['category_id'] ?? $dailyCash->category_id,
+                        'particulars' => $validated['description'] ?? $dailyCash->description ?? 'Daily cash entry',
+                        'date' => $validated['date'] ?? $dailyCash->date,
+                        'payment_method' => $validated['payment_method'] ?? $dailyCash->payment_method,
+                        'reference_no' => $validated['reference_no'] ?? $dailyCash->reference_no,
+                        'source' => 'daily_cash',
+                        'created_by_id' => $request->user()->id,
+                        'status' => 'completed',
+                    ]);
+
+                    $validated['transaction_id'] = $transaction->id;
+                } elseif ($oldStatus === 'approved' && $newStatus !== 'approved' && $dailyCash->transaction_id) {
+                    // Delete transaction when unapproving
+                    Transaction::find($dailyCash->transaction_id)?->delete();
+                    $validated['transaction_id'] = null;
+                }
+
+                $dailyCash->update($validated);
+                $dailyCash->load('staff', 'createdByUser');
+
+                return response()->json($dailyCash);
+            });
+        } catch (\Exception $e) {
+            return response()->json([
+                'message' => 'Failed to update daily cash entry',
+                'error' => $e->getMessage(),
+            ], 400);
+        }
+    }
+
+    /**
+     * Delete a daily cash entry.
+     */
+    public function destroy(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $dailyCash = DailyCash::where('company_id', $companyId)
+            ->findOrFail($id);
+
+        try {
+            DB::transaction(function () use ($dailyCash) {
+                // Delete linked transaction if exists
+                if ($dailyCash->transaction_id) {
+                    Transaction::find($dailyCash->transaction_id)?->delete();
+                }
+
+                $dailyCash->delete();
+            });
+
+            return response()->json(['message' => 'Daily cash entry deleted successfully']);
+        } catch (\Exception $e) {
+            return response()->json([
+                'message' => 'Failed to delete daily cash entry',
+                'error' => $e->getMessage(),
+            ], 400);
+        }
+    }
+}

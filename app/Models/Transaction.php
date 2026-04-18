@@ -1,0 +1,49 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
+
+class Transaction extends Model
+{
+    use HasUuids;
+
+    protected $fillable = [
+        'company_id', 'type', 'amount', 'category_id', 'particulars',
+        'date', 'payment_method', 'reference_no', 'attachment_url',
+        'is_reconciled', 'bank_account_id', 'bank_txn_id',
+        'created_by_id', 'source', 'status',
+    ];
+
+    protected $casts = [
+        'amount' => 'decimal:2',
+        'date' => 'date',
+        'is_reconciled' => 'boolean',
+    ];
+
+    public function company()
+    {
+        return $this->belongsTo(Company::class);
+    }
+
+    public function category()
+    {
+        return $this->belongsTo(Category::class);
+    }
+
+    public function creator()
+    {
+        return $this->belongsTo(User::class, 'created_by_id');
+    }
+
+    public function comments()
+    {
+        return $this->hasMany(TransactionComment::class);
+    }
+
+    public function attachments()
+    {
+        return $this->morphMany(Attachment::class, 'entity');
+    }
+}
