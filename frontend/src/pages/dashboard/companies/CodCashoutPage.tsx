@@ -43,7 +43,7 @@ interface Vendor {
 }
 
 export default function CodCashoutPage() {
-  const { id: companyId } = useParams<{ id: string }>()
+  const { companyId } = useParams<{ companyId: string }>()
   const { message } = App.useApp()
   const [form] = Form.useForm()
   const [cashouts, setCashouts] = useState<CodCashout[]>([])

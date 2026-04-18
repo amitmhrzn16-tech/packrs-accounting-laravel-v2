@@ -26,7 +26,7 @@ interface Category {
 }
 
 export default function TransactionsPage() {
-  const { id: companyId } = useParams<{ id: string }>()
+  const { companyId } = useParams<{ companyId: string }>()
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [categories, setCategories] = useState<Category[]>([])
   const [isLoading, setIsLoading] = useState(true)

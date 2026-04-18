@@ -30,7 +30,7 @@ interface Category {
 }
 
 export default function CategoriesPage() {
-  const { id: companyId } = useParams<{ id: string }>()
+  const { companyId } = useParams<{ companyId: string }>()
   const [incomeCategories, setIncomeCategories] = useState<Category[]>([])
   const [expenseCategories, setExpenseCategories] = useState<Category[]>([])
   const [isLoading, setIsLoading] = useState(true)

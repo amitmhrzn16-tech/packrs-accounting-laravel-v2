@@ -31,7 +31,7 @@ interface Staff {
 }
 
 export default function StaffPage() {
-  const { id: companyId } = useParams<{ id: string }>()
+  const { companyId } = useParams<{ companyId: string }>()
   const [staff, setStaff] = useState<Staff[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isCreating, setIsCreating] = useState(false)

@@ -40,7 +40,7 @@ interface Staff {
 }
 
 export default function DailyCashPage() {
-  const { id: companyId } = useParams<{ id: string }>()
+  const { companyId } = useParams<{ companyId: string }>()
   const { message } = App.useApp()
   const [form] = Form.useForm()
   const [dailyCash, setDailyCash] = useState<DailyCash[]>([])

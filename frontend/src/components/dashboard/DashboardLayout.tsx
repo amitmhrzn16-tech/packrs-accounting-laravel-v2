@@ -10,7 +10,7 @@ const { Header, Content, Sider } = Layout
 export default function DashboardLayout() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const { user, logout } = useAuth()
-  const { id: companyId } = useParams()
+  const { companyId } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
   const { token } = theme.useToken()

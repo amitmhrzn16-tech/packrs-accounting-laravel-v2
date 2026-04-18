@@ -18,7 +18,7 @@ interface CompanySettings {
 const { Title, Text } = Typography
 
 export default function SettingsPage() {
-  const { id: companyId } = useParams<{ id: string }>()
+  const { companyId } = useParams<{ companyId: string }>()
   const [company, setCompany] = useState<CompanySettings | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)

@@ -43,7 +43,7 @@ interface Staff {
 }
 
 export default function AdvancesPage() {
-  const { id: companyId } = useParams<{ id: string }>()
+  const { companyId } = useParams<{ companyId: string }>()
   const [advances, setAdvances] = useState<Advance[]>([])
   const [staffList, setStaffList] = useState<Staff[]>([])
   const [isLoading, setIsLoading] = useState(true)

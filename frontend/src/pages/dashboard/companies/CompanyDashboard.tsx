@@ -42,7 +42,7 @@ interface ChartData {
 }
 
 export default function CompanyDashboard() {
-  const { id: companyId } = useParams<{ id: string }>()
+  const { companyId } = useParams<{ companyId: string }>()
   const [stats, setStats] = useState<CompanyStats | null>(null)
   const [transactions, setTransactions] = useState<Transaction[]>([])
   const [chartData, setChartData] = useState<ChartData[]>([])

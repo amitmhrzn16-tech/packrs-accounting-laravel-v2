@@ -69,7 +69,7 @@ const COLORS = [
 ]
 
 export default function ReportsPage() {
-  const { id: companyId } = useParams<{ id: string }>()
+  const { companyId } = useParams<{ companyId: string }>()
   const { message } = App.useApp()
   const [reportData, setReportData] = useState<ReportData | null>(null)
   const [isLoading, setIsLoading] = useState(true)
