@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/build/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Packrs Accounting</title>
+    @php
+      $manifest = json_decode(file_get_contents(public_path('build/.vite/manifest.json')), true);
+      $entry = $manifest['index.html'] ?? null;
+    @endphp
+    @if($entry)
+      @if(isset($entry['css']))
+        @foreach($entry['css'] as $css)
+          <link rel="stylesheet" href="/build/{{ $css }}" />
+        @endforeach
+      @endif
+    @endif
+  </head>
+  <body>
+    <div id="root"></div>
+    @if($entry)
+      <script type="module" src="/build/{{ $entry['file'] }}"></script>
+    @endif
+  </body>
+</html>
