@@ -57,7 +57,7 @@ interface Staff {
   salary: number
 }
 
-export function SalaryPage() {
+export default function SalaryPage() {
   const { id: companyId } = useParams<{ id: string }>()
   const [salaries, setSalaries] = useState<Salary[]>([])
   const [staffList, setStaffList] = useState<Staff[]>([])

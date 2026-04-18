@@ -56,7 +56,7 @@ interface Vendor {
   name: string
 }
 
-export function CodCashoutPage() {
+export default function CodCashoutPage() {
   const { id: companyId } = useParams<{ id: string }>()
   const [cashouts, setCashouts] = useState<CodCashout[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])

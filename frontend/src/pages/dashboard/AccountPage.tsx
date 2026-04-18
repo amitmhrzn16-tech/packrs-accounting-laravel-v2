@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { AlertCircle, Loader2, Check } from 'lucide-react'
 
-export function AccountPage() {
+export default function AccountPage() {
   const { user } = useAuth()
   const [isChangingPassword, setIsChangingPassword] = useState(false)
   const [passwordError, setPasswordError] = useState<string | null>(null)

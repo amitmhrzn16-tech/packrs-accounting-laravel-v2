@@ -13,7 +13,7 @@ import {
 import { Sidebar } from './Sidebar'
 import { Menu, X, LogOut, User } from 'lucide-react'
 
-export function DashboardLayout() {
+export default function DashboardLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const { user, logout } = useAuth()
   const { id: companyId } = useParams()

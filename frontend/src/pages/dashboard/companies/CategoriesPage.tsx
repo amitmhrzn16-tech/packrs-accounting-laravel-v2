@@ -37,7 +37,7 @@ interface Category {
   children?: Category[]
 }
 
-export function CategoriesPage() {
+export default function CategoriesPage() {
   const { id: companyId } = useParams<{ id: string }>()
   const [incomeCategories, setIncomeCategories] = useState<Category[]>([])
   const [expenseCategories, setExpenseCategories] = useState<Category[]>([])

@@ -54,7 +54,7 @@ interface Staff {
   name: string
 }
 
-export function DailyCashPage() {
+export default function DailyCashPage() {
   const { id: companyId } = useParams<{ id: string }>()
   const [dailyCash, setDailyCash] = useState<DailyCash[]>([])
   const [staffList, setStaffList] = useState<Staff[]>([])

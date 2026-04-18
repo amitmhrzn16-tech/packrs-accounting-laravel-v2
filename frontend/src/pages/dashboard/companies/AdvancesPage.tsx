@@ -54,7 +54,7 @@ interface Staff {
   name: string
 }
 
-export function AdvancesPage() {
+export default function AdvancesPage() {
   const { id: companyId } = useParams<{ id: string }>()
   const [advances, setAdvances] = useState<Advance[]>([])
   const [staffList, setStaffList] = useState<Staff[]>([])

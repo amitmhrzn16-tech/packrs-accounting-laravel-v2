@@ -31,7 +31,7 @@ interface Company {
   created_at: string
 }
 
-export function CompanySwitcher() {
+export default function CompanySwitcher() {
   const [companies, setCompanies] = useState<Company[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isCreating, setIsCreating] = useState(false)

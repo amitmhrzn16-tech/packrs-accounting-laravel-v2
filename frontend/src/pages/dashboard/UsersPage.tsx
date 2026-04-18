@@ -37,7 +37,7 @@ const roleColors: Record<string, string> = {
   viewer: 'bg-gray-100 text-gray-800',
 }
 
-export function UsersPage() {
+export default function UsersPage() {
   const { user: currentUser } = useAuth()
   const [users, setUsers] = useState<User[]>([])
   const [isLoading, setIsLoading] = useState(true)

@@ -47,7 +47,7 @@ interface Vendor {
   status: 'active' | 'inactive'
 }
 
-export function VendorsPage() {
+export default function VendorsPage() {
   const { id: companyId } = useParams<{ id: string }>()
   const [vendors, setVendors] = useState<Vendor[]>([])
   const [isLoading, setIsLoading] = useState(true)

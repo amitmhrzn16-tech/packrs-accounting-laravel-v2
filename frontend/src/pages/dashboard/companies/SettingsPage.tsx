@@ -25,7 +25,7 @@ interface CompanySettings {
   created_at: string
 }
 
-export function SettingsPage() {
+export default function SettingsPage() {
   const { id: companyId } = useParams<{ id: string }>()
   const [company, setCompany] = useState<CompanySettings | null>(null)
   const [isLoading, setIsLoading] = useState(true)

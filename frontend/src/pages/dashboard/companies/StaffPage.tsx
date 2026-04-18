@@ -40,7 +40,7 @@ interface Staff {
   status: 'active' | 'inactive'
 }
 
-export function StaffPage() {
+export default function StaffPage() {
   const { id: companyId } = useParams<{ id: string }>()
   const [staff, setStaff] = useState<Staff[]>([])
   const [isLoading, setIsLoading] = useState(true)
