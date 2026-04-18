@@ -87,7 +87,7 @@ export function Sidebar({ companyId, open, onClose }: SidebarProps) {
         { icon: SettingOutlined, label: 'Settings', path: `/dashboard/companies/${companyId}/settings`, key: 'settings' },
       ]
 
-  const menuItems = mainNavItems.map((item) => ({
+  const menuItems: any[] = mainNavItems.map((item) => ({
     key: item.key,
     icon: <item.icon />,
     label: item.label,
@@ -97,9 +97,10 @@ export function Sidebar({ companyId, open, onClose }: SidebarProps) {
     },
   }))
 
-  const selectedKey = mainNavItems
-    .find((item) => isActive(item.path))
-    ?.key
+  const activeItem = mainNavItems.find((item) => location.pathname === item.path)
+    || mainNavItems.find((item) => item.path !== '/dashboard' && location.pathname.startsWith(item.path))
+    || mainNavItems.find((item) => item.path === '/dashboard')
+  const selectedKeys: string[] = activeItem ? [activeItem.key] : []
 
   return (
     <div
@@ -208,7 +209,7 @@ export function Sidebar({ companyId, open, onClose }: SidebarProps) {
         ) : (
           <Menu
             mode="inline"
-            selectedKeys={selectedKey ? [selectedKey] : []}
+            selectedKeys={selectedKeys}
             items={menuItems}
             style={{
               border: 'none',

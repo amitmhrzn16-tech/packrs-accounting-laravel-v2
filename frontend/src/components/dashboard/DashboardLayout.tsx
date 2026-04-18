@@ -20,14 +20,15 @@ export default function DashboardLayout() {
     navigate('/login')
   }
 
-  const userMenuItems = [
+  const userMenuItems: any[] = [
     {
       key: 'email',
       label: user?.email,
       disabled: true,
     },
     {
-      type: 'divider',
+      type: 'divider' as const,
+      key: 'd1',
     },
     {
       key: 'settings',
@@ -36,7 +37,8 @@ export default function DashboardLayout() {
       onClick: () => navigate('/dashboard/account'),
     },
     {
-      type: 'divider',
+      type: 'divider' as const,
+      key: 'd2',
     },
     {
       key: 'logout',
