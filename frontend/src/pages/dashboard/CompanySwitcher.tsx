@@ -54,7 +54,9 @@ export default function CompanySwitcher() {
       setIsLoading(true)
       setError(null)
       const response = await api.get('/companies')
-      setCompanies(response.data)
+      // API returns paginated response: { data: [...], current_page, ... }
+      const data = response.data.data || response.data
+      setCompanies(Array.isArray(data) ? data : [])
     } catch (err) {
       setError('Failed to load companies. Please try again.')
       console.error('Error loading companies:', err)

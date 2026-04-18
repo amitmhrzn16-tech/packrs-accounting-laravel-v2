@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import {
   Sheet,
   SheetContent,
-  SheetTrigger,
+  SheetTitle,
 } from '@/components/ui/sheet'
 import {
   ChevronDown,
@@ -52,7 +52,8 @@ export function Sidebar({ companyId, open, onClose }: SidebarProps) {
     try {
       setIsLoadingCompanies(true)
       const response = await api.get('/companies')
-      setCompanies(response.data)
+      const data = response.data.data || response.data
+      setCompanies(Array.isArray(data) ? data : [])
     } catch (error) {
       console.error('Failed to load companies:', error)
     } finally {
@@ -175,6 +176,7 @@ export function Sidebar({ companyId, open, onClose }: SidebarProps) {
       {open && (
         <Sheet open={open} onOpenChange={onClose}>
           <SheetContent side="left" className="w-64 p-0">
+            <SheetTitle className="sr-only">Navigation</SheetTitle>
             {sidebarContent}
           </SheetContent>
         </Sheet>
