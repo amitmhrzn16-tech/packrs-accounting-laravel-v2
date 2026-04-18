@@ -1,42 +1,28 @@
 import React, { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
+import dayjs from 'dayjs'
 import api from '@/lib/api'
 import { formatCurrency, formatDate } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
-import {
+  Button,
+  Modal,
+  Form,
+  Input,
+  InputNumber,
   Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Badge } from '@/components/ui/badge'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Loader2, Plus, MoreHorizontal, Edit2, Trash2, Package } from 'lucide-react'
+  DatePicker,
+  Tag,
+  Typography,
+  Space,
+  Popconfirm,
+  App,
+  Row,
+  Col,
+  Card,
+  Statistic,
+} from 'antd'
+import { PlusOutlined, EditOutlined, DeleteOutlined, PackageOutlined } from '@ant-design/icons'
 
 interface CodCashout {
   id: number
@@ -58,25 +44,17 @@ interface Vendor {
 
 export default function CodCashoutPage() {
   const { id: companyId } = useParams<{ id: string }>()
+  const { message } = App.useApp()
+  const [form] = Form.useForm()
   const [cashouts, setCashouts] = useState<CodCashout[]>([])
   const [vendors, setVendors] = useState<Vendor[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isCreating, setIsCreating] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [dialogOpen, setDialogOpen] = useState(false)
+  const [modalOpen, setModalOpen] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
 
   const [filters, setFilters] = useState({
-    status: 'all',
-  })
-
-  const [formData, setFormData] = useState({
-    vendor_id: '',
-    date: new Date().toISOString().split('T')[0],
-    collection: '',
-    shipping_charges: '',
-    commission: '',
-    processing_fee: '',
+    status: '',
   })
 
   useEffect(() => {
@@ -86,10 +64,9 @@ export default function CodCashoutPage() {
   const loadCashoutAndVendors = async () => {
     try {
       setIsLoading(true)
-      setError(null)
 
       const params: any = {}
-      if (filters.status !== 'all') params.status = filters.status
+      if (filters.status) params.status = filters.status
 
       const [cashoutRes, vendorRes] = await Promise.all([
         api.get(`/companies/${companyId}/cod-cashout`, { params }),
@@ -99,55 +76,40 @@ export default function CodCashoutPage() {
       setCashouts(cashoutRes.data)
       setVendors(vendorRes.data)
     } catch (err) {
-      setError('Failed to load COD cashout data. Please try again.')
+      message.error('Failed to load COD cashout data')
       console.error('Error:', err)
     } finally {
       setIsLoading(false)
     }
   }
 
-  const handleCreateCashout = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!formData.vendor_id || !formData.collection) {
-      setError('Please fill in all required fields')
-      return
-    }
-
+  const handleCreateCashout = async (values: any) => {
     try {
       setIsCreating(true)
-      setError(null)
 
       const payload = {
-        vendor_id: parseInt(formData.vendor_id),
-        date: formData.date,
-        collection: parseFloat(formData.collection),
-        shipping_charges: parseFloat(formData.shipping_charges) || 0,
-        commission: parseFloat(formData.commission) || 0,
-        processing_fee: parseFloat(formData.processing_fee) || 0,
+        vendor_id: values.vendor_id,
+        date: values.date.format('YYYY-MM-DD'),
+        collection: values.collection,
+        shipping_charges: values.shipping_charges || 0,
+        commission: values.commission || 0,
+        processing_fee: values.processing_fee || 0,
       }
 
       if (editingId) {
-        await api.put(
-          `/companies/${companyId}/cod-cashout/${editingId}`,
-          payload
-        )
+        await api.put(`/companies/${companyId}/cod-cashout/${editingId}`, payload)
+        message.success('Cashout updated successfully')
       } else {
         await api.post(`/companies/${companyId}/cod-cashout`, payload)
+        message.success('Cashout created successfully')
       }
 
-      setDialogOpen(false)
+      setModalOpen(false)
       setEditingId(null)
-      setFormData({
-        vendor_id: '',
-        date: new Date().toISOString().split('T')[0],
-        collection: '',
-        shipping_charges: '',
-        commission: '',
-        processing_fee: '',
-      })
+      form.resetFields()
       await loadCashoutAndVendors()
     } catch (err) {
-      setError('Failed to save cashout. Please try again.')
+      message.error('Failed to save cashout')
       console.error('Error:', err)
     } finally {
       setIsCreating(false)
@@ -155,13 +117,12 @@ export default function CodCashoutPage() {
   }
 
   const handleDelete = async (cashoutId: number) => {
-    if (!confirm('Are you sure you want to delete this cashout?')) return
-
     try {
       await api.delete(`/companies/${companyId}/cod-cashout/${cashoutId}`)
+      message.success('Cashout deleted')
       await loadCashoutAndVendors()
     } catch (err) {
-      setError('Failed to delete cashout. Please try again.')
+      message.error('Failed to delete cashout')
       console.error('Error:', err)
     }
   }
@@ -169,19 +130,31 @@ export default function CodCashoutPage() {
   const handleComplete = async (cashoutId: number) => {
     try {
       await api.patch(`/companies/${companyId}/cod-cashout/${cashoutId}/complete`)
+      message.success('Cashout marked complete')
       await loadCashoutAndVendors()
     } catch (err) {
-      setError('Failed to update cashout status. Please try again.')
+      message.error('Failed to update cashout status')
       console.error('Error:', err)
     }
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-      </div>
-    )
+  const handleEdit = (cashout: CodCashout) => {
+    setEditingId(cashout.id)
+    form.setFieldsValue({
+      vendor_id: cashout.vendor_id,
+      date: dayjs(cashout.date),
+      collection: cashout.collection,
+      shipping_charges: cashout.shipping_charges,
+      commission: cashout.commission,
+      processing_fee: cashout.processing_fee,
+    })
+    setModalOpen(true)
+  }
+
+  const handleCloseModal = () => {
+    setModalOpen(false)
+    setEditingId(null)
+    form.resetFields()
   }
 
   const totalCollection = cashouts.reduce((sum, c) => sum + c.collection, 0)
@@ -191,329 +164,289 @@ export default function CodCashoutPage() {
   )
   const totalCashout = cashouts.reduce((sum, c) => sum + c.net_cashout, 0)
 
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold text-gray-900">COD Cashout</h1>
-          <p className="text-gray-600 mt-1">
-            Track COD collections and vendor payouts
-          </p>
-        </div>
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger asChild>
-            <Button className="gap-2">
-              <Plus className="w-4 h-4" />
-              New Cashout
+  const tableColumns = [
+    {
+      title: 'Vendor',
+      dataIndex: 'vendor_name',
+      key: 'vendor_name',
+    },
+    {
+      title: 'Date',
+      dataIndex: 'date',
+      key: 'date',
+      render: (text: string) => formatDate(text),
+    },
+    {
+      title: 'Collection',
+      dataIndex: 'collection',
+      key: 'collection',
+      render: (text: number) => formatCurrency(text),
+    },
+    {
+      title: 'Shipping',
+      dataIndex: 'shipping_charges',
+      key: 'shipping_charges',
+      render: (text: number) => formatCurrency(text),
+    },
+    {
+      title: 'Commission',
+      dataIndex: 'commission',
+      key: 'commission',
+      render: (text: number) => formatCurrency(text),
+    },
+    {
+      title: 'Processing',
+      dataIndex: 'processing_fee',
+      key: 'processing_fee',
+      render: (text: number) => formatCurrency(text),
+    },
+    {
+      title: 'Net Cashout',
+      dataIndex: 'net_cashout',
+      key: 'net_cashout',
+      render: (text: number) => <strong>{formatCurrency(text)}</strong>,
+    },
+    {
+      title: 'Status',
+      dataIndex: 'status',
+      key: 'status',
+      render: (status: string) => {
+        let color = 'orange'
+        if (status === 'completed') color = 'green'
+        return <Tag color={color}>{status}</Tag>
+      },
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      align: 'right' as const,
+      render: (_: any, record: CodCashout) => (
+        <Space size="small">
+          {record.status === 'pending' && (
+            <Button
+              type="text"
+              size="small"
+              onClick={() => handleComplete(record.id)}
+            >
+              Complete
             </Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>
-                {editingId ? 'Edit' : 'Create'} COD Cashout
-              </DialogTitle>
-              <DialogDescription>
-                Record a COD cashout to vendor
-              </DialogDescription>
-            </DialogHeader>
+          )}
+          <Button
+            type="text"
+            size="small"
+            icon={<EditOutlined />}
+            onClick={() => handleEdit(record)}
+          />
+          <Popconfirm
+            title="Delete Cashout"
+            description="Are you sure you want to delete this cashout?"
+            onConfirm={() => handleDelete(record.id)}
+            okText="Yes"
+            cancelText="No"
+          >
+            <Button type="text" size="small" danger icon={<DeleteOutlined />} />
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ]
 
-            <form onSubmit={handleCreateCashout} className="space-y-4">
-              {error && (
-                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-                  {error}
-                </div>
-              )}
-
-              <div>
-                <Label htmlFor="vendor">Vendor *</Label>
-                <Select
-                  value={formData.vendor_id}
-                  onValueChange={(value) =>
-                    setFormData({ ...formData, vendor_id: value })
-                  }
-                  disabled={isCreating}
-                >
-                  <SelectTrigger id="vendor">
-                    <SelectValue placeholder="Select vendor" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {vendors.map((vendor) => (
-                      <SelectItem key={vendor.id} value={vendor.id.toString()}>
-                        {vendor.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div>
-                <Label htmlFor="date">Date</Label>
-                <Input
-                  id="date"
-                  type="date"
-                  value={formData.date}
-                  onChange={(e) =>
-                    setFormData({ ...formData, date: e.target.value })
-                  }
-                  disabled={isCreating}
-                />
-              </div>
-
-              <div>
-                <Label htmlFor="collection">Collection Amount *</Label>
-                <Input
-                  id="collection"
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={formData.collection}
-                  onChange={(e) =>
-                    setFormData({ ...formData, collection: e.target.value })
-                  }
-                  disabled={isCreating}
-                />
-              </div>
-
-              <div>
-                <Label htmlFor="shipping">Shipping Charges</Label>
-                <Input
-                  id="shipping"
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={formData.shipping_charges}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      shipping_charges: e.target.value,
-                    })
-                  }
-                  disabled={isCreating}
-                />
-              </div>
-
-              <div>
-                <Label htmlFor="commission">Commission</Label>
-                <Input
-                  id="commission"
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={formData.commission}
-                  onChange={(e) =>
-                    setFormData({ ...formData, commission: e.target.value })
-                  }
-                  disabled={isCreating}
-                />
-              </div>
-
-              <div>
-                <Label htmlFor="processing">Processing Fee</Label>
-                <Input
-                  id="processing"
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={formData.processing_fee}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      processing_fee: e.target.value,
-                    })
-                  }
-                  disabled={isCreating}
-                />
-              </div>
-
-              <div className="flex gap-3 justify-end pt-4">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setDialogOpen(false)
-                    setEditingId(null)
-                    setFormData({
-                      vendor_id: '',
-                      date: new Date().toISOString().split('T')[0],
-                      collection: '',
-                      shipping_charges: '',
-                      commission: '',
-                      processing_fee: '',
-                    })
-                  }}
-                  disabled={isCreating}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={isCreating}>
-                  {isCreating ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Saving...
-                    </>
-                  ) : (
-                    'Save'
-                  )}
-                </Button>
-              </div>
-            </form>
-          </DialogContent>
-        </Dialog>
-      </div>
-
-      {error && !dialogOpen && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-          {error}
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+        }}
+      >
+        <div>
+          <Typography.Title level={2} style={{ margin: 0 }}>
+            COD Cashout
+          </Typography.Title>
+          <Typography.Text type="secondary">
+            Track COD collections and vendor payouts
+          </Typography.Text>
         </div>
-      )}
+        <Button
+          type="primary"
+          icon={<PlusOutlined />}
+          onClick={() => {
+            setEditingId(null)
+            form.resetFields()
+            setModalOpen(true)
+          }}
+        >
+          New Cashout
+        </Button>
+      </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card className="p-4">
-          <p className="text-sm text-gray-600">Total Collection</p>
-          <p className="text-2xl font-bold text-gray-900 mt-2">
-            {formatCurrency(totalCollection)}
-          </p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-sm text-gray-600">Total Charges</p>
-          <p className="text-2xl font-bold text-red-600 mt-2">
-            {formatCurrency(totalCharges)}
-          </p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-sm text-gray-600">Total Net Cashout</p>
-          <p className="text-2xl font-bold text-green-600 mt-2">
-            {formatCurrency(totalCashout)}
-          </p>
-        </Card>
-      </div>
+      <Row gutter={16}>
+        <Col xs={24} sm={8}>
+          <Card>
+            <Statistic
+              title="Total Collection"
+              value={totalCollection}
+              formatter={(value) => formatCurrency(value as number)}
+            />
+          </Card>
+        </Col>
+        <Col xs={24} sm={8}>
+          <Card>
+            <Statistic
+              title="Total Charges"
+              value={totalCharges}
+              formatter={(value) => formatCurrency(value as number)}
+              valueStyle={{ color: '#cf1322' }}
+            />
+          </Card>
+        </Col>
+        <Col xs={24} sm={8}>
+          <Card>
+            <Statistic
+              title="Total Net Cashout"
+              value={totalCashout}
+              formatter={(value) => formatCurrency(value as number)}
+              valueStyle={{ color: '#52c41a' }}
+            />
+          </Card>
+        </Col>
+      </Row>
 
       {/* Filter */}
-      <Card className="p-4">
-        <div>
-          <Label className="text-xs mb-2">Status</Label>
+      <Card>
+        <Form.Item label="Status" style={{ margin: 0 }}>
           <Select
-            value={filters.status}
-            onValueChange={(value) =>
-              setFilters({ ...filters, status: value })
-            }
-          >
-            <SelectTrigger className="w-40 h-8">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Status</SelectItem>
-              <SelectItem value="pending">Pending</SelectItem>
-              <SelectItem value="completed">Completed</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+            value={filters.status || undefined}
+            onChange={(value) => setFilters({ ...filters, status: value || '' })}
+            placeholder="All Status"
+            allowClear
+            options={[
+              { label: 'Pending', value: 'pending' },
+              { label: 'Completed', value: 'completed' },
+            ]}
+            style={{ width: '200px' }}
+          />
+        </Form.Item>
       </Card>
 
       {/* Table */}
       <Card>
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Vendor</TableHead>
-                <TableHead>Date</TableHead>
-                <TableHead>Collection</TableHead>
-                <TableHead>Shipping</TableHead>
-                <TableHead>Commission</TableHead>
-                <TableHead>Processing</TableHead>
-                <TableHead>Net Cashout</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {cashouts.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={9} className="text-center py-8">
-                    <Package className="w-12 h-12 text-gray-300 mx-auto mb-2" />
-                    <p className="text-gray-500">No cashouts found</p>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                cashouts.map((cashout) => (
-                  <TableRow key={cashout.id}>
-                    <TableCell className="font-medium">
-                      {cashout.vendor_name}
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {formatDate(cashout.date)}
-                    </TableCell>
-                    <TableCell>{formatCurrency(cashout.collection)}</TableCell>
-                    <TableCell>
-                      {formatCurrency(cashout.shipping_charges)}
-                    </TableCell>
-                    <TableCell>{formatCurrency(cashout.commission)}</TableCell>
-                    <TableCell>{formatCurrency(cashout.processing_fee)}</TableCell>
-                    <TableCell className="font-semibold">
-                      {formatCurrency(cashout.net_cashout)}
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={
-                          cashout.status === 'completed'
-                            ? 'default'
-                            : 'secondary'
-                        }
-                      >
-                        {cashout.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="sm">
-                            <MoreHorizontal className="w-4 h-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          {cashout.status === 'pending' && (
-                            <DropdownMenuItem
-                              onClick={() => handleComplete(cashout.id)}
-                            >
-                              Mark Complete
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setEditingId(cashout.id)
-                              setFormData({
-                                vendor_id: cashout.vendor_id.toString(),
-                                date: cashout.date,
-                                collection: cashout.collection.toString(),
-                                shipping_charges: cashout.shipping_charges.toString(),
-                                commission: cashout.commission.toString(),
-                                processing_fee: cashout.processing_fee.toString(),
-                              })
-                              setDialogOpen(true)
-                            }}
-                          >
-                            <Edit2 className="w-4 h-4 mr-2" />
-                            Edit
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => handleDelete(cashout.id)}
-                            className="text-red-600"
-                          >
-                            <Trash2 className="w-4 h-4 mr-2" />
-                            Delete
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
+        <Table
+          columns={tableColumns}
+          dataSource={cashouts.map((item) => ({ ...item, key: item.id }))}
+          loading={isLoading}
+          pagination={{ pageSize: 10, showSizeChanger: true }}
+          locale={{
+            emptyText: (
+              <div style={{ textAlign: 'center', padding: '32px 0' }}>
+                <PackageOutlined style={{ fontSize: '48px', color: '#bfbfbf' }} />
+                <p style={{ marginTop: '8px', color: '#8c8c8c' }}>No cashouts found</p>
+              </div>
+            ),
+          }}
+        />
       </Card>
+
+      {/* Modal */}
+      <Modal
+        title={editingId ? 'Edit COD Cashout' : 'Create COD Cashout'}
+        open={modalOpen}
+        onCancel={handleCloseModal}
+        footer={[
+          <Button key="cancel" onClick={handleCloseModal}>
+            Cancel
+          </Button>,
+          <Button
+            key="submit"
+            type="primary"
+            loading={isCreating}
+            onClick={() => form.submit()}
+          >
+            Save
+          </Button>,
+        ]}
+      >
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={handleCreateCashout}
+          initialValues={{
+            date: dayjs(),
+            shipping_charges: 0,
+            commission: 0,
+            processing_fee: 0,
+          }}
+        >
+          <Form.Item
+            name="vendor_id"
+            label="Vendor"
+            rules={[{ required: true, message: 'Please select vendor' }]}
+          >
+            <Select
+              placeholder="Select vendor"
+              options={vendors.map((vendor) => ({
+                label: vendor.name,
+                value: vendor.id,
+              }))}
+              disabled={isCreating}
+            />
+          </Form.Item>
+
+          <Form.Item
+            name="date"
+            label="Date"
+            rules={[{ required: true, message: 'Please select date' }]}
+          >
+            <DatePicker style={{ width: '100%' }} disabled={isCreating} />
+          </Form.Item>
+
+          <Form.Item
+            name="collection"
+            label="Collection Amount"
+            rules={[{ required: true, message: 'Please enter collection amount' }]}
+          >
+            <InputNumber
+              placeholder="0.00"
+              min={0}
+              step={0.01}
+              style={{ width: '100%' }}
+              disabled={isCreating}
+            />
+          </Form.Item>
+
+          <Form.Item name="shipping_charges" label="Shipping Charges">
+            <InputNumber
+              placeholder="0.00"
+              min={0}
+              step={0.01}
+              style={{ width: '100%' }}
+              disabled={isCreating}
+            />
+          </Form.Item>
+
+          <Form.Item name="commission" label="Commission">
+            <InputNumber
+              placeholder="0.00"
+              min={0}
+              step={0.01}
+              style={{ width: '100%' }}
+              disabled={isCreating}
+            />
+          </Form.Item>
+
+          <Form.Item name="processing_fee" label="Processing Fee">
+            <InputNumber
+              placeholder="0.00"
+              min={0}
+              step={0.01}
+              style={{ width: '100%' }}
+              disabled={isCreating}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   )
 }

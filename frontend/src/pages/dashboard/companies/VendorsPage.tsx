@@ -1,41 +1,21 @@
 import React, { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import api from '@/lib/api'
-import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
-import {
+  Button,
+  Modal,
+  Form,
+  Input,
   Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Badge } from '@/components/ui/badge'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Loader2, Plus, MoreHorizontal, Edit2, Trash2, Building2 } from 'lucide-react'
+  Tag,
+  Typography,
+  Space,
+  Popconfirm,
+  App,
+  Card,
+} from 'antd'
+import { PlusOutlined, EditOutlined, DeleteOutlined, BuildingOutlined } from '@ant-design/icons'
 
 interface Vendor {
   id: number
@@ -49,20 +29,13 @@ interface Vendor {
 
 export default function VendorsPage() {
   const { id: companyId } = useParams<{ id: string }>()
+  const { message } = App.useApp()
+  const [form] = Form.useForm()
   const [vendors, setVendors] = useState<Vendor[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isCreating, setIsCreating] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [dialogOpen, setDialogOpen] = useState(false)
+  const [modalOpen, setModalOpen] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
-
-  const [formData, setFormData] = useState({
-    name: '',
-    type: 'logistics',
-    contact_person: '',
-    phone: '',
-    email: '',
-  })
 
   useEffect(() => {
     loadVendors()
@@ -71,46 +44,34 @@ export default function VendorsPage() {
   const loadVendors = async () => {
     try {
       setIsLoading(true)
-      setError(null)
       const response = await api.get(`/companies/${companyId}/vendors`)
       setVendors(response.data)
     } catch (err) {
-      setError('Failed to load vendors. Please try again.')
+      message.error('Failed to load vendors')
       console.error('Error:', err)
     } finally {
       setIsLoading(false)
     }
   }
 
-  const handleCreateVendor = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!formData.name || !formData.phone) {
-      setError('Please fill in all required fields')
-      return
-    }
-
+  const handleCreateVendor = async (values: any) => {
     try {
       setIsCreating(true)
-      setError(null)
 
       if (editingId) {
-        await api.put(`/companies/${companyId}/vendors/${editingId}`, formData)
+        await api.put(`/companies/${companyId}/vendors/${editingId}`, values)
+        message.success('Vendor updated successfully')
       } else {
-        await api.post(`/companies/${companyId}/vendors`, formData)
+        await api.post(`/companies/${companyId}/vendors`, values)
+        message.success('Vendor created successfully')
       }
 
-      setDialogOpen(false)
+      setModalOpen(false)
       setEditingId(null)
-      setFormData({
-        name: '',
-        type: 'logistics',
-        contact_person: '',
-        phone: '',
-        email: '',
-      })
+      form.resetFields()
       await loadVendors()
     } catch (err) {
-      setError('Failed to save vendor. Please try again.')
+      message.error('Failed to save vendor')
       console.error('Error:', err)
     } finally {
       setIsCreating(false)
@@ -118,13 +79,12 @@ export default function VendorsPage() {
   }
 
   const handleDelete = async (vendorId: number) => {
-    if (!confirm('Are you sure you want to delete this vendor?')) return
-
     try {
       await api.delete(`/companies/${companyId}/vendors/${vendorId}`)
+      message.success('Vendor deleted')
       await loadVendors()
     } catch (err) {
-      setError('Failed to delete vendor. Please try again.')
+      message.error('Failed to delete vendor')
       console.error('Error:', err)
     }
   }
@@ -135,266 +95,234 @@ export default function VendorsPage() {
       await api.patch(`/companies/${companyId}/vendors/${vendorId}`, {
         status: newStatus,
       })
+      message.success('Vendor status updated')
       await loadVendors()
     } catch (err) {
-      setError('Failed to update vendor status. Please try again.')
+      message.error('Failed to update vendor status')
       console.error('Error:', err)
     }
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-      </div>
-    )
+  const handleEdit = (vendor: Vendor) => {
+    setEditingId(vendor.id)
+    form.setFieldsValue({
+      name: vendor.name,
+      type: vendor.type,
+      contact_person: vendor.contact_person || '',
+      phone: vendor.phone,
+      email: vendor.email || '',
+    })
+    setModalOpen(true)
   }
 
+  const handleCloseModal = () => {
+    setModalOpen(false)
+    setEditingId(null)
+    form.resetFields()
+  }
+
+  const tableColumns = [
+    {
+      title: 'Name',
+      dataIndex: 'name',
+      key: 'name',
+    },
+    {
+      title: 'Type',
+      dataIndex: 'type',
+      key: 'type',
+      render: (text: string) => text.charAt(0).toUpperCase() + text.slice(1),
+    },
+    {
+      title: 'Contact',
+      dataIndex: 'contact_person',
+      key: 'contact_person',
+    },
+    {
+      title: 'Phone',
+      dataIndex: 'phone',
+      key: 'phone',
+    },
+    {
+      title: 'Email',
+      dataIndex: 'email',
+      key: 'email',
+    },
+    {
+      title: 'Status',
+      dataIndex: 'status',
+      key: 'status',
+      render: (status: string, record: Vendor) => {
+        const color = status === 'active' ? 'green' : 'orange'
+        return (
+          <Tag
+            color={color}
+            style={{ cursor: 'pointer' }}
+            onClick={() => handleToggleStatus(record.id, status)}
+          >
+            {status}
+          </Tag>
+        )
+      },
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      align: 'right' as const,
+      render: (_: any, record: Vendor) => (
+        <Space size="small">
+          <Button
+            type="text"
+            size="small"
+            icon={<EditOutlined />}
+            onClick={() => handleEdit(record)}
+          />
+          <Button
+            type="text"
+            size="small"
+            onClick={() => handleToggleStatus(record.id, record.status)}
+          >
+            {record.status === 'active' ? 'Deactivate' : 'Activate'}
+          </Button>
+          <Popconfirm
+            title="Delete Vendor"
+            description="Are you sure you want to delete this vendor?"
+            onConfirm={() => handleDelete(record.id)}
+            okText="Yes"
+            cancelText="No"
+          >
+            <Button type="text" size="small" danger icon={<DeleteOutlined />} />
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ]
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+        }}
+      >
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">Vendors</h1>
-          <p className="text-gray-600 mt-1">
+          <Typography.Title level={2} style={{ margin: 0 }}>
+            Vendors
+          </Typography.Title>
+          <Typography.Text type="secondary">
             Manage vendor information
-          </p>
+          </Typography.Text>
         </div>
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger asChild>
-            <Button className="gap-2">
-              <Plus className="w-4 h-4" />
-              Add Vendor
-            </Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>
-                {editingId ? 'Edit' : 'Add'} Vendor
-              </DialogTitle>
-              <DialogDescription>
-                Add or update vendor information
-              </DialogDescription>
-            </DialogHeader>
-
-            <form onSubmit={handleCreateVendor} className="space-y-4">
-              {error && (
-                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-                  {error}
-                </div>
-              )}
-
-              <div>
-                <Label htmlFor="name">Vendor Name *</Label>
-                <Input
-                  id="name"
-                  placeholder="Company name"
-                  value={formData.name}
-                  onChange={(e) =>
-                    setFormData({ ...formData, name: e.target.value })
-                  }
-                  disabled={isCreating}
-                />
-              </div>
-
-              <div>
-                <Label htmlFor="type">Type</Label>
-                <Select
-                  value={formData.type}
-                  onValueChange={(value) =>
-                    setFormData({ ...formData, type: value })
-                  }
-                  disabled={isCreating}
-                >
-                  <SelectTrigger id="type">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="logistics">Logistics</SelectItem>
-                    <SelectItem value="supplier">Supplier</SelectItem>
-                    <SelectItem value="service">Service Provider</SelectItem>
-                    <SelectItem value="other">Other</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div>
-                <Label htmlFor="contact">Contact Person</Label>
-                <Input
-                  id="contact"
-                  placeholder="Full name"
-                  value={formData.contact_person}
-                  onChange={(e) =>
-                    setFormData({ ...formData, contact_person: e.target.value })
-                  }
-                  disabled={isCreating}
-                />
-              </div>
-
-              <div>
-                <Label htmlFor="phone">Phone *</Label>
-                <Input
-                  id="phone"
-                  placeholder="+1234567890"
-                  value={formData.phone}
-                  onChange={(e) =>
-                    setFormData({ ...formData, phone: e.target.value })
-                  }
-                  disabled={isCreating}
-                />
-              </div>
-
-              <div>
-                <Label htmlFor="email">Email</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="email@example.com"
-                  value={formData.email}
-                  onChange={(e) =>
-                    setFormData({ ...formData, email: e.target.value })
-                  }
-                  disabled={isCreating}
-                />
-              </div>
-
-              <div className="flex gap-3 justify-end pt-4">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setDialogOpen(false)
-                    setEditingId(null)
-                    setFormData({
-                      name: '',
-                      type: 'logistics',
-                      contact_person: '',
-                      phone: '',
-                      email: '',
-                    })
-                  }}
-                  disabled={isCreating}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={isCreating}>
-                  {isCreating ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Saving...
-                    </>
-                  ) : (
-                    'Save'
-                  )}
-                </Button>
-              </div>
-            </form>
-          </DialogContent>
-        </Dialog>
+        <Button
+          type="primary"
+          icon={<PlusOutlined />}
+          onClick={() => {
+            setEditingId(null)
+            form.resetFields()
+            setModalOpen(true)
+          }}
+        >
+          Add Vendor
+        </Button>
       </div>
 
-      {error && !dialogOpen && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-          {error}
-        </div>
-      )}
-
+      {/* Table */}
       <Card>
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Contact</TableHead>
-                <TableHead>Phone</TableHead>
-                <TableHead>Email</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {vendors.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center py-8">
-                    <Building2 className="w-12 h-12 text-gray-300 mx-auto mb-2" />
-                    <p className="text-gray-500">No vendors added yet</p>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                vendors.map((vendor) => (
-                  <TableRow key={vendor.id}>
-                    <TableCell className="font-medium">{vendor.name}</TableCell>
-                    <TableCell className="text-sm capitalize">
-                      {vendor.type}
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {vendor.contact_person}
-                    </TableCell>
-                    <TableCell className="text-sm">{vendor.phone}</TableCell>
-                    <TableCell className="text-sm">{vendor.email}</TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={
-                          vendor.status === 'active' ? 'default' : 'secondary'
-                        }
-                        className="cursor-pointer"
-                        onClick={() =>
-                          handleToggleStatus(vendor.id, vendor.status)
-                        }
-                      >
-                        {vendor.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="sm">
-                            <MoreHorizontal className="w-4 h-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setEditingId(vendor.id)
-                              setFormData({
-                                name: vendor.name,
-                                type: vendor.type,
-                                contact_person: vendor.contact_person || '',
-                                phone: vendor.phone,
-                                email: vendor.email || '',
-                              })
-                              setDialogOpen(true)
-                            }}
-                          >
-                            <Edit2 className="w-4 h-4 mr-2" />
-                            Edit
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() =>
-                              handleToggleStatus(vendor.id, vendor.status)
-                            }
-                          >
-                            {vendor.status === 'active'
-                              ? 'Deactivate'
-                              : 'Activate'}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => handleDelete(vendor.id)}
-                            className="text-red-600"
-                          >
-                            <Trash2 className="w-4 h-4 mr-2" />
-                            Delete
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
+        <Table
+          columns={tableColumns}
+          dataSource={vendors.map((item) => ({ ...item, key: item.id }))}
+          loading={isLoading}
+          pagination={{ pageSize: 10, showSizeChanger: true }}
+          locale={{
+            emptyText: (
+              <div style={{ textAlign: 'center', padding: '32px 0' }}>
+                <BuildingOutlined style={{ fontSize: '48px', color: '#bfbfbf' }} />
+                <p style={{ marginTop: '8px', color: '#8c8c8c' }}>No vendors added yet</p>
+              </div>
+            ),
+          }}
+        />
       </Card>
+
+      {/* Modal */}
+      <Modal
+        title={editingId ? 'Edit Vendor' : 'Add Vendor'}
+        open={modalOpen}
+        onCancel={handleCloseModal}
+        footer={[
+          <Button key="cancel" onClick={handleCloseModal}>
+            Cancel
+          </Button>,
+          <Button
+            key="submit"
+            type="primary"
+            loading={isCreating}
+            onClick={() => form.submit()}
+          >
+            Save
+          </Button>,
+        ]}
+      >
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={handleCreateVendor}
+          initialValues={{
+            type: 'logistics',
+          }}
+        >
+          <Form.Item
+            name="name"
+            label="Vendor Name"
+            rules={[{ required: true, message: 'Please enter vendor name' }]}
+          >
+            <Input
+              placeholder="Company name"
+              disabled={isCreating}
+            />
+          </Form.Item>
+
+          <Form.Item name="type" label="Type">
+            <Select
+              options={[
+                { label: 'Logistics', value: 'logistics' },
+                { label: 'Supplier', value: 'supplier' },
+                { label: 'Service Provider', value: 'service' },
+                { label: 'Other', value: 'other' },
+              ]}
+              disabled={isCreating}
+            />
+          </Form.Item>
+
+          <Form.Item name="contact_person" label="Contact Person">
+            <Input
+              placeholder="Full name"
+              disabled={isCreating}
+            />
+          </Form.Item>
+
+          <Form.Item
+            name="phone"
+            label="Phone"
+            rules={[{ required: true, message: 'Please enter phone number' }]}
+          >
+            <Input
+              placeholder="+1234567890"
+              disabled={isCreating}
+            />
+          </Form.Item>
+
+          <Form.Item name="email" label="Email">
+            <Input
+              type="email"
+              placeholder="email@example.com"
+              disabled={isCreating}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   )
 }

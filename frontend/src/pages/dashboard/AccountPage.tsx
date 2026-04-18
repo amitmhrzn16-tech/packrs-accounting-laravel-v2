@@ -1,19 +1,17 @@
 import React, { useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import api from '@/lib/api'
-import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
-import { AlertCircle, Loader2, Check } from 'lucide-react'
+import { Card, Form, Input, Button, Typography, Descriptions, Divider, Tag } from 'antd'
+import { LockOutlined, ExclamationCircleOutlined, CheckCircleOutlined } from '@ant-design/icons'
+
+const { Title, Text } = Typography
 
 export default function AccountPage() {
   const { user } = useAuth()
-  const [isChangingPassword, setIsChangingPassword] = useState(false)
   const [passwordError, setPasswordError] = useState<string | null>(null)
   const [passwordSuccess, setPasswordSuccess] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  const [form] = Form.useForm()
 
   const [passwordForm, setPasswordForm] = useState({
     current_password: '',
@@ -22,14 +20,20 @@ export default function AccountPage() {
   })
 
   const roleColors: Record<string, string> = {
-    super_admin: 'bg-red-100 text-red-800',
-    company_admin: 'bg-blue-100 text-blue-800',
-    accountant: 'bg-green-100 text-green-800',
-    viewer: 'bg-gray-100 text-gray-800',
+    super_admin: 'red',
+    company_admin: 'blue',
+    accountant: 'green',
+    viewer: 'default',
   }
 
-  const handlePasswordChange = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const roleDisplayNames: Record<string, string> = {
+    super_admin: 'Super Admin',
+    company_admin: 'Company Admin',
+    accountant: 'Accountant',
+    viewer: 'Viewer',
+  }
+
+  const handlePasswordChange = async () => {
     setPasswordError(null)
     setPasswordSuccess(false)
 
@@ -42,8 +46,8 @@ export default function AccountPage() {
       setPasswordError('New password is required')
       return
     }
-    if (passwordForm.new_password.length < 8) {
-      setPasswordError('New password must be at least 8 characters')
+    if (passwordForm.new_password.length < 6) {
+      setPasswordError('New password must be at least 6 characters')
       return
     }
     if (passwordForm.new_password !== passwordForm.new_password_confirmation) {
@@ -64,6 +68,7 @@ export default function AccountPage() {
         new_password: '',
         new_password_confirmation: '',
       })
+      form.resetFields()
       setTimeout(() => setPasswordSuccess(false), 3000)
     } catch (err: any) {
       setPasswordError(
@@ -76,72 +81,65 @@ export default function AccountPage() {
   }
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div style={{ maxWidth: '800px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
       <div>
-        <h1 className="text-3xl font-bold text-gray-900">Account Settings</h1>
-        <p className="text-gray-600 mt-1">
+        <Title level={1} style={{ margin: 0, fontSize: '32px', fontWeight: 'bold' }}>
+          Account Settings
+        </Title>
+        <Text type="secondary" style={{ marginTop: '8px', display: 'block' }}>
           Manage your profile and security settings
-        </p>
+        </Text>
       </div>
 
       {/* Profile Information */}
-      <Card className="p-6">
-        <h2 className="text-lg font-semibold text-gray-900 mb-6">
-          Profile Information
-        </h2>
-
-        <div className="space-y-4">
-          <div>
-            <Label className="text-sm font-medium text-gray-600">Name</Label>
-            <div className="mt-1 text-lg text-gray-900 font-medium">
-              {user?.name}
-            </div>
-          </div>
-
-          <div>
-            <Label className="text-sm font-medium text-gray-600">Email</Label>
-            <div className="mt-1 text-lg text-gray-900 font-medium">
-              {user?.email}
-            </div>
-          </div>
-
-          <div>
-            <Label className="text-sm font-medium text-gray-600">Role</Label>
-            <div className="mt-1">
-              <Badge className={roleColors[user?.role || 'viewer']}>
-                {user?.role?.replace('_', ' ').toUpperCase()}
-              </Badge>
-            </div>
-          </div>
-        </div>
+      <Card title="Profile Information">
+        <Descriptions column={1}>
+          <Descriptions.Item label="Name">
+            <Text strong>{user?.name}</Text>
+          </Descriptions.Item>
+          <Descriptions.Item label="Email">
+            <Text strong>{user?.email}</Text>
+          </Descriptions.Item>
+          <Descriptions.Item label="Role">
+            <Tag color={roleColors[user?.role || 'viewer']}>
+              {roleDisplayNames[user?.role || 'viewer']}
+            </Tag>
+          </Descriptions.Item>
+        </Descriptions>
       </Card>
 
+      <Divider />
+
       {/* Change Password */}
-      <Card className="p-6">
-        <h2 className="text-lg font-semibold text-gray-900 mb-6">
-          Change Password
-        </h2>
-
-        <form onSubmit={handlePasswordChange} className="space-y-4">
-          {passwordError && (
-            <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-              <span>{passwordError}</span>
+      <Card title="Change Password" extra={<LockOutlined />}>
+        {passwordError && (
+          <Card style={{ borderColor: '#ff4d4f', backgroundColor: '#fff2f0', marginBottom: '16px', padding: '12px' }}>
+            <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
+              <ExclamationCircleOutlined style={{ color: '#ff4d4f', fontSize: '16px', marginTop: '2px' }} />
+              <Text style={{ color: '#ff4d4f', fontSize: '14px' }}>{passwordError}</Text>
             </div>
-          )}
+          </Card>
+        )}
 
-          {passwordSuccess && (
-            <div className="p-4 bg-green-50 border border-green-200 rounded-lg text-sm text-green-700 flex items-start gap-3">
-              <Check className="w-5 h-5 flex-shrink-0 mt-0.5" />
-              <span>Password changed successfully</span>
+        {passwordSuccess && (
+          <Card style={{ borderColor: '#52c41a', backgroundColor: '#f6ffed', marginBottom: '16px', padding: '12px' }}>
+            <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
+              <CheckCircleOutlined style={{ color: '#52c41a', fontSize: '16px', marginTop: '2px' }} />
+              <Text style={{ color: '#52c41a', fontSize: '14px' }}>Password changed successfully</Text>
             </div>
-          )}
+          </Card>
+        )}
 
-          <div>
-            <Label htmlFor="current_password">Current Password</Label>
-            <Input
-              id="current_password"
-              type="password"
+        <Form
+          form={form}
+          layout="vertical"
+        >
+          <Form.Item
+            label="Current Password"
+            name="current_password"
+            rules={[{ required: true, message: 'Current password is required' }]}
+          >
+            <Input.Password
               value={passwordForm.current_password}
               onChange={(e) =>
                 setPasswordForm({
@@ -150,15 +148,18 @@ export default function AccountPage() {
                 })
               }
               disabled={isLoading}
-              className="mt-1"
             />
-          </div>
+          </Form.Item>
 
-          <div>
-            <Label htmlFor="new_password">New Password</Label>
-            <Input
-              id="new_password"
-              type="password"
+          <Form.Item
+            label="New Password"
+            name="new_password"
+            rules={[
+              { required: true, message: 'New password is required' },
+              { min: 6, message: 'New password must be at least 6 characters' },
+            ]}
+          >
+            <Input.Password
               value={passwordForm.new_password}
               onChange={(e) =>
                 setPasswordForm({
@@ -167,16 +168,26 @@ export default function AccountPage() {
                 })
               }
               disabled={isLoading}
-              className="mt-1"
-              placeholder="At least 8 characters"
+              placeholder="At least 6 characters"
             />
-          </div>
+          </Form.Item>
 
-          <div>
-            <Label htmlFor="confirm_password">Confirm New Password</Label>
-            <Input
-              id="confirm_password"
-              type="password"
+          <Form.Item
+            label="Confirm New Password"
+            name="new_password_confirmation"
+            rules={[
+              { required: true, message: 'Please confirm your new password' },
+              {
+                validator: (_, value) => {
+                  if (!value || passwordForm.new_password === value) {
+                    return Promise.resolve()
+                  }
+                  return Promise.reject(new Error('Passwords do not match'))
+                },
+              },
+            ]}
+          >
+            <Input.Password
               value={passwordForm.new_password_confirmation}
               onChange={(e) =>
                 setPasswordForm({
@@ -185,23 +196,20 @@ export default function AccountPage() {
                 })
               }
               disabled={isLoading}
-              className="mt-1"
             />
-          </div>
+          </Form.Item>
 
-          <div className="pt-4">
-            <Button type="submit" disabled={isLoading}>
-              {isLoading ? (
-                <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Updating...
-                </>
-              ) : (
-                'Change Password'
-              )}
+          <Form.Item style={{ marginTop: '24px' }}>
+            <Button
+              type="primary"
+              loading={isLoading}
+              onClick={handlePasswordChange}
+              icon={<LockOutlined />}
+            >
+              Change Password
             </Button>
-          </div>
-        </form>
+          </Form.Item>
+        </Form>
       </Card>
     </div>
   )

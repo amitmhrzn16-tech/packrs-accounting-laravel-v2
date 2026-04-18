@@ -1,17 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
-import api from '@/lib/api'
-import { formatCurrency, formatDate } from '@/lib/utils'
-import { Card } from '@/components/ui/card'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { Badge } from '@/components/ui/badge'
+import { Card, Statistic, Table, Row, Col, Typography, Spin, Tag, Empty } from 'antd'
+import { LoadingOutlined, WalletOutlined, ArrowUpOutlined, ArrowDownOutlined } from '@ant-design/icons'
 import {
   BarChart,
   Bar,
@@ -22,7 +12,10 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts'
-import { Loader2, TrendingUp, TrendingDown, Wallet } from 'lucide-react'
+import api from '@/lib/api'
+import { formatCurrency, formatDate } from '@/lib/utils'
+
+const { Title, Text } = Typography
 
 interface CompanyStats {
   opening_balance: number
@@ -85,96 +78,128 @@ export default function CompanyDashboard() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
+        <Spin indicator={<LoadingOutlined style={{ fontSize: 32 }} spin />} />
       </div>
     )
   }
 
   if (error) {
     return (
-      <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
+      <Card style={{ color: '#cf1322', background: '#fff1f0', borderColor: '#ffccc7' }}>
         {error}
-      </div>
+      </Card>
     )
   }
 
+  const columns = [
+    {
+      title: 'Date',
+      dataIndex: 'date',
+      key: 'date',
+      render: (text: string) => formatDate(text),
+    },
+    {
+      title: 'Particulars',
+      dataIndex: 'particulars',
+      key: 'particulars',
+    },
+    {
+      title: 'Category',
+      dataIndex: 'category',
+      key: 'category',
+    },
+    {
+      title: 'Amount',
+      dataIndex: 'amount',
+      key: 'amount',
+      render: (amount: number, record: Transaction) => (
+        <span style={{ color: record.type === 'income' ? '#52c41a' : '#ff4d4f', fontWeight: 500 }}>
+          {record.type === 'income' ? '+' : '-'}
+          {formatCurrency(amount)}
+        </span>
+      ),
+    },
+    {
+      title: 'Method',
+      dataIndex: 'payment_method',
+      key: 'payment_method',
+    },
+    {
+      title: 'Status',
+      dataIndex: 'status',
+      key: 'status',
+      render: (status: string) => (
+        <Tag color={status === 'completed' ? 'green' : 'orange'}>
+          {status}
+        </Tag>
+      ),
+    },
+  ]
+
   return (
-    <div className="space-y-6">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <div>
-        <h1 className="text-3xl font-bold text-gray-900">Dashboard</h1>
-        <p className="text-gray-600 mt-1">
-          Overview of your company's financial status
-        </p>
+        <Title level={2} style={{ margin: 0, marginBottom: 8 }}>Dashboard</Title>
+        <Text type="secondary">Overview of your company's financial status</Text>
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-gray-600">
-                Opening Balance
-              </p>
-              <p className="text-2xl font-bold text-gray-900 mt-2">
-                {formatCurrency(stats?.opening_balance || 0)}
-              </p>
-            </div>
-            <Wallet className="w-10 h-10 text-blue-100" />
-          </div>
-        </Card>
+      <Row gutter={[16, 16]}>
+        <Col xs={24} sm={12} lg={6}>
+          <Card>
+            <Statistic
+              title="Opening Balance"
+              value={stats?.opening_balance || 0}
+              formatter={(value) => formatCurrency(value as number)}
+              prefix={<WalletOutlined />}
+            />
+          </Card>
+        </Col>
 
-        <Card className="p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-gray-600">Total Income</p>
-              <p className="text-2xl font-bold text-green-600 mt-2">
-                {formatCurrency(stats?.total_income || 0)}
-              </p>
-            </div>
-            <TrendingUp className="w-10 h-10 text-green-100" />
-          </div>
-        </Card>
+        <Col xs={24} sm={12} lg={6}>
+          <Card>
+            <Statistic
+              title="Total Income"
+              value={stats?.total_income || 0}
+              formatter={(value) => formatCurrency(value as number)}
+              valueStyle={{ color: '#52c41a' }}
+              prefix={<ArrowUpOutlined />}
+            />
+          </Card>
+        </Col>
 
-        <Card className="p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-gray-600">
-                Total Expense
-              </p>
-              <p className="text-2xl font-bold text-red-600 mt-2">
-                {formatCurrency(stats?.total_expense || 0)}
-              </p>
-            </div>
-            <TrendingDown className="w-10 h-10 text-red-100" />
-          </div>
-        </Card>
+        <Col xs={24} sm={12} lg={6}>
+          <Card>
+            <Statistic
+              title="Total Expense"
+              value={stats?.total_expense || 0}
+              formatter={(value) => formatCurrency(value as number)}
+              valueStyle={{ color: '#ff4d4f' }}
+              prefix={<ArrowDownOutlined />}
+            />
+          </Card>
+        </Col>
 
-        <Card className="p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-gray-600">Net Balance</p>
-              <p
-                className={`text-2xl font-bold mt-2 ${
-                  (stats?.net_balance || 0) >= 0
-                    ? 'text-green-600'
-                    : 'text-red-600'
-                }`}
-              >
-                {formatCurrency(stats?.net_balance || 0)}
-              </p>
-            </div>
-            <Wallet className="w-10 h-10 text-purple-100" />
-          </div>
-        </Card>
-      </div>
+        <Col xs={24} sm={12} lg={6}>
+          <Card>
+            <Statistic
+              title="Net Balance"
+              value={stats?.net_balance || 0}
+              formatter={(value) => formatCurrency(value as number)}
+              valueStyle={{ color: (stats?.net_balance || 0) >= 0 ? '#52c41a' : '#ff4d4f' }}
+              prefix={<WalletOutlined />}
+            />
+          </Card>
+        </Col>
+      </Row>
 
       {/* Chart */}
       {chartData.length > 0 && (
-        <Card className="p-6">
-          <h2 className="text-lg font-semibold text-gray-900 mb-6">
+        <Card>
+          <Title level={4} style={{ margin: '0 0 24px 0' }}>
             Monthly Income vs Expenses
-          </h2>
+          </Title>
           <ResponsiveContainer width="100%" height={400}>
             <BarChart data={chartData}>
               <CartesianGrid strokeDasharray="3 3" />
@@ -182,81 +207,27 @@ export default function CompanyDashboard() {
               <YAxis />
               <Tooltip />
               <Legend />
-              <Bar dataKey="income" fill="#10b981" />
-              <Bar dataKey="expense" fill="#ef4444" />
+              <Bar dataKey="income" fill="#52c41a" />
+              <Bar dataKey="expense" fill="#ff4d4f" />
             </BarChart>
           </ResponsiveContainer>
         </Card>
       )}
 
       {/* Recent Transactions */}
-      <Card className="p-6">
-        <h2 className="text-lg font-semibold text-gray-900 mb-6">
+      <Card>
+        <Title level={4} style={{ margin: '0 0 24px 0' }}>
           Recent Transactions
-        </h2>
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Date</TableHead>
-                <TableHead>Particulars</TableHead>
-                <TableHead>Category</TableHead>
-                <TableHead>Amount</TableHead>
-                <TableHead>Method</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {transactions.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8">
-                    <p className="text-gray-500">No transactions yet</p>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                transactions.map((transaction) => (
-                  <TableRow key={transaction.id}>
-                    <TableCell className="text-sm text-gray-600">
-                      {formatDate(transaction.date)}
-                    </TableCell>
-                    <TableCell className="font-medium">
-                      {transaction.particulars}
-                    </TableCell>
-                    <TableCell className="text-sm text-gray-600">
-                      {transaction.category}
-                    </TableCell>
-                    <TableCell>
-                      <span
-                        className={
-                          transaction.type === 'income'
-                            ? 'text-green-600 font-medium'
-                            : 'text-red-600 font-medium'
-                        }
-                      >
-                        {transaction.type === 'income' ? '+' : '-'}
-                        {formatCurrency(transaction.amount)}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-sm text-gray-600">
-                      {transaction.payment_method}
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={
-                          transaction.status === 'completed'
-                            ? 'default'
-                            : 'secondary'
-                        }
-                      >
-                        {transaction.status}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
+        </Title>
+        <Table
+          columns={columns}
+          dataSource={transactions.length === 0 ? [] : transactions}
+          rowKey="id"
+          pagination={false}
+          locale={{
+            emptyText: <Empty description="No transactions yet" />,
+          }}
+        />
       </Card>
     </div>
   )

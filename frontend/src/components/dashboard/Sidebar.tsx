@@ -2,31 +2,23 @@ import React, { useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import api from '@/lib/api'
-import { cn } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
+import { Menu, Button, Typography, Divider, Spin, Avatar, theme } from 'antd'
 import {
-  Sheet,
-  SheetContent,
-  SheetTitle,
-} from '@/components/ui/sheet'
-import {
-  ChevronDown,
-  LayoutDashboard,
-  Users,
-  Settings,
-  LogOut,
-  Building2,
-  ArrowLeft,
-  TrendingUp,
-  Receipt,
-  Tags,
-  Users2,
-  Wallet,
-  Gift,
-  Banknote,
-  Package,
-  FileText,
-} from 'lucide-react'
+  DashboardOutlined,
+  UserOutlined,
+  SettingOutlined,
+  BankOutlined,
+  ArrowLeftOutlined,
+  TransactionOutlined,
+  TagsOutlined,
+  TeamOutlined,
+  WalletOutlined,
+  GiftOutlined,
+  DollarOutlined,
+  ShopOutlined,
+  FileTextOutlined,
+  RiseOutlined,
+} from '@ant-design/icons'
 
 interface SidebarProps {
   companyId?: string
@@ -38,6 +30,7 @@ export function Sidebar({ companyId, open, onClose }: SidebarProps) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
+  const { token } = theme.useToken()
   const [companies, setCompanies] = useState<any[]>([])
   const [selectedCompany, setSelectedCompany] = useState<any>(null)
   const [isLoadingCompanies, setIsLoadingCompanies] = useState(false)
@@ -72,126 +65,181 @@ export function Sidebar({ companyId, open, onClose }: SidebarProps) {
 
   const mainNavItems = !companyId
     ? [
-        { icon: LayoutDashboard, label: 'Dashboard', path: '/dashboard' },
+        { icon: DashboardOutlined, label: 'Dashboard', path: '/dashboard', key: 'dashboard' },
         ...(user?.role === 'super_admin'
-          ? [{ icon: Users, label: 'Users', path: '/dashboard/users' }]
+          ? [{ icon: UserOutlined, label: 'Users', path: '/dashboard/users', key: 'users' }]
           : []),
-        { icon: Settings, label: 'Account', path: '/dashboard/account' },
+        { icon: SettingOutlined, label: 'Account', path: '/dashboard/account', key: 'account' },
       ]
     : [
-        { icon: LayoutDashboard, label: 'Overview', path: `/dashboard/companies/${companyId}` },
-        { icon: Receipt, label: 'Transactions', path: `/dashboard/companies/${companyId}/transactions` },
-        { icon: TrendingUp, label: 'Income', path: `/dashboard/companies/${companyId}/income` },
-        { icon: TrendingUp, label: 'Expenses', path: `/dashboard/companies/${companyId}/expenses` },
-        { icon: Tags, label: 'Categories', path: `/dashboard/companies/${companyId}/categories` },
-        { icon: Users2, label: 'Staff', path: `/dashboard/companies/${companyId}/staff` },
-        { icon: Wallet, label: 'Salary', path: `/dashboard/companies/${companyId}/salary` },
-        { icon: Gift, label: 'Advances', path: `/dashboard/companies/${companyId}/advances` },
-        { icon: Banknote, label: 'Daily Cash', path: `/dashboard/companies/${companyId}/daily-cash` },
-        { icon: Package, label: 'COD Cashout', path: `/dashboard/companies/${companyId}/cod-cashout` },
-        { icon: Building2, label: 'Vendors', path: `/dashboard/companies/${companyId}/vendors` },
-        { icon: FileText, label: 'Reports', path: `/dashboard/companies/${companyId}/reports` },
-        { icon: Settings, label: 'Settings', path: `/dashboard/companies/${companyId}/settings` },
+        { icon: DashboardOutlined, label: 'Overview', path: `/dashboard/companies/${companyId}`, key: 'overview' },
+        { icon: TransactionOutlined, label: 'Transactions', path: `/dashboard/companies/${companyId}/transactions`, key: 'transactions' },
+        { icon: RiseOutlined, label: 'Income', path: `/dashboard/companies/${companyId}/income`, key: 'income' },
+        { icon: RiseOutlined, label: 'Expenses', path: `/dashboard/companies/${companyId}/expenses`, key: 'expenses' },
+        { icon: TagsOutlined, label: 'Categories', path: `/dashboard/companies/${companyId}/categories`, key: 'categories' },
+        { icon: TeamOutlined, label: 'Staff', path: `/dashboard/companies/${companyId}/staff`, key: 'staff' },
+        { icon: WalletOutlined, label: 'Salary', path: `/dashboard/companies/${companyId}/salary`, key: 'salary' },
+        { icon: GiftOutlined, label: 'Advances', path: `/dashboard/companies/${companyId}/advances`, key: 'advances' },
+        { icon: DollarOutlined, label: 'Daily Cash', path: `/dashboard/companies/${companyId}/daily-cash`, key: 'daily-cash' },
+        { icon: ShopOutlined, label: 'COD Cashout', path: `/dashboard/companies/${companyId}/cod-cashout`, key: 'cod-cashout' },
+        { icon: BankOutlined, label: 'Vendors', path: `/dashboard/companies/${companyId}/vendors`, key: 'vendors' },
+        { icon: FileTextOutlined, label: 'Reports', path: `/dashboard/companies/${companyId}/reports`, key: 'reports' },
+        { icon: SettingOutlined, label: 'Settings', path: `/dashboard/companies/${companyId}/settings`, key: 'settings' },
       ]
 
-  const sidebarContent = (
-    <div className="flex flex-col h-full">
+  const menuItems = mainNavItems.map((item) => ({
+    key: item.key,
+    icon: <item.icon />,
+    label: item.label,
+    onClick: () => {
+      navigate(item.path)
+      onClose()
+    },
+  }))
+
+  const selectedKey = mainNavItems
+    .find((item) => isActive(item.path))
+    ?.key
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%',
+        background: '#fff',
+      }}
+    >
       {/* Logo/Brand */}
-      <div className="px-5 py-5 border-b border-gray-100">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-600 to-violet-600 shadow-soft">
-            <span className="text-sm font-bold text-white">P</span>
-          </div>
+      <div
+        style={{
+          padding: '20px',
+          borderBottom: `1px solid ${token.colorBorder}`,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <Avatar
+            style={{
+              background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
+              fontSize: '16px',
+              fontWeight: 700,
+            }}
+          >
+            P
+          </Avatar>
           <div>
-            <h1 className="text-base font-bold text-gray-900 tracking-tight">Packrs</h1>
-            <p className="text-[10px] text-gray-400 font-medium uppercase tracking-wider">Accounting</p>
+            <Typography.Title level={5} style={{ margin: 0, fontWeight: 700, fontSize: '16px' }}>
+              Packrs
+            </Typography.Title>
+            <Typography.Text
+              type="secondary"
+              style={{
+                fontSize: '10px',
+                fontWeight: 500,
+                textTransform: 'uppercase',
+                letterSpacing: '0.05em',
+              }}
+            >
+              Accounting
+            </Typography.Text>
           </div>
         </div>
       </div>
 
       {/* Company selector */}
       {selectedCompany && (
-        <div className="px-4 py-3.5 border-b border-gray-100 bg-indigo-50/50">
-          <p className="text-[10px] font-semibold text-indigo-400 mb-1.5 uppercase tracking-wider">Current Company</p>
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100 text-indigo-600 font-semibold text-xs">
-              {selectedCompany.name?.charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-gray-900">{selectedCompany.name}</p>
-              <p className="text-xs text-gray-400">{selectedCompany.currency}</p>
+        <>
+          <div
+            style={{
+              padding: '14px 16px',
+              borderBottom: `1px solid ${token.colorBorder}`,
+              background: token.colorPrimaryBg,
+            }}
+          >
+            <Typography.Text
+              type="secondary"
+              style={{
+                display: 'block',
+                fontSize: '10px',
+                fontWeight: 600,
+                textTransform: 'uppercase',
+                letterSpacing: '0.05em',
+                marginBottom: 8,
+              }}
+            >
+              Current Company
+            </Typography.Text>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <Avatar
+                style={{
+                  background: token.colorPrimary,
+                  fontSize: '12px',
+                  fontWeight: 600,
+                }}
+              >
+                {selectedCompany.name?.charAt(0).toUpperCase()}
+              </Avatar>
+              <div>
+                <Typography.Text style={{ display: 'block', fontWeight: 600, fontSize: '14px' }}>
+                  {selectedCompany.name}
+                </Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: '12px' }}>
+                  {selectedCompany.currency}
+                </Typography.Text>
+              </div>
             </div>
           </div>
-        </div>
+          <Divider style={{ margin: 0 }} />
+        </>
       )}
 
       {/* Navigation */}
-      <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto">
-        {mainNavItems.map((item) => {
-          const Icon = item.icon
-          const active = isActive(item.path)
-          return (
-            <button
-              key={item.path}
-              onClick={() => {
-                navigate(item.path)
-                onClose()
-              }}
-              className={cn(
-                'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150',
-                active
-                  ? 'bg-indigo-50 text-indigo-700 shadow-sm'
-                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-              )}
-            >
-              <Icon className={cn('w-[18px] h-[18px] flex-shrink-0', active ? 'text-indigo-600' : 'text-gray-400')} />
-              <span>{item.label}</span>
-              {active && <div className="ml-auto w-1.5 h-1.5 rounded-full bg-indigo-500" />}
-            </button>
-          )
-        })}
-      </nav>
+      <div
+        style={{
+          flex: 1,
+          overflowY: 'auto',
+          padding: '12px 8px',
+        }}
+      >
+        {isLoadingCompanies ? (
+          <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
+            <Spin />
+          </div>
+        ) : (
+          <Menu
+            mode="inline"
+            selectedKeys={selectedKey ? [selectedKey] : []}
+            items={menuItems}
+            style={{
+              border: 'none',
+              background: 'transparent',
+            }}
+            theme="light"
+          />
+        )}
+      </div>
 
       {/* Back to companies button */}
       {companyId && (
-        <div className="px-3 py-3 border-t border-gray-100">
-          <Button
-            variant="outline"
-            className="w-full justify-start rounded-xl border-gray-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 transition-all"
-            onClick={() => {
-              navigate('/dashboard')
-              onClose()
-            }}
-          >
-            <ArrowLeft className="w-4 h-4 mr-2" />
-            Back to Companies
-          </Button>
-        </div>
+        <>
+          <Divider style={{ margin: 0 }} />
+          <div style={{ padding: '12px 8px' }}>
+            <Button
+              block
+              icon={<ArrowLeftOutlined />}
+              onClick={() => {
+                navigate('/dashboard')
+                onClose()
+              }}
+              style={{
+                textAlign: 'left',
+              }}
+            >
+              Back to Companies
+            </Button>
+          </div>
+        </>
       )}
     </div>
-  )
-
-  return (
-    <>
-      {/* Desktop sidebar */}
-      <aside
-        className={cn(
-          'hidden lg:flex lg:flex-col lg:w-64 bg-white/80 backdrop-blur-xl border-r border-gray-100 transition-all duration-300',
-          !open && 'lg:w-0 lg:border-0 overflow-hidden'
-        )}
-      >
-        {sidebarContent}
-      </aside>
-
-      {/* Mobile sidebar sheet */}
-      {open && (
-        <Sheet open={open} onOpenChange={onClose}>
-          <SheetContent side="left" className="w-64 p-0">
-            <SheetTitle className="sr-only">Navigation</SheetTitle>
-            {sidebarContent}
-          </SheetContent>
-        </Sheet>
-      )}
-    </>
   )
 }

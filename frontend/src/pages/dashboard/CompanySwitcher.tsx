@@ -1,27 +1,11 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Card, Button, Modal, Form, Input, Select, Typography, Row, Col, Empty, Spin, App } from 'antd'
+import { BankOutlined, PlusOutlined, LoadingOutlined } from '@ant-design/icons'
 import api from '@/lib/api'
 import { formatDate, formatCurrency } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Plus, Building2, Loader2 } from 'lucide-react'
+
+const { Title, Text, Paragraph } = Typography
 
 interface Company {
   id: number
@@ -35,9 +19,10 @@ export default function CompanySwitcher() {
   const [companies, setCompanies] = useState<Company[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isCreating, setIsCreating] = useState(false)
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [modalOpen, setModalOpen] = useState(false)
   const navigate = useNavigate()
+  const { message } = App.useApp()
+  const [form] = Form.useForm()
 
   const [formData, setFormData] = useState({
     name: '',
@@ -52,231 +37,185 @@ export default function CompanySwitcher() {
   const loadCompanies = async () => {
     try {
       setIsLoading(true)
-      setError(null)
       const response = await api.get('/companies')
-      // API returns paginated response: { data: [...], current_page, ... }
       const data = response.data.data || response.data
       setCompanies(Array.isArray(data) ? data : [])
     } catch (err) {
-      setError('Failed to load companies. Please try again.')
+      message.error('Failed to load companies. Please try again.')
       console.error('Error loading companies:', err)
     } finally {
       setIsLoading(false)
     }
   }
 
-  const handleCreateCompany = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const handleCreateCompany = async () => {
     if (!formData.name.trim()) {
-      setError('Company name is required')
+      message.error('Company name is required')
       return
     }
 
     try {
       setIsCreating(true)
-      setError(null)
       const response = await api.post('/companies', formData)
       setCompanies([...companies, response.data])
-      setDialogOpen(false)
+      setModalOpen(false)
       setFormData({ name: '', currency: 'USD', pan_vat: '' })
+      form.resetFields()
+      message.success('Company created successfully')
       navigate(`/dashboard/companies/${response.data.id}`)
     } catch (err) {
-      setError('Failed to create company. Please try again.')
+      message.error('Failed to create company. Please try again.')
       console.error('Error creating company:', err)
     } finally {
       setIsCreating(false)
     }
   }
 
-  const createCompanyForm = (
-    <form onSubmit={handleCreateCompany} className="space-y-4">
-      {error && (
-        <div className="p-3 bg-red-50 border border-red-100 rounded-lg text-sm text-red-700 animate-scale-in">
-          {error}
-        </div>
-      )}
-
-      <div className="space-y-1.5">
-        <Label htmlFor="name" className="text-sm font-medium text-gray-700">Company Name *</Label>
-        <Input
-          id="name"
-          placeholder="e.g., Packrs Express"
-          value={formData.name}
-          onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-          disabled={isCreating}
-          className="h-11 rounded-lg border-gray-200 focus:border-indigo-500 focus:ring-indigo-500/20"
-        />
-      </div>
-
-      <div className="space-y-1.5">
-        <Label htmlFor="currency" className="text-sm font-medium text-gray-700">Currency</Label>
-        <Select
-          value={formData.currency}
-          onValueChange={(value) => setFormData({ ...formData, currency: value })}
-          disabled={isCreating}
-        >
-          <SelectTrigger id="currency" className="h-11 rounded-lg border-gray-200">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="rounded-xl">
-            <SelectItem value="USD">USD - US Dollar</SelectItem>
-            <SelectItem value="INR">INR - Indian Rupee</SelectItem>
-            <SelectItem value="EUR">EUR - Euro</SelectItem>
-            <SelectItem value="GBP">GBP - British Pound</SelectItem>
-            <SelectItem value="PKR">PKR - Pakistani Rupee</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className="space-y-1.5">
-        <Label htmlFor="pan_vat" className="text-sm font-medium text-gray-700">PAN/VAT <span className="text-gray-400 font-normal">(Optional)</span></Label>
-        <Input
-          id="pan_vat"
-          placeholder="e.g., ABC123DEF456"
-          value={formData.pan_vat}
-          onChange={(e) => setFormData({ ...formData, pan_vat: e.target.value })}
-          disabled={isCreating}
-          className="h-11 rounded-lg border-gray-200 focus:border-indigo-500 focus:ring-indigo-500/20"
-        />
-      </div>
-
-      <div className="flex gap-3 justify-end pt-4">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => setDialogOpen(false)}
-          disabled={isCreating}
-          className="rounded-lg"
-        >
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          disabled={isCreating}
-          className="rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 shadow-soft"
-        >
-          {isCreating ? (
-            <>
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              Creating...
-            </>
-          ) : (
-            'Create Company'
-          )}
-        </Button>
-      </div>
-    </form>
-  )
+  const handleModalClose = () => {
+    setModalOpen(false)
+    setFormData({ name: '', currency: 'USD', pan_vat: '' })
+    form.resetFields()
+  }
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="text-center">
-          <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto" />
-          <p className="mt-3 text-sm text-gray-400">Loading companies...</p>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
+        <div style={{ textAlign: 'center' }}>
+          <Spin indicator={<LoadingOutlined style={{ fontSize: 32, color: '#1890ff' }} spin />} />
+          <Paragraph style={{ marginTop: 12, color: '#999', fontSize: 14 }}>Loading companies...</Paragraph>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="space-y-6 animate-fade-in-up">
-      <div className="flex items-center justify-between">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 tracking-tight">Companies</h1>
-          <p className="text-gray-500 mt-1 text-sm">
-            Select a company to view and manage its accounting
-          </p>
+          <Title level={2} style={{ margin: 0, marginBottom: 8 }}>Companies</Title>
+          <Text type="secondary">Select a company to view and manage its accounting</Text>
         </div>
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger asChild>
-            <Button className="gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 shadow-soft hover:shadow-glow transition-all">
-              <Plus className="w-4 h-4" />
-              Create Company
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="rounded-2xl">
-            <DialogHeader>
-              <DialogTitle>Create New Company</DialogTitle>
-              <DialogDescription>
-                Add a new company to manage its accounting records
-              </DialogDescription>
-            </DialogHeader>
-            {createCompanyForm}
-          </DialogContent>
-        </Dialog>
+        <Button
+          type="primary"
+          size="large"
+          icon={<PlusOutlined />}
+          onClick={() => setModalOpen(true)}
+        >
+          Create Company
+        </Button>
       </div>
 
-      {error && !dialogOpen && (
-        <div className="p-4 bg-red-50 border border-red-100 rounded-xl text-sm text-red-700 animate-scale-in">
-          {error}
-        </div>
-      )}
+      <Modal
+        title="Create New Company"
+        open={modalOpen}
+        onOk={handleCreateCompany}
+        onCancel={handleModalClose}
+        confirmLoading={isCreating}
+      >
+        <Form layout="vertical" form={form}>
+          <Form.Item label="Company Name *" required>
+            <Input
+              placeholder="e.g., Packrs Express"
+              value={formData.name}
+              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              disabled={isCreating}
+            />
+          </Form.Item>
+
+          <Form.Item label="Currency">
+            <Select
+              value={formData.currency}
+              onChange={(value) => setFormData({ ...formData, currency: value })}
+              disabled={isCreating}
+              options={[
+                { label: 'USD - US Dollar', value: 'USD' },
+                { label: 'INR - Indian Rupee', value: 'INR' },
+                { label: 'EUR - Euro', value: 'EUR' },
+                { label: 'GBP - British Pound', value: 'GBP' },
+                { label: 'PKR - Pakistani Rupee', value: 'PKR' },
+              ]}
+            />
+          </Form.Item>
+
+          <Form.Item label="PAN/VAT (Optional)">
+            <Input
+              placeholder="e.g., ABC123DEF456"
+              value={formData.pan_vat}
+              onChange={(e) => setFormData({ ...formData, pan_vat: e.target.value })}
+              disabled={isCreating}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       {companies.length === 0 ? (
-        <Card className="p-16 text-center rounded-2xl border-dashed border-2 border-gray-200 bg-white/50">
-          <div className="w-16 h-16 bg-indigo-50 rounded-2xl flex items-center justify-center mx-auto mb-5">
-            <Building2 className="w-8 h-8 text-indigo-400" />
-          </div>
-          <h3 className="text-lg font-semibold text-gray-900 mb-2">
-            No companies yet
-          </h3>
-          <p className="text-gray-500 mb-8 text-sm max-w-sm mx-auto">
-            Create your first company to get started with accounting and financial management
-          </p>
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-            <DialogTrigger asChild>
-              <Button className="gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 shadow-soft">
-                <Plus className="w-4 h-4" />
-                Create Company
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="rounded-2xl">
-              <DialogHeader>
-                <DialogTitle>Create New Company</DialogTitle>
-                <DialogDescription>
-                  Add a new company to manage its accounting records
-                </DialogDescription>
-              </DialogHeader>
-              {createCompanyForm}
-            </DialogContent>
-          </Dialog>
+        <Card style={{ borderStyle: 'dashed', borderWidth: 2, textAlign: 'center', padding: 64 }}>
+          <Empty
+            image={<BankOutlined style={{ fontSize: 48, color: '#1890ff' }} />}
+            description="No companies yet"
+            style={{ marginBottom: 24 }}
+          >
+            <Button
+              type="primary"
+              size="large"
+              icon={<PlusOutlined />}
+              onClick={() => setModalOpen(true)}
+            >
+              Create Company
+            </Button>
+          </Empty>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 stagger-children">
+        <Row gutter={[20, 20]}>
           {companies.map((company) => (
-            <Card
-              key={company.id}
-              className="p-6 hover:shadow-soft-lg hover:-translate-y-0.5 transition-all duration-300 cursor-pointer group rounded-2xl border-gray-100 bg-white"
-              onClick={() => navigate(`/dashboard/companies/${company.id}`)}
-            >
-              <div className="flex items-start justify-between mb-4">
-                <div className="w-12 h-12 bg-gradient-to-br from-indigo-500 to-violet-600 rounded-xl flex items-center justify-center text-white shadow-soft">
-                  <Building2 className="w-6 h-6" />
+            <Col key={company.id} xs={24} sm={12} lg={8}>
+              <Card
+                hoverable
+                onClick={() => navigate(`/dashboard/companies/${company.id}`)}
+                style={{
+                  cursor: 'pointer',
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
+                  <div
+                    style={{
+                      width: 48,
+                      height: 48,
+                      background: '#1890ff',
+                      borderRadius: 8,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#fff',
+                    }}
+                  >
+                    <BankOutlined style={{ fontSize: 24 }} />
+                  </div>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: '#1890ff', background: '#f0f5ff', padding: '4px 10px', borderRadius: 4 }}>
+                    {company.currency}
+                  </span>
                 </div>
-                <span className="text-xs font-semibold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg">
-                  {company.currency}
-                </span>
-              </div>
 
-              <h3 className="text-lg font-semibold text-gray-900 mb-1 group-hover:text-indigo-600 transition-colors">
-                {company.name}
-              </h3>
+                <Title level={4} style={{ margin: '0 0 8px 0' }}>
+                  {company.name}
+                </Title>
 
-              {company.pan_vat && (
-                <p className="text-sm text-gray-500 mb-3">
-                  PAN/VAT: {company.pan_vat}
-                </p>
-              )}
+                {company.pan_vat && (
+                  <Text type="secondary" style={{ fontSize: 12, marginBottom: 8, display: 'block' }}>
+                    PAN/VAT: {company.pan_vat}
+                  </Text>
+                )}
 
-              <p className="text-xs text-gray-400">
-                Created {formatDate(company.created_at)}
-              </p>
+                <Text type="secondary" style={{ fontSize: 12, marginBottom: 'auto' }}>
+                  Created {formatDate(company.created_at)}
+                </Text>
 
-              <div className="mt-5 pt-4 border-t border-gray-50">
                 <Button
-                  className="w-full rounded-xl bg-gray-50 text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 border-0 font-medium transition-all"
-                  variant="outline"
+                  block
+                  style={{ marginTop: 16 }}
                   onClick={(e) => {
                     e.stopPropagation()
                     navigate(`/dashboard/companies/${company.id}`)
@@ -284,10 +223,10 @@ export default function CompanySwitcher() {
                 >
                   View Dashboard
                 </Button>
-              </div>
-            </Card>
+              </Card>
+            </Col>
           ))}
-        </div>
+        </Row>
       )}
     </div>
   )

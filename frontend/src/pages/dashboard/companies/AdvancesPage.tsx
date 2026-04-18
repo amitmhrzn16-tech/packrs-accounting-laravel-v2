@@ -2,41 +2,29 @@ import React, { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import api from '@/lib/api'
 import { formatCurrency, formatDate } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
-import {
+  Card,
+  Button,
+  Modal,
+  Form,
+  Input,
+  InputNumber,
   Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Badge } from '@/components/ui/badge'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Loader2, Plus, MoreHorizontal, Edit2, Trash2, Gift } from 'lucide-react'
+  DatePicker,
+  Tag,
+  Typography,
+  Space,
+  Popconfirm,
+  Spin,
+  Alert,
+  Table as AntTable,
+  Row,
+  Col,
+  Statistic,
+  Dropdown,
+} from 'antd'
+import { PlusOutlined, EditOutlined, DeleteOutlined, EllipsisOutlined } from '@ant-design/icons'
+import dayjs from 'dayjs'
 
 interface Advance {
   id: number
@@ -61,15 +49,17 @@ export default function AdvancesPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isCreating, setIsCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [recoveryDialogOpen, setRecoveryDialogOpen] = useState(false)
+  const [modalOpen, setModalOpen] = useState(false)
+  const [recoveryModalOpen, setRecoveryModalOpen] = useState(false)
   const [editingId, setEditingId] = useState<number | null>(null)
   const [recoveryAdvanceId, setRecoveryAdvanceId] = useState<number | null>(null)
+  const [form] = Form.useForm()
+  const [recoveryForm] = Form.useForm()
 
   const [formData, setFormData] = useState({
     staff_id: '',
     amount: '',
-    date: new Date().toISOString().split('T')[0],
+    date: dayjs().format('YYYY-MM-DD'),
   })
 
   const [recoveryAmount, setRecoveryAmount] = useState('')
@@ -98,14 +88,9 @@ export default function AdvancesPage() {
     }
   }
 
-  const handleCreateAdvance = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!formData.staff_id || !formData.amount) {
-      setError('Please fill in all required fields')
-      return
-    }
-
+  const handleCreateAdvance = async () => {
     try {
+      await form.validateFields()
       setIsCreating(true)
       setError(null)
 
@@ -123,13 +108,14 @@ export default function AdvancesPage() {
         })
       }
 
-      setDialogOpen(false)
+      setModalOpen(false)
       setEditingId(null)
       setFormData({
         staff_id: '',
         amount: '',
-        date: new Date().toISOString().split('T')[0],
+        date: dayjs().format('YYYY-MM-DD'),
       })
+      form.resetFields()
       await loadAdvancesAndStaff()
     } catch (err) {
       setError('Failed to save advance. Please try again.')
@@ -139,14 +125,9 @@ export default function AdvancesPage() {
     }
   }
 
-  const handleRecoverAmount = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!recoveryAmount || !recoveryAdvanceId) {
-      setError('Please enter a recovery amount')
-      return
-    }
-
+  const handleRecoverAmount = async () => {
     try {
+      await recoveryForm.validateFields()
       setIsCreating(true)
       setError(null)
 
@@ -154,9 +135,10 @@ export default function AdvancesPage() {
         amount: parseFloat(recoveryAmount),
       })
 
-      setRecoveryDialogOpen(false)
+      setRecoveryModalOpen(false)
       setRecoveryAdvanceId(null)
       setRecoveryAmount('')
+      recoveryForm.resetFields()
       await loadAdvancesAndStaff()
     } catch (err) {
       setError('Failed to record recovery. Please try again.')
@@ -167,8 +149,6 @@ export default function AdvancesPage() {
   }
 
   const handleDelete = async (advanceId: number) => {
-    if (!confirm('Are you sure you want to delete this advance?')) return
-
     try {
       await api.delete(`/companies/${companyId}/advances/${advanceId}`)
       await loadAdvancesAndStaff()
@@ -178,10 +158,61 @@ export default function AdvancesPage() {
     }
   }
 
+  const getMenuItems = (advance: Advance) => {
+    const items = []
+
+    if (advance.remaining > 0) {
+      items.push({
+        key: 'recovery',
+        label: 'Record Recovery',
+        onClick: () => {
+          setRecoveryAdvanceId(advance.id)
+          setRecoveryAmount('')
+          recoveryForm.resetFields()
+          setRecoveryModalOpen(true)
+        },
+      })
+    }
+
+    items.push({
+      key: 'edit',
+      label: 'Edit',
+      icon: <EditOutlined />,
+      onClick: () => {
+        setEditingId(advance.id)
+        setFormData({
+          staff_id: advance.staff_id.toString(),
+          amount: advance.amount.toString(),
+          date: advance.date,
+        })
+        form.setFieldsValue({
+          staff_id: advance.staff_id,
+          amount: advance.amount,
+          date: dayjs(advance.date),
+        })
+        setModalOpen(true)
+      },
+    })
+
+    items.push({
+      type: 'divider',
+      key: 'divider',
+    })
+
+    items.push({
+      key: 'delete',
+      label: 'Delete',
+      danger: true,
+      onClick: () => handleDelete(advance.id),
+    })
+
+    return items as any[]
+  }
+
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
+        <Spin size="large" />
       </div>
     )
   }
@@ -190,311 +221,256 @@ export default function AdvancesPage() {
   const totalRecovered = advances.reduce((sum, a) => sum + a.recovered, 0)
   const totalRemaining = advances.reduce((sum, a) => sum + a.remaining, 0)
 
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'recovered':
+        return 'green'
+      case 'partial':
+        return 'orange'
+      case 'pending':
+        return 'default'
+      default:
+        return 'default'
+    }
+  }
+
+  const columns = [
+    {
+      title: 'Staff',
+      dataIndex: 'staff_name',
+      key: 'staff_name',
+      render: (text: string) => <span style={{ fontWeight: 500 }}>{text}</span>,
+    },
+    {
+      title: 'Date',
+      dataIndex: 'date',
+      key: 'date',
+      render: (date: string) => formatDate(date),
+    },
+    {
+      title: 'Amount',
+      dataIndex: 'amount',
+      key: 'amount',
+      render: (value: number) => formatCurrency(value),
+    },
+    {
+      title: 'Recovered',
+      dataIndex: 'recovered',
+      key: 'recovered',
+      render: (value: number) => <span style={{ color: '#52c41a' }}>{formatCurrency(value)}</span>,
+    },
+    {
+      title: 'Remaining',
+      dataIndex: 'remaining',
+      key: 'remaining',
+      render: (value: number) => <span style={{ color: '#ff7a45' }}>{formatCurrency(value)}</span>,
+    },
+    {
+      title: 'Status',
+      dataIndex: 'status',
+      key: 'status',
+      render: (status: string) => (
+        <Tag color={getStatusColor(status)}>
+          {status}
+        </Tag>
+      ),
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      width: 100,
+      align: 'right' as const,
+      render: (_: any, record: Advance) => (
+        <Dropdown menu={{ items: getMenuItems(record) }} trigger={['click']}>
+          <Button type="text" icon={<EllipsisOutlined />} />
+        </Dropdown>
+      ),
+    },
+  ]
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">Advances</h1>
-          <p className="text-gray-600 mt-1">
+          <Typography.Title level={1} style={{ margin: '0 0 8px 0' }}>
+            Advances
+          </Typography.Title>
+          <Typography.Text type="secondary">
             Track staff advances and recoveries
-          </p>
+          </Typography.Text>
         </div>
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger asChild>
-            <Button className="gap-2">
-              <Plus className="w-4 h-4" />
-              Give Advance
-            </Button>
-          </DialogTrigger>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>
-                {editingId ? 'Edit' : 'Give'} Advance
-              </DialogTitle>
-              <DialogDescription>
-                Record an advance given to a staff member
-              </DialogDescription>
-            </DialogHeader>
-
-            <form onSubmit={handleCreateAdvance} className="space-y-4">
-              {error && (
-                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-                  {error}
-                </div>
-              )}
-
-              <div>
-                <Label htmlFor="staff">Staff Member *</Label>
-                <Select
-                  value={formData.staff_id}
-                  onValueChange={(value) =>
-                    setFormData({ ...formData, staff_id: value })
-                  }
-                  disabled={isCreating}
-                >
-                  <SelectTrigger id="staff">
-                    <SelectValue placeholder="Select staff member" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {staffList.map((member) => (
-                      <SelectItem key={member.id} value={member.id.toString()}>
-                        {member.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div>
-                <Label htmlFor="amount">Amount *</Label>
-                <Input
-                  id="amount"
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={formData.amount}
-                  onChange={(e) =>
-                    setFormData({ ...formData, amount: e.target.value })
-                  }
-                  disabled={isCreating}
-                />
-              </div>
-
-              <div>
-                <Label htmlFor="date">Date</Label>
-                <Input
-                  id="date"
-                  type="date"
-                  value={formData.date}
-                  onChange={(e) =>
-                    setFormData({ ...formData, date: e.target.value })
-                  }
-                  disabled={isCreating}
-                />
-              </div>
-
-              <div className="flex gap-3 justify-end pt-4">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setDialogOpen(false)
-                    setEditingId(null)
-                    setFormData({
-                      staff_id: '',
-                      amount: '',
-                      date: new Date().toISOString().split('T')[0],
-                    })
-                  }}
-                  disabled={isCreating}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={isCreating}>
-                  {isCreating ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Saving...
-                    </>
-                  ) : (
-                    'Save'
-                  )}
-                </Button>
-              </div>
-            </form>
-          </DialogContent>
-        </Dialog>
+        <Button
+          type="primary"
+          icon={<PlusOutlined />}
+          onClick={() => {
+            setEditingId(null)
+            setFormData({
+              staff_id: '',
+              amount: '',
+              date: dayjs().format('YYYY-MM-DD'),
+            })
+            form.resetFields()
+            setModalOpen(true)
+          }}
+        >
+          Give Advance
+        </Button>
       </div>
 
-      {error && !dialogOpen && !recoveryDialogOpen && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-          {error}
-        </div>
+      {error && (
+        <Alert
+          message={error}
+          type="error"
+          closable
+          onClose={() => setError(null)}
+        />
       )}
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card className="p-4">
-          <p className="text-sm text-gray-600">Total Advances</p>
-          <p className="text-2xl font-bold text-gray-900 mt-2">
-            {formatCurrency(totalAdvanced)}
-          </p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-sm text-gray-600">Total Recovered</p>
-          <p className="text-2xl font-bold text-green-600 mt-2">
-            {formatCurrency(totalRecovered)}
-          </p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-sm text-gray-600">Total Remaining</p>
-          <p className="text-2xl font-bold text-orange-600 mt-2">
-            {formatCurrency(totalRemaining)}
-          </p>
-        </Card>
-      </div>
+      <Modal
+        title={editingId ? 'Edit Advance' : 'Give Advance'}
+        open={modalOpen}
+        onOk={handleCreateAdvance}
+        onCancel={() => {
+          setModalOpen(false)
+          setEditingId(null)
+          form.resetFields()
+        }}
+        confirmLoading={isCreating}
+      >
+        <Form
+          form={form}
+          layout="vertical"
+          style={{ marginTop: '16px' }}
+        >
+          <Form.Item
+            label="Staff Member"
+            name="staff_id"
+            rules={[{ required: true, message: 'Please select staff member' }]}
+          >
+            <Select
+              placeholder="Select staff member"
+              value={formData.staff_id || undefined}
+              onChange={(value) => setFormData({ ...formData, staff_id: value })}
+              disabled={isCreating}
+              options={staffList.map((member) => ({
+                label: member.name,
+                value: member.id.toString(),
+              }))}
+            />
+          </Form.Item>
 
-      {/* Advances Table */}
+          <Form.Item
+            label="Amount"
+            name="amount"
+            rules={[{ required: true, message: 'Amount is required' }]}
+          >
+            <InputNumber
+              placeholder="0.00"
+              value={formData.amount ? parseFloat(formData.amount) : undefined}
+              onChange={(value) => setFormData({ ...formData, amount: value?.toString() || '' })}
+              disabled={isCreating}
+              min={0}
+              step={0.01}
+              style={{ width: '100%' }}
+            />
+          </Form.Item>
+
+          <Form.Item
+            label="Date"
+            name="date"
+          >
+            <DatePicker
+              value={formData.date ? dayjs(formData.date) : undefined}
+              onChange={(date) => {
+                setFormData({ ...formData, date: date?.format('YYYY-MM-DD') || '' })
+              }}
+              disabled={isCreating}
+              style={{ width: '100%' }}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Row gutter={16}>
+        <Col xs={24} sm={12} lg={8}>
+          <Card>
+            <Statistic
+              title="Total Advances"
+              value={totalAdvanced}
+              prefix="$"
+              formatter={(value) => formatCurrency(value as number)}
+            />
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={8}>
+          <Card>
+            <Statistic
+              title="Total Recovered"
+              value={totalRecovered}
+              prefix="$"
+              valueStyle={{ color: '#52c41a' }}
+              formatter={(value) => formatCurrency(value as number)}
+            />
+          </Card>
+        </Col>
+        <Col xs={24} sm={12} lg={8}>
+          <Card>
+            <Statistic
+              title="Total Remaining"
+              value={totalRemaining}
+              prefix="$"
+              valueStyle={{ color: '#ff7a45' }}
+              formatter={(value) => formatCurrency(value as number)}
+            />
+          </Card>
+        </Col>
+      </Row>
+
       <Card>
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Staff</TableHead>
-                <TableHead>Date</TableHead>
-                <TableHead>Amount</TableHead>
-                <TableHead>Recovered</TableHead>
-                <TableHead>Remaining</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {advances.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={7} className="text-center py-8">
-                    <Gift className="w-12 h-12 text-gray-300 mx-auto mb-2" />
-                    <p className="text-gray-500">No advances recorded</p>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                advances.map((advance) => (
-                  <TableRow key={advance.id}>
-                    <TableCell className="font-medium">
-                      {advance.staff_name}
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {formatDate(advance.date)}
-                    </TableCell>
-                    <TableCell>{formatCurrency(advance.amount)}</TableCell>
-                    <TableCell className="text-green-600">
-                      {formatCurrency(advance.recovered)}
-                    </TableCell>
-                    <TableCell className="text-orange-600">
-                      {formatCurrency(advance.remaining)}
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={
-                          advance.status === 'recovered'
-                            ? 'default'
-                            : advance.status === 'partial'
-                              ? 'secondary'
-                              : 'outline'
-                        }
-                      >
-                        {advance.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="sm">
-                            <MoreHorizontal className="w-4 h-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          {advance.remaining > 0 && (
-                            <DialogTrigger asChild>
-                              <DropdownMenuItem
-                                onSelect={() => {
-                                  setRecoveryAdvanceId(advance.id)
-                                  setRecoveryDialogOpen(true)
-                                }}
-                              >
-                                Record Recovery
-                              </DropdownMenuItem>
-                            </DialogTrigger>
-                          )}
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setEditingId(advance.id)
-                              setFormData({
-                                staff_id: advance.staff_id.toString(),
-                                amount: advance.amount.toString(),
-                                date: advance.date,
-                              })
-                              setDialogOpen(true)
-                            }}
-                          >
-                            <Edit2 className="w-4 h-4 mr-2" />
-                            Edit
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => handleDelete(advance.id)}
-                            className="text-red-600"
-                          >
-                            <Trash2 className="w-4 h-4 mr-2" />
-                            Delete
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
+        <AntTable
+          columns={columns}
+          dataSource={advances.map((advance) => ({ ...advance, key: advance.id }))}
+          pagination={false}
+          locale={{
+            emptyText: 'No advances recorded',
+          }}
+        />
       </Card>
 
-      {/* Recovery Dialog */}
-      <Dialog open={recoveryDialogOpen} onOpenChange={setRecoveryDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Record Advance Recovery</DialogTitle>
-            <DialogDescription>
-              Record how much of the advance was recovered
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleRecoverAmount} className="space-y-4">
-            {error && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-                {error}
-              </div>
-            )}
-
-            <div>
-              <Label htmlFor="recovery_amount">Recovery Amount *</Label>
-              <Input
-                id="recovery_amount"
-                type="number"
-                step="0.01"
-                placeholder="0.00"
-                value={recoveryAmount}
-                onChange={(e) => setRecoveryAmount(e.target.value)}
-                disabled={isCreating}
-              />
-            </div>
-
-            <div className="flex gap-3 justify-end pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setRecoveryDialogOpen(false)
-                  setRecoveryAdvanceId(null)
-                  setRecoveryAmount('')
-                }}
-                disabled={isCreating}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={isCreating}>
-                {isCreating ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Recording...
-                  </>
-                ) : (
-                  'Record'
-                )}
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <Modal
+        title="Record Advance Recovery"
+        open={recoveryModalOpen}
+        onOk={handleRecoverAmount}
+        onCancel={() => {
+          setRecoveryModalOpen(false)
+          setRecoveryAdvanceId(null)
+          setRecoveryAmount('')
+          recoveryForm.resetFields()
+        }}
+        confirmLoading={isCreating}
+      >
+        <Form
+          form={recoveryForm}
+          layout="vertical"
+          style={{ marginTop: '16px' }}
+        >
+          <Form.Item
+            label="Recovery Amount"
+            name="recovery_amount"
+            rules={[{ required: true, message: 'Recovery amount is required' }]}
+          >
+            <InputNumber
+              placeholder="0.00"
+              value={recoveryAmount ? parseFloat(recoveryAmount) : undefined}
+              onChange={(value) => setRecoveryAmount(value?.toString() || '')}
+              disabled={isCreating}
+              min={0}
+              step={0.01}
+              style={{ width: '100%' }}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   )
 }

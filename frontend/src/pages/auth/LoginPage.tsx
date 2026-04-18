@@ -1,188 +1,385 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Eye, EyeOff, ArrowRight, Loader2 } from 'lucide-react'
+import { Form, Input, Button, Typography, Card, Space, App } from 'antd'
+import { EyeInvisibleOutlined, EyeTwoTone, ArrowRightOutlined } from '@ant-design/icons'
 import { useAuth } from '@/contexts/AuthContext'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+
+const { Title, Text, Paragraph } = Typography
 
 export default function LoginPage() {
   const navigate = useNavigate()
   const { login } = useAuth()
+  const { message } = App.useApp()
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError('')
     setIsLoading(true)
 
     try {
       await login(email, password)
       navigate('/dashboard')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Invalid email or password.')
+      const errorMessage = err instanceof Error ? err.message : 'Invalid email or password.'
+      message.error(errorMessage)
     } finally {
       setIsLoading(false)
     }
   }
 
   return (
-    <div className="flex min-h-screen">
+    <div style={{ display: 'flex', minHeight: '100vh' }}>
       {/* Left panel - Branding */}
-      <div className="hidden lg:flex lg:w-1/2 bg-gradient-to-br from-indigo-600 via-indigo-700 to-violet-800 relative overflow-hidden">
-        {/* Decorative elements */}
-        <div className="absolute inset-0 opacity-10">
-          <div className="absolute top-20 left-10 w-72 h-72 bg-white rounded-full blur-3xl animate-float" />
-          <div className="absolute bottom-20 right-10 w-96 h-96 bg-violet-300 rounded-full blur-3xl animate-float" style={{ animationDelay: '1.5s' }} />
-          <div className="absolute top-1/2 left-1/3 w-48 h-48 bg-indigo-300 rounded-full blur-3xl animate-float" style={{ animationDelay: '0.8s' }} />
-        </div>
+      <div
+        style={{
+          display: 'none',
+          width: '50%',
+          background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 50%, #7c3aed 100%)',
+          position: 'relative',
+          overflow: 'hidden',
+          '@media (min-width: 1024px)': {
+            display: 'flex',
+          },
+        }}
+        className="lg:flex"
+      >
+        {/* Decorative gradient blobs */}
+        <div
+          style={{
+            position: 'absolute',
+            top: 80,
+            left: 40,
+            width: 288,
+            height: 288,
+            background: 'rgba(255, 255, 255, 0.1)',
+            borderRadius: '50%',
+            filter: 'blur(60px)',
+            animation: 'float 6s ease-in-out infinite',
+          }}
+        />
+        <div
+          style={{
+            position: 'absolute',
+            bottom: 80,
+            right: 40,
+            width: 384,
+            height: 384,
+            background: 'rgba(196, 181, 253, 0.1)',
+            borderRadius: '50%',
+            filter: 'blur(60px)',
+            animation: 'float 6s ease-in-out infinite',
+            animationDelay: '1.5s',
+          }}
+        />
 
-        {/* Grid pattern overlay */}
-        <div className="absolute inset-0 opacity-5" style={{
-          backgroundImage: 'radial-gradient(circle at 1px 1px, white 1px, transparent 0)',
-          backgroundSize: '40px 40px'
-        }} />
+        {/* Grid pattern */}
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            opacity: 0.05,
+            backgroundImage: 'radial-gradient(circle at 1px 1px, white 1px, transparent 0)',
+            backgroundSize: '40px 40px',
+          }}
+        />
 
-        <div className="relative z-10 flex flex-col justify-center px-16 text-white">
-          <div className="animate-fade-in-up">
-            <div className="flex items-center gap-3 mb-8">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/20 backdrop-blur-sm border border-white/20">
-                <span className="text-xl font-bold">P</span>
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 10,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            padding: '0 64px',
+            color: 'white',
+            width: '100%',
+          }}
+        >
+          {/* Logo and branding */}
+          <div style={{ marginBottom: 32 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 32 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 48,
+                  height: 48,
+                  borderRadius: 12,
+                  background: 'rgba(255, 255, 255, 0.2)',
+                  backdropFilter: 'blur(10px)',
+                  border: '1px solid rgba(255, 255, 255, 0.2)',
+                }}
+              >
+                <span style={{ fontSize: 20, fontWeight: 'bold', color: 'white' }}>P</span>
               </div>
-              <span className="text-2xl font-bold tracking-tight">Packrs</span>
+              <span style={{ fontSize: 22, fontWeight: 'bold', letterSpacing: '-0.5px' }}>
+                Packrs
+              </span>
             </div>
 
-            <h1 className="text-4xl font-bold leading-tight mb-4">
-              Smart Accounting<br />
-              <span className="text-indigo-200">for Growing Businesses</span>
+            <h1 style={{ fontSize: 36, fontWeight: 'bold', lineHeight: 1.2, marginBottom: 16 }}>
+              Smart Accounting
+              <br />
+              <span style={{ color: 'rgba(224, 242, 254, 0.8)' }}>for Growing Businesses</span>
             </h1>
 
-            <p className="text-lg text-indigo-100/80 max-w-md leading-relaxed">
-              Track transactions, manage staff payroll, generate reports, and keep your finances organized — all in one place.
+            <p
+              style={{
+                fontSize: 18,
+                color: 'rgba(224, 242, 254, 0.8)',
+                maxWidth: 400,
+                lineHeight: 1.6,
+              }}
+            >
+              Track transactions, manage staff payroll, generate reports, and keep your finances
+              organized — all in one place.
             </p>
+          </div>
 
-            <div className="mt-12 space-y-4">
-              {['Multi-company management', 'Real-time financial reports', 'Staff & salary tracking'].map((feature, i) => (
-                <div key={i} className="flex items-center gap-3 text-indigo-100/90 animate-fade-in-up" style={{ animationDelay: `${0.3 + i * 0.15}s` }}>
-                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-white/20">
-                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+          {/* Features */}
+          <div style={{ marginTop: 48, display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {['Multi-company management', 'Real-time financial reports', 'Staff & salary tracking'].map(
+              (feature, i) => (
+                <div
+                  key={i}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    color: 'rgba(224, 242, 254, 0.9)',
+                    animation: `fadeInUp 0.6s ease-out ${0.3 + i * 0.15}s both`,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: 24,
+                      height: 24,
+                      borderRadius: '50%',
+                      background: 'rgba(255, 255, 255, 0.2)',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <svg
+                      style={{ width: 14, height: 14, color: 'inherit' }}
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2.5}
+                    >
                       <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                     </svg>
                   </div>
-                  <span className="text-sm font-medium">{feature}</span>
+                  <span style={{ fontSize: 14, fontWeight: 500 }}>{feature}</span>
                 </div>
-              ))}
-            </div>
+              )
+            )}
           </div>
         </div>
       </div>
 
       {/* Right panel - Login form */}
-      <div className="flex-1 flex items-center justify-center px-6 py-12 bg-gray-50/50">
-        <div className="w-full max-w-sm animate-fade-in-up">
+      <div
+        style={{
+          flex: 1,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '24px',
+          paddingTop: 48,
+          paddingBottom: 48,
+          background: '#f8fafc',
+        }}
+      >
+        <div style={{ width: '100%', maxWidth: 420 }}>
           {/* Mobile branding */}
-          <div className="lg:hidden text-center mb-8">
-            <div className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white mb-3">
-              <span className="text-xl font-bold">P</span>
+          <div
+            style={{
+              display: 'none',
+              textAlign: 'center',
+              marginBottom: 32,
+              '@media (max-width: 1023px)': {
+                display: 'block',
+              },
+            }}
+            className="lg:hidden"
+          >
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 48,
+                height: 48,
+                borderRadius: 12,
+                background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
+                color: 'white',
+                marginBottom: 12,
+              }}
+            >
+              <span style={{ fontSize: 20, fontWeight: 'bold' }}>P</span>
             </div>
-            <h1 className="text-2xl font-bold text-gray-900">Packrs Accounting</h1>
+            <h1 style={{ fontSize: 22, fontWeight: 'bold', color: '#1f2937', margin: 0 }}>
+              Packrs Accounting
+            </h1>
           </div>
 
-          <div className="mb-8">
-            <h2 className="text-2xl font-bold text-gray-900">Welcome back</h2>
-            <p className="mt-1.5 text-sm text-gray-500">Sign in to your account to continue</p>
+          {/* Header */}
+          <div style={{ marginBottom: 32 }}>
+            <h2 style={{ fontSize: 24, fontWeight: 'bold', color: '#111827', margin: 0 }}>
+              Welcome back
+            </h2>
+            <p style={{ fontSize: 14, color: '#6b7280', marginTop: 8, margin: 0 }}>
+              Sign in to your account to continue
+            </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {error && (
-              <div className="rounded-lg bg-red-50 border border-red-100 p-3.5 text-sm text-red-700 animate-scale-in">
-                <div className="flex items-center gap-2">
-                  <svg className="w-4 h-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  </svg>
-                  {error}
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <Label htmlFor="email" className="text-sm font-medium text-gray-700">Email</Label>
+          {/* Form */}
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+            {/* Email Field */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label
+                style={{
+                  fontSize: 14,
+                  fontWeight: 500,
+                  color: '#374151',
+                }}
+              >
+                Email
+              </label>
               <Input
-                id="email"
                 type="email"
                 placeholder="you@company.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 disabled={isLoading}
                 required
-                className="h-11 rounded-lg border-gray-200 bg-white focus:border-indigo-500 focus:ring-indigo-500/20 transition-all"
+                style={{
+                  height: 44,
+                  borderRadius: 8,
+                  fontSize: 14,
+                }}
               />
             </div>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="password" className="text-sm font-medium text-gray-700">Password</Label>
+            {/* Password Field */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <label
+                  style={{
+                    fontSize: 14,
+                    fontWeight: 500,
+                    color: '#374151',
+                  }}
+                >
+                  Password
+                </label>
                 <Link
                   to="/forgot-password"
-                  className="text-xs font-medium text-indigo-600 hover:text-indigo-700 transition-colors"
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 500,
+                    color: '#4f46e5',
+                    textDecoration: 'none',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.color = '#3730a3'
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.color = '#4f46e5'
+                  }}
                 >
                   Forgot password?
                 </Link>
               </div>
-              <div className="relative">
-                <Input
-                  id="password"
-                  type={showPassword ? 'text' : 'password'}
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  disabled={isLoading}
-                  required
-                  className="h-11 rounded-lg border-gray-200 bg-white pr-10 focus:border-indigo-500 focus:ring-indigo-500/20 transition-all"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
-                  disabled={isLoading}
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
+              <Input.Password
+                placeholder="Enter your password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                disabled={isLoading}
+                required
+                style={{
+                  height: 44,
+                  borderRadius: 8,
+                  fontSize: 14,
+                }}
+                iconRender={(visible) => (visible ? <EyeTwoTone /> : <EyeInvisibleOutlined />)}
+              />
             </div>
 
+            {/* Submit Button */}
             <Button
-              type="submit"
-              className="w-full h-11 rounded-lg bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-medium shadow-soft transition-all duration-200 hover:shadow-glow group"
+              type="primary"
+              htmlType="submit"
               disabled={isLoading}
+              style={{
+                height: 44,
+                borderRadius: 8,
+                fontSize: 15,
+                fontWeight: 500,
+                background: 'linear-gradient(90deg, #4f46e5 0%, #4f46e5 100%)',
+                border: 'none',
+                marginTop: 8,
+              }}
             >
-              {isLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <>
-                  Sign In
-                  <ArrowRight className="ml-2 h-4 w-4 transition-transform group-hover:translate-x-0.5" />
-                </>
-              )}
+              {isLoading ? 'Signing in...' : 'Sign In'}
+              {!isLoading && <ArrowRightOutlined style={{ marginLeft: 8 }} />}
             </Button>
           </form>
 
-          <p className="mt-8 text-center text-sm text-gray-500">
+          {/* Register Link */}
+          <p
+            style={{
+              marginTop: 32,
+              textAlign: 'center',
+              fontSize: 14,
+              color: '#6b7280',
+            }}
+          >
             Don't have an account?{' '}
             <Link
               to="/register"
-              className="font-semibold text-indigo-600 hover:text-indigo-700 transition-colors"
+              style={{
+                fontWeight: 600,
+                color: '#4f46e5',
+                textDecoration: 'none',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.color = '#3730a3'
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.color = '#4f46e5'
+              }}
             >
               Create one
             </Link>
           </p>
         </div>
       </div>
+
+      <style>{`
+        @keyframes float {
+          0%, 100% { transform: translateY(0px); }
+          50% { transform: translateY(-20px); }
+        }
+        @keyframes fadeInUp {
+          from {
+            opacity: 0;
+            transform: translateY(10px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+      `}</style>
     </div>
   )
 }

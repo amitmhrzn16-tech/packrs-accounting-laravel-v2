@@ -2,25 +2,8 @@ import React, { useState, useEffect } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import api from '@/lib/api'
 import { formatDate } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Badge } from '@/components/ui/badge'
-import { Loader2, AlertCircle, Users } from 'lucide-react'
+import { Card, Table, Select, Tag, Typography, Empty, Spin, Result } from 'antd'
+import { UserOutlined } from '@ant-design/icons'
 
 interface User {
   id: number
@@ -31,11 +14,20 @@ interface User {
 }
 
 const roleColors: Record<string, string> = {
-  super_admin: 'bg-red-100 text-red-800',
-  company_admin: 'bg-blue-100 text-blue-800',
-  accountant: 'bg-green-100 text-green-800',
-  viewer: 'bg-gray-100 text-gray-800',
+  super_admin: 'red',
+  company_admin: 'blue',
+  accountant: 'green',
+  viewer: 'default',
 }
+
+const roleDisplayNames: Record<string, string> = {
+  super_admin: 'Super Admin',
+  company_admin: 'Company Admin',
+  accountant: 'Accountant',
+  viewer: 'Viewer',
+}
+
+const { Title, Text } = Typography
 
 export default function UsersPage() {
   const { user: currentUser } = useAuth()
@@ -83,110 +75,101 @@ export default function UsersPage() {
 
   if (currentUser?.role !== 'super_admin') {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Card className="p-6 max-w-md text-center">
-          <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
-          <h3 className="text-lg font-semibold text-gray-900 mb-2">
-            Access Denied
-          </h3>
-          <p className="text-gray-600">
-            Only super admins can access user management
-          </p>
-        </Card>
-      </div>
+      <Result
+        status="403"
+        title="Access Denied"
+        subTitle="Only super admins can access user management"
+        style={{ marginTop: '48px' }}
+      />
     )
   }
 
+  const columns = [
+    {
+      title: 'Name',
+      dataIndex: 'name',
+      key: 'name',
+      render: (text: string) => <Text strong>{text}</Text>,
+    },
+    {
+      title: 'Email',
+      dataIndex: 'email',
+      key: 'email',
+      render: (text: string) => <Text type="secondary">{text}</Text>,
+    },
+    {
+      title: 'Role',
+      dataIndex: 'role',
+      key: 'role',
+      render: (role: string) => (
+        <Tag color={roleColors[role]}>{roleDisplayNames[role]}</Tag>
+      ),
+    },
+    {
+      title: 'Created',
+      dataIndex: 'created_at',
+      key: 'created_at',
+      render: (date: string) => <Text type="secondary">{formatDate(date)}</Text>,
+    },
+    {
+      title: 'Actions',
+      key: 'actions',
+      render: (_: any, record: User) => (
+        <Select
+          value={record.role}
+          onChange={(value) => handleRoleChange(record.id, value)}
+          disabled={updatingUserId === record.id}
+          style={{ width: '160px' }}
+        >
+          <Select.Option value="super_admin">Super Admin</Select.Option>
+          <Select.Option value="company_admin">Company Admin</Select.Option>
+          <Select.Option value="accountant">Accountant</Select.Option>
+          <Select.Option value="viewer">Viewer</Select.Option>
+        </Select>
+      ),
+    },
+  ]
+
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
+        <Spin size="large" />
       </div>
     )
   }
 
   return (
-    <div className="space-y-6">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
       <div>
-        <h1 className="text-3xl font-bold text-gray-900">Users</h1>
-        <p className="text-gray-600 mt-1">
+        <Title level={1} style={{ margin: 0, fontSize: '32px', fontWeight: 'bold' }}>
+          Users
+        </Title>
+        <Text type="secondary" style={{ marginTop: '8px', display: 'block' }}>
           Manage system users and their roles
-        </p>
+        </Text>
       </div>
 
       {error && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 flex items-start gap-3">
-          <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-          <span>{error}</span>
-        </div>
+        <Card style={{ borderColor: '#ff4d4f', backgroundColor: '#fff2f0', padding: '16px' }}>
+          <Text style={{ color: '#ff4d4f' }}>{error}</Text>
+        </Card>
       )}
 
       <Card>
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Email</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {users.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={5} className="text-center py-8">
-                    <Users className="w-12 h-12 text-gray-300 mx-auto mb-2" />
-                    <p className="text-gray-500">No users found</p>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                users.map((user) => (
-                  <TableRow key={user.id}>
-                    <TableCell className="font-medium">{user.name}</TableCell>
-                    <TableCell className="text-sm text-gray-600">
-                      {user.email}
-                    </TableCell>
-                    <TableCell>
-                      <Badge className={roleColors[user.role]}>
-                        {user.role.replace('_', ' ')}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-sm text-gray-600">
-                      {formatDate(user.created_at)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Select
-                        value={user.role}
-                        onValueChange={(value) =>
-                          handleRoleChange(user.id, value)
-                        }
-                        disabled={updatingUserId === user.id}
-                      >
-                        <SelectTrigger className="w-40">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="super_admin">
-                            Super Admin
-                          </SelectItem>
-                          <SelectItem value="company_admin">
-                            Company Admin
-                          </SelectItem>
-                          <SelectItem value="accountant">
-                            Accountant
-                          </SelectItem>
-                          <SelectItem value="viewer">Viewer</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </div>
+        <Table
+          columns={columns}
+          dataSource={users}
+          rowKey="id"
+          locale={{
+            emptyText: (
+              <div style={{ textAlign: 'center', padding: '32px 0' }}>
+                <UserOutlined style={{ fontSize: '48px', color: '#d9d9d9' }} />
+                <p style={{ color: '#999', marginTop: '16px' }}>No users found</p>
+              </div>
+            ),
+          }}
+          pagination={false}
+        />
       </Card>
     </div>
   )

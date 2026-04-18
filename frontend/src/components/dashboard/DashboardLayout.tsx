@@ -1,95 +1,145 @@
 import React, { useState } from 'react'
 import { useParams, useNavigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
-import { cn } from '@/lib/utils'
-import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { Layout, Dropdown, Avatar, Button, Space, Typography, theme } from 'antd'
+import { MenuFoldOutlined, MenuUnfoldOutlined, SettingOutlined, LogoutOutlined } from '@ant-design/icons'
 import { Sidebar } from './Sidebar'
-import { Menu, X, LogOut, User } from 'lucide-react'
+
+const { Header, Content, Sider } = Layout
 
 export default function DashboardLayout() {
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const { user, logout } = useAuth()
   const { id: companyId } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
+  const { token } = theme.useToken()
 
   const handleLogout = () => {
     logout()
     navigate('/login')
   }
 
+  const userMenuItems = [
+    {
+      key: 'email',
+      label: user?.email,
+      disabled: true,
+    },
+    {
+      type: 'divider',
+    },
+    {
+      key: 'settings',
+      label: 'Account Settings',
+      icon: <SettingOutlined />,
+      onClick: () => navigate('/dashboard/account'),
+    },
+    {
+      type: 'divider',
+    },
+    {
+      key: 'logout',
+      label: 'Logout',
+      icon: <LogoutOutlined />,
+      onClick: handleLogout,
+      danger: true,
+    },
+  ]
+
   return (
-    <div className="flex h-screen bg-gray-50/80">
-      {/* Sidebar */}
-      <Sidebar
-        companyId={companyId}
-        open={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-      />
+    <Layout style={{ minHeight: '100vh' }}>
+      <Sider
+        width={250}
+        collapsed={sidebarCollapsed}
+        onCollapse={(collapsed) => setSidebarCollapsed(collapsed)}
+        style={{
+          background: '#fff',
+          overflow: 'auto',
+          position: 'fixed',
+          left: 0,
+          top: 0,
+          bottom: 0,
+        }}
+      >
+        <Sidebar
+          companyId={companyId}
+          open={!sidebarCollapsed}
+          onClose={() => setSidebarCollapsed(true)}
+        />
+      </Sider>
 
-      {/* Main content */}
-      <div className="flex-1 flex flex-col overflow-hidden">
-        {/* Top bar */}
-        <header className="bg-white/80 backdrop-blur-xl border-b border-gray-100 px-4 sm:px-6 py-3 flex items-center justify-between sticky top-0 z-20">
-          <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="lg:hidden p-2 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            {sidebarOpen ? (
-              <X className="w-5 h-5 text-gray-600" />
-            ) : (
-              <Menu className="w-5 h-5 text-gray-600" />
-            )}
-          </button>
+      <Layout
+        style={{
+          marginLeft: sidebarCollapsed ? 80 : 250,
+          transition: 'margin-left 0.2s',
+        }}
+      >
+        <Header
+          style={{
+            background: '#fff',
+            paddingInline: 24,
+            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.03)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            position: 'sticky',
+            top: 0,
+            zIndex: 19,
+          }}
+        >
+          <Button
+            type="text"
+            icon={sidebarCollapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            style={{ fontSize: '16px', width: 64, height: 64 }}
+          />
 
-          <div className="flex-1" />
+          <Dropdown menu={{ items: userMenuItems }} placement="bottomRight" trigger={['click']}>
+            <Button
+              type="text"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                padding: '8px 12px',
+                border: 'none',
+              }}
+            >
+              <Avatar
+                style={{
+                  background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
+                  fontSize: '14px',
+                  fontWeight: 600,
+                }}
+              >
+                {user?.name?.charAt(0).toUpperCase()}
+              </Avatar>
+              <div style={{ textAlign: 'left', display: { xs: 'none', sm: 'block' } }}>
+                <Typography.Text style={{ display: 'block', fontWeight: 600, fontSize: '14px' }}>
+                  {user?.name}
+                </Typography.Text>
+                <Typography.Text
+                  type="secondary"
+                  style={{ display: 'block', fontSize: '12px', textTransform: 'capitalize' }}
+                >
+                  {user?.role?.replace('_', ' ')}
+                </Typography.Text>
+              </div>
+            </Button>
+          </Dropdown>
+        </Header>
 
-          {/* User menu */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="flex items-center gap-2.5 hover:bg-gray-50 rounded-xl px-3 py-2 transition-all">
-                <div className="w-8 h-8 bg-gradient-to-br from-indigo-500 to-violet-600 rounded-lg flex items-center justify-center text-white text-sm font-semibold shadow-soft">
-                  {user?.name?.charAt(0).toUpperCase()}
-                </div>
-                <div className="hidden sm:block text-left">
-                  <p className="text-sm font-semibold text-gray-900">{user?.name}</p>
-                  <p className="text-xs text-gray-400 capitalize">{user?.role?.replace('_', ' ')}</p>
-                </div>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56 rounded-xl shadow-soft-lg border-gray-100 p-1">
-              <DropdownMenuItem disabled className="rounded-lg">
-                <User className="w-4 h-4 mr-2 text-gray-400" />
-                <span className="text-gray-500">{user?.email}</span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator className="my-1" />
-              <DropdownMenuItem onClick={() => navigate('/dashboard/account')} className="rounded-lg cursor-pointer">
-                <User className="w-4 h-4 mr-2" />
-                <span>Account Settings</span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator className="my-1" />
-              <DropdownMenuItem onClick={handleLogout} className="rounded-lg cursor-pointer text-red-600 focus:text-red-600 focus:bg-red-50">
-                <LogOut className="w-4 h-4 mr-2" />
-                <span>Logout</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </header>
-
-        {/* Page content */}
-        <main className="flex-1 overflow-auto">
-          <div className="p-4 sm:p-6 lg:p-8 animate-fade-in">
-            <Outlet />
-          </div>
-        </main>
-      </div>
-    </div>
+        <Content
+          style={{
+            padding: '24px',
+            background: '#fafafa',
+            overflow: 'auto',
+          }}
+        >
+          <Outlet />
+        </Content>
+      </Layout>
+    </Layout>
   )
 }

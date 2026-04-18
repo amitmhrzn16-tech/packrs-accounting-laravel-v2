@@ -1,22 +1,23 @@
 import React, { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
+import dayjs from 'dayjs'
 import api from '@/lib/api'
 import { formatCurrency } from '@/lib/utils'
-import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Button } from '@/components/ui/button'
 import {
+  Card,
+  DatePicker,
+  Button,
   Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+  Statistic,
+  Row,
+  Col,
+  Typography,
+  Space,
+  App,
+  Form,
+} from 'antd'
+import { DownloadOutlined } from '@ant-design/icons'
 import {
-  LineChart,
-  Line,
   BarChart,
   Bar,
   XAxis,
@@ -29,7 +30,6 @@ import {
   Pie,
   Cell,
 } from 'recharts'
-import { Loader2, Download } from 'lucide-react'
 
 interface ReportData {
   date_range: {
@@ -70,18 +70,12 @@ const COLORS = [
 
 export default function ReportsPage() {
   const { id: companyId } = useParams<{ id: string }>()
+  const { message } = App.useApp()
   const [reportData, setReportData] = useState<ReportData | null>(null)
   const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
 
-  const today = new Date().toISOString().split('T')[0]
-  const monthStart = new Date(
-    new Date().getFullYear(),
-    new Date().getMonth(),
-    1
-  )
-    .toISOString()
-    .split('T')[0]
+  const today = dayjs()
+  const monthStart = dayjs().startOf('month')
 
   const [dateRange, setDateRange] = useState({
     startDate: monthStart,
@@ -95,18 +89,17 @@ export default function ReportsPage() {
   const loadReport = async () => {
     try {
       setIsLoading(true)
-      setError(null)
 
       const response = await api.get(`/companies/${companyId}/reports`, {
         params: {
-          start_date: dateRange.startDate,
-          end_date: dateRange.endDate,
+          start_date: dateRange.startDate.format('YYYY-MM-DD'),
+          end_date: dateRange.endDate.format('YYYY-MM-DD'),
         },
       })
 
       setReportData(response.data)
     } catch (err) {
-      setError('Failed to load report. Please try again.')
+      message.error('Failed to load report')
       console.error('Error:', err)
     } finally {
       setIsLoading(false)
@@ -119,8 +112,8 @@ export default function ReportsPage() {
         `/companies/${companyId}/reports/export`,
         {
           params: {
-            start_date: dateRange.startDate,
-            end_date: dateRange.endDate,
+            start_date: dateRange.startDate.format('YYYY-MM-DD'),
+            end_date: dateRange.endDate.format('YYYY-MM-DD'),
             format: 'pdf',
           },
           responseType: 'blob',
@@ -132,121 +125,178 @@ export default function ReportsPage() {
       link.href = url
       link.setAttribute(
         'download',
-        `report-${dateRange.startDate}-${dateRange.endDate}.pdf`
+        `report-${dateRange.startDate.format('YYYY-MM-DD')}-${dateRange.endDate.format('YYYY-MM-DD')}.pdf`
       )
       document.body.appendChild(link)
       link.click()
       link.parentNode?.removeChild(link)
+      message.success('Report exported successfully')
     } catch (err) {
-      setError('Failed to export report. Please try again.')
+      message.error('Failed to export report')
       console.error('Error:', err)
     }
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-      </div>
-    )
-  }
+  const categoryTableColumns = [
+    {
+      title: 'Category',
+      dataIndex: 'category',
+      key: 'category',
+    },
+    {
+      title: 'Type',
+      dataIndex: 'type',
+      key: 'type',
+      render: (text: string) => text.charAt(0).toUpperCase() + text.slice(1),
+    },
+    {
+      title: 'Amount',
+      dataIndex: 'amount',
+      key: 'amount',
+      align: 'right' as const,
+      render: (text: number) => formatCurrency(text),
+    },
+  ]
+
+  const paymentMethodColumns = [
+    {
+      title: 'Payment Method',
+      dataIndex: 'method',
+      key: 'method',
+      render: (text: string) => text.charAt(0).toUpperCase() + text.slice(1),
+    },
+    {
+      title: 'Amount',
+      dataIndex: 'amount',
+      key: 'amount',
+      align: 'right' as const,
+      render: (text: number) => formatCurrency(text),
+    },
+    {
+      title: 'Percentage',
+      dataIndex: 'percentage',
+      key: 'percentage',
+      align: 'right' as const,
+      render: (_: any, record: any) => {
+        const total = reportData?.payment_method_breakdown.reduce(
+          (sum, x) => sum + x.amount,
+          0
+        ) || 1
+        const percentage = ((record.amount / total) * 100).toFixed(1)
+        return `${percentage}%`
+      },
+    },
+  ]
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+        }}
+      >
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">Reports</h1>
-          <p className="text-gray-600 mt-1">
+          <Typography.Title level={2} style={{ margin: 0 }}>
+            Reports
+          </Typography.Title>
+          <Typography.Text type="secondary">
             Financial reports and analysis
-          </p>
+          </Typography.Text>
         </div>
-        <Button onClick={handleExport} className="gap-2">
-          <Download className="w-4 h-4" />
+        <Button
+          type="primary"
+          icon={<DownloadOutlined />}
+          onClick={handleExport}
+          disabled={!reportData}
+        >
           Export PDF
         </Button>
       </div>
 
-      {error && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-          {error}
-        </div>
-      )}
-
       {/* Date Range Filter */}
-      <Card className="p-4">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
-            <Label htmlFor="startDate" className="text-sm">
-              Start Date
-            </Label>
-            <Input
-              id="startDate"
-              type="date"
-              value={dateRange.startDate}
-              onChange={(e) =>
-                setDateRange({ ...dateRange, startDate: e.target.value })
-              }
-              className="mt-1"
-            />
-          </div>
-          <div>
-            <Label htmlFor="endDate" className="text-sm">
-              End Date
-            </Label>
-            <Input
-              id="endDate"
-              type="date"
-              value={dateRange.endDate}
-              onChange={(e) =>
-                setDateRange({ ...dateRange, endDate: e.target.value })
-              }
-              className="mt-1"
-            />
-          </div>
-          <div className="flex items-end">
-            <Button onClick={loadReport} className="w-full">
+      <Card>
+        <Row gutter={16}>
+          <Col xs={24} sm={8}>
+            <Form.Item label="Start Date" style={{ margin: 0 }}>
+              <DatePicker
+                value={dateRange.startDate}
+                onChange={(date) =>
+                  setDateRange({ ...dateRange, startDate: date || dayjs() })
+                }
+                style={{ width: '100%' }}
+              />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={8}>
+            <Form.Item label="End Date" style={{ margin: 0 }}>
+              <DatePicker
+                value={dateRange.endDate}
+                onChange={(date) =>
+                  setDateRange({ ...dateRange, endDate: date || dayjs() })
+                }
+                style={{ width: '100%' }}
+              />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={8} style={{ display: 'flex', alignItems: 'flex-end' }}>
+            <Button
+              type="primary"
+              onClick={loadReport}
+              loading={isLoading}
+              style={{ width: '100%' }}
+            >
               Generate Report
             </Button>
-          </div>
-        </div>
+          </Col>
+        </Row>
       </Card>
 
       {reportData && (
         <>
           {/* Summary Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <Card className="p-6">
-              <p className="text-sm font-medium text-gray-600">Total Income</p>
-              <p className="text-3xl font-bold text-green-600 mt-2">
-                {formatCurrency(reportData.summary.total_income)}
-              </p>
-            </Card>
-            <Card className="p-6">
-              <p className="text-sm font-medium text-gray-600">Total Expense</p>
-              <p className="text-3xl font-bold text-red-600 mt-2">
-                {formatCurrency(reportData.summary.total_expense)}
-              </p>
-            </Card>
-            <Card className="p-6">
-              <p className="text-sm font-medium text-gray-600">Net Income</p>
-              <p
-                className={`text-3xl font-bold mt-2 ${
-                  reportData.summary.net_income >= 0
-                    ? 'text-blue-600'
-                    : 'text-red-600'
-                }`}
-              >
-                {formatCurrency(reportData.summary.net_income)}
-              </p>
-            </Card>
-          </div>
+          <Row gutter={16}>
+            <Col xs={24} sm={8}>
+              <Card>
+                <Statistic
+                  title="Total Income"
+                  value={reportData.summary.total_income}
+                  formatter={(value) => formatCurrency(value as number)}
+                  valueStyle={{ color: '#52c41a' }}
+                />
+              </Card>
+            </Col>
+            <Col xs={24} sm={8}>
+              <Card>
+                <Statistic
+                  title="Total Expense"
+                  value={reportData.summary.total_expense}
+                  formatter={(value) => formatCurrency(value as number)}
+                  valueStyle={{ color: '#cf1322' }}
+                />
+              </Card>
+            </Col>
+            <Col xs={24} sm={8}>
+              <Card>
+                <Statistic
+                  title="Net Income"
+                  value={reportData.summary.net_income}
+                  formatter={(value) => formatCurrency(value as number)}
+                  valueStyle={{
+                    color: reportData.summary.net_income >= 0 ? '#1890ff' : '#cf1322',
+                  }}
+                />
+              </Card>
+            </Col>
+          </Row>
 
           {/* Monthly Breakdown Chart */}
           {reportData.monthly_breakdown.length > 0 && (
-            <Card className="p-6">
-              <h2 className="text-lg font-semibold text-gray-900 mb-6">
+            <Card>
+              <Typography.Title level={4} style={{ marginBottom: '16px' }}>
                 Monthly Breakdown
-              </h2>
+              </Typography.Title>
               <ResponsiveContainer width="100%" height={400}>
                 <BarChart data={reportData.monthly_breakdown}>
                   <CartesianGrid strokeDasharray="3 3" />
@@ -254,8 +304,8 @@ export default function ReportsPage() {
                   <YAxis />
                   <Tooltip />
                   <Legend />
-                  <Bar dataKey="income" fill="#10b981" />
-                  <Bar dataKey="expense" fill="#ef4444" />
+                  <Bar dataKey="income" fill="#52c41a" />
+                  <Bar dataKey="expense" fill="#cf1322" />
                 </BarChart>
               </ResponsiveContainer>
             </Card>
@@ -263,110 +313,71 @@ export default function ReportsPage() {
 
           {/* Category Breakdown */}
           {reportData.category_breakdown.length > 0 && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <Card className="p-6">
-                <h2 className="text-lg font-semibold text-gray-900 mb-6">
-                  Category Distribution
-                </h2>
-                <ResponsiveContainer width="100%" height={300}>
-                  <PieChart>
-                    <Pie
-                      data={reportData.category_breakdown}
-                      dataKey="amount"
-                      nameKey="category"
-                      cx="50%"
-                      cy="50%"
-                      outerRadius={100}
-                      label
-                    >
-                      {reportData.category_breakdown.map((entry, index) => (
-                        <Cell
-                          key={`cell-${index}`}
-                          fill={COLORS[index % COLORS.length]}
-                        />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      formatter={(value) => formatCurrency(value as number)}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </Card>
+            <Row gutter={16}>
+              <Col xs={24} lg={12}>
+                <Card>
+                  <Typography.Title level={4} style={{ marginBottom: '16px' }}>
+                    Category Distribution
+                  </Typography.Title>
+                  <ResponsiveContainer width="100%" height={300}>
+                    <PieChart>
+                      <Pie
+                        data={reportData.category_breakdown}
+                        dataKey="amount"
+                        nameKey="category"
+                        cx="50%"
+                        cy="50%"
+                        outerRadius={100}
+                        label
+                      >
+                        {reportData.category_breakdown.map((entry, index) => (
+                          <Cell
+                            key={`cell-${index}`}
+                            fill={COLORS[index % COLORS.length]}
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        formatter={(value) => formatCurrency(value as number)}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </Card>
+              </Col>
 
               {/* Category Table */}
-              <Card className="p-6">
-                <h2 className="text-lg font-semibold text-gray-900 mb-6">
-                  Category Details
-                </h2>
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Category</TableHead>
-                        <TableHead>Type</TableHead>
-                        <TableHead className="text-right">Amount</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {reportData.category_breakdown.map((item) => (
-                        <TableRow key={item.category}>
-                          <TableCell className="font-medium">
-                            {item.category}
-                          </TableCell>
-                          <TableCell className="capitalize">
-                            {item.type}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {formatCurrency(item.amount)}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              </Card>
-            </div>
+              <Col xs={24} lg={12}>
+                <Card>
+                  <Typography.Title level={4} style={{ marginBottom: '16px' }}>
+                    Category Details
+                  </Typography.Title>
+                  <Table
+                    columns={categoryTableColumns}
+                    dataSource={reportData.category_breakdown.map((item, idx) => ({
+                      ...item,
+                      key: idx,
+                    }))}
+                    pagination={false}
+                  />
+                </Card>
+              </Col>
+            </Row>
           )}
 
           {/* Payment Method Breakdown */}
           {reportData.payment_method_breakdown.length > 0 && (
-            <Card className="p-6">
-              <h2 className="text-lg font-semibold text-gray-900 mb-6">
+            <Card>
+              <Typography.Title level={4} style={{ marginBottom: '16px' }}>
                 Payment Method Summary
-              </h2>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Payment Method</TableHead>
-                      <TableHead className="text-right">Amount</TableHead>
-                      <TableHead className="text-right">Percentage</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {reportData.payment_method_breakdown.map((item) => {
-                      const total = reportData.payment_method_breakdown.reduce(
-                        (sum, x) => sum + x.amount,
-                        0
-                      )
-                      const percentage = ((item.amount / total) * 100).toFixed(1)
-                      return (
-                        <TableRow key={item.method}>
-                          <TableCell className="font-medium capitalize">
-                            {item.method}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {formatCurrency(item.amount)}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {percentage}%
-                          </TableCell>
-                        </TableRow>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
+              </Typography.Title>
+              <Table
+                columns={paymentMethodColumns}
+                dataSource={reportData.payment_method_breakdown.map((item, idx) => ({
+                  ...item,
+                  key: idx,
+                }))}
+                pagination={false}
+              />
             </Card>
           )}
         </>

@@ -1,10 +1,3 @@
-import { type ClassValue, clsx } from 'clsx';
-import { twMerge } from 'tailwind-merge';
-
-export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
-
 // South Asian number formatting (NPR/INR style: 1,00,000)
 export function formatCurrency(amount: number, currency = 'NPR'): string {
   const abs = Math.abs(amount);
