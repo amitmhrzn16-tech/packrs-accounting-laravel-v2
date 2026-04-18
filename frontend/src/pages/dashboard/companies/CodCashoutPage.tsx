@@ -22,7 +22,7 @@ import {
   Card,
   Statistic,
 } from 'antd'
-import { PlusOutlined, EditOutlined, DeleteOutlined, PackageOutlined } from '@ant-design/icons'
+import { PlusOutlined, EditOutlined, DeleteOutlined, ShoppingOutlined } from '@ant-design/icons'
 
 interface CodCashout {
   id: number
@@ -341,7 +341,7 @@ export default function CodCashoutPage() {
           locale={{
             emptyText: (
               <div style={{ textAlign: 'center', padding: '32px 0' }}>
-                <PackageOutlined style={{ fontSize: '48px', color: '#bfbfbf' }} />
+                <ShoppingOutlined style={{ fontSize: '48px', color: '#bfbfbf' }} />
                 <p style={{ marginTop: '8px', color: '#8c8c8c' }}>No cashouts found</p>
               </div>
             ),

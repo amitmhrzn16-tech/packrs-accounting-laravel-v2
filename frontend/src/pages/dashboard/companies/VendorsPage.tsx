@@ -15,7 +15,7 @@ import {
   App,
   Card,
 } from 'antd'
-import { PlusOutlined, EditOutlined, DeleteOutlined, BuildingOutlined } from '@ant-design/icons'
+import { PlusOutlined, EditOutlined, DeleteOutlined, BankOutlined } from '@ant-design/icons'
 
 interface Vendor {
   id: number
@@ -238,7 +238,7 @@ export default function VendorsPage() {
           locale={{
             emptyText: (
               <div style={{ textAlign: 'center', padding: '32px 0' }}>
-                <BuildingOutlined style={{ fontSize: '48px', color: '#bfbfbf' }} />
+                <BankOutlined style={{ fontSize: '48px', color: '#bfbfbf' }} />
                 <p style={{ marginTop: '8px', color: '#8c8c8c' }}>No vendors added yet</p>
               </div>
             ),
