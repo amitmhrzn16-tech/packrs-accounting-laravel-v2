@@ -326,6 +326,55 @@ export default function CompanySwitcher() {
                 </div>
               </div>
             )}
+            {enriched.filter((c) => c.total_income > 0).length > 0 && (
+              <div className="mt-4 pt-4 border-t">
+                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  By Company
+                </p>
+                <div className="space-y-3">
+                  {enriched
+                    .filter((c) => c.total_income > 0)
+                    .sort((a, b) => b.total_income - a.total_income)
+                    .map((c) => {
+                      const methods = (paymentMethods[c.id] ?? []).filter(
+                        (m) => Number(m.income) > 0
+                      );
+                      return (
+                        <div
+                          key={String(c.id)}
+                          className="rounded-lg border border-emerald-100 bg-emerald-50/30 p-3"
+                        >
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-sm font-bold text-gray-800 truncate max-w-[55%]">
+                              {c.name}
+                            </span>
+                            <span className="text-sm font-bold text-emerald-700">
+                              {formatCurrency(c.total_income, c.currency)}
+                            </span>
+                          </div>
+                          {methods.length > 0 && (
+                            <div className="space-y-1 pl-2 border-l-2 border-emerald-200">
+                              {methods.map((pm) => (
+                                <div
+                                  key={pm.payment_method}
+                                  className="flex items-center justify-between text-xs"
+                                >
+                                  <span className="capitalize text-gray-600">
+                                    {pm.payment_method}
+                                  </span>
+                                  <span className="font-medium text-emerald-600">
+                                    {formatCurrency(Number(pm.income), c.currency)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -350,6 +399,55 @@ export default function CompanySwitcher() {
                 <div className="flex items-center justify-between pt-2 border-t-2 border-red-200">
                   <span className="font-bold">Total</span>
                   <span className="font-bold text-red-700">{formatCurrency(totals.expense)}</span>
+                </div>
+              </div>
+            )}
+            {enriched.filter((c) => c.total_expense > 0).length > 0 && (
+              <div className="mt-4 pt-4 border-t">
+                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  By Company
+                </p>
+                <div className="space-y-3">
+                  {enriched
+                    .filter((c) => c.total_expense > 0)
+                    .sort((a, b) => b.total_expense - a.total_expense)
+                    .map((c) => {
+                      const methods = (paymentMethods[c.id] ?? []).filter(
+                        (m) => Number(m.expense) > 0
+                      );
+                      return (
+                        <div
+                          key={String(c.id)}
+                          className="rounded-lg border border-red-100 bg-red-50/30 p-3"
+                        >
+                          <div className="mb-2 flex items-center justify-between">
+                            <span className="text-sm font-bold text-gray-800 truncate max-w-[55%]">
+                              {c.name}
+                            </span>
+                            <span className="text-sm font-bold text-red-700">
+                              {formatCurrency(c.total_expense, c.currency)}
+                            </span>
+                          </div>
+                          {methods.length > 0 && (
+                            <div className="space-y-1 pl-2 border-l-2 border-red-200">
+                              {methods.map((pm) => (
+                                <div
+                                  key={pm.payment_method}
+                                  className="flex items-center justify-between text-xs"
+                                >
+                                  <span className="capitalize text-gray-600">
+                                    {pm.payment_method}
+                                  </span>
+                                  <span className="font-medium text-red-600">
+                                    {formatCurrency(Number(pm.expense), c.currency)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
             )}
