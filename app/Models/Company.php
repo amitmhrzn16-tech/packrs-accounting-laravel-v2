@@ -33,6 +33,9 @@ class Company extends Model
         'phone',
         'address',
         'created_by_id',
+        'payroll_default_deductions',
+        'payroll_default_bonuses',
+        'notification_email',
     ];
 
     protected $casts = [
@@ -40,6 +43,8 @@ class Company extends Model
         'is_archived' => 'boolean',
         'is_vat_registered' => 'boolean',
         'fiscal_year_start_month' => 'integer',
+        'payroll_default_deductions' => 'array',
+        'payroll_default_bonuses' => 'array',
     ];
 
     public function creator()

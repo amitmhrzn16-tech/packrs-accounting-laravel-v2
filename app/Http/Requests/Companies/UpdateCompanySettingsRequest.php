@@ -9,7 +9,12 @@ class UpdateCompanySettingsRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user()?->can('settings.company.edit') ?? false;
+        $user = $this->user();
+        if (! $user) return false;
+        if (method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) return true;
+        $companyId = $this->route('id') ?? $this->route('companyId');
+        return $companyId && method_exists($user, 'hasCompanyAccess')
+            && $user->hasCompanyAccess((string) $companyId);
     }
 
     public function rules(): array
@@ -20,18 +25,30 @@ class UpdateCompanySettingsRequest extends FormRequest
             'name' => ['sometimes', 'string', 'max:255'],
             'legal_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'pan' => ['sometimes', 'nullable', 'string', 'max:50', Rule::unique('companies', 'pan')->ignore($companyId)],
+            'pan_vat' => ['sometimes', 'nullable', 'string', 'max:50'],
             'vat_number' => ['sometimes', 'nullable', 'string', 'max:50', Rule::unique('companies', 'vat_number')->ignore($companyId)],
             'is_vat_registered' => ['sometimes', 'boolean'],
             'base_currency_id' => ['sometimes', 'integer', 'exists:currencies,id'],
+            'currency' => ['sometimes', 'string', 'max:10'],
+            'fiscal_year_start' => ['sometimes', 'nullable', 'string', 'max:10'],
             'fiscal_year_start_month' => ['sometimes', 'integer', 'between:1,12'],
             'date_preference' => ['sometimes', Rule::in(['ad', 'bs', 'both'])],
             'locale' => ['sometimes', Rule::in(['en', 'ne'])],
             'rounding_policy' => ['sometimes', Rule::in(['round_half_up', 'bankers'])],
+            'opening_balance' => ['sometimes', 'nullable', 'numeric'],
             'email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'phone' => ['sometimes', 'nullable', 'string', 'max:50'],
             'address' => ['sometimes', 'nullable', 'string'],
             'logo_url' => ['sometimes', 'nullable', 'url'],
             'is_archived' => ['sometimes', 'boolean'],
+            'slack_webhook_url' => ['sometimes', 'nullable', 'url', 'max:500'],
+            'notification_email' => ['sometimes', 'nullable', 'email', 'max:255'],
+            'payroll_default_deductions' => ['sometimes', 'nullable', 'array'],
+            'payroll_default_deductions.*.label' => ['required_with:payroll_default_deductions', 'string', 'max:100'],
+            'payroll_default_deductions.*.amount' => ['required_with:payroll_default_deductions', 'numeric', 'min:0'],
+            'payroll_default_bonuses' => ['sometimes', 'nullable', 'array'],
+            'payroll_default_bonuses.*.label' => ['required_with:payroll_default_bonuses', 'string', 'max:100'],
+            'payroll_default_bonuses.*.amount' => ['required_with:payroll_default_bonuses', 'numeric', 'min:0'],
         ];
     }
 }
