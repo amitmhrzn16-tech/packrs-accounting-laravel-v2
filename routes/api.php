@@ -95,6 +95,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/companies', [CompanyController::class, 'index'])->middleware('throttle:api-read');
         Route::post('/companies', [CompanyController::class, 'store'])->middleware('throttle:api-write');
         Route::get('/companies/{id}', [CompanyController::class, 'show'])->middleware('throttle:api-read');
+        Route::get('/companies/{id}/stats', [CompanyController::class, 'stats'])->middleware('throttle:api-read');
+        Route::get('/companies/{id}/chart-data', [CompanyController::class, 'chartData'])->middleware('throttle:api-read');
         Route::put('/companies/{id}', [CompanyController::class, 'update'])->middleware('throttle:api-write');
 
         // Company-scoped routes — all protected by company.access middleware

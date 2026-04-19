@@ -65,8 +65,8 @@ export default function CompanyDashboard() {
       setIsLoading(true);
 
       const [statsRes, txRes, chartRes] = await Promise.allSettled([
-        api.get(`/companies/${companyId}`),
-        api.get(`/companies/${companyId}/transactions?limit=5`),
+        api.get(`/companies/${companyId}/stats`),
+        api.get(`/companies/${companyId}/transactions?per_page=5`),
         api.get(`/companies/${companyId}/chart-data`),
       ]);
 

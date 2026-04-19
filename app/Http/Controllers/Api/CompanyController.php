@@ -3,116 +3,195 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Companies\CreateCompanyRequest;
+use App\Http\Requests\Companies\UpdateCompanySettingsRequest;
 use App\Models\Company;
+use App\Models\CompanyModule;
 use App\Models\CompanyUser;
+use App\Models\Transaction;
+use App\Services\Accounting\CompanyProvisioningService;
+use App\Services\Accounting\OpeningBalanceService;
+use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class CompanyController extends Controller
 {
-    /**
-     * List all companies for the authenticated user.
-     */
-    public function index(Request $request)
+    public function __construct(
+        private readonly CompanyProvisioningService $provisioner,
+        private readonly OpeningBalanceService $openingBalances,
+    ) {}
+
+    public function index(Request $request): JsonResponse
     {
         $companies = $request->user()
             ->companies()
-            ->with('creator')
+            ->with('creator:id,name,email', 'baseCurrency:id,code,symbol')
             ->paginate(15);
 
         return response()->json($companies);
     }
 
-    /**
-     * Create a new company and add creator as company_admin.
-     */
-    public function store(Request $request)
+    public function store(CreateCompanyRequest $request): JsonResponse
     {
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'pan_vat' => 'nullable|string|max:50',
-            'fiscal_year_start' => 'nullable|integer|between:1,12',
-            'currency' => 'required|string|max:3',
-            'opening_balance' => 'nullable|numeric|min:0',
-            'logo_url' => 'nullable|url',
-            'slack_webhook_url' => 'nullable|url',
-        ]);
+        $data = $request->validated();
 
-        $validated['created_by_id'] = $request->user()->id;
+        $company = DB::transaction(function () use ($request, $data) {
+            $company = Company::create([
+                'name' => $data['name'],
+                'legal_name' => $data['legal_name'] ?? null,
+                'pan' => $data['pan'] ?? null,
+                'vat_number' => $data['vat_number'] ?? null,
+                'is_vat_registered' => $data['is_vat_registered'] ?? false,
+                'base_currency_id' => $data['base_currency_id'],
+                'currency' => optional(\App\Models\Currency::find($data['base_currency_id']))->code ?? 'NPR',
+                'fiscal_year_start_month' => $data['fiscal_year_start_month'] ?? 4,
+                'date_preference' => $data['date_preference'] ?? 'both',
+                'locale' => $data['locale'] ?? 'en',
+                'rounding_policy' => $data['rounding_policy'] ?? 'round_half_up',
+                'email' => $data['email'] ?? null,
+                'phone' => $data['phone'] ?? null,
+                'address' => $data['address'] ?? null,
+                'logo_url' => $data['logo_url'] ?? null,
+                'created_by_id' => $request->user()->id,
+            ]);
 
-        $company = Company::create($validated);
+            CompanyUser::create([
+                'user_id' => $request->user()->id,
+                'company_id' => $company->id,
+                'role' => 'company_admin',
+            ]);
 
-        // Add creator as company_admin
-        CompanyUser::create([
-            'user_id' => $request->user()->id,
-            'company_id' => $company->id,
-            'role' => 'company_admin',
-        ]);
+            // Provisioning needs the company bound so role scopes & global
+            // scopes resolve correctly.
+            app()->instance('currentCompany', $company);
+            setPermissionsTeamId($company->id);
 
-        $company->load('creator');
+            $this->provisioner->provision(
+                $company,
+                $data['template'],
+                $data['modules'] ?? CompanyProvisioningService::DEFAULT_ENABLED_MODULES,
+                $request->user(),
+            );
+
+            $request->user()->assignRole('Owner');
+
+            if (! empty($data['opening_balances'])) {
+                $asOf = isset($data['opening_balance_date'])
+                    ? CarbonImmutable::parse($data['opening_balance_date'])
+                    : CarbonImmutable::now()->startOfDay();
+
+                $codeMap = \App\Models\Account::withoutGlobalScope('company')
+                    ->where('company_id', $company->id)
+                    ->pluck('id', 'code');
+
+                $entries = [];
+                foreach ($data['opening_balances'] as $ob) {
+                    $id = $codeMap[$ob['account_code']] ?? null;
+                    if (! $id) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'opening_balances' => ["Account code '{$ob['account_code']}' not found in provisioned CoA."],
+                        ]);
+                    }
+                    $entries[] = ['account_id' => (int) $id, 'amount' => (string) $ob['amount']];
+                }
+
+                $this->openingBalances->postOpeningBalances(
+                    $company,
+                    $asOf,
+                    $entries,
+                    $request->user(),
+                );
+            }
+
+            return $company;
+        });
+
+        $company->load('creator:id,name,email', 'baseCurrency:id,code,symbol', 'modules');
 
         return response()->json($company, 201);
     }
 
-    /**
-     * Get company details with income/expense totals.
-     */
-    public function show(Request $request, $id)
+    public function show(Request $request, string $id): JsonResponse
     {
-        if (!$request->user()->hasCompanyAccess($id)) {
+        if (! $request->user()->hasCompanyAccess($id) && ! $request->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $company = Company::with('creator', 'companyUsers.user')
+        $company = Company::with('creator:id,name,email', 'baseCurrency:id,code,symbol', 'modules')
             ->findOrFail($id);
 
-        // Calculate totals
-        $income = $company->transactions()
-            ->where('type', 'income')
-            ->sum('amount');
-
-        $expense = $company->transactions()
-            ->where('type', 'expense')
-            ->sum('amount');
-
         $company->makeHidden(['created_at', 'updated_at']);
-        $company->income_total = $income;
-        $company->expense_total = $expense;
-        $company->net_total = $income - $expense;
 
         return response()->json($company);
     }
 
-    /**
-     * Update company settings.
-     */
-    public function update(Request $request, $id)
+    public function stats(Request $request, string $id): JsonResponse
     {
-        if (!$request->user()->hasCompanyAccess($id)) {
+        if (! $request->user()->hasCompanyAccess($id) && ! $request->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
         $company = Company::findOrFail($id);
 
-        // Check if user is company_admin or super_admin
-        $userRole = $request->user()->companyRole($id);
-        if (!in_array($userRole, ['company_admin', 'super_admin']) && !$request->user()->isSuperAdmin()) {
-            return response()->json(['message' => 'Only admins can update company settings'], 403);
+        $totalIncome = (float) Transaction::where('company_id', $id)
+            ->where('type', 'income')->sum('amount');
+        $totalExpense = (float) Transaction::where('company_id', $id)
+            ->where('type', 'expense')->sum('amount');
+        $txnCount = Transaction::where('company_id', $id)->count();
+
+        return response()->json([
+            'id' => $company->id,
+            'name' => $company->name,
+            'currency' => $company->currency,
+            'opening_balance' => 0,
+            'total_income' => $totalIncome,
+            'total_expense' => $totalExpense,
+            'net_balance' => $totalIncome - $totalExpense,
+            'transaction_count' => $txnCount,
+        ]);
+    }
+
+    public function chartData(Request $request, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($id) && ! $request->user()->isSuperAdmin()) {
+            return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $validated = $request->validate([
-            'name' => 'sometimes|required|string|max:255',
-            'pan_vat' => 'sometimes|nullable|string|max:50',
-            'fiscal_year_start' => 'sometimes|nullable|integer|between:1,12',
-            'currency' => 'sometimes|required|string|max:3',
-            'opening_balance' => 'sometimes|nullable|numeric|min:0',
-            'logo_url' => 'sometimes|nullable|url',
-            'slack_webhook_url' => 'sometimes|nullable|url',
-            'is_archived' => 'sometimes|boolean',
-        ]);
+        Company::findOrFail($id);
 
-        $company->update($validated);
+        // Last 6 months of income vs expense.
+        $driver = DB::connection()->getDriverName();
+        $monthExpr = $driver === 'pgsql'
+            ? "to_char(date, 'YYYY-MM')"
+            : "DATE_FORMAT(date, '%Y-%m')";
 
-        $company->load('creator');
+        $rows = Transaction::where('company_id', $id)
+            ->whereDate('date', '>=', now()->subMonths(6)->startOfMonth())
+            ->selectRaw("$monthExpr as month, type, SUM(amount) as total")
+            ->groupBy('month', 'type')
+            ->orderBy('month')
+            ->get();
+
+        $months = [];
+        foreach ($rows as $r) {
+            $months[$r->month] ??= ['month' => $r->month, 'income' => 0, 'expense' => 0];
+            $months[$r->month][$r->type] = (float) $r->total;
+        }
+
+        return response()->json(array_values($months));
+    }
+
+    public function update(UpdateCompanySettingsRequest $request, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($id) && ! $request->user()->isSuperAdmin()) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $company = Company::findOrFail($id);
+        $company->fill($request->validated())->save();
+        $company->load('baseCurrency:id,code,symbol', 'modules');
 
         return response()->json($company);
     }

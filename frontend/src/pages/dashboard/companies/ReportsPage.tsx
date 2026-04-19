@@ -27,11 +27,17 @@ interface ReportData {
   summary?: {
     total_income: number;
     total_expense: number;
-    net_income: number;
+    net_total?: number;
+    net_income?: number;
   };
   monthly_breakdown?: Array<{ month: string; income: number; expense: number }>;
-  category_breakdown?: Array<{ category: string; amount: number; type?: 'income' | 'expense' }>;
-  payment_method_breakdown?: Array<{ method: string; amount: number }>;
+  category_breakdown?: Array<{
+    category_id?: string;
+    category_name: string;
+    income: number;
+    expense: number;
+  }>;
+  payment_method_breakdown?: Array<{ payment_method: string; income: number; expense: number }>;
 }
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
@@ -90,7 +96,12 @@ export default function ReportsPage() {
 
   const income = Number(data?.summary?.total_income ?? 0);
   const expense = Number(data?.summary?.total_expense ?? 0);
-  const net = Number(data?.summary?.net_income ?? income - expense);
+  const net = Number(data?.summary?.net_total ?? data?.summary?.net_income ?? income - expense);
+
+  const categoryPie = (data?.category_breakdown ?? []).map((c) => ({
+    name: c.category_name,
+    value: Number(c.income) + Number(c.expense),
+  }));
 
   return (
     <div className="space-y-6">
@@ -147,7 +158,7 @@ export default function ReportsPage() {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {Array.isArray(data?.category_breakdown) && data!.category_breakdown.length > 0 && (
+        {categoryPie.length > 0 && (
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Category Distribution</CardTitle>
@@ -156,15 +167,15 @@ export default function ReportsPage() {
               <ResponsiveContainer width="100%" height={280}>
                 <PieChart>
                   <Pie
-                    data={data!.category_breakdown}
-                    dataKey="amount"
-                    nameKey="category"
+                    data={categoryPie}
+                    dataKey="value"
+                    nameKey="name"
                     cx="50%"
                     cy="50%"
                     outerRadius={90}
-                    label
+                    label={(entry) => entry.name}
                   >
-                    {data!.category_breakdown.map((_, i) => (
+                    {categoryPie.map((_, i) => (
                       <Cell key={i} fill={COLORS[i % COLORS.length]} />
                     ))}
                   </Pie>
@@ -187,14 +198,16 @@ export default function ReportsPage() {
                 <thead>
                   <tr className="border-b">
                     <th className="py-2 px-2 text-left font-semibold text-muted-foreground">Method</th>
-                    <th className="py-2 px-2 text-right font-semibold text-muted-foreground">Amount</th>
+                    <th className="py-2 px-2 text-right font-semibold text-muted-foreground">Income</th>
+                    <th className="py-2 px-2 text-right font-semibold text-muted-foreground">Expense</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data!.payment_method_breakdown.map((pm, i) => (
                     <tr key={i} className="border-b last:border-0">
-                      <td className="py-2 px-2 capitalize">{pm.method}</td>
-                      <td className="py-2 px-2 text-right font-semibold">{formatCurrency(Number(pm.amount))}</td>
+                      <td className="py-2 px-2 capitalize">{pm.payment_method}</td>
+                      <td className="py-2 px-2 text-right text-emerald-600">{formatCurrency(Number(pm.income))}</td>
+                      <td className="py-2 px-2 text-right text-red-600">{formatCurrency(Number(pm.expense))}</td>
                     </tr>
                   ))}
                 </tbody>
