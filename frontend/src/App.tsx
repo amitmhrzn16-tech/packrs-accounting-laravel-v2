@@ -27,6 +27,8 @@ import UsersPage from '@/pages/dashboard/UsersPage';
 import AccountPage from '@/pages/dashboard/AccountPage';
 import ComingSoonPage from '@/pages/dashboard/companies/ComingSoonPage';
 import TypedTransactionsPage from '@/pages/dashboard/companies/TypedTransactionsPage';
+import IntercompanyPage from '@/pages/dashboard/companies/IntercompanyPage';
+import DmsSyncPage from '@/pages/dashboard/companies/DmsSyncPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -78,12 +80,12 @@ export default function App() {
           <Route path="companies/:companyId/expenses" element={<TypedTransactionsPage type="expense" />} />
 
           {/* Coming-soon placeholders for pages being ported from the reference */}
-          <Route path="companies/:companyId/intercompany" element={<ComingSoonPage title="Intercompany" />} />
+          <Route path="companies/:companyId/intercompany" element={<IntercompanyPage />} />
           <Route path="companies/:companyId/contra" element={<ComingSoonPage title="Contra Entries" />} />
           <Route path="companies/:companyId/bank-recon" element={<ComingSoonPage title="Bank Reconciliation" />} />
           <Route path="companies/:companyId/reconciliation" element={<ComingSoonPage title="Legacy Reconciliation" />} />
           <Route path="companies/:companyId/cash-reconciliation" element={<ComingSoonPage title="Cash Reconciliation" />} />
-          <Route path="companies/:companyId/dms-sync" element={<ComingSoonPage title="DMS Sync" />} />
+          <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
         </Route>
 
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
