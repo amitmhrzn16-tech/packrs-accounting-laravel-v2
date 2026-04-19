@@ -51,6 +51,61 @@ function today() {
   return new Date().toISOString().split('T')[0];
 }
 
+function fmt(d: Date) {
+  return d.toISOString().split('T')[0];
+}
+
+function quickRange(
+  kind:
+    | 'today'
+    | 'week'
+    | 'month'
+    | 'last-month'
+    | 'quarter'
+    | 'year'
+    | 'last-year'
+    | 'all'
+): { start: string; end: string } {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  switch (kind) {
+    case 'today':
+      return { start: fmt(today), end: fmt(today) };
+    case 'week': {
+      const day = today.getDay();
+      const monday = new Date(today);
+      monday.setDate(today.getDate() - ((day + 6) % 7));
+      return { start: fmt(monday), end: fmt(today) };
+    }
+    case 'month':
+      return {
+        start: fmt(new Date(today.getFullYear(), today.getMonth(), 1)),
+        end: fmt(today),
+      };
+    case 'last-month': {
+      const start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+      const end = new Date(today.getFullYear(), today.getMonth(), 0);
+      return { start: fmt(start), end: fmt(end) };
+    }
+    case 'quarter': {
+      const q = Math.floor(today.getMonth() / 3);
+      return {
+        start: fmt(new Date(today.getFullYear(), q * 3, 1)),
+        end: fmt(today),
+      };
+    }
+    case 'year':
+      return { start: `${today.getFullYear()}-01-01`, end: fmt(today) };
+    case 'last-year':
+      return {
+        start: `${today.getFullYear() - 1}-01-01`,
+        end: `${today.getFullYear() - 1}-12-31`,
+      };
+    case 'all':
+      return { start: '2020-01-01', end: fmt(today) };
+  }
+}
+
 export default function ReportsPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [data, setData] = useState<ReportData | null>(null);
@@ -116,7 +171,34 @@ export default function ReportsPage() {
       </div>
 
       <Card>
-        <CardContent className="pt-6">
+        <CardContent className="pt-6 space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                { label: 'Today', range: 'today' },
+                { label: 'This Week', range: 'week' },
+                { label: 'This Month', range: 'month' },
+                { label: 'Last Month', range: 'last-month' },
+                { label: 'This Quarter', range: 'quarter' },
+                { label: 'This Year', range: 'year' },
+                { label: 'Last Year', range: 'last-year' },
+                { label: 'All Time', range: 'all' },
+              ] as const
+            ).map((q) => (
+              <Button
+                key={q.range}
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const r = quickRange(q.range);
+                  setStartDate(r.start);
+                  setEndDate(r.end);
+                }}
+              >
+                {q.label}
+              </Button>
+            ))}
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="space-y-2">
               <Label>Start Date</Label>

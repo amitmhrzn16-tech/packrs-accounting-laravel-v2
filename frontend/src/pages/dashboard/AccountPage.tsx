@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Lock, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Lock, AlertCircle, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import api from '@/lib/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { PinSetupDialog } from '@/components/pin/PinSetupDialog';
 
 const roleBadgeVariant: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
   super_admin: 'destructive',
@@ -28,6 +29,15 @@ export default function AccountPage() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [hasPin, setHasPin] = useState(false);
+  const [pinDialogOpen, setPinDialogOpen] = useState(false);
+
+  useEffect(() => {
+    api
+      .get('/user/pin')
+      .then((res) => setHasPin(!!res.data?.hasPin))
+      .catch(() => setHasPin(false));
+  }, []);
 
   const [form, setForm] = useState({
     current_password: '',
@@ -94,6 +104,41 @@ export default function AccountPage() {
           </div>
         </CardContent>
       </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ShieldCheck className="h-4 w-4" /> PIN Lock
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-sm font-medium">
+                {hasPin ? 'PIN is active' : 'No PIN set'}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {hasPin
+                  ? 'Your 4-digit PIN is required when accessing companies.'
+                  : 'Set a 4-digit PIN to protect company access.'}
+              </p>
+            </div>
+            <Button variant="outline" onClick={() => setPinDialogOpen(true)}>
+              {hasPin ? 'Change PIN' : 'Set PIN'}
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            If you forget your PIN, contact an admin to reset it.
+          </p>
+        </CardContent>
+      </Card>
+
+      <PinSetupDialog
+        open={pinDialogOpen}
+        onOpenChange={setPinDialogOpen}
+        requireCurrentPin={hasPin}
+        onComplete={() => setHasPin(true)}
+      />
 
       <Card>
         <CardHeader>

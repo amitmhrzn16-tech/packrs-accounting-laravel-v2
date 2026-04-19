@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Plus, Building2 } from 'lucide-react';
+import {
+  Plus,
+  Building2,
+  TrendingUp,
+  TrendingDown,
+  Wallet,
+  ArrowDownUp,
+  Landmark,
+  CreditCard,
+  Truck,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -10,37 +20,143 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { StatCard } from '@/components/dashboard/StatCard';
 import { CompanyCard } from '@/components/dashboard/CompanyCard';
 import api from '@/lib/api';
 import { toast } from 'sonner';
+import { formatCurrency } from '@/lib/utils';
 
 interface Company {
-  id: number;
+  id: number | string;
   name: string;
   currency: string;
   pan_vat?: string | null;
-  total_income?: number;
-  total_expense?: number;
-  net_balance?: number;
-  transaction_count?: number;
+}
+
+interface CompanyStats {
+  id: number | string;
+  name: string;
+  currency: string;
+  opening_balance: number;
+  total_income: number;
+  total_expense: number;
+  net_balance: number;
+  transaction_count: number;
+}
+
+interface PaymentMethodEntry {
+  payment_method: string;
+  income: number;
+  expense: number;
+}
+
+interface CodSummary {
+  company_id: number | string;
+  company_name: string;
+  total_count: number;
+  total_cod_payment: number;
+  total_cashout: number;
+  total_charges: number;
 }
 
 export default function CompanySwitcher() {
   const [companies, setCompanies] = useState<Company[]>([]);
+  const [enriched, setEnriched] = useState<CompanyStats[]>([]);
+  const [paymentMethods, setPaymentMethods] = useState<
+    Record<string | number, PaymentMethodEntry[]>
+  >({});
+  const [codSummaries, setCodSummaries] = useState<CodSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    fetchCompanies();
+    fetchAll();
   }, []);
 
-  async function fetchCompanies() {
+  async function fetchAll() {
     try {
       setLoading(true);
       const res = await api.get('/companies');
       const payload = res.data?.data ?? res.data;
-      setCompanies(Array.isArray(payload) ? payload : []);
+      const list: Company[] = Array.isArray(payload) ? payload : [];
+      setCompanies(list);
+
+      const stats: CompanyStats[] = [];
+      const methodMap: Record<string | number, PaymentMethodEntry[]> = {};
+      const codList: CodSummary[] = [];
+
+      await Promise.all(
+        list.map(async (c) => {
+          try {
+            const [statsRes, reportRes, codRes] = await Promise.allSettled([
+              api.get(`/companies/${c.id}/stats`),
+              api.get(`/companies/${c.id}/reports`, {
+                params: {
+                  start_date: `${new Date().getFullYear()}-01-01`,
+                  end_date: new Date().toISOString().split('T')[0],
+                },
+              }),
+              api.get(`/companies/${c.id}/cod-cashouts`).catch(() => null),
+            ]);
+
+            if (statsRes.status === 'fulfilled') {
+              const s = statsRes.value.data?.data ?? statsRes.value.data;
+              stats.push({
+                id: c.id,
+                name: c.name,
+                currency: c.currency,
+                opening_balance: Number(s.opening_balance ?? 0),
+                total_income: Number(s.total_income ?? 0),
+                total_expense: Number(s.total_expense ?? 0),
+                net_balance: Number(s.net_balance ?? 0),
+                transaction_count: Number(s.transaction_count ?? 0),
+              });
+            }
+            if (reportRes.status === 'fulfilled') {
+              const r = reportRes.value.data ?? {};
+              methodMap[c.id] = Array.isArray(r.payment_method_breakdown)
+                ? r.payment_method_breakdown
+                : [];
+            }
+            if (codRes && codRes.status === 'fulfilled' && codRes.value) {
+              const p = codRes.value.data?.data ?? codRes.value.data;
+              const items = Array.isArray(p) ? p : [];
+              if (items.length > 0) {
+                codList.push({
+                  company_id: c.id,
+                  company_name: c.name,
+                  total_count: items.length,
+                  total_cod_payment: items.reduce(
+                    (s: number, x: any) => s + Number(x.collection ?? x.total_cod_payment ?? 0),
+                    0
+                  ),
+                  total_cashout: items.reduce(
+                    (s: number, x: any) => s + Number(x.net_cashout ?? 0),
+                    0
+                  ),
+                  total_charges: items.reduce(
+                    (s: number, x: any) =>
+                      s +
+                      Number(x.shipping_charges ?? 0) +
+                      Number(x.commission ?? 0) +
+                      Number(x.processing_fee ?? 0),
+                    0
+                  ),
+                });
+              }
+            }
+          } catch {
+            // silently drop per-company errors
+          }
+        })
+      );
+
+      setEnriched(stats);
+      setPaymentMethods(methodMap);
+      setCodSummaries(codList);
     } catch {
       toast.error('Failed to load companies');
     } finally {
@@ -48,11 +164,10 @@ export default function CompanySwitcher() {
     }
   }
 
-  async function handleCreateCompany(e: React.FormEvent<HTMLFormElement>) {
+  async function handleCreate(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setCreating(true);
     const formData = new FormData(e.currentTarget);
-
     try {
       await api.post('/companies', {
         name: formData.get('name'),
@@ -61,7 +176,7 @@ export default function CompanySwitcher() {
       });
       toast.success('Company created successfully');
       setDialogOpen(false);
-      fetchCompanies();
+      fetchAll();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to create company');
     } finally {
@@ -69,14 +184,51 @@ export default function CompanySwitcher() {
     }
   }
 
+  const totals = enriched.reduce(
+    (acc, c) => ({
+      opening: acc.opening + c.opening_balance,
+      income: acc.income + c.total_income,
+      expense: acc.expense + c.total_expense,
+      net: acc.net + c.net_balance,
+      transactions: acc.transactions + c.transaction_count,
+    }),
+    { opening: 0, income: 0, expense: 0, net: 0, transactions: 0 }
+  );
+
+  const aggMethods = (type: 'income' | 'expense') => {
+    const map = new Map<string, { amount: number }>();
+    Object.values(paymentMethods).forEach((list) => {
+      list.forEach((pm) => {
+        const amt = Number((pm as any)[type] ?? 0);
+        if (amt <= 0) return;
+        const existing = map.get(pm.payment_method) || { amount: 0 };
+        map.set(pm.payment_method, { amount: existing.amount + amt });
+      });
+    });
+    return Array.from(map.entries())
+      .map(([method, { amount }]) => ({ method, amount }))
+      .sort((a, b) => b.amount - a.amount);
+  };
+
+  const incomeByChannel = aggMethods('income');
+  const expenseByChannel = aggMethods('expense');
+
+  const codTotals = codSummaries.reduce(
+    (acc, c) => ({
+      count: acc.count + c.total_count,
+      cod: acc.cod + c.total_cod_payment,
+      charges: acc.charges + c.total_charges,
+      cashout: acc.cashout + c.total_cashout,
+    }),
+    { count: 0, cod: 0, charges: 0, cashout: 0 }
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold">Master Dashboard</h1>
-          <p className="text-sm text-muted-foreground">
-            Select a company to view its accounting
-          </p>
+          <p className="text-sm text-muted-foreground">Overview of all companies</p>
         </div>
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
           <DialogTrigger asChild>
@@ -88,7 +240,7 @@ export default function CompanySwitcher() {
             <DialogHeader>
               <DialogTitle>Create New Company</DialogTitle>
             </DialogHeader>
-            <form onSubmit={handleCreateCompany} className="space-y-4">
+            <form onSubmit={handleCreate} className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="name">Company Name</Label>
                 <Input id="name" name="name" placeholder="e.g. Packrs Courier" required />
@@ -109,6 +261,154 @@ export default function CompanySwitcher() {
         </Dialog>
       </div>
 
+      {/* Summary stats */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+        <StatCard
+          title="Opening Balance"
+          value={formatCurrency(totals.opening)}
+          icon={<Landmark className="h-4 w-4 text-indigo-500" />}
+        />
+        <StatCard
+          title="Total Income"
+          value={formatCurrency(totals.income)}
+          icon={<TrendingUp className="h-4 w-4 text-emerald-500" />}
+        />
+        <StatCard
+          title="Total Expenses"
+          value={formatCurrency(totals.expense)}
+          subtitle={
+            codTotals.cashout > 0
+              ? `Expense: ${formatCurrency(totals.expense - codTotals.cashout)} | COD Cashout: ${formatCurrency(codTotals.cashout)}`
+              : undefined
+          }
+          icon={<TrendingDown className="h-4 w-4 text-red-500" />}
+        />
+        <StatCard
+          title="Net Balance"
+          value={formatCurrency(totals.net)}
+          icon={<Wallet className="h-4 w-4 text-blue-500" />}
+        />
+        <StatCard
+          title="Total Transactions"
+          value={String(totals.transactions)}
+          icon={<ArrowDownUp className="h-4 w-4 text-orange-500" />}
+        />
+        <StatCard
+          title="Companies"
+          value={String(companies.length)}
+          icon={<Building2 className="h-4 w-4 text-purple-500" />}
+        />
+      </div>
+
+      {/* Payment Channel Breakdown */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <CreditCard className="h-5 w-5 text-emerald-500" />
+              Income by Payment Channel
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {incomeByChannel.length === 0 ? (
+              <p className="py-4 text-center text-muted-foreground">No income data</p>
+            ) : (
+              <div className="space-y-3">
+                {incomeByChannel.map((pm) => (
+                  <div key={pm.method} className="flex items-center justify-between py-2 border-b last:border-0">
+                    <Badge variant="outline" className="capitalize">{pm.method}</Badge>
+                    <span className="font-semibold text-emerald-600">{formatCurrency(pm.amount)}</span>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between pt-2 border-t-2 border-emerald-200">
+                  <span className="font-bold">Total</span>
+                  <span className="font-bold text-emerald-700">{formatCurrency(totals.income)}</span>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <CreditCard className="h-5 w-5 text-red-500" />
+              Expenses by Payment Channel
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {expenseByChannel.length === 0 ? (
+              <p className="py-4 text-center text-muted-foreground">No expense data</p>
+            ) : (
+              <div className="space-y-3">
+                {expenseByChannel.map((pm) => (
+                  <div key={pm.method} className="flex items-center justify-between py-2 border-b last:border-0">
+                    <Badge variant="outline" className="capitalize">{pm.method}</Badge>
+                    <span className="font-semibold text-red-600">{formatCurrency(pm.amount)}</span>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between pt-2 border-t-2 border-red-200">
+                  <span className="font-bold">Total</span>
+                  <span className="font-bold text-red-700">{formatCurrency(totals.expense)}</span>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* COD Cashout by Company */}
+      {codSummaries.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Truck className="h-5 w-5 text-orange-500" />
+              COD Cashout by Company
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Company</th>
+                    <th className="py-2 px-3 text-center font-semibold text-muted-foreground">Entries</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">COD Payment</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Charges</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cashout</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {codSummaries
+                    .sort((a, b) => b.total_cashout - a.total_cashout)
+                    .map((c) => (
+                      <tr key={String(c.company_id)} className="border-b last:border-0 hover:bg-muted/40">
+                        <td className="py-2 px-3 font-medium">{c.company_name}</td>
+                        <td className="py-2 px-3 text-center">{c.total_count}</td>
+                        <td className="py-2 px-3 text-right">{formatCurrency(c.total_cod_payment)}</td>
+                        <td className="py-2 px-3 text-right text-orange-600">{formatCurrency(c.total_charges)}</td>
+                        <td className="py-2 px-3 text-right font-semibold text-red-600">
+                          {formatCurrency(c.total_cashout)}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t-2 font-bold">
+                    <td className="py-2 px-3">Total</td>
+                    <td className="py-2 px-3 text-center">{codTotals.count}</td>
+                    <td className="py-2 px-3 text-right">{formatCurrency(codTotals.cod)}</td>
+                    <td className="py-2 px-3 text-right text-orange-700">{formatCurrency(codTotals.charges)}</td>
+                    <td className="py-2 px-3 text-right text-red-700">{formatCurrency(codTotals.cashout)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Company Cards */}
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {[1, 2].map((i) => (
@@ -128,16 +428,16 @@ export default function CompanySwitcher() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {companies.map((company) => (
+          {(enriched.length > 0 ? enriched : companies).map((c: any) => (
             <CompanyCard
-              key={company.id}
-              id={company.id}
-              name={company.name}
-              currency={company.currency}
-              totalIncome={Number(company.total_income ?? 0)}
-              totalExpense={Number(company.total_expense ?? 0)}
-              netBalance={Number(company.net_balance ?? 0)}
-              transactionCount={Number(company.transaction_count ?? 0)}
+              key={c.id}
+              id={c.id}
+              name={c.name}
+              currency={c.currency}
+              totalIncome={Number(c.total_income ?? 0)}
+              totalExpense={Number(c.total_expense ?? 0)}
+              netBalance={Number(c.net_balance ?? 0)}
+              transactionCount={Number(c.transaction_count ?? 0)}
             />
           ))}
         </div>
