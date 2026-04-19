@@ -23,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import CommentThread from '@/components/CommentThread';
 
 interface Transaction {
   id: number;
@@ -292,7 +293,8 @@ export default function TransactionsPage() {
                         {formatCurrency(Number(t.amount))}
                       </td>
                       <td className="py-3 px-3 text-right">
-                        <div className="flex justify-end gap-1">
+                        <div className="flex justify-end items-center gap-1">
+                          <CommentThread transactionId={t.id} />
                           <Button size="sm" variant="ghost" onClick={() => openEdit(t)}>
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
