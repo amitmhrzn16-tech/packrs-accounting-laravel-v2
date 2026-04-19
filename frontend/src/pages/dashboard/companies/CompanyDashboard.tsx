@@ -1,15 +1,25 @@
-import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import {
   TrendingUp,
   TrendingDown,
   Wallet,
   ArrowDownUp,
   Landmark,
+  Users as UsersIcon,
+  Banknote,
+  HandCoins,
+  Coins,
+  ChevronRight,
 } from 'lucide-react';
 import {
   BarChart,
   Bar,
+  LineChart,
+  Line,
+  PieChart,
+  Pie,
+  Cell,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -23,7 +33,7 @@ import { Badge } from '@/components/ui/badge';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 
-interface CompanyStats {
+interface Stats {
   opening_balance: number;
   total_income: number;
   total_expense: number;
@@ -39,14 +49,6 @@ interface Transaction {
   category?: { id: string | number; name: string } | string | null;
   amount: number;
   type: 'income' | 'expense';
-  payment_method?: string;
-  status?: string;
-}
-
-function categoryName(c: Transaction['category']): string {
-  if (!c) return '';
-  if (typeof c === 'string') return c;
-  return c.name ?? '';
 }
 
 interface ChartEntry {
@@ -55,63 +57,194 @@ interface ChartEntry {
   expense: number;
 }
 
+interface PayrollSummary {
+  month: string;
+  employee_count: number;
+  total_base_salary: number;
+  total_net_amount: number;
+  paid_count: number;
+  pending_count: number;
+}
+
+interface StaffMember {
+  id: string | number;
+  name: string;
+  role?: string;
+  salary?: number;
+}
+
+interface Advance {
+  id: number;
+  staff_name?: string;
+  amount: number;
+  date: string;
+  remaining?: number;
+  status?: string;
+}
+
+interface DailyCashEntry {
+  id: number;
+  staff_name?: string;
+  date: string;
+  category?: string;
+  amount: number;
+}
+
+interface ReportCategory {
+  category_name: string;
+  income: number;
+  expense: number;
+}
+
+interface PaymentMethodEntry {
+  payment_method: string;
+  income: number;
+  expense: number;
+}
+
+const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
+
+function categoryName(c: Transaction['category']): string {
+  if (!c) return '';
+  if (typeof c === 'string') return c;
+  return c.name ?? '';
+}
+
+function currentMonth() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function yearStart() {
+  const d = new Date();
+  return `${d.getFullYear()}-01-01`;
+}
+
+function today() {
+  return new Date().toISOString().split('T')[0];
+}
+
 export default function CompanyDashboard() {
   const { companyId } = useParams<{ companyId: string }>();
-  const [stats, setStats] = useState<CompanyStats | null>(null);
+  const [stats, setStats] = useState<Stats | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [chartData, setChartData] = useState<ChartEntry[]>([]);
+  const [payroll, setPayroll] = useState<PayrollSummary | null>(null);
+  const [staffCount, setStaffCount] = useState(0);
+  const [riderCount, setRiderCount] = useState(0);
+  const [advances, setAdvances] = useState<Advance[]>([]);
+  const [dailyCash, setDailyCash] = useState<DailyCashEntry[]>([]);
+  const [categoryBreakdown, setCategoryBreakdown] = useState<ReportCategory[]>([]);
+  const [methodBreakdown, setMethodBreakdown] = useState<PaymentMethodEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    loadDashboardData();
+    loadAll();
   }, [companyId]);
 
-  async function loadDashboardData() {
+  async function loadAll() {
+    setIsLoading(true);
     try {
-      setIsLoading(true);
-
-      const [statsRes, txRes, chartRes] = await Promise.allSettled([
+      const thisMonth = currentMonth();
+      const results = await Promise.allSettled([
         api.get(`/companies/${companyId}/stats`),
-        api.get(`/companies/${companyId}/transactions?per_page=5`),
+        api.get(`/companies/${companyId}/transactions?per_page=8`),
         api.get(`/companies/${companyId}/chart-data`),
+        api.get(`/companies/${companyId}/payroll-summary?start_month=${thisMonth}&end_month=${thisMonth}`),
+        api.get(`/companies/${companyId}/staff`),
+        api.get(`/companies/${companyId}/advance-payments?per_page=5`),
+        api.get(`/companies/${companyId}/daily-cash?per_page=5`),
+        api.get(`/companies/${companyId}/reports`, {
+          params: { start_date: yearStart(), end_date: today() },
+        }),
       ]);
 
-      if (statsRes.status === 'fulfilled') {
-        const s = statsRes.value.data?.data ?? statsRes.value.data;
-        setStats(s);
+      if (results[0].status === 'fulfilled') {
+        setStats(results[0].value.data?.data ?? results[0].value.data);
       }
-      if (txRes.status === 'fulfilled') {
-        const t = txRes.value.data?.data ?? txRes.value.data;
-        setTransactions(Array.isArray(t) ? t : []);
+      if (results[1].status === 'fulfilled') {
+        const p = results[1].value.data?.data ?? results[1].value.data;
+        setTransactions(Array.isArray(p) ? p : []);
       }
-      if (chartRes.status === 'fulfilled') {
-        const c = chartRes.value.data?.data ?? chartRes.value.data;
-        setChartData(Array.isArray(c) ? c : []);
+      if (results[2].status === 'fulfilled') {
+        const p = results[2].value.data?.data ?? results[2].value.data;
+        setChartData(Array.isArray(p) ? p : []);
+      }
+      if (results[3].status === 'fulfilled') {
+        const p = results[3].value.data?.data ?? results[3].value.data;
+        const arr = Array.isArray(p) ? p : [];
+        setPayroll(arr[0] ?? null);
+      }
+      if (results[4].status === 'fulfilled') {
+        const p = results[4].value.data?.data ?? results[4].value.data;
+        const staff: StaffMember[] = Array.isArray(p) ? p : [];
+        setStaffCount(staff.length);
+        setRiderCount(staff.filter((s) => (s.role ?? '').toLowerCase().includes('rider')).length);
+      }
+      if (results[5].status === 'fulfilled') {
+        const p = results[5].value.data?.data ?? results[5].value.data;
+        setAdvances(Array.isArray(p) ? p : []);
+      }
+      if (results[6].status === 'fulfilled') {
+        const p = results[6].value.data?.data ?? results[6].value.data;
+        setDailyCash(Array.isArray(p) ? p : []);
+      }
+      if (results[7].status === 'fulfilled') {
+        const r = results[7].value.data ?? {};
+        setCategoryBreakdown(Array.isArray(r.category_breakdown) ? r.category_breakdown : []);
+        setMethodBreakdown(Array.isArray(r.payment_method_breakdown) ? r.payment_method_breakdown : []);
       }
     } finally {
       setIsLoading(false);
     }
   }
 
+  const currency = stats?.currency ?? 'NPR';
+
+  // Balance trend — running cumulative
+  const balanceTrend = useMemo(() => {
+    let running = Number(stats?.opening_balance ?? 0);
+    return chartData.map((c) => {
+      running += Number(c.income) - Number(c.expense);
+      return { month: c.month, balance: running };
+    });
+  }, [chartData, stats?.opening_balance]);
+
+  // Top 5 expense categories
+  const topExpenseCategories = useMemo(() => {
+    return categoryBreakdown
+      .filter((c) => Number(c.expense) > 0)
+      .map((c) => ({ name: c.category_name, value: Number(c.expense) }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 6);
+  }, [categoryBreakdown]);
+
+  const outstandingAdvances = advances.reduce((s, a) => s + Number(a.remaining ?? 0), 0);
+  const todayCash = dailyCash
+    .filter((d) => d.date?.split('T')[0] === today())
+    .reduce((s, d) => s + Number(d.amount), 0);
+
+  const incomeMethods = methodBreakdown.filter((m) => Number(m.income) > 0);
+  const expenseMethods = methodBreakdown.filter((m) => Number(m.expense) > 0);
+
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {[1, 2, 3, 4].map((i) => (
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        {[1, 2, 3, 4, 5].map((i) => (
           <div key={i} className="h-32 rounded-xl border bg-card animate-pulse" />
         ))}
       </div>
     );
   }
 
-  const currency = stats?.currency ?? 'NPR';
-
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Company Dashboard</h1>
-        <p className="text-sm text-muted-foreground">Overview of financials</p>
+        <h1 className="text-2xl font-bold">Dashboard Overview</h1>
+        <p className="text-sm text-muted-foreground">Overview of financials, payroll, and activity</p>
       </div>
 
+      {/* Primary stat cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
         <StatCard
           title="Opening Balance"
@@ -140,63 +273,316 @@ export default function CompanyDashboard() {
         />
       </div>
 
-      {Array.isArray(chartData) && chartData.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Monthly Income vs Expenses</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={320}>
-              <BarChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="month" />
-                <YAxis />
-                <Tooltip formatter={(v) => formatCurrency(Number(v), currency)} />
-                <Legend />
-                <Bar dataKey="income" fill="hsl(152 76% 36%)" />
-                <Bar dataKey="expense" fill="hsl(0 84% 60%)" />
-              </BarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-      )}
-
+      {/* Payroll & Staff overview */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Recent Transactions</CardTitle>
+          <CardTitle className="flex items-center justify-between text-base">
+            <span className="flex items-center gap-2">
+              <UsersIcon className="h-4 w-4" /> Payroll &amp; Staff Overview
+            </span>
+            <Link
+              to={`/dashboard/companies/${companyId}/staff`}
+              className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+            >
+              Manage Staff <ChevronRight className="h-3 w-3" />
+            </Link>
+          </CardTitle>
         </CardHeader>
         <CardContent>
-          {transactions.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-6 text-center">No transactions yet</p>
-          ) : (
-            <div className="divide-y">
-              {transactions.map((t) => (
-                <div key={t.id} className="flex items-center justify-between py-3">
-                  <div>
-                    <p className="text-sm font-medium">{t.particulars}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {formatDate(t.date)}
-                      {categoryName(t.category) && ` · ${categoryName(t.category)}`}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>
-                      {t.type}
-                    </Badge>
-                    <span
-                      className={`text-sm font-semibold ${
-                        t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
-                      }`}
-                    >
-                      {formatCurrency(Number(t.amount), currency)}
-                    </span>
-                  </div>
-                </div>
-              ))}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+            <div>
+              <p className="text-xs text-muted-foreground">Total Staff</p>
+              <p className="mt-1 text-lg font-bold">{staffCount}</p>
+              <p className="text-[11px] text-muted-foreground">{riderCount} riders</p>
             </div>
-          )}
+            <div>
+              <p className="text-xs text-muted-foreground">Monthly Payroll</p>
+              <p className="mt-1 text-lg font-bold">
+                {formatCurrency(Number(payroll?.total_net_amount ?? 0), currency)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">Paid This Month</p>
+              <p className="mt-1 text-lg font-bold text-emerald-600">{payroll?.paid_count ?? 0}</p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">Advances Due</p>
+              <p
+                className={`mt-1 text-lg font-bold ${
+                  outstandingAdvances > 0 ? 'text-red-600' : ''
+                }`}
+              >
+                {formatCurrency(outstandingAdvances, currency)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">Today&apos;s Cash</p>
+              <p className="mt-1 text-lg font-bold">{formatCurrency(todayCash, currency)}</p>
+            </div>
+          </div>
         </CardContent>
       </Card>
+
+      {/* Income vs Expense bar chart + Balance Trend line chart */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Income vs Expenses</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {chartData.length === 0 ? (
+              <p className="py-12 text-center text-sm text-muted-foreground">No data yet</p>
+            ) : (
+              <ResponsiveContainer width="100%" height={280}>
+                <BarChart data={chartData}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="month" />
+                  <YAxis />
+                  <Tooltip formatter={(v) => formatCurrency(Number(v), currency)} />
+                  <Legend />
+                  <Bar dataKey="income" fill="hsl(152 76% 36%)" />
+                  <Bar dataKey="expense" fill="hsl(0 84% 60%)" />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Balance Trend</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {balanceTrend.length === 0 ? (
+              <p className="py-12 text-center text-sm text-muted-foreground">No data yet</p>
+            ) : (
+              <ResponsiveContainer width="100%" height={280}>
+                <LineChart data={balanceTrend}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="month" />
+                  <YAxis />
+                  <Tooltip formatter={(v) => formatCurrency(Number(v), currency)} />
+                  <Line
+                    type="monotone"
+                    dataKey="balance"
+                    stroke="hsl(221 83% 53%)"
+                    strokeWidth={2}
+                    dot={{ r: 3 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Top Expense Categories + Payment Method */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Top Expense Categories</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {topExpenseCategories.length === 0 ? (
+              <p className="py-12 text-center text-sm text-muted-foreground">No expense data</p>
+            ) : (
+              <ResponsiveContainer width="100%" height={280}>
+                <PieChart>
+                  <Pie
+                    data={topExpenseCategories}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    outerRadius={95}
+                    label={(e) => `${e.name}`}
+                  >
+                    {topExpenseCategories.map((_, i) => (
+                      <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(v) => formatCurrency(Number(v), currency)} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Income / Expense by Payment Method</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {methodBreakdown.length === 0 ? (
+              <p className="py-12 text-center text-sm text-muted-foreground">No data</p>
+            ) : (
+              <div className="space-y-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase text-muted-foreground mb-2">Income</p>
+                  {incomeMethods.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No income yet</p>
+                  ) : (
+                    <div className="space-y-1">
+                      {incomeMethods.map((m) => (
+                        <div key={m.payment_method} className="flex items-center justify-between text-sm">
+                          <span className="capitalize">{m.payment_method}</span>
+                          <span className="font-medium text-emerald-600">
+                            {formatCurrency(Number(m.income), currency)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="border-t pt-4">
+                  <p className="text-xs font-semibold uppercase text-muted-foreground mb-2">Expenses</p>
+                  {expenseMethods.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No expenses yet</p>
+                  ) : (
+                    <div className="space-y-1">
+                      {expenseMethods.map((m) => (
+                        <div key={m.payment_method} className="flex items-center justify-between text-sm">
+                          <span className="capitalize">{m.payment_method}</span>
+                          <span className="font-medium text-red-600">
+                            {formatCurrency(Number(m.expense), currency)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Recent activity: Transactions + Advances + Daily Cash */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <Card className="lg:col-span-1">
+          <CardHeader>
+            <CardTitle className="flex items-center justify-between text-base">
+              Recent Transactions
+              <Link
+                to={`/dashboard/companies/${companyId}/transactions`}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                View All →
+              </Link>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {transactions.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">No transactions yet</p>
+            ) : (
+              <div className="divide-y">
+                {transactions.map((t) => (
+                  <div key={t.id} className="flex items-center justify-between py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate">{t.particulars}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {formatDate(t.date)}
+                        {categoryName(t.category) && ` · ${categoryName(t.category)}`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>
+                        {t.type}
+                      </Badge>
+                      <span
+                        className={`text-sm font-semibold ${
+                          t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
+                        }`}
+                      >
+                        {formatCurrency(Number(t.amount), currency)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center justify-between text-base">
+              <span className="flex items-center gap-2">
+                <HandCoins className="h-4 w-4" /> Recent Advances
+              </span>
+              <Link
+                to={`/dashboard/companies/${companyId}/advances`}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                View All →
+              </Link>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {advances.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                No advance payments yet
+              </p>
+            ) : (
+              <div className="divide-y">
+                {advances.slice(0, 5).map((a) => (
+                  <div key={a.id} className="flex items-center justify-between py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate">{a.staff_name ?? 'Unknown'}</p>
+                      <p className="text-xs text-muted-foreground">{formatDate(a.date)}</p>
+                    </div>
+                    <span className="text-sm font-semibold">
+                      {formatCurrency(Number(a.amount), currency)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center justify-between text-base">
+              <span className="flex items-center gap-2">
+                <Coins className="h-4 w-4" /> Recent Daily Cash
+              </span>
+              <Link
+                to={`/dashboard/companies/${companyId}/daily-cash`}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                View All →
+              </Link>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {dailyCash.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                No daily cash entries yet
+              </p>
+            ) : (
+              <div className="divide-y">
+                {dailyCash.slice(0, 5).map((d) => (
+                  <div key={d.id} className="flex items-center justify-between py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate">
+                        {d.staff_name ?? 'General'}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {formatDate(d.date)}
+                        {d.category && ` · ${d.category}`}
+                      </p>
+                    </div>
+                    <span className="text-sm font-semibold">
+                      {formatCurrency(Number(d.amount), currency)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

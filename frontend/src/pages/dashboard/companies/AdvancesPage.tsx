@@ -64,7 +64,7 @@ export default function AdvancesPage() {
     try {
       setIsLoading(true);
       const [advRes, staffRes] = await Promise.all([
-        api.get(`/companies/${companyId}/advances`),
+        api.get(`/companies/${companyId}/advance-payments`),
         api.get(`/companies/${companyId}/staff`),
       ]);
       const adv = advRes.data?.data ?? advRes.data;
@@ -108,10 +108,10 @@ export default function AdvancesPage() {
         date: form.date,
       };
       if (editingId) {
-        await api.put(`/companies/${companyId}/advances/${editingId}`, payload);
+        await api.put(`/companies/${companyId}/advance-payments/${editingId}`, payload);
         toast.success('Advance updated');
       } else {
-        await api.post(`/companies/${companyId}/advances`, payload);
+        await api.post(`/companies/${companyId}/advance-payments`, payload);
         toast.success('Advance created');
       }
       setModalOpen(false);
@@ -126,7 +126,7 @@ export default function AdvancesPage() {
   async function handleDelete(id: number) {
     if (!confirm('Delete this advance?')) return;
     try {
-      await api.delete(`/companies/${companyId}/advances/${id}`);
+      await api.delete(`/companies/${companyId}/advance-payments/${id}`);
       toast.success('Advance deleted');
       await loadData();
     } catch {
@@ -144,7 +144,7 @@ export default function AdvancesPage() {
     e.preventDefault();
     if (!recoveryId || !recoveryAmount) return;
     try {
-      await api.post(`/companies/${companyId}/advances/${recoveryId}/recover`, {
+      await api.post(`/companies/${companyId}/advance-payments/${recoveryId}/recover`, {
         amount: parseFloat(recoveryAmount),
       });
       toast.success('Recovery recorded');

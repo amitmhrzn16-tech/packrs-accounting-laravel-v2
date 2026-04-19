@@ -171,7 +171,10 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::put('/staff/{id}', [StaffController::class, 'update']);
                     Route::delete('/staff/{id}', [StaffController::class, 'destroy']);
                     Route::post('/salary-payments', [SalaryPaymentController::class, 'store']);
+                    Route::put('/salary-payments/{id}', [SalaryPaymentController::class, 'update']);
                     Route::post('/advance-payments', [AdvancePaymentController::class, 'store']);
+                    Route::put('/advance-payments/{id}', [AdvancePaymentController::class, 'update']);
+                    Route::delete('/advance-payments/{id}', [AdvancePaymentController::class, 'destroy']);
                     Route::post('/advance-payments/{id}/recover', [AdvancePaymentController::class, 'recover']);
                     Route::post('/daily-cash', [DailyCashController::class, 'store']);
                     Route::put('/daily-cash/{id}', [DailyCashController::class, 'update']);
@@ -192,6 +195,8 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::post('/bank-accounts', [BankAccountController::class, 'store']);
                     Route::post('/bank-reconciliation/import', [BankReconciliationController::class, 'import']);
                     Route::post('/cod-cashouts', [CodCashoutController::class, 'store']);
+                    Route::put('/cod-cashouts/{id}', [CodCashoutController::class, 'update']);
+                    Route::delete('/cod-cashouts/{id}', [CodCashoutController::class, 'destroy']);
                     Route::post('/payment-balances', [PaymentBalanceController::class, 'store']);
                 });
 

@@ -77,7 +77,7 @@ export default function SalaryPage() {
       if (filters.staff_id !== 'all') params.staff_id = filters.staff_id;
 
       const [salaryRes, staffRes] = await Promise.all([
-        api.get(`/companies/${companyId}/salary`, { params }),
+        api.get(`/companies/${companyId}/salary-payments`, { params }),
         api.get(`/companies/${companyId}/staff`),
       ]);
       const sal = salaryRes.data?.data ?? salaryRes.data;
@@ -125,10 +125,10 @@ export default function SalaryPage() {
         deductions: parseFloat(form.deductions) || 0,
       };
       if (editingId) {
-        await api.put(`/companies/${companyId}/salary/${editingId}`, payload);
+        await api.put(`/companies/${companyId}/salary-payments/${editingId}`, payload);
         toast.success('Salary updated');
       } else {
-        await api.post(`/companies/${companyId}/salary`, payload);
+        await api.post(`/companies/${companyId}/salary-payments`, payload);
         toast.success('Salary created');
       }
       setModalOpen(false);
@@ -143,7 +143,7 @@ export default function SalaryPage() {
   async function handleDelete(id: number) {
     if (!confirm('Delete this salary record?')) return;
     try {
-      await api.delete(`/companies/${companyId}/salary/${id}`);
+      await api.delete(`/companies/${companyId}/salary-payments/${id}`);
       toast.success('Deleted');
       await loadData();
     } catch {
@@ -153,7 +153,7 @@ export default function SalaryPage() {
 
   async function handleMarkPaid(id: number) {
     try {
-      await api.put(`/companies/${companyId}/salary/${id}`, { status: 'paid' });
+      await api.put(`/companies/${companyId}/salary-payments/${id}`, { status: 'paid' });
       toast.success('Marked as paid');
       await loadData();
     } catch {

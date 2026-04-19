@@ -73,7 +73,7 @@ export default function CodCashoutPage() {
       const params: Record<string, string> = {};
       if (filters.status !== 'all') params.status = filters.status;
       const [cashRes, vendorRes] = await Promise.all([
-        api.get(`/companies/${companyId}/cod-cashout`, { params }),
+        api.get(`/companies/${companyId}/cod-cashouts`, { params }),
         api.get(`/companies/${companyId}/vendors`),
       ]);
       const c = cashRes.data?.data ?? cashRes.data;
@@ -123,10 +123,10 @@ export default function CodCashoutPage() {
         processing_fee: parseFloat(form.processing_fee) || 0,
       };
       if (editingId) {
-        await api.put(`/companies/${companyId}/cod-cashout/${editingId}`, payload);
+        await api.put(`/companies/${companyId}/cod-cashouts/${editingId}`, payload);
         toast.success('Cashout updated');
       } else {
-        await api.post(`/companies/${companyId}/cod-cashout`, payload);
+        await api.post(`/companies/${companyId}/cod-cashouts`, payload);
         toast.success('Cashout created');
       }
       setModalOpen(false);
@@ -141,7 +141,7 @@ export default function CodCashoutPage() {
   async function handleDelete(id: number) {
     if (!confirm('Delete this cashout?')) return;
     try {
-      await api.delete(`/companies/${companyId}/cod-cashout/${id}`);
+      await api.delete(`/companies/${companyId}/cod-cashouts/${id}`);
       toast.success('Cashout deleted');
       await loadData();
     } catch {
