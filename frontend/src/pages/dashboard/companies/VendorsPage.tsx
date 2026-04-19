@@ -45,7 +45,8 @@ export default function VendorsPage() {
     try {
       setIsLoading(true)
       const response = await api.get(`/companies/${companyId}/vendors`)
-      setVendors(response.data)
+      const payload = response.data?.data ?? response.data
+      setVendors(Array.isArray(payload) ? payload : [])
     } catch (err) {
       message.error('Failed to load vendors')
       console.error('Error:', err)

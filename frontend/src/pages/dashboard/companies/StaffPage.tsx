@@ -56,7 +56,8 @@ export default function StaffPage() {
       setIsLoading(true)
       setError(null)
       const response = await api.get(`/companies/${companyId}/staff`)
-      setStaff(response.data)
+      const payload = response.data?.data ?? response.data
+      setStaff(Array.isArray(payload) ? payload : [])
     } catch (err) {
       setError('Failed to load staff. Please try again.')
       console.error('Error:', err)
@@ -123,7 +124,7 @@ export default function StaffPage() {
     }
   }
 
-  const getMenuItems = (member: Staff) => [
+  const getMenuItems = (member: Staff): any[] => [
     {
       key: 'edit',
       label: 'Edit',

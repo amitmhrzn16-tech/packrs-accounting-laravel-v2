@@ -78,8 +78,10 @@ export default function AdvancesPage() {
         api.get(`/companies/${companyId}/staff`),
       ])
 
-      setAdvances(advanceRes.data)
-      setStaffList(staffRes.data)
+      const advancePayload = advanceRes.data?.data ?? advanceRes.data
+      const staffPayload = staffRes.data?.data ?? staffRes.data
+      setAdvances(Array.isArray(advancePayload) ? advancePayload : [])
+      setStaffList(Array.isArray(staffPayload) ? staffPayload : [])
     } catch (err) {
       setError('Failed to load advances. Please try again.')
       console.error('Error:', err)

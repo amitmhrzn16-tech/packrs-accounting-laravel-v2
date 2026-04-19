@@ -292,7 +292,7 @@ export default function ReportsPage() {
           </Row>
 
           {/* Monthly Breakdown Chart */}
-          {reportData.monthly_breakdown.length > 0 && (
+          {Array.isArray(reportData.monthly_breakdown) && reportData.monthly_breakdown.length > 0 && (
             <Card>
               <Typography.Title level={4} style={{ marginBottom: '16px' }}>
                 Monthly Breakdown
@@ -312,7 +312,7 @@ export default function ReportsPage() {
           )}
 
           {/* Category Breakdown */}
-          {reportData.category_breakdown.length > 0 && (
+          {Array.isArray(reportData.category_breakdown) && reportData.category_breakdown.length > 0 && (
             <Row gutter={16}>
               <Col xs={24} lg={12}>
                 <Card>
@@ -365,7 +365,7 @@ export default function ReportsPage() {
           )}
 
           {/* Payment Method Breakdown */}
-          {reportData.payment_method_breakdown.length > 0 && (
+          {Array.isArray(reportData.payment_method_breakdown) && reportData.payment_method_breakdown.length > 0 && (
             <Card>
               <Typography.Title level={4} style={{ marginBottom: '16px' }}>
                 Payment Method Summary

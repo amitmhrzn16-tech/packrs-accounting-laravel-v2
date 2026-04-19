@@ -69,9 +69,6 @@ export default function RegisterPage() {
           background: 'linear-gradient(135deg, #7c3aed 0%, #6366f1 50%, #4f46e5 100%)',
           position: 'relative',
           overflow: 'hidden',
-          '@media (min-width: 1024px)': {
-            display: 'flex',
-          },
         }}
         className="auth-left-panel"
       >
@@ -252,12 +249,8 @@ export default function RegisterPage() {
           {/* Mobile branding */}
           <div
             style={{
-              display: 'none',
               textAlign: 'center',
               marginBottom: 32,
-              '@media (max-width: 1023px)': {
-                display: 'block',
-              },
             }}
             className="auth-mobile-brand"
           >

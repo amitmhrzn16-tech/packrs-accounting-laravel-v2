@@ -66,8 +66,10 @@ export default function CompanyDashboard() {
         ])
 
       setStats(statsResponse.data)
-      setTransactions(transactionsResponse.data)
-      setChartData(chartResponse.data)
+      const transPayload = transactionsResponse.data?.data ?? transactionsResponse.data
+      setTransactions(Array.isArray(transPayload) ? transPayload : [])
+      const chartPayload = chartResponse.data?.data ?? chartResponse.data
+      setChartData(Array.isArray(chartPayload) ? chartPayload : [])
     } catch (err) {
       setError('Failed to load dashboard data. Please try again.')
       console.error('Error loading dashboard:', err)
@@ -195,7 +197,7 @@ export default function CompanyDashboard() {
       </Row>
 
       {/* Chart */}
-      {chartData.length > 0 && (
+      {Array.isArray(chartData) && chartData.length > 0 && (
         <Card>
           <Title level={4} style={{ margin: '0 0 24px 0' }}>
             Monthly Income vs Expenses

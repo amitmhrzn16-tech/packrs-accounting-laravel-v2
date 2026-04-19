@@ -74,8 +74,10 @@ export default function DailyCashPage() {
         api.get(`/companies/${companyId}/staff`),
       ])
 
-      setDailyCash(cashRes.data)
-      setStaffList(staffRes.data)
+      const cashPayload = cashRes.data?.data ?? cashRes.data
+      const staffPayload = staffRes.data?.data ?? staffRes.data
+      setDailyCash(Array.isArray(cashPayload) ? cashPayload : [])
+      setStaffList(Array.isArray(staffPayload) ? staffPayload : [])
     } catch (err) {
       message.error('Failed to load daily cash entries')
       console.error('Error:', err)

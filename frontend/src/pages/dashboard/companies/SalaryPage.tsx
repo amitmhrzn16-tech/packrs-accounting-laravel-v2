@@ -87,8 +87,10 @@ export default function SalaryPage() {
         api.get(`/companies/${companyId}/staff`),
       ])
 
-      setSalaries(salaryRes.data)
-      setStaffList(staffRes.data)
+      const salaryPayload = salaryRes.data?.data ?? salaryRes.data
+      const staffPayload = staffRes.data?.data ?? staffRes.data
+      setSalaries(Array.isArray(salaryPayload) ? salaryPayload : [])
+      setStaffList(Array.isArray(staffPayload) ? staffPayload : [])
     } catch (err) {
       setError('Failed to load salary data. Please try again.')
       console.error('Error:', err)
@@ -160,7 +162,7 @@ export default function SalaryPage() {
   }
 
   const getMenuItems = (salary: Salary) => {
-    const items = [
+    const items: any[] = [
       {
         key: 'edit',
         label: 'Edit',
@@ -206,7 +208,7 @@ export default function SalaryPage() {
       onClick: () => handleDelete(salary.id),
     })
 
-    return items as any[]
+    return items
   }
 
   if (isLoading) {

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
-import { Table, Button, Modal, Form, Input, Select, DatePicker, Tag, Space, Typography, Card, Row, Col, Popconfirm, App, Empty } from 'antd'
+import { Table, Button, Modal, Form, Input, Select, DatePicker, Tag, Space, Typography, Card, Row, Col, Popconfirm, App, Empty, Spin } from 'antd'
 import { PlusOutlined, EditOutlined, DeleteOutlined, LoadingOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import api from '@/lib/api'
@@ -77,8 +77,10 @@ export default function TransactionsPage() {
         api.get(`/companies/${companyId}/categories`),
       ])
 
-      setTransactions(transResponse.data)
-      setCategories(catResponse.data)
+      const transPayload = transResponse.data?.data ?? transResponse.data
+      const catPayload = catResponse.data?.data ?? catResponse.data
+      setTransactions(Array.isArray(transPayload) ? transPayload : [])
+      setCategories(Array.isArray(catPayload) ? catPayload : [])
     } catch (err) {
       message.error('Failed to load transactions. Please try again.')
       console.error('Error:', err)

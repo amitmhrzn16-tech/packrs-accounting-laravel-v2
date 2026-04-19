@@ -45,7 +45,8 @@ export default function UsersPage() {
       setIsLoading(true)
       setError(null)
       const response = await api.get('/users')
-      setUsers(response.data)
+      const payload = response.data?.data ?? response.data
+      setUsers(Array.isArray(payload) ? payload : [])
     } catch (err) {
       setError('Failed to load users. Please try again.')
       console.error('Error loading users:', err)

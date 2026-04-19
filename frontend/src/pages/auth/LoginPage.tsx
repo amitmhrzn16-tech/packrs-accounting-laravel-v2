@@ -41,9 +41,6 @@ export default function LoginPage() {
           background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 50%, #7c3aed 100%)',
           position: 'relative',
           overflow: 'hidden',
-          '@media (min-width: 1024px)': {
-            display: 'flex',
-          },
         }}
         className="auth-left-panel"
       >
@@ -202,12 +199,8 @@ export default function LoginPage() {
           {/* Mobile branding */}
           <div
             style={{
-              display: 'none',
               textAlign: 'center',
               marginBottom: 32,
-              '@media (max-width: 1023px)': {
-                display: 'block',
-              },
             }}
             className="auth-mobile-brand"
           >

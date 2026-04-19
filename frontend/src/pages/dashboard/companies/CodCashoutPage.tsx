@@ -73,8 +73,10 @@ export default function CodCashoutPage() {
         api.get(`/companies/${companyId}/vendors`),
       ])
 
-      setCashouts(cashoutRes.data)
-      setVendors(vendorRes.data)
+      const cashoutPayload = cashoutRes.data?.data ?? cashoutRes.data
+      const vendorPayload = vendorRes.data?.data ?? vendorRes.data
+      setCashouts(Array.isArray(cashoutPayload) ? cashoutPayload : [])
+      setVendors(Array.isArray(vendorPayload) ? vendorPayload : [])
     } catch (err) {
       message.error('Failed to load COD cashout data')
       console.error('Error:', err)
