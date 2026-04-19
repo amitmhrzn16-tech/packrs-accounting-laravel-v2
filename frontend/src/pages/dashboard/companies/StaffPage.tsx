@@ -15,6 +15,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 interface Staff {
   id: number;
@@ -25,7 +32,14 @@ interface Staff {
   status: 'active' | 'inactive';
 }
 
-const emptyForm = { name: '', phone: '', position: '', salary: '' };
+const emptyForm = {
+  name: '',
+  phone: '',
+  email: '',
+  position: 'Rider',
+  salary: '',
+  join_date: '',
+};
 
 export default function StaffPage() {
   const { companyId } = useParams<{ companyId: string }>();
@@ -64,8 +78,12 @@ export default function StaffPage() {
     setForm({
       name: s.name,
       phone: s.phone,
-      position: s.position,
+      email: (s as any).email || '',
+      position: s.position || 'Rider',
       salary: String(s.salary),
+      join_date: (s as any).join_date
+        ? String((s as any).join_date).split('T')[0]
+        : '',
     });
     setModalOpen(true);
   }
@@ -74,12 +92,14 @@ export default function StaffPage() {
     e.preventDefault();
     try {
       setSaving(true);
-      const payload = {
+      const payload: Record<string, unknown> = {
         name: form.name,
         phone: form.phone,
+        email: form.email || null,
         position: form.position,
         salary: parseFloat(form.salary) || 0,
       };
+      if (form.join_date) payload.join_date = form.join_date;
       if (editingId) {
         await api.put(`/companies/${companyId}/staff/${editingId}`, payload);
         toast.success('Staff updated');
@@ -206,13 +226,34 @@ export default function StaffPage() {
             <DialogTitle>{editingId ? 'Edit Staff' : 'New Staff'}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-4">
-            <div className="space-y-2">
-              <Label>Name</Label>
-              <Input
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                required
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Name</Label>
+                <Input
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Role / Position</Label>
+                <Select
+                  value={form.position}
+                  onValueChange={(v) => setForm({ ...form, position: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Rider">🚴 Rider</SelectItem>
+                    <SelectItem value="Driver">🚗 Driver</SelectItem>
+                    <SelectItem value="Office">🏢 Office Staff</SelectItem>
+                    <SelectItem value="Manager">👔 Manager</SelectItem>
+                    <SelectItem value="Accountant">📒 Accountant</SelectItem>
+                    <SelectItem value="Other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
@@ -220,28 +261,40 @@ export default function StaffPage() {
                 <Input
                   value={form.phone}
                   onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  placeholder="98XXXXXXXX"
                   required
                 />
               </div>
               <div className="space-y-2">
-                <Label>Position</Label>
+                <Label>Email</Label>
                 <Input
-                  value={form.position}
-                  onChange={(e) => setForm({ ...form, position: e.target.value })}
-                  required
+                  type="email"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  placeholder="Optional"
                 />
               </div>
             </div>
-            <div className="space-y-2">
-              <Label>Monthly Salary</Label>
-              <Input
-                type="number"
-                step="0.01"
-                min="0"
-                value={form.salary}
-                onChange={(e) => setForm({ ...form, salary: e.target.value })}
-                required
-              />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Monthly Salary</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.salary}
+                  onChange={(e) => setForm({ ...form, salary: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Join Date</Label>
+                <Input
+                  type="date"
+                  value={form.join_date}
+                  onChange={(e) => setForm({ ...form, join_date: e.target.value })}
+                />
+              </div>
             </div>
             <div className="flex justify-end gap-2">
               <Button

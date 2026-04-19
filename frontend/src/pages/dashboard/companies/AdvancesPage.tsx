@@ -22,6 +22,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { AlertTriangle } from 'lucide-react';
 
 interface Advance {
   id: number;
@@ -41,7 +43,15 @@ interface Staff {
 
 const today = () => new Date().toISOString().split('T')[0];
 
-const emptyForm = { staff_id: '', amount: '', date: today() };
+const emptyForm = {
+  staff_id: '',
+  amount: '',
+  date: today(),
+  payment_method: 'cash',
+  reason: '',
+};
+
+const MONTHLY_LIMIT_PER_STAFF = 3000;
 
 export default function AdvancesPage() {
   const { companyId } = useParams<{ companyId: string }>();
@@ -90,6 +100,8 @@ export default function AdvancesPage() {
       staff_id: String(a.staff_id),
       amount: String(a.amount),
       date: a.date?.split('T')[0] ?? today(),
+      payment_method: (a as any).payment_method || 'cash',
+      reason: (a as any).reason || '',
     });
     setModalOpen(true);
   }
@@ -106,6 +118,8 @@ export default function AdvancesPage() {
         staff_id: parseInt(form.staff_id),
         amount: parseFloat(form.amount),
         date: form.date,
+        payment_method: form.payment_method,
+        reason: form.reason || null,
       };
       if (editingId) {
         await api.put(`/companies/${companyId}/advance-payments/${editingId}`, payload);
@@ -252,6 +266,14 @@ export default function AdvancesPage() {
             <DialogTitle>{editingId ? 'Edit Advance' : 'New Advance'}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-4">
+            <div className="flex items-start gap-2 rounded-md border border-orange-200 bg-orange-50 p-3">
+              <AlertTriangle className="h-4 w-4 text-orange-600 mt-0.5 shrink-0" />
+              <p className="text-xs text-orange-800">
+                The advance amount will automatically be set as <strong>DUE</strong> (receivable) to
+                the staff member. Monthly limit per staff:{' '}
+                <strong>{formatCurrency(MONTHLY_LIMIT_PER_STAFF)}</strong>
+              </p>
+            </div>
             <div className="space-y-2">
               <Label>Staff</Label>
               <Select
@@ -291,6 +313,33 @@ export default function AdvancesPage() {
                   required
                 />
               </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Payment Method</Label>
+              <Select
+                value={form.payment_method}
+                onValueChange={(v) => setForm({ ...form, payment_method: v })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cash">Cash</SelectItem>
+                  <SelectItem value="bank">Bank</SelectItem>
+                  <SelectItem value="esewa">Esewa</SelectItem>
+                  <SelectItem value="fonepay">Fonepay</SelectItem>
+                  <SelectItem value="cheque">Cheque</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Reason</Label>
+              <Textarea
+                value={form.reason}
+                onChange={(e) => setForm({ ...form, reason: e.target.value })}
+                placeholder="Medical emergency, personal need..."
+                rows={2}
+              />
             </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)} disabled={saving}>

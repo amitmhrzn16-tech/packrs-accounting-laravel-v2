@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Repeat, ArrowRight } from 'lucide-react';
+import { Plus, Pencil, Trash2, Repeat, ArrowRight, TrendingDown, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -175,6 +175,67 @@ export default function ContraEntriesPage() {
           You need at least two bank accounts to record contra entries.
         </div>
       )}
+
+      {(() => {
+        const movement = new Map<string, { label: string; inflow: number; outflow: number }>();
+        for (const e of entries) {
+          const from = accountLabel(e.from_account);
+          const to = accountLabel(e.to_account);
+          if (from && from !== '—') {
+            const cur = movement.get(from) ?? { label: from, inflow: 0, outflow: 0 };
+            cur.outflow += Number(e.amount);
+            movement.set(from, cur);
+          }
+          if (to && to !== '—') {
+            const cur = movement.get(to) ?? { label: to, inflow: 0, outflow: 0 };
+            cur.inflow += Number(e.amount);
+            movement.set(to, cur);
+          }
+        }
+        const rows = Array.from(movement.values());
+        if (rows.length === 0) return null;
+        return (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Account Movement Summary</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {rows.map((r) => {
+                  const net = r.inflow - r.outflow;
+                  return (
+                    <div key={r.label} className="rounded-lg border p-3">
+                      <p className="text-sm font-medium truncate">{r.label}</p>
+                      <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+                        <span className="flex items-center gap-1 text-emerald-600">
+                          <TrendingUp className="h-3 w-3" /> In
+                        </span>
+                        <span className="font-medium text-emerald-600">
+                          +{formatCurrency(r.inflow)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
+                        <span className="flex items-center gap-1 text-red-600">
+                          <TrendingDown className="h-3 w-3" /> Out
+                        </span>
+                        <span className="font-medium text-red-600">
+                          -{formatCurrency(r.outflow)}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between border-t pt-2 text-sm">
+                        <span className="text-muted-foreground">Net</span>
+                        <span className={`font-semibold ${net >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                          {net >= 0 ? '+' : ''}{formatCurrency(net)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })()}
 
       <Card>
         <CardHeader>
