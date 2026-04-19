@@ -120,7 +120,7 @@ export default function SalaryPage() {
     try {
       setSaving(true);
       const payload = {
-        staff_id: parseInt(form.staff_id),
+        staff_id: form.staff_id,
         month: form.month,
         base_salary: parseFloat(form.base_salary),
         bonus: parseFloat(form.bonus) || 0,

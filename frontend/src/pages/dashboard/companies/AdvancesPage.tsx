@@ -130,7 +130,7 @@ export default function AdvancesPage() {
     try {
       setSaving(true);
       const payload: Record<string, unknown> = {
-        staff_id: parseInt(form.staff_id),
+        staff_id: form.staff_id,
         amount: parseFloat(form.amount),
         date: form.date,
         payment_method: form.payment_method,

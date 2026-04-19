@@ -116,7 +116,7 @@ export default function DailyCashPage() {
     try {
       setSaving(true);
       const payload = {
-        staff_id: parseInt(form.staff_id),
+        staff_id: form.staff_id,
         date: form.date,
         category: form.category,
         amount: parseFloat(form.amount),
