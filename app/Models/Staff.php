@@ -14,6 +14,8 @@ class Staff extends Model
     protected $fillable = [
         'company_id', 'name', 'phone', 'email', 'position',
         'salary', 'join_date', 'is_active', 'created_by',
+        'designation', 'emergency_contact', 'bank_name',
+        'bank_account', 'address', 'notes',
     ];
 
     protected $casts = [

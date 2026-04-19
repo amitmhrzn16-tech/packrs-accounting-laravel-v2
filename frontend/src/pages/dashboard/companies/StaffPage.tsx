@@ -1,14 +1,26 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, UserCheck, Power } from 'lucide-react';
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  UserCheck,
+  Power,
+  Users as UsersIcon,
+  Banknote,
+  HandCoins,
+  Search,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
+import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Dialog,
   DialogContent,
@@ -27,9 +39,18 @@ interface Staff {
   id: number;
   name: string;
   phone: string;
+  email?: string;
   position: string;
+  designation?: string;
   salary: number;
-  status: 'active' | 'inactive';
+  join_date?: string;
+  status?: 'active' | 'inactive';
+  is_active?: boolean;
+  emergency_contact?: string;
+  bank_name?: string;
+  bank_account?: string;
+  address?: string;
+  notes?: string;
 }
 
 const emptyForm = {
@@ -37,18 +58,28 @@ const emptyForm = {
   phone: '',
   email: '',
   position: 'Rider',
+  designation: '',
   salary: '',
   join_date: '',
+  emergency_contact: '',
+  bank_name: '',
+  bank_account: '',
+  address: '',
+  notes: '',
 };
 
 export default function StaffPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [staff, setStaff] = useState<Staff[]>([]);
+  const [advancesDue, setAdvancesDue] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [showInactive, setShowInactive] = useState(false);
 
   useEffect(() => {
     loadStaff();
@@ -57,9 +88,17 @@ export default function StaffPage() {
   async function loadStaff() {
     try {
       setIsLoading(true);
-      const res = await api.get(`/companies/${companyId}/staff`);
-      const payload = res.data?.data ?? res.data;
-      setStaff(Array.isArray(payload) ? payload : []);
+      const [staffRes, advRes] = await Promise.all([
+        api.get(`/companies/${companyId}/staff`),
+        api.get(`/companies/${companyId}/advance-payments`).catch(() => null),
+      ]);
+      const p = staffRes.data?.data ?? staffRes.data;
+      setStaff(Array.isArray(p) ? p : []);
+      if (advRes) {
+        const a = advRes.data?.data ?? advRes.data;
+        const list: any[] = Array.isArray(a) ? a : [];
+        setAdvancesDue(list.reduce((s, x) => s + Number(x.remaining ?? 0), 0));
+      }
     } catch {
       toast.error('Failed to load staff');
     } finally {
@@ -78,12 +117,16 @@ export default function StaffPage() {
     setForm({
       name: s.name,
       phone: s.phone,
-      email: (s as any).email || '',
+      email: s.email || '',
       position: s.position || 'Rider',
+      designation: s.designation || '',
       salary: String(s.salary),
-      join_date: (s as any).join_date
-        ? String((s as any).join_date).split('T')[0]
-        : '',
+      join_date: s.join_date ? String(s.join_date).split('T')[0] : '',
+      emergency_contact: s.emergency_contact || '',
+      bank_name: s.bank_name || '',
+      bank_account: s.bank_account || '',
+      address: s.address || '',
+      notes: s.notes || '',
     });
     setModalOpen(true);
   }
@@ -97,7 +140,13 @@ export default function StaffPage() {
         phone: form.phone,
         email: form.email || null,
         position: form.position,
+        designation: form.designation || null,
         salary: parseFloat(form.salary) || 0,
+        emergency_contact: form.emergency_contact || null,
+        bank_name: form.bank_name || null,
+        bank_account: form.bank_account || null,
+        address: form.address || null,
+        notes: form.notes || null,
       };
       if (form.join_date) payload.join_date = form.join_date;
       if (editingId) {
@@ -128,27 +177,106 @@ export default function StaffPage() {
   }
 
   async function handleToggleStatus(s: Staff) {
-    const next = s.status === 'active' ? 'inactive' : 'active';
+    const nextActive = !(s.is_active ?? s.status === 'active');
     try {
-      await api.put(`/companies/${companyId}/staff/${s.id}`, { status: next });
-      toast.success(`Staff ${next}`);
+      await api.put(`/companies/${companyId}/staff/${s.id}`, { is_active: nextActive });
+      toast.success(nextActive ? 'Staff activated' : 'Staff deactivated');
       await loadStaff();
     } catch {
       toast.error('Failed to update status');
     }
   }
 
+  const filtered = useMemo(() => {
+    return staff.filter((s) => {
+      const isActive = (s.is_active ?? s.status === 'active') !== false;
+      if (!showInactive && !isActive) return false;
+      if (roleFilter !== 'all' && (s.position || '').toLowerCase() !== roleFilter.toLowerCase())
+        return false;
+      if (search) {
+        const q = search.toLowerCase();
+        if (
+          !s.name.toLowerCase().includes(q) &&
+          !(s.phone ?? '').toLowerCase().includes(q) &&
+          !(s.email ?? '').toLowerCase().includes(q)
+        )
+          return false;
+      }
+      return true;
+    });
+  }, [staff, search, roleFilter, showInactive]);
+
+  const totalStaff = staff.filter((s) => (s.is_active ?? s.status === 'active') !== false).length;
+  const riders = staff.filter(
+    (s) => (s.position ?? '').toLowerCase().includes('rider') &&
+      (s.is_active ?? s.status === 'active') !== false
+  ).length;
+  const monthlyPayroll = staff.reduce((sum, s) => sum + Number(s.salary ?? 0), 0);
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
         <div>
           <h1 className="text-2xl font-bold">Staff &amp; Riders</h1>
-          <p className="text-sm text-muted-foreground">Manage staff members</p>
+          <p className="text-sm text-muted-foreground">
+            Manage your riders, drivers, and office staff
+          </p>
         </div>
         <Button onClick={openCreate}>
-          <Plus className="mr-2 h-4 w-4" /> New Staff
+          <Plus className="mr-2 h-4 w-4" /> Add Staff
         </Button>
       </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard title="Total Staff" value={String(totalStaff)} icon={<UsersIcon className="h-4 w-4 text-blue-500" />} />
+        <StatCard title="Riders" value={String(riders)} icon={<UserCheck className="h-4 w-4 text-emerald-500" />} />
+        <StatCard
+          title="Monthly Payroll"
+          value={formatCurrency(monthlyPayroll)}
+          icon={<Banknote className="h-4 w-4 text-indigo-500" />}
+        />
+        <StatCard
+          title="Advances Due"
+          value={formatCurrency(advancesDue)}
+          icon={<HandCoins className={`h-4 w-4 ${advancesDue > 0 ? 'text-red-500' : 'text-muted-foreground'}`} />}
+        />
+      </div>
+
+      <Card>
+        <CardContent className="pt-6">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="relative md:col-span-2">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                className="pl-9"
+                placeholder="Search by name, phone, email..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <Select value={roleFilter} onValueChange={setRoleFilter}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Roles</SelectItem>
+                <SelectItem value="Rider">Rider</SelectItem>
+                <SelectItem value="Driver">Driver</SelectItem>
+                <SelectItem value="Office">Office Staff</SelectItem>
+                <SelectItem value="Manager">Manager</SelectItem>
+                <SelectItem value="Accountant">Accountant</SelectItem>
+              </SelectContent>
+            </Select>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={showInactive}
+                onChange={(e) => setShowInactive(e.target.checked)}
+                className="h-4 w-4 rounded border-input"
+              />
+              Show Inactive
+            </label>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -159,14 +287,14 @@ export default function StaffPage() {
         <CardContent>
           {isLoading ? (
             <div className="space-y-2">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="h-12 rounded bg-muted animate-pulse" />
-              ))}
+              {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
-          ) : staff.length === 0 ? (
+          ) : filtered.length === 0 ? (
             <div className="flex flex-col items-center py-10 text-center">
               <UserCheck className="h-10 w-10 text-muted-foreground/40 mb-2" />
-              <p className="text-sm text-muted-foreground">No staff yet</p>
+              <p className="text-sm text-muted-foreground">
+                {staff.length === 0 ? 'No staff found. Add your first rider or staff member!' : 'No matches'}
+              </p>
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -174,45 +302,53 @@ export default function StaffPage() {
                 <thead>
                   <tr className="border-b">
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Name</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Role</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Phone</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Position</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Email</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Salary</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {staff.map((s) => (
-                    <tr key={s.id} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-3 px-3 font-medium">{s.name}</td>
-                      <td className="py-3 px-3 text-muted-foreground">{s.phone}</td>
-                      <td className="py-3 px-3 text-muted-foreground">{s.position}</td>
-                      <td className="py-3 px-3 text-right">{formatCurrency(Number(s.salary))}</td>
-                      <td className="py-3 px-3">
-                        <Badge variant={s.status === 'active' ? 'default' : 'secondary'}>
-                          {s.status}
-                        </Badge>
-                      </td>
-                      <td className="py-3 px-3 text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" onClick={() => handleToggleStatus(s)} title="Toggle status">
-                            <Power className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-red-600 hover:text-red-700"
-                            onClick={() => handleDelete(s.id)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {filtered.map((s) => {
+                    const active = (s.is_active ?? s.status === 'active') !== false;
+                    return (
+                      <tr key={s.id} className="border-b last:border-0 hover:bg-muted/40">
+                        <td className="py-3 px-3 font-medium">{s.name}</td>
+                        <td className="py-3 px-3 text-muted-foreground">
+                          {s.position}
+                          {s.designation && <span className="text-xs text-muted-foreground"> · {s.designation}</span>}
+                        </td>
+                        <td className="py-3 px-3 text-muted-foreground">{s.phone}</td>
+                        <td className="py-3 px-3 text-muted-foreground">{s.email ?? '—'}</td>
+                        <td className="py-3 px-3 text-right">{formatCurrency(Number(s.salary))}</td>
+                        <td className="py-3 px-3">
+                          <Badge variant={active ? 'default' : 'secondary'}>
+                            {active ? 'active' : 'inactive'}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <div className="flex justify-end gap-1">
+                            <Button size="sm" variant="ghost" onClick={() => handleToggleStatus(s)} title="Toggle status">
+                              <Power className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-red-600 hover:text-red-700"
+                              onClick={() => handleDelete(s.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -221,9 +357,9 @@ export default function StaffPage() {
       </Card>
 
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editingId ? 'Edit Staff' : 'New Staff'}</DialogTitle>
+            <DialogTitle>{editingId ? 'Edit Staff' : 'Add New Staff'}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
@@ -236,14 +372,9 @@ export default function StaffPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label>Role / Position</Label>
-                <Select
-                  value={form.position}
-                  onValueChange={(v) => setForm({ ...form, position: v })}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
+                <Label>Role</Label>
+                <Select value={form.position} onValueChange={(v) => setForm({ ...form, position: v })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="Rider">🚴 Rider</SelectItem>
                     <SelectItem value="Driver">🚗 Driver</SelectItem>
@@ -271,11 +402,18 @@ export default function StaffPage() {
                   type="email"
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  placeholder="Optional"
                 />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Designation</Label>
+                <Input
+                  value={form.designation}
+                  onChange={(e) => setForm({ ...form, designation: e.target.value })}
+                  placeholder="e.g. Senior Rider"
+                />
+              </div>
               <div className="space-y-2">
                 <Label>Monthly Salary</Label>
                 <Input
@@ -287,6 +425,8 @@ export default function StaffPage() {
                   required
                 />
               </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label>Join Date</Label>
                 <Input
@@ -295,18 +435,52 @@ export default function StaffPage() {
                   onChange={(e) => setForm({ ...form, join_date: e.target.value })}
                 />
               </div>
+              <div className="space-y-2">
+                <Label>Emergency Contact</Label>
+                <Input
+                  value={form.emergency_contact}
+                  onChange={(e) => setForm({ ...form, emergency_contact: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Bank Name</Label>
+                <Input
+                  value={form.bank_name}
+                  onChange={(e) => setForm({ ...form, bank_name: e.target.value })}
+                  placeholder="e.g. Kumari Bank"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Bank Account</Label>
+                <Input
+                  value={form.bank_account}
+                  onChange={(e) => setForm({ ...form, bank_account: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Address</Label>
+              <Input
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Notes</Label>
+              <Textarea
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                rows={2}
+              />
             </div>
             <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setModalOpen(false)}
-                disabled={saving}
-              >
+              <Button type="button" variant="outline" onClick={() => setModalOpen(false)} disabled={saving}>
                 Cancel
               </Button>
               <Button type="submit" disabled={saving}>
-                {saving ? 'Saving...' : editingId ? 'Update' : 'Create'}
+                {saving ? 'Saving...' : editingId ? 'Update' : 'Add Staff'}
               </Button>
             </div>
           </form>

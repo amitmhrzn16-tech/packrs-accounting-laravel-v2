@@ -59,8 +59,14 @@ class StaffController extends Controller
             'phone' => 'nullable|string|max:20',
             'email' => 'nullable|email|max:255',
             'position' => 'nullable|string|max:255',
+            'designation' => 'nullable|string|max:255',
             'salary' => 'nullable|numeric|min:0',
             'join_date' => 'nullable|date_format:Y-m-d',
+            'emergency_contact' => 'nullable|string|max:255',
+            'bank_name' => 'nullable|string|max:255',
+            'bank_account' => 'nullable|string|max:255',
+            'address' => 'nullable|string|max:1000',
+            'notes' => 'nullable|string|max:2000',
         ]);
 
         $validated['company_id'] = $companyId;
@@ -105,9 +111,15 @@ class StaffController extends Controller
             'phone' => 'sometimes|nullable|string|max:20',
             'email' => 'sometimes|nullable|email|max:255',
             'position' => 'sometimes|nullable|string|max:255',
+            'designation' => 'sometimes|nullable|string|max:255',
             'salary' => 'sometimes|nullable|numeric|min:0',
             'join_date' => 'sometimes|nullable|date_format:Y-m-d',
             'is_active' => 'sometimes|boolean',
+            'emergency_contact' => 'sometimes|nullable|string|max:255',
+            'bank_name' => 'sometimes|nullable|string|max:255',
+            'bank_account' => 'sometimes|nullable|string|max:255',
+            'address' => 'sometimes|nullable|string|max:1000',
+            'notes' => 'sometimes|nullable|string|max:2000',
         ]);
 
         $staff->update($validated);

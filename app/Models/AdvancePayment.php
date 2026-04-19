@@ -21,6 +21,10 @@ class AdvancePayment extends Model
         'recovered_amount',
         'status',
         'created_by',
+        'recovery_deadline',
+        'interest_rate',
+        'monthly_deduction',
+        'notes',
     ];
 
     protected $casts = [

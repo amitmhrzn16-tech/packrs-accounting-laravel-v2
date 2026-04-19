@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, HandCoins, RefreshCcw } from 'lucide-react';
+import { Plus, Pencil, Trash2, HandCoins, RefreshCcw, TrendingDown, TrendingUp, FileText } from 'lucide-react';
+import { StatCard } from '@/components/dashboard/StatCard';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -51,6 +52,10 @@ const emptyForm = {
   date: today(),
   payment_method: 'cash',
   reason: '',
+  recovery_deadline: '',
+  interest_rate: '0',
+  monthly_deduction: '',
+  notes: '',
 };
 
 const MONTHLY_LIMIT_PER_STAFF = 3000;
@@ -104,6 +109,14 @@ export default function AdvancesPage() {
       date: a.date?.split('T')[0] ?? today(),
       payment_method: (a as any).payment_method || 'cash',
       reason: (a as any).reason || '',
+      recovery_deadline: (a as any).recovery_deadline
+        ? String((a as any).recovery_deadline).split('T')[0]
+        : '',
+      interest_rate: String((a as any).interest_rate ?? 0),
+      monthly_deduction: (a as any).monthly_deduction
+        ? String((a as any).monthly_deduction)
+        : '',
+      notes: (a as any).notes || '',
     });
     setModalOpen(true);
   }
@@ -116,13 +129,17 @@ export default function AdvancesPage() {
     }
     try {
       setSaving(true);
-      const payload = {
+      const payload: Record<string, unknown> = {
         staff_id: parseInt(form.staff_id),
         amount: parseFloat(form.amount),
         date: form.date,
         payment_method: form.payment_method,
         reason: form.reason || null,
+        interest_rate: parseFloat(form.interest_rate) || 0,
+        notes: form.notes || null,
       };
+      if (form.recovery_deadline) payload.recovery_deadline = form.recovery_deadline;
+      if (form.monthly_deduction) payload.monthly_deduction = parseFloat(form.monthly_deduction);
       if (editingId) {
         await api.put(`/companies/${companyId}/advance-payments/${editingId}`, payload);
         toast.success('Advance updated');
@@ -181,17 +198,74 @@ export default function AdvancesPage() {
     }
   }
 
+  const totalGiven = advances.reduce((s, a) => s + Number(a.amount), 0);
+  const totalRecovered = advances.reduce((s, a) => s + Number((a as any).recovered ?? 0), 0);
+  const outstanding = advances.reduce((s, a) => s + Number((a as any).remaining ?? 0), 0);
+
+  const [filterStaff, setFilterStaff] = useState('all');
+  const [filterStatus, setFilterStatus] = useState('all');
+
+  const filteredAdvances = advances.filter((a) => {
+    if (filterStaff !== 'all' && String(a.staff_id) !== filterStaff) return false;
+    if (filterStatus !== 'all' && a.status !== filterStatus) return false;
+    return true;
+  });
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Advances</h1>
-          <p className="text-sm text-muted-foreground">Track advance payments and recoveries</p>
+          <h1 className="text-2xl font-bold">Advance Payments</h1>
+          <p className="text-sm text-muted-foreground">
+            Track advances given to staff — auto-set as due (receivable)
+          </p>
         </div>
         <Button onClick={openCreate}>
-          <Plus className="mr-2 h-4 w-4" /> New Advance
+          <Plus className="mr-2 h-4 w-4" /> Give Advance
         </Button>
       </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard title="Total Given" value={formatCurrency(totalGiven)} icon={<HandCoins className="h-4 w-4 text-blue-500" />} />
+        <StatCard
+          title="Outstanding"
+          value={formatCurrency(outstanding)}
+          icon={<TrendingDown className={`h-4 w-4 ${outstanding > 0 ? 'text-red-500' : 'text-muted-foreground'}`} />}
+        />
+        <StatCard title="Recovered" value={formatCurrency(totalRecovered)} icon={<TrendingUp className="h-4 w-4 text-emerald-500" />} />
+        <StatCard title="Total Advances" value={String(advances.length)} icon={<FileText className="h-4 w-4 text-purple-500" />} />
+      </div>
+
+      <Card>
+        <CardContent className="pt-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label>Staff</Label>
+              <Select value={filterStaff} onValueChange={setFilterStaff}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Staff</SelectItem>
+                  {staffList.map((s) => (
+                    <SelectItem key={s.id} value={String(s.id)}>{s.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Status</Label>
+              <Select value={filterStatus} onValueChange={setFilterStatus}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Status</SelectItem>
+                  <SelectItem value="pending">Pending</SelectItem>
+                  <SelectItem value="partial">Partial</SelectItem>
+                  <SelectItem value="recovered">Recovered</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -204,8 +278,10 @@ export default function AdvancesPage() {
             <div className="space-y-2">
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
-          ) : advances.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">No advances yet</p>
+          ) : filteredAdvances.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              {advances.length === 0 ? 'No advance payments found.' : 'No matches for current filters.'}
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -221,7 +297,7 @@ export default function AdvancesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {advances.map((a) => (
+                  {filteredAdvances.map((a) => (
                     <tr key={a.id} className="border-b last:border-0 hover:bg-muted/40">
                       <td className="py-3 px-3 font-medium">{a.staff_name}</td>
                       <td className="py-3 px-3 text-muted-foreground">{formatDate(a.date)}</td>
@@ -362,11 +438,51 @@ export default function AdvancesPage() {
               </Select>
             </div>
             <div className="space-y-2">
+              <Label>Recovery Deadline</Label>
+              <Input
+                type="date"
+                value={form.recovery_deadline}
+                onChange={(e) => setForm({ ...form, recovery_deadline: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
               <Label>Reason</Label>
               <Textarea
                 value={form.reason}
                 onChange={(e) => setForm({ ...form, reason: e.target.value })}
                 placeholder="Medical emergency, personal need..."
+                rows={2}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Interest Rate (%)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  value={form.interest_rate}
+                  onChange={(e) => setForm({ ...form, interest_rate: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Monthly Deduction</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.monthly_deduction}
+                  onChange={(e) => setForm({ ...form, monthly_deduction: e.target.value })}
+                  placeholder="Optional"
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Notes</Label>
+              <Textarea
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
                 rows={2}
               />
             </div>
