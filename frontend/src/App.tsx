@@ -29,6 +29,7 @@ import ComingSoonPage from '@/pages/dashboard/companies/ComingSoonPage';
 import TypedTransactionsPage from '@/pages/dashboard/companies/TypedTransactionsPage';
 import IntercompanyPage from '@/pages/dashboard/companies/IntercompanyPage';
 import DmsSyncPage from '@/pages/dashboard/companies/DmsSyncPage';
+import BankReconciliationPage from '@/pages/dashboard/companies/BankReconciliationPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -82,7 +83,7 @@ export default function App() {
           {/* Coming-soon placeholders for pages being ported from the reference */}
           <Route path="companies/:companyId/intercompany" element={<IntercompanyPage />} />
           <Route path="companies/:companyId/contra" element={<ComingSoonPage title="Contra Entries" />} />
-          <Route path="companies/:companyId/bank-recon" element={<ComingSoonPage title="Bank Reconciliation" />} />
+          <Route path="companies/:companyId/bank-recon" element={<BankReconciliationPage />} />
           <Route path="companies/:companyId/reconciliation" element={<ComingSoonPage title="Legacy Reconciliation" />} />
           <Route path="companies/:companyId/cash-reconciliation" element={<ComingSoonPage title="Cash Reconciliation" />} />
           <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
