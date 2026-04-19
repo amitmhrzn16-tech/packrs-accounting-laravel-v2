@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Store } from 'lucide-react';
+import { Plus, Pencil, Trash2, Store, Search, Truck } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
+import { formatCurrency } from '@/lib/utils';
+import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Dialog,
   DialogContent,
@@ -25,41 +28,59 @@ import {
 interface Vendor {
   id: number;
   name: string;
-  type: string;
+  vendor_type?: string;
   contact_person?: string;
   phone: string;
   email?: string;
-  status: 'active' | 'inactive';
+  address?: string;
+  pan_vat?: string;
+  notes?: string;
+  is_active?: boolean;
+  status?: 'active' | 'inactive';
 }
 
 const emptyForm = {
   name: '',
-  type: 'supplier',
+  vendor_type: 'vendor',
   contact_person: '',
   phone: '',
   email: '',
-  status: 'active' as 'active' | 'inactive',
+  address: '',
+  pan_vat: '',
+  notes: '',
 };
 
 export default function VendorsPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [codTotal, setCodTotal] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
 
   useEffect(() => {
-    loadVendors();
+    load();
   }, [companyId]);
 
-  async function loadVendors() {
+  async function load() {
     try {
       setIsLoading(true);
-      const res = await api.get(`/companies/${companyId}/vendors`);
-      const payload = res.data?.data ?? res.data;
-      setVendors(Array.isArray(payload) ? payload : []);
+      const [venRes, codRes] = await Promise.all([
+        api.get(`/companies/${companyId}/vendors`),
+        api.get(`/companies/${companyId}/cod-cashouts`).catch(() => null),
+      ]);
+      const p = venRes.data?.data ?? venRes.data;
+      setVendors(Array.isArray(p) ? p : []);
+      if (codRes) {
+        const c = codRes.data?.data ?? codRes.data;
+        const list: any[] = Array.isArray(c) ? c : [];
+        setCodTotal(list.reduce((s, x) => s + Number(x.cashout_amount ?? 0), 0));
+      }
     } catch {
       toast.error('Failed to load vendors');
     } finally {
@@ -77,11 +98,13 @@ export default function VendorsPage() {
     setEditingId(v.id);
     setForm({
       name: v.name,
-      type: v.type,
+      vendor_type: v.vendor_type || 'vendor',
       contact_person: v.contact_person || '',
       phone: v.phone,
       email: v.email || '',
-      status: v.status,
+      address: v.address || '',
+      pan_vat: v.pan_vat || '',
+      notes: v.notes || '',
     });
     setModalOpen(true);
   }
@@ -98,7 +121,7 @@ export default function VendorsPage() {
         toast.success('Vendor created');
       }
       setModalOpen(false);
-      await loadVendors();
+      await load();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save vendor');
     } finally {
@@ -111,41 +134,112 @@ export default function VendorsPage() {
     try {
       await api.delete(`/companies/${companyId}/vendors/${id}`);
       toast.success('Vendor deleted');
-      await loadVendors();
+      await load();
     } catch {
       toast.error('Failed to delete vendor');
     }
   }
 
+  const filtered = useMemo(() => {
+    return vendors.filter((v) => {
+      const active = (v.is_active ?? v.status === 'active') !== false;
+      if (statusFilter === 'active' && !active) return false;
+      if (statusFilter === 'inactive' && active) return false;
+      if (typeFilter !== 'all' && (v.vendor_type ?? '').toLowerCase() !== typeFilter) return false;
+      if (search) {
+        const q = search.toLowerCase();
+        if (
+          !v.name.toLowerCase().includes(q) &&
+          !(v.contact_person ?? '').toLowerCase().includes(q) &&
+          !(v.email ?? '').toLowerCase().includes(q)
+        )
+          return false;
+      }
+      return true;
+    });
+  }, [vendors, search, typeFilter, statusFilter]);
+
+  const activeCount = vendors.filter((v) => (v.is_active ?? v.status === 'active') !== false).length;
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Vendors &amp; Clients</h1>
-          <p className="text-sm text-muted-foreground">Manage suppliers and customers</p>
+          <h1 className="text-2xl font-bold">Vendors / Clients</h1>
+          <p className="text-sm text-muted-foreground">
+            Manage vendors and clients for COD deliveries and cashouts
+          </p>
         </div>
         <Button onClick={openCreate}>
-          <Plus className="mr-2 h-4 w-4" /> New Vendor
+          <Plus className="mr-2 h-4 w-4" /> Add Vendor
         </Button>
       </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <StatCard title="Total Vendors" value={String(vendors.length)} icon={<Store className="h-4 w-4 text-blue-500" />} />
+        <StatCard title="Active Vendors" value={String(activeCount)} icon={<Store className="h-4 w-4 text-emerald-500" />} />
+        <StatCard
+          title="Total COD Cashout"
+          value={formatCurrency(codTotal)}
+          icon={<Truck className="h-4 w-4 text-orange-500" />}
+        />
+      </div>
+
+      <Card>
+        <CardContent className="pt-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                className="pl-9"
+                placeholder="Search by name, contact, email..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <Select value={typeFilter} onValueChange={setTypeFilter}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Types</SelectItem>
+                <SelectItem value="vendor">Vendor</SelectItem>
+                <SelectItem value="client">Client</SelectItem>
+                <SelectItem value="both">Both</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="active">Active</SelectItem>
+                <SelectItem value="inactive">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <Store className="h-4 w-4" /> Directory
+            <Store className="h-4 w-4" /> Vendors &amp; Clients
           </CardTitle>
         </CardHeader>
         <CardContent>
           {isLoading ? (
             <div className="space-y-2">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="h-12 rounded bg-muted animate-pulse" />
-              ))}
+              {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
-          ) : vendors.length === 0 ? (
+          ) : filtered.length === 0 ? (
             <div className="flex flex-col items-center py-10 text-center">
               <Store className="h-10 w-10 text-muted-foreground/40 mb-2" />
-              <p className="text-sm text-muted-foreground">No vendors yet</p>
+              <p className="text-sm text-muted-foreground">
+                {vendors.length === 0 ? 'No vendors found' : 'No matches'}
+              </p>
+              {vendors.length === 0 && (
+                <Button className="mt-4" onClick={openCreate}>
+                  <Plus className="mr-2 h-4 w-4" /> Add First Vendor
+                </Button>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -162,35 +256,38 @@ export default function VendorsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {vendors.map((v) => (
-                    <tr key={v.id} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-3 px-3 font-medium">{v.name}</td>
-                      <td className="py-3 px-3 capitalize text-muted-foreground">{v.type}</td>
-                      <td className="py-3 px-3 text-muted-foreground">{v.contact_person || '—'}</td>
-                      <td className="py-3 px-3 text-muted-foreground">{v.phone}</td>
-                      <td className="py-3 px-3 text-muted-foreground">{v.email || '—'}</td>
-                      <td className="py-3 px-3">
-                        <Badge variant={v.status === 'active' ? 'default' : 'secondary'}>
-                          {v.status}
-                        </Badge>
-                      </td>
-                      <td className="py-3 px-3 text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" onClick={() => openEdit(v)}>
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-red-600 hover:text-red-700"
-                            onClick={() => handleDelete(v.id)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {filtered.map((v) => {
+                    const active = (v.is_active ?? v.status === 'active') !== false;
+                    return (
+                      <tr key={v.id} className="border-b last:border-0 hover:bg-muted/40">
+                        <td className="py-3 px-3 font-medium">{v.name}</td>
+                        <td className="py-3 px-3 capitalize text-muted-foreground">{v.vendor_type || '—'}</td>
+                        <td className="py-3 px-3 text-muted-foreground">{v.contact_person || '—'}</td>
+                        <td className="py-3 px-3 text-muted-foreground">{v.phone}</td>
+                        <td className="py-3 px-3 text-muted-foreground">{v.email || '—'}</td>
+                        <td className="py-3 px-3">
+                          <Badge variant={active ? 'default' : 'secondary'}>
+                            {active ? 'active' : 'inactive'}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <div className="flex justify-end gap-1">
+                            <Button size="sm" variant="ghost" onClick={() => openEdit(v)}>
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-red-600 hover:text-red-700"
+                              onClick={() => handleDelete(v.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -199,55 +296,43 @@ export default function VendorsPage() {
       </Card>
 
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editingId ? 'Edit Vendor' : 'New Vendor'}</DialogTitle>
+            <DialogTitle>{editingId ? 'Edit Vendor' : 'Add New Vendor'}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-4">
             <div className="space-y-2">
-              <Label>Name</Label>
+              <Label>Vendor / Client Name</Label>
               <Input
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
+                placeholder="e.g. ABC Logistics"
                 required
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label>Type</Label>
-                <Select value={form.type} onValueChange={(v) => setForm({ ...form, type: v })}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
+                <Select
+                  value={form.vendor_type}
+                  onValueChange={(v) => setForm({ ...form, vendor_type: v })}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="supplier">Supplier</SelectItem>
-                    <SelectItem value="customer">Customer</SelectItem>
+                    <SelectItem value="vendor">Vendor</SelectItem>
+                    <SelectItem value="client">Client</SelectItem>
                     <SelectItem value="both">Both</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label>Status</Label>
-                <Select
-                  value={form.status}
-                  onValueChange={(v) => setForm({ ...form, status: v as 'active' | 'inactive' })}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="active">Active</SelectItem>
-                    <SelectItem value="inactive">Inactive</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Label>Contact Person</Label>
+                <Input
+                  value={form.contact_person}
+                  onChange={(e) => setForm({ ...form, contact_person: e.target.value })}
+                  placeholder="Full name"
+                />
               </div>
-            </div>
-            <div className="space-y-2">
-              <Label>Contact Person</Label>
-              <Input
-                value={form.contact_person}
-                onChange={(e) => setForm({ ...form, contact_person: e.target.value })}
-              />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
@@ -267,17 +352,34 @@ export default function VendorsPage() {
                 />
               </div>
             </div>
+            <div className="space-y-2">
+              <Label>Address</Label>
+              <Input
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>PAN / VAT No</Label>
+              <Input
+                value={form.pan_vat}
+                onChange={(e) => setForm({ ...form, pan_vat: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Notes (internal)</Label>
+              <Textarea
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                rows={2}
+              />
+            </div>
             <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setModalOpen(false)}
-                disabled={saving}
-              >
+              <Button type="button" variant="outline" onClick={() => setModalOpen(false)} disabled={saving}>
                 Cancel
               </Button>
               <Button type="submit" disabled={saving}>
-                {saving ? 'Saving...' : editingId ? 'Update' : 'Create'}
+                {saving ? 'Saving...' : editingId ? 'Update' : 'Add Vendor'}
               </Button>
             </div>
           </form>

@@ -144,6 +144,9 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::get('/dms-sync/config', [DmsSyncController::class, 'config']);
                 Route::get('/dms-sync/logs', [DmsSyncController::class, 'logs']);
                 Route::get('/intercompany', [IntercompanyController::class, 'index']);
+                Route::post('/intercompany', [IntercompanyController::class, 'store'])->middleware('throttle:api-write');
+                Route::put('/intercompany/{id}', [IntercompanyController::class, 'update'])->middleware('throttle:api-write');
+                Route::delete('/intercompany/{id}', [IntercompanyController::class, 'destroy'])->middleware('throttle:api-write');
                 Route::get('/transactions/{transactionId}/comments', [CommentController::class, 'index']);
                 Route::get('/entry-logs', [EntryLogController::class, 'index']);
             });
