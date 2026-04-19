@@ -29,13 +29,19 @@ interface Transaction {
   id: number;
   date: string;
   particulars: string;
-  category: string;
+  category?: { id: string | number; name: string } | string | null;
   category_id: number;
   amount: number;
   type: 'income' | 'expense';
   payment_method: string;
   status: string;
   reference?: string;
+}
+
+function categoryName(c: Transaction['category']): string {
+  if (!c) return '';
+  if (typeof c === 'string') return c;
+  return c.name ?? '';
 }
 
 interface Category {
@@ -278,7 +284,7 @@ export default function TransactionsPage() {
                     <tr key={t.id} className="border-b last:border-0 hover:bg-muted/40">
                       <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
                       <td className="py-3 px-3 font-medium">{t.particulars}</td>
-                      <td className="py-3 px-3 text-muted-foreground">{t.category}</td>
+                      <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
                       <td className="py-3 px-3 capitalize text-muted-foreground">{t.payment_method}</td>
                       <td className="py-3 px-3">
                         <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>

@@ -36,11 +36,17 @@ interface Transaction {
   id: number;
   date: string;
   particulars: string;
-  category?: string;
+  category?: { id: string | number; name: string } | string | null;
   amount: number;
   type: 'income' | 'expense';
   payment_method?: string;
   status?: string;
+}
+
+function categoryName(c: Transaction['category']): string {
+  if (!c) return '';
+  if (typeof c === 'string') return c;
+  return c.name ?? '';
 }
 
 interface ChartEntry {
@@ -170,7 +176,7 @@ export default function CompanyDashboard() {
                     <p className="text-sm font-medium">{t.particulars}</p>
                     <p className="text-xs text-muted-foreground">
                       {formatDate(t.date)}
-                      {t.category && ` · ${t.category}`}
+                      {categoryName(t.category) && ` · ${categoryName(t.category)}`}
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
