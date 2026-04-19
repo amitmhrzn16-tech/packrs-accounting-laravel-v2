@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Banknote, Check } from 'lucide-react';
+import AttachmentManager from '@/components/AttachmentManager';
+import EntryLogDialog from '@/components/EntryLogDialog';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
@@ -248,7 +250,13 @@ export default function SalaryPage() {
                         <Badge variant={s.status === 'paid' ? 'default' : 'secondary'}>{s.status}</Badge>
                       </td>
                       <td className="py-3 px-3 text-right">
-                        <div className="flex justify-end gap-1">
+                        <div className="flex justify-end items-center gap-1">
+                          <AttachmentManager entityType="salary_payment" entityId={s.id} compact />
+                          <EntryLogDialog
+                            module="salary_payments"
+                            entryId={s.id}
+                            companyId={companyId}
+                          />
                           {s.status === 'pending' && (
                             <Button
                               size="sm"

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Truck, AlertCircle } from 'lucide-react';
+import { Plus, Pencil, Trash2, Truck, AlertCircle, CheckCircle2 } from 'lucide-react';
+import AttachmentManager from '@/components/AttachmentManager';
+import EntryLogDialog from '@/components/EntryLogDialog';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -170,6 +172,16 @@ export default function CodCashoutPage() {
     }
   }
 
+  async function handleApprove(id: string) {
+    try {
+      await api.put(`/companies/${companyId}/cod-cashouts/${id}`, { status: 'completed' });
+      toast.success('Completed');
+      await loadData();
+    } catch {
+      toast.error('Failed to mark completed');
+    }
+  }
+
   const totals = cashouts.reduce(
     (acc, c) => ({
       cod: acc.cod + Number(c.total_cod_payment ?? 0),
@@ -262,7 +274,24 @@ export default function CodCashoutPage() {
                           </Badge>
                         </td>
                         <td className="py-3 px-3 text-right">
-                          <div className="flex justify-end gap-1">
+                          <div className="flex justify-end items-center gap-1">
+                            <AttachmentManager entityType="cod_cashout" entityId={c.id} compact />
+                            <EntryLogDialog
+                              module="cod_cashouts"
+                              entryId={c.id}
+                              companyId={companyId}
+                            />
+                            {c.status !== 'completed' && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-emerald-600"
+                                onClick={() => handleApprove(c.id)}
+                                title="Mark completed"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
                             <Button size="sm" variant="ghost" onClick={() => openEdit(c)}>
                               <Pencil className="h-3.5 w-3.5" />
                             </Button>

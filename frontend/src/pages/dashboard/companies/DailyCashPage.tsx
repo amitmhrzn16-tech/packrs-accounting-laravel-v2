@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Coins } from 'lucide-react';
+import AttachmentManager from '@/components/AttachmentManager';
+import EntryLogDialog from '@/components/EntryLogDialog';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -253,7 +255,13 @@ export default function DailyCashPage() {
                         </Badge>
                       </td>
                       <td className="py-3 px-3 text-right">
-                        <div className="flex justify-end gap-1">
+                        <div className="flex justify-end items-center gap-1">
+                          <AttachmentManager entityType="daily_cash" entityId={d.id} compact />
+                          <EntryLogDialog
+                            module="daily_cash"
+                            entryId={d.id}
+                            companyId={companyId}
+                          />
                           {d.status === 'pending' && (
                             <>
                               <Button size="sm" variant="ghost" className="text-emerald-600" onClick={() => handleStatusChange(d.id, 'approved')}>

@@ -23,7 +23,9 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
+import AttachmentManager from '@/components/AttachmentManager';
+import EntryLogDialog from '@/components/EntryLogDialog';
 
 interface Advance {
   id: number;
@@ -148,6 +150,16 @@ export default function AdvancesPage() {
     }
   }
 
+  async function handleApprove(id: number) {
+    try {
+      await api.put(`/companies/${companyId}/advance-payments/${id}`, { status: 'approved' });
+      toast.success('Approved');
+      await loadData();
+    } catch {
+      toast.error('Failed to approve');
+    }
+  }
+
   function openRecovery(id: number) {
     setRecoveryId(id);
     setRecoveryAmount('');
@@ -226,7 +238,24 @@ export default function AdvancesPage() {
                         </Badge>
                       </td>
                       <td className="py-3 px-3 text-right">
-                        <div className="flex justify-end gap-1">
+                        <div className="flex justify-end items-center gap-1">
+                          <AttachmentManager entityType="advance_payment" entityId={a.id} compact />
+                          <EntryLogDialog
+                            module="advance_payments"
+                            entryId={a.id}
+                            companyId={companyId}
+                          />
+                          {(a as any).status !== 'approved' && (a as any).status !== 'recovered' && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-emerald-600"
+                              onClick={() => handleApprove(a.id)}
+                              title="Approve"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                           {a.status !== 'recovered' && (
                             <Button
                               size="sm"

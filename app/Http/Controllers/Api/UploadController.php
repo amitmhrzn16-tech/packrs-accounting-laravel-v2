@@ -18,27 +18,26 @@ class UploadController extends Controller
         $validated = $request->validate([
             'file' => 'required|file|mimes:jpeg,png,jpg,pdf|max:10240', // 10MB max
             'entity_type' => 'nullable|string',
-            'entity_id' => 'nullable|integer',
+            'entity_id' => 'nullable|string',
         ]);
 
-        $file = $validated['file'];
+        $file = $request->file('file');
         $fileName = time() . '_' . $file->getClientOriginalName();
-
         $path = $file->storeAs('uploads', $fileName, 'public');
 
         $attachment = Attachment::create([
-            'file_path' => $path,
-            'file_name' => $file->getClientOriginalName(),
-            'file_size' => $file->getSize(),
-            'mime_type' => $file->getMimeType(),
             'entity_type' => $validated['entity_type'] ?? null,
             'entity_id' => $validated['entity_id'] ?? null,
-            'uploaded_by' => auth()->id(),
+            'url' => Storage::url($path),
+            'file_name' => $file->getClientOriginalName(),
+            'file_size' => $file->getSize(),
+            'file_type' => $file->getMimeType(),
+            'created_by_id' => $request->user()->id,
         ]);
 
         return response()->json([
             'attachment' => $attachment,
-            'url' => Storage::url($path),
+            'url' => $attachment->url,
         ], 201);
     }
 
@@ -57,9 +56,7 @@ class UploadController extends Controller
             $query->where('entity_id', $request->entity_id);
         }
 
-        $attachments = $query->orderBy('created_at', 'desc')
-            ->with('uploadedByUser')
-            ->paginate(50);
+        $attachments = $query->orderBy('created_at', 'desc')->paginate(50);
 
         return response()->json($attachments);
     }

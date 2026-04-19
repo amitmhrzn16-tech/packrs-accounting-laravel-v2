@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, TrendingUp, TrendingDown, Search } from 'lucide-react';
+import { Plus, Pencil, Trash2, TrendingUp, TrendingDown, Search, CheckCircle2 } from 'lucide-react';
+import AttachmentManager from '@/components/AttachmentManager';
+import EntryLogDialog from '@/components/EntryLogDialog';
+import CommentThread from '@/components/CommentThread';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -35,6 +38,7 @@ interface Transaction {
   type: 'income' | 'expense';
   payment_method: string;
   reference?: string;
+  status?: 'pending' | 'approved' | 'rejected';
 }
 
 function categoryName(c: Transaction['category']): string {
@@ -154,6 +158,16 @@ export default function TypedTransactionsPage({ type }: Props) {
     }
   }
 
+  async function handleApprove(id: number) {
+    try {
+      await api.put(`/companies/${companyId}/transactions/${id}`, { status: 'approved' });
+      toast.success('Approved');
+      await loadData();
+    } catch {
+      toast.error('Failed to approve');
+    }
+  }
+
   const isIncome = type === 'income';
   const total = transactions.reduce((sum, t) => sum + Number(t.amount), 0);
   const count = transactions.length;
@@ -233,6 +247,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Method</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                   </tr>
                 </thead>
@@ -248,8 +263,35 @@ export default function TypedTransactionsPage({ type }: Props) {
                       <td className={`py-3 px-3 text-right font-semibold ${isIncome ? 'text-emerald-600' : 'text-red-600'}`}>
                         {formatCurrency(Number(t.amount))}
                       </td>
+                      <td className="py-3 px-3">
+                        <Badge
+                          variant={
+                            t.status === 'approved'
+                              ? 'default'
+                              : t.status === 'rejected'
+                              ? 'destructive'
+                              : 'secondary'
+                          }
+                        >
+                          {t.status ?? 'pending'}
+                        </Badge>
+                      </td>
                       <td className="py-3 px-3 text-right">
-                        <div className="flex justify-end gap-1">
+                        <div className="flex justify-end items-center gap-1">
+                          <AttachmentManager entityType="transaction" entityId={t.id} compact />
+                          <CommentThread transactionId={t.id} />
+                          <EntryLogDialog module="transactions" entryId={t.id} companyId={companyId} />
+                          {t.status !== 'approved' && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-emerald-600"
+                              onClick={() => handleApprove(t.id)}
+                              title="Approve"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                           <Button size="sm" variant="ghost" onClick={() => openEdit(t)}>
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
