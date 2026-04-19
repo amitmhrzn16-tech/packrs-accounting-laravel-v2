@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useParams, Outlet } from 'react-router-dom';
 import api from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 import { Sidebar } from './Sidebar';
 import { MainContent } from './MainContent';
+import { PinGate } from '@/components/pin/PinGate';
 
 export default function DashboardLayout() {
   const { companyId } = useParams();
+  const { user } = useAuth();
   const [companyName, setCompanyName] = useState<string | undefined>(undefined);
 
   useEffect(() => {
@@ -29,7 +32,7 @@ export default function DashboardLayout() {
     };
   }, [companyId]);
 
-  return (
+  const content = (
     <div className="flex min-h-screen bg-background">
       <Sidebar companyId={companyId} companyName={companyName} />
       <MainContent>
@@ -39,4 +42,14 @@ export default function DashboardLayout() {
       </MainContent>
     </div>
   );
+
+  if (companyId) {
+    return (
+      <PinGate companyId={companyId} companyName={companyName} userName={user?.name}>
+        {content}
+      </PinGate>
+    );
+  }
+
+  return content;
 }
