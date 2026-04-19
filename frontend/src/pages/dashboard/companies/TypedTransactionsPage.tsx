@@ -168,6 +168,29 @@ export default function TypedTransactionsPage({ type }: Props) {
     }
   }
 
+  async function handleBulkApprove() {
+    const pending = transactions.filter((t) => (t.status ?? 'pending') === 'pending');
+    if (pending.length === 0) {
+      toast.info('No pending entries');
+      return;
+    }
+    if (!confirm(`Approve all ${pending.length} pending ${type} ${pending.length === 1 ? 'entry' : 'entries'}?`)) {
+      return;
+    }
+    try {
+      await Promise.all(
+        pending.map((t) =>
+          api.put(`/companies/${companyId}/transactions/${t.id}`, { status: 'approved' })
+        )
+      );
+      toast.success(`${pending.length} entries approved`);
+      await loadData();
+    } catch {
+      toast.error('Some approvals failed — refresh to see status');
+      await loadData();
+    }
+  }
+
   const isIncome = type === 'income';
   const total = transactions.reduce((sum, t) => sum + Number(t.amount), 0);
   const count = transactions.length;
@@ -183,9 +206,17 @@ export default function TypedTransactionsPage({ type }: Props) {
             {isIncome ? 'Track revenue and money coming in' : 'Track expenses and money going out'}
           </p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="mr-2 h-4 w-4" /> New {isIncome ? 'Income' : 'Expense'}
-        </Button>
+        <div className="flex items-center gap-2">
+          {pendingCount > 0 && (
+            <Button variant="outline" onClick={handleBulkApprove}>
+              <CheckCircle2 className="mr-2 h-4 w-4 text-emerald-600" />
+              Verify {pendingCount} Pending
+            </Button>
+          )}
+          <Button onClick={openCreate}>
+            <Plus className="mr-2 h-4 w-4" /> New {isIncome ? 'Income' : 'Expense'}
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -263,7 +294,14 @@ export default function TypedTransactionsPage({ type }: Props) {
                 </thead>
                 <tbody>
                   {transactions.map((t) => (
-                    <tr key={t.id} className="border-b last:border-0 hover:bg-muted/40">
+                    <tr
+                      key={t.id}
+                      className={`border-b last:border-0 hover:bg-muted/40 ${
+                        (t.status ?? 'pending') === 'pending'
+                          ? 'bg-amber-50/40'
+                          : ''
+                      }`}
+                    >
                       <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
                       <td className="py-3 px-3 font-medium">{t.particulars}</td>
                       <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
