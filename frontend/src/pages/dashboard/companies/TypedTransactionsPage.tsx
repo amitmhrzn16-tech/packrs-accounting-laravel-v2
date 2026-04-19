@@ -171,7 +171,8 @@ export default function TypedTransactionsPage({ type }: Props) {
   const isIncome = type === 'income';
   const total = transactions.reduce((sum, t) => sum + Number(t.amount), 0);
   const count = transactions.length;
-  const avg = count ? total / count : 0;
+  const approvedCount = transactions.filter((t) => t.status === 'approved').length;
+  const pendingCount = transactions.filter((t) => (t.status ?? 'pending') === 'pending').length;
 
   return (
     <div className="space-y-6">
@@ -187,7 +188,7 @@ export default function TypedTransactionsPage({ type }: Props) {
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard
           title={`Total ${isIncome ? 'Income' : 'Expenses'}`}
           value={formatCurrency(total)}
@@ -199,8 +200,17 @@ export default function TypedTransactionsPage({ type }: Props) {
             )
           }
         />
-        <StatCard title="Entries" value={String(count)} icon={<TrendingUp className="h-4 w-4 text-blue-500" />} />
-        <StatCard title="Average" value={formatCurrency(avg)} icon={<TrendingUp className="h-4 w-4 text-indigo-500" />} />
+        <StatCard title="Total Entries" value={String(count)} icon={<TrendingUp className="h-4 w-4 text-blue-500" />} />
+        <StatCard
+          title="Approved"
+          value={String(approvedCount)}
+          icon={<CheckCircle2 className="h-4 w-4 text-emerald-500" />}
+        />
+        <StatCard
+          title="Pending"
+          value={String(pendingCount)}
+          icon={<CheckCircle2 className={`h-4 w-4 ${pendingCount > 0 ? 'text-red-500' : 'text-muted-foreground'}`} />}
+        />
       </div>
 
       <Card>

@@ -36,6 +36,7 @@ interface Transaction {
   payment_method: string;
   status: string;
   reference?: string;
+  is_reconciled?: boolean;
 }
 
 function categoryName(c: Transaction['category']): string {
@@ -76,6 +77,8 @@ export default function TransactionsPage() {
     category: 'all',
     paymentMethod: 'all',
     search: '',
+    start_date: '',
+    end_date: '',
   });
 
   useEffect(() => {
@@ -90,6 +93,8 @@ export default function TransactionsPage() {
       if (filters.category !== 'all') params.category_id = filters.category;
       if (filters.paymentMethod !== 'all') params.payment_method = filters.paymentMethod;
       if (filters.search) params.search = filters.search;
+      if (filters.start_date) params.start_date = filters.start_date;
+      if (filters.end_date) params.end_date = filters.end_date;
 
       const [txRes, catRes] = await Promise.all([
         api.get(`/companies/${companyId}/transactions`, { params }),
@@ -243,6 +248,42 @@ export default function TransactionsPage() {
               </div>
             </div>
           </div>
+          <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="space-y-2">
+              <Label>Date From</Label>
+              <Input
+                type="date"
+                value={filters.start_date}
+                onChange={(e) => setFilters({ ...filters, start_date: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Date To</Label>
+              <Input
+                type="date"
+                value={filters.end_date}
+                onChange={(e) => setFilters({ ...filters, end_date: e.target.value })}
+              />
+            </div>
+            <div className="flex items-end">
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() =>
+                  setFilters({
+                    type: 'all',
+                    category: 'all',
+                    paymentMethod: 'all',
+                    search: '',
+                    start_date: '',
+                    end_date: '',
+                  })
+                }
+              >
+                Clear Filters
+              </Button>
+            </div>
+          </div>
         </CardContent>
       </Card>
 
@@ -276,6 +317,7 @@ export default function TransactionsPage() {
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Method</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                    <th className="py-2 px-3 text-center font-semibold text-muted-foreground">Reconciled</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                   </tr>
                 </thead>
@@ -297,6 +339,13 @@ export default function TransactionsPage() {
                         }`}
                       >
                         {formatCurrency(Number(t.amount))}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        {t.is_reconciled ? (
+                          <span className="text-emerald-600">✓</span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-right">
                         <div className="flex justify-end items-center gap-1">
