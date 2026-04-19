@@ -8,6 +8,8 @@ use App\Http\Controllers\Api\GlReportController;
 use App\Http\Controllers\Api\JournalEntryController;
 use App\Http\Controllers\Api\BankAccountController;
 use App\Http\Controllers\Api\BankReconciliationController;
+use App\Http\Controllers\Api\CashReconciliationController;
+use App\Http\Controllers\Api\ContraEntryController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\ChatController;
 use App\Http\Controllers\Api\CodCashoutController;
@@ -195,6 +197,20 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::post('/bank-reconciliations', [GlBankReconciliationController::class, 'start']);
                     Route::post('/bank-reconciliations/{reconId}/complete', [GlBankReconciliationController::class, 'complete']);
                 });
+            });
+
+            // === Contra entries & cash reconciliation (no module gate — always available) ===
+            Route::middleware('throttle:api-read')->group(function () {
+                Route::get('/contra-entries', [ContraEntryController::class, 'index']);
+                Route::get('/cash-reconciliations', [CashReconciliationController::class, 'index']);
+            });
+            Route::middleware('throttle:api-write')->group(function () {
+                Route::post('/contra-entries', [ContraEntryController::class, 'store']);
+                Route::put('/contra-entries/{id}', [ContraEntryController::class, 'update']);
+                Route::delete('/contra-entries/{id}', [ContraEntryController::class, 'destroy']);
+                Route::post('/cash-reconciliations', [CashReconciliationController::class, 'store']);
+                Route::put('/cash-reconciliations/{id}', [CashReconciliationController::class, 'update']);
+                Route::delete('/cash-reconciliations/{id}', [CashReconciliationController::class, 'destroy']);
             });
 
             // === ar module (Sales / Invoices) ===
