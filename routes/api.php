@@ -87,8 +87,10 @@ Route::middleware('auth:sanctum')->group(function () {
 
         // Users (admin)
         Route::get('/users', [UserController::class, 'index'])->middleware('throttle:api-read');
+        Route::post('/users', [UserController::class, 'store'])->middleware('throttle:api-write');
         Route::get('/users/{id}', [UserController::class, 'show'])->middleware('throttle:api-read');
         Route::put('/users/{id}', [UserController::class, 'update'])->middleware('throttle:api-write');
+        Route::delete('/users/{id}', [UserController::class, 'destroy'])->middleware('throttle:api-write');
         Route::get('/users/{id}/companies', [UserController::class, 'userCompanies'])->middleware('throttle:api-read');
 
         // Companies (global)

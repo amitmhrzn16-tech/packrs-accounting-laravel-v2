@@ -1,10 +1,20 @@
 import { useEffect, useState } from 'react';
-import { ShieldAlert, Users as UsersIcon } from 'lucide-react';
+import { Plus, ShieldAlert, Trash2, Users as UsersIcon } from 'lucide-react';
+import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import api from '@/lib/api';
 import { formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Select,
   SelectContent,
@@ -35,12 +45,22 @@ const roleDisplayNames: Record<string, string> = {
   viewer: 'Viewer',
 };
 
+const emptyForm = {
+  name: '',
+  email: '',
+  password: '',
+  role: 'accountant' as User['role'],
+};
+
 export default function UsersPage() {
   const { user: currentUser } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updatingUserId, setUpdatingUserId] = useState<number | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [form, setForm] = useState(emptyForm);
 
   useEffect(() => {
     loadUsers();
@@ -57,6 +77,37 @@ export default function UsersPage() {
       setError('Failed to load users. Please try again.');
     } finally {
       setIsLoading(false);
+    }
+  }
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    if (form.password.length < 6) {
+      toast.error('Password must be at least 6 characters');
+      return;
+    }
+    try {
+      setSaving(true);
+      await api.post('/users', form);
+      toast.success('User created');
+      setModalOpen(false);
+      setForm(emptyForm);
+      await loadUsers();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to create user');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(userId: number) {
+    if (!confirm('Delete this user? This cannot be undone.')) return;
+    try {
+      await api.delete(`/users/${userId}`);
+      toast.success('User deleted');
+      await loadUsers();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to delete user');
     }
   }
 
@@ -90,10 +141,85 @@ export default function UsersPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Users</h1>
-        <p className="text-sm text-muted-foreground">Manage system users and their roles</p>
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">User Management</h1>
+          <p className="text-sm text-muted-foreground">Manage system users and their roles</p>
+        </div>
+        <Button onClick={() => setModalOpen(true)}>
+          <Plus className="mr-2 h-4 w-4" /> Create User
+        </Button>
       </div>
+
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Create New User</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreate} className="space-y-4">
+            <div className="space-y-2">
+              <Label>Name</Label>
+              <Input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Email</Label>
+              <Input
+                type="email"
+                value={form.email}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Role</Label>
+              <Select
+                value={form.role}
+                onValueChange={(v) => setForm({ ...form, role: v as User['role'] })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="super_admin">Super Admin</SelectItem>
+                  <SelectItem value="company_admin">Company Admin</SelectItem>
+                  <SelectItem value="accountant">Accountant</SelectItem>
+                  <SelectItem value="viewer">Viewer</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Initial Password</Label>
+              <Input
+                type="password"
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                placeholder="At least 6 characters"
+                required
+              />
+              <p className="text-xs text-muted-foreground">
+                The user can change this from their Account page after signing in.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setModalOpen(false)}
+                disabled={saving}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? 'Creating...' : 'Create User'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {error && (
         <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -129,6 +255,7 @@ export default function UsersPage() {
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Role</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Created</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Change Role</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -156,6 +283,18 @@ export default function UsersPage() {
                             <SelectItem value="viewer">Viewer</SelectItem>
                           </SelectContent>
                         </Select>
+                      </td>
+                      <td className="py-3 px-3 text-right">
+                        {u.id !== (currentUser as any)?.id && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-red-600 hover:text-red-700"
+                            onClick={() => handleDelete(u.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   ))}
