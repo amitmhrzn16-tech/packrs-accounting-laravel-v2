@@ -1,177 +1,170 @@
-import React, { useState, useEffect } from 'react'
-import { useAuth } from '@/contexts/AuthContext'
-import api from '@/lib/api'
-import { formatDate } from '@/lib/utils'
-import { Card, Table, Select, Tag, Typography, Empty, Spin, Result } from 'antd'
-import { UserOutlined } from '@ant-design/icons'
+import { useEffect, useState } from 'react';
+import { ShieldAlert, Users as UsersIcon } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import api from '@/lib/api';
+import { formatDate } from '@/lib/utils';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 interface User {
-  id: number
-  name: string
-  email: string
-  role: 'super_admin' | 'company_admin' | 'accountant' | 'viewer'
-  created_at: string
+  id: number;
+  name: string;
+  email: string;
+  role: 'super_admin' | 'company_admin' | 'accountant' | 'viewer';
+  created_at: string;
 }
 
-const roleColors: Record<string, string> = {
-  super_admin: 'red',
-  company_admin: 'blue',
-  accountant: 'green',
-  viewer: 'default',
-}
+const roleVariant: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
+  super_admin: 'destructive',
+  company_admin: 'default',
+  accountant: 'secondary',
+  viewer: 'outline',
+};
 
 const roleDisplayNames: Record<string, string> = {
   super_admin: 'Super Admin',
   company_admin: 'Company Admin',
   accountant: 'Accountant',
   viewer: 'Viewer',
-}
-
-const { Title, Text } = Typography
+};
 
 export default function UsersPage() {
-  const { user: currentUser } = useAuth()
-  const [users, setUsers] = useState<User[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [updatingUserId, setUpdatingUserId] = useState<number | null>(null)
+  const { user: currentUser } = useAuth();
+  const [users, setUsers] = useState<User[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [updatingUserId, setUpdatingUserId] = useState<number | null>(null);
 
   useEffect(() => {
-    loadUsers()
-  }, [])
+    loadUsers();
+  }, []);
 
-  const loadUsers = async () => {
+  async function loadUsers() {
     try {
-      setIsLoading(true)
-      setError(null)
-      const response = await api.get('/users')
-      const payload = response.data?.data ?? response.data
-      setUsers(Array.isArray(payload) ? payload : [])
-    } catch (err) {
-      setError('Failed to load users. Please try again.')
-      console.error('Error loading users:', err)
+      setIsLoading(true);
+      setError(null);
+      const res = await api.get('/users');
+      const payload = res.data?.data ?? res.data;
+      setUsers(Array.isArray(payload) ? payload : []);
+    } catch {
+      setError('Failed to load users. Please try again.');
     } finally {
-      setIsLoading(false)
+      setIsLoading(false);
     }
   }
 
-  const handleRoleChange = async (userId: number, newRole: string) => {
+  async function handleRoleChange(userId: number, newRole: string) {
     try {
-      setUpdatingUserId(userId)
-      await api.put(`/users/${userId}`, { role: newRole })
-      setUsers(
-        users.map((u) =>
-          u.id === userId
-            ? { ...u, role: newRole as User['role'] }
-            : u
-        )
-      )
-    } catch (err) {
-      setError('Failed to update user role. Please try again.')
-      console.error('Error updating user:', err)
+      setUpdatingUserId(userId);
+      await api.put(`/users/${userId}`, { role: newRole });
+      setUsers((prev) =>
+        prev.map((u) => (u.id === userId ? { ...u, role: newRole as User['role'] } : u))
+      );
+    } catch {
+      setError('Failed to update user role.');
     } finally {
-      setUpdatingUserId(null)
+      setUpdatingUserId(null);
     }
   }
 
   if (currentUser?.role !== 'super_admin') {
     return (
-      <Result
-        status="403"
-        title="Access Denied"
-        subTitle="Only super admins can access user management"
-        style={{ marginTop: '48px' }}
-      />
-    )
-  }
-
-  const columns = [
-    {
-      title: 'Name',
-      dataIndex: 'name',
-      key: 'name',
-      render: (text: string) => <Text strong>{text}</Text>,
-    },
-    {
-      title: 'Email',
-      dataIndex: 'email',
-      key: 'email',
-      render: (text: string) => <Text type="secondary">{text}</Text>,
-    },
-    {
-      title: 'Role',
-      dataIndex: 'role',
-      key: 'role',
-      render: (role: string) => (
-        <Tag color={roleColors[role]}>{roleDisplayNames[role]}</Tag>
-      ),
-    },
-    {
-      title: 'Created',
-      dataIndex: 'created_at',
-      key: 'created_at',
-      render: (date: string) => <Text type="secondary">{formatDate(date)}</Text>,
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      render: (_: any, record: User) => (
-        <Select
-          value={record.role}
-          onChange={(value) => handleRoleChange(record.id, value)}
-          disabled={updatingUserId === record.id}
-          style={{ width: '160px' }}
-        >
-          <Select.Option value="super_admin">Super Admin</Select.Option>
-          <Select.Option value="company_admin">Company Admin</Select.Option>
-          <Select.Option value="accountant">Accountant</Select.Option>
-          <Select.Option value="viewer">Viewer</Select.Option>
-        </Select>
-      ),
-    },
-  ]
-
-  if (isLoading) {
-    return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-        <Spin size="large" />
-      </div>
-    )
+      <Card>
+        <CardContent className="flex flex-col items-center justify-center py-20 text-center">
+          <ShieldAlert className="h-12 w-12 text-red-500 mb-3" />
+          <h2 className="text-xl font-bold mb-1">Access Denied</h2>
+          <p className="text-sm text-muted-foreground">
+            Only super admins can access user management
+          </p>
+        </CardContent>
+      </Card>
+    );
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+    <div className="space-y-6">
       <div>
-        <Title level={1} style={{ margin: 0, fontSize: '32px', fontWeight: 'bold' }}>
-          Users
-        </Title>
-        <Text type="secondary" style={{ marginTop: '8px', display: 'block' }}>
-          Manage system users and their roles
-        </Text>
+        <h1 className="text-2xl font-bold">Users</h1>
+        <p className="text-sm text-muted-foreground">Manage system users and their roles</p>
       </div>
 
       {error && (
-        <Card style={{ borderColor: '#ff4d4f', backgroundColor: '#fff2f0', padding: '16px' }}>
-          <Text style={{ color: '#ff4d4f' }}>{error}</Text>
-        </Card>
+        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {error}
+        </div>
       )}
 
       <Card>
-        <Table
-          columns={columns}
-          dataSource={users}
-          rowKey="id"
-          locale={{
-            emptyText: (
-              <div style={{ textAlign: 'center', padding: '32px 0' }}>
-                <UserOutlined style={{ fontSize: '48px', color: '#d9d9d9' }} />
-                <p style={{ color: '#999', marginTop: '16px' }}>No users found</p>
-              </div>
-            ),
-          }}
-          pagination={false}
-        />
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <UsersIcon className="h-4 w-4" /> All Users
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="space-y-2">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-12 rounded bg-muted animate-pulse" />
+              ))}
+            </div>
+          ) : users.length === 0 ? (
+            <div className="flex flex-col items-center py-10 text-center">
+              <UsersIcon className="h-10 w-10 text-muted-foreground/40 mb-2" />
+              <p className="text-sm text-muted-foreground">No users found</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Name</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Email</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Role</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Created</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Change Role</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {users.map((u) => (
+                    <tr key={u.id} className="border-b last:border-0 hover:bg-muted/40">
+                      <td className="py-3 px-3 font-medium">{u.name}</td>
+                      <td className="py-3 px-3 text-muted-foreground">{u.email}</td>
+                      <td className="py-3 px-3">
+                        <Badge variant={roleVariant[u.role]}>{roleDisplayNames[u.role]}</Badge>
+                      </td>
+                      <td className="py-3 px-3 text-muted-foreground">{formatDate(u.created_at)}</td>
+                      <td className="py-3 px-3">
+                        <Select
+                          value={u.role}
+                          onValueChange={(value) => handleRoleChange(u.id, value)}
+                          disabled={updatingUserId === u.id}
+                        >
+                          <SelectTrigger className="w-40">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="super_admin">Super Admin</SelectItem>
+                            <SelectItem value="company_admin">Company Admin</SelectItem>
+                            <SelectItem value="accountant">Accountant</SelectItem>
+                            <SelectItem value="viewer">Viewer</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
       </Card>
     </div>
-  )
+  );
 }

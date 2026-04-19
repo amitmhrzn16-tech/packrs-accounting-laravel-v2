@@ -1,216 +1,162 @@
-import React, { useState } from 'react'
-import { useAuth } from '@/contexts/AuthContext'
-import api from '@/lib/api'
-import { Card, Form, Input, Button, Typography, Descriptions, Divider, Tag } from 'antd'
-import { LockOutlined, ExclamationCircleOutlined, CheckCircleOutlined } from '@ant-design/icons'
+import { useState } from 'react';
+import { Lock, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import api from '@/lib/api';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
 
-const { Title, Text } = Typography
+const roleBadgeVariant: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
+  super_admin: 'destructive',
+  company_admin: 'default',
+  accountant: 'secondary',
+  viewer: 'outline',
+};
+
+const roleDisplayNames: Record<string, string> = {
+  super_admin: 'Super Admin',
+  company_admin: 'Company Admin',
+  accountant: 'Accountant',
+  viewer: 'Viewer',
+};
 
 export default function AccountPage() {
-  const { user } = useAuth()
-  const [passwordError, setPasswordError] = useState<string | null>(null)
-  const [passwordSuccess, setPasswordSuccess] = useState(false)
-  const [isLoading, setIsLoading] = useState(false)
-  const [form] = Form.useForm()
+  const { user } = useAuth();
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
 
-  const [passwordForm, setPasswordForm] = useState({
+  const [form, setForm] = useState({
     current_password: '',
     new_password: '',
     new_password_confirmation: '',
-  })
+  });
 
-  const roleColors: Record<string, string> = {
-    super_admin: 'red',
-    company_admin: 'blue',
-    accountant: 'green',
-    viewer: 'default',
-  }
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setPasswordError(null);
+    setPasswordSuccess(false);
 
-  const roleDisplayNames: Record<string, string> = {
-    super_admin: 'Super Admin',
-    company_admin: 'Company Admin',
-    accountant: 'Accountant',
-    viewer: 'Viewer',
-  }
-
-  const handlePasswordChange = async () => {
-    setPasswordError(null)
-    setPasswordSuccess(false)
-
-    // Validation
-    if (!passwordForm.current_password) {
-      setPasswordError('Current password is required')
-      return
+    if (!form.current_password) {
+      setPasswordError('Current password is required');
+      return;
     }
-    if (!passwordForm.new_password) {
-      setPasswordError('New password is required')
-      return
+    if (form.new_password.length < 6) {
+      setPasswordError('New password must be at least 6 characters');
+      return;
     }
-    if (passwordForm.new_password.length < 6) {
-      setPasswordError('New password must be at least 6 characters')
-      return
-    }
-    if (passwordForm.new_password !== passwordForm.new_password_confirmation) {
-      setPasswordError('Passwords do not match')
-      return
+    if (form.new_password !== form.new_password_confirmation) {
+      setPasswordError('Passwords do not match');
+      return;
     }
 
     try {
-      setIsLoading(true)
-      await api.post('/auth/change-password', {
-        current_password: passwordForm.current_password,
-        new_password: passwordForm.new_password,
-        new_password_confirmation: passwordForm.new_password_confirmation,
-      })
-      setPasswordSuccess(true)
-      setPasswordForm({
-        current_password: '',
-        new_password: '',
-        new_password_confirmation: '',
-      })
-      form.resetFields()
-      setTimeout(() => setPasswordSuccess(false), 3000)
+      setIsLoading(true);
+      await api.post('/auth/change-password', form);
+      setPasswordSuccess(true);
+      setForm({ current_password: '', new_password: '', new_password_confirmation: '' });
+      setTimeout(() => setPasswordSuccess(false), 3000);
     } catch (err: any) {
-      setPasswordError(
-        err.response?.data?.message ||
-        'Failed to change password. Please try again.'
-      )
+      setPasswordError(err?.response?.data?.message || 'Failed to change password');
     } finally {
-      setIsLoading(false)
+      setIsLoading(false);
     }
   }
 
+  const role = user?.role || 'viewer';
+
   return (
-    <div style={{ maxWidth: '800px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+    <div className="max-w-3xl space-y-6">
       <div>
-        <Title level={1} style={{ margin: 0, fontSize: '32px', fontWeight: 'bold' }}>
-          Account Settings
-        </Title>
-        <Text type="secondary" style={{ marginTop: '8px', display: 'block' }}>
-          Manage your profile and security settings
-        </Text>
+        <h1 className="text-2xl font-bold">Account Settings</h1>
+        <p className="text-sm text-muted-foreground">Manage your profile and security settings</p>
       </div>
 
-      {/* Profile Information */}
-      <Card title="Profile Information">
-        <Descriptions column={1}>
-          <Descriptions.Item label="Name">
-            <Text strong>{user?.name}</Text>
-          </Descriptions.Item>
-          <Descriptions.Item label="Email">
-            <Text strong>{user?.email}</Text>
-          </Descriptions.Item>
-          <Descriptions.Item label="Role">
-            <Tag color={roleColors[user?.role || 'viewer']}>
-              {roleDisplayNames[user?.role || 'viewer']}
-            </Tag>
-          </Descriptions.Item>
-        </Descriptions>
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Profile Information</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex items-center justify-between border-b pb-2">
+            <span className="text-sm text-muted-foreground">Name</span>
+            <span className="text-sm font-medium">{user?.name}</span>
+          </div>
+          <div className="flex items-center justify-between border-b pb-2">
+            <span className="text-sm text-muted-foreground">Email</span>
+            <span className="text-sm font-medium">{user?.email}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-sm text-muted-foreground">Role</span>
+            <Badge variant={roleBadgeVariant[role] || 'outline'}>{roleDisplayNames[role]}</Badge>
+          </div>
+        </CardContent>
       </Card>
 
-      <Divider />
-
-      {/* Change Password */}
-      <Card title="Change Password" extra={<LockOutlined />}>
-        {passwordError && (
-          <Card style={{ borderColor: '#ff4d4f', backgroundColor: '#fff2f0', marginBottom: '16px', padding: '12px' }}>
-            <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
-              <ExclamationCircleOutlined style={{ color: '#ff4d4f', fontSize: '16px', marginTop: '2px' }} />
-              <Text style={{ color: '#ff4d4f', fontSize: '14px' }}>{passwordError}</Text>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Lock className="h-4 w-4" /> Change Password
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {passwordError && (
+            <div className="mb-4 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-3">
+              <AlertCircle className="h-4 w-4 text-red-600 mt-0.5 shrink-0" />
+              <span className="text-sm text-red-700">{passwordError}</span>
             </div>
-          </Card>
-        )}
-
-        {passwordSuccess && (
-          <Card style={{ borderColor: '#52c41a', backgroundColor: '#f6ffed', marginBottom: '16px', padding: '12px' }}>
-            <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
-              <CheckCircleOutlined style={{ color: '#52c41a', fontSize: '16px', marginTop: '2px' }} />
-              <Text style={{ color: '#52c41a', fontSize: '14px' }}>Password changed successfully</Text>
+          )}
+          {passwordSuccess && (
+            <div className="mb-4 flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" />
+              <span className="text-sm text-emerald-700">Password changed successfully</span>
             </div>
-          </Card>
-        )}
+          )}
 
-        <Form
-          form={form}
-          layout="vertical"
-        >
-          <Form.Item
-            label="Current Password"
-            name="current_password"
-            rules={[{ required: true, message: 'Current password is required' }]}
-          >
-            <Input.Password
-              value={passwordForm.current_password}
-              onChange={(e) =>
-                setPasswordForm({
-                  ...passwordForm,
-                  current_password: e.target.value,
-                })
-              }
-              disabled={isLoading}
-            />
-          </Form.Item>
-
-          <Form.Item
-            label="New Password"
-            name="new_password"
-            rules={[
-              { required: true, message: 'New password is required' },
-              { min: 6, message: 'New password must be at least 6 characters' },
-            ]}
-          >
-            <Input.Password
-              value={passwordForm.new_password}
-              onChange={(e) =>
-                setPasswordForm({
-                  ...passwordForm,
-                  new_password: e.target.value,
-                })
-              }
-              disabled={isLoading}
-              placeholder="At least 6 characters"
-            />
-          </Form.Item>
-
-          <Form.Item
-            label="Confirm New Password"
-            name="new_password_confirmation"
-            rules={[
-              { required: true, message: 'Please confirm your new password' },
-              {
-                validator: (_, value) => {
-                  if (!value || passwordForm.new_password === value) {
-                    return Promise.resolve()
-                  }
-                  return Promise.reject(new Error('Passwords do not match'))
-                },
-              },
-            ]}
-          >
-            <Input.Password
-              value={passwordForm.new_password_confirmation}
-              onChange={(e) =>
-                setPasswordForm({
-                  ...passwordForm,
-                  new_password_confirmation: e.target.value,
-                })
-              }
-              disabled={isLoading}
-            />
-          </Form.Item>
-
-          <Form.Item style={{ marginTop: '24px' }}>
-            <Button
-              type="primary"
-              loading={isLoading}
-              onClick={handlePasswordChange}
-              icon={<LockOutlined />}
-            >
-              Change Password
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="current_password">Current Password</Label>
+              <Input
+                id="current_password"
+                type="password"
+                value={form.current_password}
+                onChange={(e) => setForm({ ...form, current_password: e.target.value })}
+                disabled={isLoading}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="new_password">New Password</Label>
+              <Input
+                id="new_password"
+                type="password"
+                value={form.new_password}
+                onChange={(e) => setForm({ ...form, new_password: e.target.value })}
+                disabled={isLoading}
+                placeholder="At least 6 characters"
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="new_password_confirmation">Confirm New Password</Label>
+              <Input
+                id="new_password_confirmation"
+                type="password"
+                value={form.new_password_confirmation}
+                onChange={(e) => setForm({ ...form, new_password_confirmation: e.target.value })}
+                disabled={isLoading}
+                required
+              />
+            </div>
+            <Button type="submit" disabled={isLoading} className={cn(isLoading && 'opacity-70')}>
+              <Lock className="mr-2 h-4 w-4" />
+              {isLoading ? 'Changing...' : 'Change Password'}
             </Button>
-          </Form.Item>
-        </Form>
+          </form>
+        </CardContent>
       </Card>
     </div>
-  )
+  );
 }
