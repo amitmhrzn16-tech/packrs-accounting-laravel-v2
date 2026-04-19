@@ -2,19 +2,48 @@
 
 namespace App\Models;
 
-use Illuminate\Foundation\Auth\User as Authenticatable;
+use App\Models\Concerns\LogsAuditActivity;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
+use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable
 {
-    use HasApiTokens, HasUuids;
+    use HasApiTokens, HasUuids, HasRoles, LogsAuditActivity, Notifiable, SoftDeletes;
 
     protected $fillable = [
-        'email', 'password_hash', 'name', 'role', 'slack_user_id',
+        'email',
+        'password_hash',
+        'name',
+        'role',
+        'slack_user_id',
+        'totp_secret',
+        'totp_enabled_at',
+        'password_changed_at',
+        'failed_login_count',
+        'locked_until',
+        'must_change_password',
+        'current_company_id',
+        'last_login_at',
+        'last_login_ip',
     ];
 
-    protected $hidden = ['password_hash'];
+    protected $hidden = [
+        'password_hash',
+        'totp_secret',
+    ];
+
+    protected $casts = [
+        'totp_secret' => 'encrypted',
+        'totp_enabled_at' => 'datetime',
+        'password_changed_at' => 'datetime',
+        'locked_until' => 'datetime',
+        'last_login_at' => 'datetime',
+        'must_change_password' => 'boolean',
+    ];
 
     public function getAuthPassword(): string
     {
@@ -33,6 +62,11 @@ class User extends Authenticatable
         return $this->hasMany(CompanyUser::class);
     }
 
+    public function currentCompany()
+    {
+        return $this->belongsTo(Company::class, 'current_company_id');
+    }
+
     public function transactions()
     {
         return $this->hasMany(Transaction::class, 'created_by_id');
@@ -46,6 +80,21 @@ class User extends Authenticatable
     public function pin()
     {
         return $this->hasOne(UserPin::class);
+    }
+
+    public function sessions()
+    {
+        return $this->hasMany(UserSession::class);
+    }
+
+    public function loginHistory()
+    {
+        return $this->hasMany(LoginHistory::class);
+    }
+
+    public function twoFactorRecoveryCodes()
+    {
+        return $this->hasMany(TwoFactorRecoveryCode::class);
     }
 
     public function isSuperAdmin(): bool
@@ -67,5 +116,15 @@ class User extends Authenticatable
     {
         $cu = $this->companyUsers()->where('company_id', $companyId)->first();
         return $cu?->role;
+    }
+
+    public function hasTwoFactorEnabled(): bool
+    {
+        return $this->totp_enabled_at !== null;
+    }
+
+    public function isLocked(): bool
+    {
+        return $this->locked_until !== null && $this->locked_until->isFuture();
     }
 }

@@ -2,22 +2,44 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\LogsAuditActivity;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Company extends Model
 {
-    use HasUuids;
+    use HasUuids, LogsAuditActivity, SoftDeletes;
 
     protected $fillable = [
-        'name', 'pan_vat', 'fiscal_year_start', 'currency',
-        'opening_balance', 'logo_url', 'slack_webhook_url',
-        'is_archived', 'created_by_id',
+        'name',
+        'legal_name',
+        'pan',
+        'pan_vat',
+        'vat_number',
+        'is_vat_registered',
+        'fiscal_year_start',
+        'fiscal_year_start_month',
+        'currency',
+        'base_currency_id',
+        'date_preference',
+        'locale',
+        'rounding_policy',
+        'opening_balance',
+        'logo_url',
+        'slack_webhook_url',
+        'is_archived',
+        'email',
+        'phone',
+        'address',
+        'created_by_id',
     ];
 
     protected $casts = [
         'opening_balance' => 'decimal:2',
         'is_archived' => 'boolean',
+        'is_vat_registered' => 'boolean',
+        'fiscal_year_start_month' => 'integer',
     ];
 
     public function creator()
@@ -65,5 +87,47 @@ class Company extends Model
     public function codCashouts()
     {
         return $this->hasMany(CodCashout::class);
+    }
+
+    public function baseCurrency()
+    {
+        return $this->belongsTo(Currency::class, 'base_currency_id');
+    }
+
+    public function accounts()
+    {
+        return $this->hasMany(Account::class);
+    }
+
+    public function fiscalYears()
+    {
+        return $this->hasMany(FiscalYear::class);
+    }
+
+    public function fiscalPeriods()
+    {
+        return $this->hasMany(FiscalPeriod::class);
+    }
+
+    public function journalEntries()
+    {
+        return $this->hasMany(JournalEntry::class);
+    }
+
+    public function modules()
+    {
+        return $this->hasMany(CompanyModule::class);
+    }
+
+    public function hasModule(string $key): bool
+    {
+        if (in_array($key, CompanyModule::CORE_MODULES, true)) {
+            return true;
+        }
+
+        return $this->modules()
+            ->where('module_key', $key)
+            ->where('enabled', true)
+            ->exists();
     }
 }

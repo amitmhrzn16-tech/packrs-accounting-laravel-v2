@@ -1,19 +1,21 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '@/lib/api';
+import api, { ensureCsrf } from '@/lib/api';
 
 interface User {
   id: string;
   name: string;
   email: string;
   role: string;
+  two_factor_enabled?: boolean;
+  must_change_password?: boolean;
 }
 
 interface AuthContextType {
   user: User | null;
-  token: string | null;
+  token: string | null; // always null now (cookie auth); kept for back-compat with existing callers
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, totp_code?: string) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => void;
   updateUser: (user: User) => void;
@@ -23,53 +25,52 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(localStorage.getItem('auth_token'));
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
+  // Boot: ask the server who we are. A 401 here is expected when logged-out —
+  // it must not redirect on the /login page itself. api.ts handles that gate.
   useEffect(() => {
-    if (token) {
-      api
-        .get('/auth/me')
-        .then((res) => {
-          setUser(res.data);
-          localStorage.setItem('user', JSON.stringify(res.data));
-        })
-        .catch(() => {
-          setToken(null);
-          setUser(null);
-          localStorage.removeItem('auth_token');
-          localStorage.removeItem('user');
-        })
-        .finally(() => setLoading(false));
-    } else {
-      setLoading(false);
-    }
-  }, [token]);
+    (async () => {
+      try {
+        const res = await api.get('/auth/me');
+        setUser(res.data);
+        localStorage.setItem('user', JSON.stringify(res.data));
+      } catch {
+        localStorage.removeItem('user');
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
 
-  const login = async (email: string, password: string) => {
-    const res = await api.post('/auth/login', { email, password });
-    const { token: newToken, user: userData } = res.data;
-    localStorage.setItem('auth_token', newToken);
-    localStorage.setItem('user', JSON.stringify(userData));
-    setToken(newToken);
-    setUser(userData);
+  const login = async (email: string, password: string, totp_code?: string) => {
+    await ensureCsrf();
+    const res = await api.post('/auth/login', { email, password, totp_code });
+    if (res.status === 202 && res.data?.two_factor_required) {
+      const err: any = new Error('two_factor_required');
+      err.two_factor_required = true;
+      throw err;
+    }
+    setUser(res.data);
+    localStorage.setItem('user', JSON.stringify(res.data));
   };
 
   const register = async (name: string, email: string, password: string) => {
-    const res = await api.post('/auth/register', { name, email, password });
-    const { token: newToken, user: userData } = res.data;
-    localStorage.setItem('auth_token', newToken);
-    localStorage.setItem('user', JSON.stringify(userData));
-    setToken(newToken);
-    setUser(userData);
+    await ensureCsrf();
+    const res = await api.post('/auth/register', {
+      name,
+      email,
+      password,
+      password_confirmation: password,
+    });
+    setUser(res.data);
+    localStorage.setItem('user', JSON.stringify(res.data));
   };
 
   const logout = () => {
     api.post('/auth/logout').catch(() => {});
-    localStorage.removeItem('auth_token');
     localStorage.removeItem('user');
-    setToken(null);
     setUser(null);
     navigate('/login');
   };
@@ -80,7 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout, updateUser }}>
+    <AuthContext.Provider value={{ user, token: null, loading, login, register, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

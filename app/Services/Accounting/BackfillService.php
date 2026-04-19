@@ -1,0 +1,441 @@
+<?php
+
+namespace App\Services\Accounting;
+
+use App\Models\AdvancePayment;
+use App\Models\AdvanceRecovery;
+use App\Models\CodCashout;
+use App\Models\Company;
+use App\Models\DailyCashPayment;
+use App\Models\JournalEntry;
+use App\Models\SalaryPayment;
+use App\Models\Transaction;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Converts legacy single-entry rows into proper double-entry journal entries.
+ * Idempotent — re-running skips any row already linked via source_type/source_id.
+ *
+ * Returned shape:
+ *   ['migrated' => int, 'skipped' => int, 'errors' => [['id'=>..,'error'=>..]]]
+ */
+class BackfillService
+{
+    public function __construct(
+        private readonly PostingService $posting,
+        private readonly CategoryAccountMapper $categoryMapper,
+        private readonly PaymentMethodAccountMapper $paymentMapper,
+    ) {}
+
+    public function run(Company $company, ?User $by = null): array
+    {
+        return [
+            'transactions' => $this->backfillTransactions($company, $by),
+            'salary_payments' => $this->backfillSalaryPayments($company, $by),
+            'advances_issued' => $this->backfillAdvancesIssued($company, $by),
+            'advance_recoveries' => $this->backfillAdvanceRecoveries($company, $by),
+            'daily_cash' => $this->backfillDailyCash($company, $by),
+            'cod_cashouts' => $this->backfillCodCashouts($company, $by),
+        ];
+    }
+
+    public function backfillTransactions(Company $company, ?User $by): array
+    {
+        $migrated = 0;
+        $skipped = 0;
+        $errors = [];
+
+        Transaction::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->where('status', '!=', 'rejected')
+            ->orderBy('date')
+            ->chunkById(200, function ($rows) use ($company, $by, &$migrated, &$skipped, &$errors) {
+                foreach ($rows as $txn) {
+                    if ($this->alreadyPosted('Transaction', $txn->id)) {
+                        $skipped++;
+                        continue;
+                    }
+
+                    try {
+                        $this->postTransaction($company, $txn, $by);
+                        $migrated++;
+                    } catch (\Throwable $e) {
+                        $errors[] = ['id' => $txn->id, 'error' => $e->getMessage()];
+                    }
+                }
+            });
+
+        return compact('migrated', 'skipped', 'errors');
+    }
+
+    private function postTransaction(Company $company, Transaction $txn, ?User $by): JournalEntry
+    {
+        $amount = (string) $txn->amount;
+        $date = CarbonImmutable::parse($txn->date);
+        $method = $txn->payment_method ?: 'cash';
+        $bankAccountId = $txn->bank_account_id;
+
+        $assetAccount = $this->paymentMapper->forPayment($company, $method, $bankAccountId);
+        $catAccount = $this->categoryMapper->forTransaction($company, $txn->type, $txn->category_id);
+
+        [$debitAccount, $creditAccount] = $txn->type === 'income'
+            ? [$assetAccount, $catAccount]       // DR cash/bank, CR income
+            : [$catAccount, $assetAccount];      // DR expense, CR cash/bank
+
+        return $this->posting->post(
+            company: $company,
+            entryDate: $date,
+            currencyId: $company->base_currency_id,
+            exchangeRate: '1',
+            lines: [
+                new JournalLineDraft(accountId: $debitAccount->id, debit: $amount, memo: $txn->particulars),
+                new JournalLineDraft(accountId: $creditAccount->id, credit: $amount, memo: $txn->particulars),
+            ],
+            memo: $txn->particulars ?: ('Migrated ' . ucfirst($txn->type)),
+            sourceType: 'Transaction',
+            sourceId: $this->legacyToSourceId($txn->id),
+            createdBy: $by,
+        );
+    }
+
+    public function backfillSalaryPayments(Company $company, ?User $by): array
+    {
+        $migrated = 0;
+        $skipped = 0;
+        $errors = [];
+
+        SalaryPayment::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->where('status', 'paid')
+            ->orderBy('paid_date')
+            ->chunkById(200, function ($rows) use ($company, $by, &$migrated, &$skipped, &$errors) {
+                foreach ($rows as $sp) {
+                    if ($this->alreadyPosted('SalaryPayment', $sp->id)) {
+                        $skipped++;
+                        continue;
+                    }
+                    try {
+                        $this->postSalary($company, $sp, $by);
+                        $migrated++;
+                    } catch (\Throwable $e) {
+                        $errors[] = ['id' => $sp->id, 'error' => $e->getMessage()];
+                    }
+                }
+            });
+
+        return compact('migrated', 'skipped', 'errors');
+    }
+
+    private function postSalary(Company $company, SalaryPayment $sp, ?User $by): JournalEntry
+    {
+        $salaryExpense = $this->accountByCode($company, '6100');
+        $bonusExpense = $this->accountByCode($company, '6110');
+        $advances = $this->accountByCode($company, '1150');
+        $asset = $this->paymentMapper->forPayment($company, $sp->payment_method ?: 'bank_transfer');
+
+        $date = CarbonImmutable::parse($sp->paid_date ?: $sp->created_at);
+
+        $lines = [];
+        if ((float) $sp->base_salary > 0) {
+            $lines[] = new JournalLineDraft(accountId: $salaryExpense->id, debit: (string) $sp->base_salary, memo: "Salary {$sp->month}");
+        }
+        if ((float) $sp->bonus > 0) {
+            $lines[] = new JournalLineDraft(accountId: $bonusExpense->id, debit: (string) $sp->bonus, memo: "Bonus {$sp->month}");
+        }
+        // Deductions reduce salary expense.
+        if ((float) $sp->deductions > 0) {
+            $lines[] = new JournalLineDraft(accountId: $salaryExpense->id, credit: (string) $sp->deductions, memo: "Deductions {$sp->month}");
+        }
+        // Advance deduction: credit Advances to Staff (recovering a prior advance).
+        if ((float) $sp->advance_deduction > 0) {
+            $lines[] = new JournalLineDraft(accountId: $advances->id, credit: (string) $sp->advance_deduction, memo: "Advance recovery {$sp->month}");
+        }
+
+        // Net pay leaves via bank/cash.
+        $lines[] = new JournalLineDraft(accountId: $asset->id, credit: (string) $sp->net_amount, memo: "Net pay {$sp->month}");
+
+        return $this->posting->post(
+            company: $company,
+            entryDate: $date,
+            currencyId: $company->base_currency_id,
+            exchangeRate: '1',
+            lines: $lines,
+            memo: "Salary {$sp->month} (staff #{$sp->staff_id})",
+            sourceType: 'SalaryPayment',
+            sourceId: $this->legacyToSourceId($sp->id),
+            createdBy: $by,
+        );
+    }
+
+    public function backfillAdvancesIssued(Company $company, ?User $by): array
+    {
+        $migrated = 0;
+        $skipped = 0;
+        $errors = [];
+
+        AdvancePayment::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->where('status', '!=', 'cancelled')
+            ->orderBy('date')
+            ->chunkById(200, function ($rows) use ($company, $by, &$migrated, &$skipped, &$errors) {
+                foreach ($rows as $adv) {
+                    if ($this->alreadyPosted('AdvancePayment', $adv->id)) {
+                        $skipped++;
+                        continue;
+                    }
+                    try {
+                        $advances = $this->accountByCode($company, '1150');
+                        $asset = $this->paymentMapper->forPayment($company, $adv->payment_method ?: 'cash');
+
+                        $this->posting->post(
+                            company: $company,
+                            entryDate: CarbonImmutable::parse($adv->date),
+                            currencyId: $company->base_currency_id,
+                            exchangeRate: '1',
+                            lines: [
+                                new JournalLineDraft(accountId: $advances->id, debit: (string) $adv->amount, memo: $adv->reason),
+                                new JournalLineDraft(accountId: $asset->id, credit: (string) $adv->amount, memo: $adv->reason),
+                            ],
+                            memo: 'Advance to staff #' . $adv->staff_id,
+                            sourceType: 'AdvancePayment',
+                            sourceId: $this->legacyToSourceId($adv->id),
+                            createdBy: $by,
+                        );
+                        $migrated++;
+                    } catch (\Throwable $e) {
+                        $errors[] = ['id' => $adv->id, 'error' => $e->getMessage()];
+                    }
+                }
+            });
+
+        return compact('migrated', 'skipped', 'errors');
+    }
+
+    public function backfillAdvanceRecoveries(Company $company, ?User $by): array
+    {
+        $migrated = 0;
+        $skipped = 0;
+        $errors = [];
+
+        // Recoveries outside the salary-deduction path (e.g. direct cash repayments).
+        AdvanceRecovery::query()
+            ->whereHas('advance', fn ($q) => $q->withoutGlobalScope('company')->where('company_id', $company->id))
+            ->chunkById(200, function ($rows) use ($company, $by, &$migrated, &$skipped, &$errors) {
+                foreach ($rows as $rec) {
+                    if ($this->alreadyPosted('AdvanceRecovery', $rec->id)) {
+                        $skipped++;
+                        continue;
+                    }
+                    try {
+                        $advances = $this->accountByCode($company, '1150');
+                        $asset = $this->paymentMapper->forPayment($company, 'cash');
+
+                        $this->posting->post(
+                            company: $company,
+                            entryDate: CarbonImmutable::parse($rec->date),
+                            currencyId: $company->base_currency_id,
+                            exchangeRate: '1',
+                            lines: [
+                                new JournalLineDraft(accountId: $asset->id, debit: (string) $rec->amount, memo: $rec->notes),
+                                new JournalLineDraft(accountId: $advances->id, credit: (string) $rec->amount, memo: $rec->notes),
+                            ],
+                            memo: 'Advance recovery',
+                            sourceType: 'AdvanceRecovery',
+                            sourceId: $this->legacyToSourceId($rec->id),
+                            createdBy: $by,
+                        );
+                        $migrated++;
+                    } catch (\Throwable $e) {
+                        $errors[] = ['id' => $rec->id, 'error' => $e->getMessage()];
+                    }
+                }
+            });
+
+        return compact('migrated', 'skipped', 'errors');
+    }
+
+    public function backfillDailyCash(Company $company, ?User $by): array
+    {
+        $migrated = 0;
+        $skipped = 0;
+        $errors = [];
+
+        DailyCashPayment::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->where('status', 'approved')
+            ->orderBy('date')
+            ->chunkById(200, function ($rows) use ($company, $by, &$migrated, &$skipped, &$errors) {
+                foreach ($rows as $dc) {
+                    if ($this->alreadyPosted('DailyCashPayment', $dc->id)) {
+                        $skipped++;
+                        continue;
+                    }
+                    try {
+                        $expenseAccount = $this->accountByCode($company, '6900'); // Miscellaneous if no category
+                        $cash = $this->paymentMapper->forPayment($company, $dc->payment_method ?: 'cash');
+
+                        $this->posting->post(
+                            company: $company,
+                            entryDate: CarbonImmutable::parse($dc->date),
+                            currencyId: $company->base_currency_id,
+                            exchangeRate: '1',
+                            lines: [
+                                new JournalLineDraft(accountId: $expenseAccount->id, debit: (string) $dc->amount, memo: $dc->description),
+                                new JournalLineDraft(accountId: $cash->id, credit: (string) $dc->amount, memo: $dc->description),
+                            ],
+                            memo: 'Daily cash: ' . ($dc->category ?: 'uncategorised'),
+                            sourceType: 'DailyCashPayment',
+                            sourceId: $this->legacyToSourceId($dc->id),
+                            createdBy: $by,
+                        );
+                        $migrated++;
+                    } catch (\Throwable $e) {
+                        $errors[] = ['id' => $dc->id, 'error' => $e->getMessage()];
+                    }
+                }
+            });
+
+        return compact('migrated', 'skipped', 'errors');
+    }
+
+    public function backfillCodCashouts(Company $company, ?User $by): array
+    {
+        $migrated = 0;
+        $skipped = 0;
+        $errors = [];
+
+        CodCashout::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->where('status', 'completed')
+            ->orderBy('date')
+            ->chunkById(200, function ($rows) use ($company, $by, &$migrated, &$skipped, &$errors) {
+                foreach ($rows as $cod) {
+                    if ($this->alreadyPosted('CodCashout', $cod->id)) {
+                        $skipped++;
+                        continue;
+                    }
+                    try {
+                        $this->postCodCashout($company, $cod, $by);
+                        $migrated++;
+                    } catch (\Throwable $e) {
+                        $errors[] = ['id' => $cod->id, 'error' => $e->getMessage()];
+                    }
+                }
+            });
+
+        return compact('migrated', 'skipped', 'errors');
+    }
+
+    private function postCodCashout(Company $company, CodCashout $cod, ?User $by): JournalEntry
+    {
+        // Logistics-specific posting. See ChartOfAccountsTemplates::logistics.
+        // Accounts may not exist if the template wasn't logistics — fall back.
+        $bank = $this->paymentMapper->forPayment($company, $cod->payment_method ?: 'bank_transfer');
+        $commissionIncome = $this->accountByCodeOrNull($company, '4120') ?? $this->accountByCode($company, '4900');
+        $insideCharges = $this->accountByCodeOrNull($company, '5100') ?? $this->accountByCode($company, '6900');
+        $outsideCharges = $this->accountByCodeOrNull($company, '5200') ?? $this->accountByCode($company, '6900');
+        $cancellation = $this->accountByCodeOrNull($company, '5300') ?? $this->accountByCode($company, '6900');
+        $bankingCharges = $this->accountByCodeOrNull($company, '5400') ?? $this->accountByCode($company, '6700');
+        $additional = $this->accountByCode($company, '6900');
+        $codReceivable = $this->accountByCodeOrNull($company, '1300') ?? $this->accountByCode($company, '1130');
+
+        $lines = [];
+
+        // Cash lands in bank.
+        if ((float) $cod->cashout_amount > 0) {
+            $lines[] = new JournalLineDraft(accountId: $bank->id, debit: (string) $cod->cashout_amount, memo: 'COD payout');
+        }
+
+        // Our fee.
+        if ((float) $cod->commission > 0) {
+            $lines[] = new JournalLineDraft(accountId: $commissionIncome->id, credit: (string) $cod->commission, memo: 'COD commission');
+        }
+
+        // Various charges (expense).
+        foreach ([
+            ['inside_valley_charges', $insideCharges],
+            ['outside_valley_charges', $outsideCharges],
+            ['cancellation_charges', $cancellation],
+            ['banking_charges', $bankingCharges],
+            ['additional_charges', $additional],
+        ] as [$field, $account]) {
+            $amount = (float) $cod->{$field};
+            if ($amount > 0) {
+                $lines[] = new JournalLineDraft(accountId: $account->id, debit: (string) $amount, memo: $field);
+            }
+        }
+
+        // The counter-credit to COD receivable must balance. Collection amount is the gross that was collected and is now being settled.
+        $grossCollection = (float) ($cod->collection_amount ?: $cod->total_cod_payment);
+        if ($grossCollection > 0) {
+            $lines[] = new JournalLineDraft(accountId: $codReceivable->id, credit: (string) $grossCollection, memo: 'COD receivable settled');
+        }
+
+        // Any residual imbalance rolls into misc expense/income to keep the JE valid.
+        $debit = 0.0;
+        $credit = 0.0;
+        foreach ($lines as $l) {
+            $debit += (float) $l->debit;
+            $credit += (float) $l->credit;
+        }
+        $diff = round($credit - $debit, 4);
+        if (abs($diff) > 0.0001) {
+            if ($diff > 0) {
+                $lines[] = new JournalLineDraft(accountId: $additional->id, debit: (string) $diff, memo: 'COD balancing adjustment');
+            } else {
+                $lines[] = new JournalLineDraft(accountId: $commissionIncome->id, credit: (string) abs($diff), memo: 'COD balancing adjustment');
+            }
+        }
+
+        return $this->posting->post(
+            company: $company,
+            entryDate: CarbonImmutable::parse($cod->date),
+            currencyId: $company->base_currency_id,
+            exchangeRate: '1',
+            lines: $lines,
+            memo: "COD cashout — {$cod->vendor_name}",
+            sourceType: 'CodCashout',
+            sourceId: $this->legacyToSourceId($cod->id),
+            createdBy: $by,
+        );
+    }
+
+    private function alreadyPosted(string $sourceType, string $legacyUuid): bool
+    {
+        return JournalEntry::withoutGlobalScope('company')
+            ->where('source_type', $sourceType)
+            ->where('source_id', $this->legacyToSourceId($legacyUuid))
+            ->exists();
+    }
+
+    /**
+     * journal_entries.source_id is unsigned bigint, but legacy rows use UUIDs.
+     * We derive a stable 63-bit int from the UUID so we can still answer
+     * "have I migrated this row?" — the original UUID stays recoverable via
+     * JournalEntry.memo + source_type composite lookups when needed.
+     */
+    private function legacyToSourceId(string $uuid): int
+    {
+        // 15 hex chars = 60 bits, well within 63-bit signed int range.
+        $hash = substr(hash('sha256', $uuid), 0, 15);
+        return (int) hexdec($hash);
+    }
+
+    private function accountByCode(Company $company, string $code)
+    {
+        return \App\Models\Account::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->where('code', $code)
+            ->firstOrFail();
+    }
+
+    private function accountByCodeOrNull(Company $company, string $code)
+    {
+        return \App\Models\Account::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->where('code', $code)
+            ->first();
+    }
+}

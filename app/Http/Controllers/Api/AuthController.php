@@ -3,146 +3,164 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\User;
+use App\Http\Requests\Auth\ChangePasswordRequest;
+use App\Http\Requests\Auth\ForgotPasswordRequest;
+use App\Http\Requests\Auth\LoginRequest;
+use App\Http\Requests\Auth\RegisterRequest;
+use App\Http\Requests\Auth\ResetPasswordRequest;
 use App\Models\PasswordResetToken;
+use App\Models\User;
+use App\Services\LoginAttemptService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use PragmaRX\Google2FA\Google2FA;
 
 class AuthController extends Controller
 {
-    public function login(Request $request)
+    public function __construct(private readonly LoginAttemptService $attempts) {}
+
+    public function login(LoginRequest $request): JsonResponse
     {
-        $request->validate([
-            'email' => 'required|email',
-            'password' => 'required',
-        ]);
+        $data = $request->validated();
+        $user = User::where('email', $data['email'])->first();
 
-        $user = User::where('email', strtolower($request->email))->first();
+        if ($user?->isLocked()) {
+            $this->attempts->recordFailure($user, $request, 'account_locked');
+            throw ValidationException::withMessages([
+                'email' => ['Account is temporarily locked. Try again in a few minutes.'],
+            ]);
+        }
 
-        if (!$user || !Hash::check($request->password, $user->password_hash)) {
+        if (! $user || ! Hash::check($data['password'], $user->password_hash)) {
+            $this->attempts->recordFailure($user, $request, 'bad_credentials');
             throw ValidationException::withMessages([
                 'email' => ['Invalid email or password.'],
             ]);
         }
 
-        $token = $user->createToken('auth-token')->plainTextToken;
+        $totpUsed = false;
 
-        return response()->json([
-            'token' => $token,
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'role' => $user->role,
-            ],
-        ]);
-    }
+        if ($user->hasTwoFactorEnabled()) {
+            $code = (string) ($data['totp_code'] ?? '');
+            if ($code === '') {
+                return response()->json(['two_factor_required' => true], 202);
+            }
 
-    public function register(Request $request)
-    {
-        $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255',
-            'password' => 'required|string|min:6',
-        ]);
+            $google2fa = new Google2FA;
+            $valid = $google2fa->verifyKey($user->totp_secret, $code, 1);
 
-        $email = strtolower($request->email);
+            if (! $valid) {
+                $this->attempts->recordFailure($user, $request, 'bad_totp');
+                throw ValidationException::withMessages([
+                    'totp_code' => ['Invalid authentication code.'],
+                ]);
+            }
 
-        if (User::where('email', $email)->exists()) {
-            return response()->json(['error' => 'Email already registered'], 409);
+            $totpUsed = true;
         }
 
-        // First user becomes super_admin
-        $isFirstUser = User::count() === 0;
+        Auth::guard('web')->login($user, remember: false);
 
-        $user = User::create([
-            'name' => $request->name,
-            'email' => $email,
-            'password_hash' => Hash::make($request->password),
-            'role' => $isFirstUser ? 'super_admin' : 'viewer',
-        ]);
+        if ($request->hasSession()) {
+            $request->session()->regenerate();
+            if ($totpUsed) {
+                $request->session()->put('auth.two_factor_verified', true);
+            }
+        }
 
-        $token = $user->createToken('auth-token')->plainTextToken;
+        $this->attempts->recordSuccess($user, $request, $totpUsed);
 
-        return response()->json([
-            'token' => $token,
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'role' => $user->role,
-            ],
-        ], 201);
+        return response()->json($this->presentUser($user));
     }
 
-    public function logout(Request $request)
+    public function register(RegisterRequest $request): JsonResponse
     {
-        $request->user()->currentAccessToken()->delete();
+        $data = $request->validated();
+
+        $user = DB::transaction(function () use ($data) {
+            $isFirstUser = User::withoutTrashed()->count() === 0;
+
+            return User::create([
+                'name' => $data['name'],
+                'email' => $data['email'],
+                'password_hash' => Hash::make($data['password']),
+                'role' => $isFirstUser ? 'super_admin' : 'viewer',
+                'password_changed_at' => now(),
+            ]);
+        });
+
+        Auth::guard('web')->login($user, remember: false);
+        if ($request->hasSession()) {
+            $request->session()->regenerate();
+        }
+        $this->attempts->recordSuccess($user, $request);
+
+        return response()->json($this->presentUser($user), 201);
+    }
+
+    public function logout(Request $request): JsonResponse
+    {
+        Auth::guard('web')->logout();
+        if ($request->hasSession()) {
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+        }
 
         return response()->json(['message' => 'Logged out']);
     }
 
-    public function me(Request $request)
+    public function me(Request $request): JsonResponse
     {
-        $user = $request->user();
-
-        return response()->json([
-            'id' => $user->id,
-            'name' => $user->name,
-            'email' => $user->email,
-            'role' => $user->role,
-        ]);
+        return response()->json($this->presentUser($request->user()));
     }
 
-    public function forgotPassword(Request $request)
+    public function forgotPassword(ForgotPasswordRequest $request): JsonResponse
     {
-        $request->validate(['email' => 'required|email']);
+        $email = $request->validated('email');
+        $user = User::where('email', $email)->first();
 
-        $user = User::where('email', strtolower($request->email))->first();
+        if ($user) {
+            $token = Str::random(64);
+            PasswordResetToken::create([
+                'user_id' => $user->id,
+                'token' => hash('sha256', $token),
+                'expires_at' => now()->addHour(),
+            ]);
 
-        if (!$user) {
-            // Don't reveal if email exists
-            return response()->json(['message' => 'If the email exists, a reset link has been sent.']);
+            $resetUrl = rtrim(config('app.frontend_url', ''), '/') . '/reset-password?token=' . $token;
+            Mail::raw("Reset your password: {$resetUrl}", function ($message) use ($user) {
+                $message->to($user->email)->subject('Password Reset - Packrs Accounting');
+            });
         }
-
-        $token = Str::random(64);
-
-        PasswordResetToken::create([
-            'user_id' => $user->id,
-            'token' => $token,
-            'expires_at' => now()->addHour(),
-        ]);
-
-        $resetUrl = config('app.frontend_url') . '/reset-password?token=' . $token;
-
-        Mail::raw("Reset your password: {$resetUrl}", function ($message) use ($user) {
-            $message->to($user->email)->subject('Password Reset - Packrs Accounting');
-        });
 
         return response()->json(['message' => 'If the email exists, a reset link has been sent.']);
     }
 
-    public function resetPassword(Request $request)
+    public function resetPassword(ResetPasswordRequest $request): JsonResponse
     {
-        $request->validate([
-            'token' => 'required|string',
-            'password' => 'required|string|min:6',
-        ]);
+        $data = $request->validated();
+        $hashed = hash('sha256', $data['token']);
 
-        $resetToken = PasswordResetToken::where('token', $request->token)
+        $resetToken = PasswordResetToken::where('token', $hashed)
             ->where('used', false)
             ->where('expires_at', '>', now())
             ->first();
 
-        if (!$resetToken) {
+        if (! $resetToken) {
             return response()->json(['error' => 'Invalid or expired token'], 400);
         }
 
-        $user = User::find($resetToken->user_id);
-        $user->password_hash = Hash::make($request->password);
+        $user = User::findOrFail($resetToken->user_id);
+        $user->password_hash = Hash::make($data['password']);
+        $user->password_changed_at = now();
+        $user->failed_login_count = 0;
+        $user->locked_until = null;
         $user->save();
 
         $resetToken->used = true;
@@ -151,22 +169,32 @@ class AuthController extends Controller
         return response()->json(['message' => 'Password reset successfully']);
     }
 
-    public function changePassword(Request $request)
+    public function changePassword(ChangePasswordRequest $request): JsonResponse
     {
-        $request->validate([
-            'current_password' => 'required',
-            'new_password' => 'required|string|min:6',
-        ]);
-
+        $data = $request->validated();
         $user = $request->user();
 
-        if (!Hash::check($request->current_password, $user->password_hash)) {
+        if (! Hash::check($data['current_password'], $user->password_hash)) {
             return response()->json(['error' => 'Current password is incorrect'], 403);
         }
 
-        $user->password_hash = Hash::make($request->new_password);
+        $user->password_hash = Hash::make($data['new_password']);
+        $user->password_changed_at = now();
+        $user->must_change_password = false;
         $user->save();
 
         return response()->json(['message' => 'Password changed successfully']);
+    }
+
+    private function presentUser(User $user): array
+    {
+        return [
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'role' => $user->role,
+            'two_factor_enabled' => $user->hasTwoFactorEnabled(),
+            'must_change_password' => (bool) $user->must_change_password,
+        ];
     }
 }
