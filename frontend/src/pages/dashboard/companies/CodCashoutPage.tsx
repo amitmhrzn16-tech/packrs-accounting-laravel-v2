@@ -133,6 +133,7 @@ export default function CodCashoutPage() {
       const payload = {
         vendor_name: form.vendor_name,
         date: form.date,
+        collection_amount: num(form.total_cod_payment),
         total_cod_payment: num(form.total_cod_payment),
         inside_valley_charges: num(form.inside_valley_charges),
         outside_valley_charges: num(form.outside_valley_charges),

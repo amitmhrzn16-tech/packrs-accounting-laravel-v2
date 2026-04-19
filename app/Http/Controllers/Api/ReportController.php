@@ -60,9 +60,9 @@ class ReportController extends Controller
 
         // Category breakdown
         $categoryBreakdown = (clone $query)
-            ->selectRaw('category_id, categories.name, type, SUM(amount) as total')
+            ->selectRaw('transactions.category_id, categories.name, transactions.type as txn_type, SUM(transactions.amount) as total')
             ->join('categories', 'transactions.category_id', '=', 'categories.id')
-            ->groupBy('category_id', 'categories.name', 'type')
+            ->groupBy('transactions.category_id', 'categories.name', 'transactions.type')
             ->orderByDesc('total')
             ->get()
             ->groupBy('category_id')
@@ -70,8 +70,8 @@ class ReportController extends Controller
                 return [
                     'category_id' => $items[0]->category_id,
                     'category_name' => $items[0]->name,
-                    'income' => $items->where('type', 'income')->sum('total'),
-                    'expense' => $items->where('type', 'expense')->sum('total'),
+                    'income' => $items->where('txn_type', 'income')->sum('total'),
+                    'expense' => $items->where('txn_type', 'expense')->sum('total'),
                 ];
             });
 

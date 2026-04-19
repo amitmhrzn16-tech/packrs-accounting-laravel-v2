@@ -20,7 +20,7 @@ class AdvancePaymentController extends Controller
 
         $validated = $request->validate([
             'staff_id' => 'nullable|string',
-            'status' => 'nullable|in:active,recovered,partial',
+            'status' => 'nullable|in:pending,partial,recovered,cancelled',
             'search' => 'nullable|string|max:255',
             'per_page' => 'nullable|integer|between:1,100',
         ]);

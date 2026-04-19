@@ -16,9 +16,9 @@ class UploadController extends Controller
     public function upload(Request $request)
     {
         $validated = $request->validate([
-            'file' => 'required|file|mimes:jpeg,png,jpg,pdf|max:10240', // 10MB max
-            'entity_type' => 'nullable|string',
-            'entity_id' => 'nullable|string',
+            'file' => 'required|file|mimes:jpeg,jpg,png,gif,webp,heic,heif,pdf|max:10240', // 10MB max
+            'entity_type' => 'nullable|string|max:100',
+            'entity_id' => 'nullable|string|max:100',
         ]);
 
         $file = $request->file('file');
