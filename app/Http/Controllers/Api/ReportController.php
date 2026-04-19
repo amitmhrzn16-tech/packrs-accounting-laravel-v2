@@ -38,11 +38,16 @@ class ReportController extends Controller
         $totalExpense = (clone $query)->where('type', 'expense')->sum('amount');
         $netTotal = $totalIncome - $totalExpense;
 
-        // Monthly breakdown
+        // Monthly breakdown (portable across MySQL/PostgreSQL).
+        $driver = DB::connection()->getDriverName();
+        $monthExpr = $driver === 'pgsql'
+            ? "to_char(date, 'YYYY-MM')"
+            : "DATE_FORMAT(date, '%Y-%m')";
+
         $monthlyBreakdown = (clone $query)
-            ->selectRaw('DATE_TRUNC(\'month\', date) as month, type, SUM(amount) as total')
-            ->groupBy(DB::raw('DATE_TRUNC(\'month\', date), type'))
-            ->orderBy(DB::raw('DATE_TRUNC(\'month\', date)'))
+            ->selectRaw("$monthExpr as month, type, SUM(amount) as total")
+            ->groupBy('month', 'type')
+            ->orderBy('month')
             ->get()
             ->groupBy('month')
             ->map(function ($items) {
