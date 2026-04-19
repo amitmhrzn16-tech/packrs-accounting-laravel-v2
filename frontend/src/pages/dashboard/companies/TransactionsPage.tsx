@@ -1,463 +1,434 @@
-import React, { useState, useEffect } from 'react'
-import { useParams } from 'react-router-dom'
-import { Table, Button, Modal, Form, Input, Select, DatePicker, Tag, Space, Typography, Card, Row, Col, Popconfirm, App, Empty, Spin } from 'antd'
-import { PlusOutlined, EditOutlined, DeleteOutlined, LoadingOutlined } from '@ant-design/icons'
-import dayjs from 'dayjs'
-import api from '@/lib/api'
-import { formatCurrency, formatDate } from '@/lib/utils'
-
-const { Title, Text } = Typography
+import { useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { Plus, Pencil, Trash2, ArrowDownUp, Search } from 'lucide-react';
+import { toast } from 'sonner';
+import api from '@/lib/api';
+import { formatCurrency, formatDate } from '@/lib/utils';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 interface Transaction {
-  id: number
-  date: string
-  particulars: string
-  category: string
-  amount: number
-  type: 'income' | 'expense'
-  payment_method: string
-  status: string
-  reference?: string
+  id: number;
+  date: string;
+  particulars: string;
+  category: string;
+  category_id: number;
+  amount: number;
+  type: 'income' | 'expense';
+  payment_method: string;
+  status: string;
+  reference?: string;
 }
 
 interface Category {
-  id: number
-  name: string
+  id: number;
+  name: string;
+  type?: 'income' | 'expense';
 }
 
-export default function TransactionsPage() {
-  const { companyId } = useParams<{ companyId: string }>()
-  const [transactions, setTransactions] = useState<Transaction[]>([])
-  const [categories, setCategories] = useState<Category[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [isCreating, setIsCreating] = useState(false)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [editingId, setEditingId] = useState<number | null>(null)
-  const { message } = App.useApp()
-  const [form] = Form.useForm()
+const today = () => new Date().toISOString().split('T')[0];
 
+const emptyForm = {
+  type: 'income' as 'income' | 'expense',
+  amount: '',
+  date: today(),
+  category_id: '',
+  particulars: '',
+  payment_method: 'cash',
+  reference: '',
+};
+
+export default function TransactionsPage() {
+  const { companyId } = useParams<{ companyId: string }>();
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [form, setForm] = useState(emptyForm);
   const [filters, setFilters] = useState({
     type: 'all',
-    dateFrom: '',
-    dateTo: '',
     category: 'all',
     paymentMethod: 'all',
     search: '',
-  })
-
-  const [formData, setFormData] = useState({
-    type: 'income',
-    amount: '',
-    date: new Date().toISOString().split('T')[0],
-    category_id: '',
-    particulars: '',
-    payment_method: 'cash',
-    reference: '',
-  })
+  });
 
   useEffect(() => {
-    loadTransactionsAndCategories()
-  }, [companyId, filters])
+    loadData();
+  }, [companyId, filters]);
 
-  const loadTransactionsAndCategories = async () => {
+  async function loadData() {
     try {
-      setIsLoading(true)
+      setIsLoading(true);
+      const params: Record<string, string> = {};
+      if (filters.type !== 'all') params.type = filters.type;
+      if (filters.category !== 'all') params.category_id = filters.category;
+      if (filters.paymentMethod !== 'all') params.payment_method = filters.paymentMethod;
+      if (filters.search) params.search = filters.search;
 
-      const params: any = {}
-      if (filters.type !== 'all') params.type = filters.type
-      if (filters.dateFrom) params.date_from = filters.dateFrom
-      if (filters.dateTo) params.date_to = filters.dateTo
-      if (filters.category !== 'all') params.category_id = filters.category
-      if (filters.paymentMethod !== 'all')
-        params.payment_method = filters.paymentMethod
-      if (filters.search) params.search = filters.search
-
-      const [transResponse, catResponse] = await Promise.all([
+      const [txRes, catRes] = await Promise.all([
         api.get(`/companies/${companyId}/transactions`, { params }),
         api.get(`/companies/${companyId}/categories`),
-      ])
-
-      const transPayload = transResponse.data?.data ?? transResponse.data
-      const catPayload = catResponse.data?.data ?? catResponse.data
-      setTransactions(Array.isArray(transPayload) ? transPayload : [])
-      setCategories(Array.isArray(catPayload) ? catPayload : [])
-    } catch (err) {
-      message.error('Failed to load transactions. Please try again.')
-      console.error('Error:', err)
+      ]);
+      const txPayload = txRes.data?.data ?? txRes.data;
+      const catPayload = catRes.data?.data ?? catRes.data;
+      setTransactions(Array.isArray(txPayload) ? txPayload : []);
+      setCategories(Array.isArray(catPayload) ? catPayload : []);
+    } catch {
+      toast.error('Failed to load transactions');
     } finally {
-      setIsLoading(false)
+      setIsLoading(false);
     }
   }
 
-  const handleCreateTransaction = async () => {
-    if (!formData.amount || !formData.category_id) {
-      message.error('Please fill in all required fields')
-      return
+  function openCreate() {
+    setEditingId(null);
+    setForm({ ...emptyForm, date: today() });
+    setModalOpen(true);
+  }
+
+  function openEdit(t: Transaction) {
+    setEditingId(t.id);
+    setForm({
+      type: t.type,
+      amount: String(t.amount),
+      date: t.date?.split('T')[0] ?? today(),
+      category_id: String(t.category_id || ''),
+      particulars: t.particulars,
+      payment_method: t.payment_method,
+      reference: t.reference || '',
+    });
+    setModalOpen(true);
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    if (!form.amount || !form.category_id) {
+      toast.error('Amount and category are required');
+      return;
     }
-
     try {
-      setIsCreating(true)
-
+      setSaving(true);
+      const payload = { ...form, amount: parseFloat(form.amount) };
       if (editingId) {
-        await api.put(`/companies/${companyId}/transactions/${editingId}`, {
-          ...formData,
-          amount: parseFloat(formData.amount),
-        })
-        message.success('Transaction updated successfully')
+        await api.put(`/companies/${companyId}/transactions/${editingId}`, payload);
+        toast.success('Transaction updated');
       } else {
-        await api.post(`/companies/${companyId}/transactions`, {
-          ...formData,
-          amount: parseFloat(formData.amount),
-        })
-        message.success('Transaction created successfully')
+        await api.post(`/companies/${companyId}/transactions`, payload);
+        toast.success('Transaction created');
       }
-
-      setModalOpen(false)
-      setEditingId(null)
-      setFormData({
-        type: 'income',
-        amount: '',
-        date: new Date().toISOString().split('T')[0],
-        category_id: '',
-        particulars: '',
-        payment_method: 'cash',
-        reference: '',
-      })
-      form.resetFields()
-      await loadTransactionsAndCategories()
-    } catch (err) {
-      message.error('Failed to save transaction. Please try again.')
-      console.error('Error:', err)
+      setModalOpen(false);
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save transaction');
     } finally {
-      setIsCreating(false)
+      setSaving(false);
     }
   }
 
-  const handleDelete = async (transactionId: number) => {
+  async function handleDelete(id: number) {
+    if (!confirm('Delete this transaction?')) return;
     try {
-      await api.delete(`/companies/${companyId}/transactions/${transactionId}`)
-      message.success('Transaction deleted successfully')
-      await loadTransactionsAndCategories()
-    } catch (err) {
-      message.error('Failed to delete transaction. Please try again.')
-      console.error('Error:', err)
+      await api.delete(`/companies/${companyId}/transactions/${id}`);
+      toast.success('Transaction deleted');
+      await loadData();
+    } catch {
+      toast.error('Failed to delete');
     }
   }
 
-  const handleModalClose = () => {
-    setModalOpen(false)
-    setEditingId(null)
-    setFormData({
-      type: 'income',
-      amount: '',
-      date: new Date().toISOString().split('T')[0],
-      category_id: '',
-      particulars: '',
-      payment_method: 'cash',
-      reference: '',
-    })
-    form.resetFields()
-  }
-
-  const handleEdit = (transaction: Transaction) => {
-    setEditingId(transaction.id)
-    setFormData({
-      type: transaction.type,
-      amount: transaction.amount.toString(),
-      date: transaction.date,
-      category_id: transaction.category,
-      particulars: transaction.particulars,
-      payment_method: transaction.payment_method,
-      reference: transaction.reference || '',
-    })
-    setModalOpen(true)
-  }
-
-  const columns = [
-    {
-      title: 'Date',
-      dataIndex: 'date',
-      key: 'date',
-      width: 100,
-      render: (text: string) => formatDate(text),
-    },
-    {
-      title: 'Particulars',
-      dataIndex: 'particulars',
-      key: 'particulars',
-    },
-    {
-      title: 'Category',
-      dataIndex: 'category',
-      key: 'category',
-      width: 100,
-    },
-    {
-      title: 'Amount',
-      dataIndex: 'amount',
-      key: 'amount',
-      width: 120,
-      render: (amount: number, record: Transaction) => (
-        <span style={{ color: record.type === 'income' ? '#52c41a' : '#ff4d4f', fontWeight: 500 }}>
-          {record.type === 'income' ? '+' : '-'}
-          {formatCurrency(amount)}
-        </span>
-      ),
-    },
-    {
-      title: 'Method',
-      dataIndex: 'payment_method',
-      key: 'payment_method',
-      width: 100,
-    },
-    {
-      title: 'Status',
-      dataIndex: 'status',
-      key: 'status',
-      width: 80,
-      render: (status: string) => (
-        <Tag color={status === 'completed' ? 'green' : 'orange'}>
-          {status}
-        </Tag>
-      ),
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      width: 100,
-      render: (_: any, record: Transaction) => (
-        <Space size="small">
-          <Button
-            type="text"
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => handleEdit(record)}
-          />
-          <Popconfirm
-            title="Delete Transaction"
-            description="Are you sure you want to delete this transaction?"
-            onConfirm={() => handleDelete(record.id)}
-            okText="Yes"
-            cancelText="No"
-          >
-            <Button
-              type="text"
-              size="small"
-              danger
-              icon={<DeleteOutlined />}
-            />
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ]
+  const filteredCategories = categories.filter((c) => !c.type || c.type === form.type);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+    <div className="space-y-6">
+      <div className="flex items-start justify-between">
         <div>
-          <Title level={2} style={{ margin: 0, marginBottom: 8 }}>Transactions</Title>
-          <Text type="secondary">View and manage all transactions</Text>
+          <h1 className="text-2xl font-bold">Transactions</h1>
+          <p className="text-sm text-muted-foreground">Record income and expenses</p>
         </div>
-        <Button
-          type="primary"
-          size="large"
-          icon={<PlusOutlined />}
-          onClick={() => setModalOpen(true)}
-        >
-          New Transaction
+        <Button onClick={openCreate}>
+          <Plus className="mr-2 h-4 w-4" /> New Transaction
         </Button>
       </div>
 
-      <Modal
-        title={editingId ? 'Edit Transaction' : 'Create Transaction'}
-        open={modalOpen}
-        onOk={handleCreateTransaction}
-        onCancel={handleModalClose}
-        confirmLoading={isCreating}
-      >
-        <Form layout="vertical" form={form}>
-          <Form.Item label="Type" required>
-            <Select
-              value={formData.type}
-              onChange={(value) => setFormData({ ...formData, type: value })}
-              disabled={isCreating}
-              options={[
-                { label: 'Income', value: 'income' },
-                { label: 'Expense', value: 'expense' },
-              ]}
-            />
-          </Form.Item>
-
-          <Form.Item label="Amount *" required>
-            <Input
-              type="number"
-              step="0.01"
-              placeholder="0.00"
-              value={formData.amount}
-              onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
-              disabled={isCreating}
-            />
-          </Form.Item>
-
-          <Form.Item label="Date">
-            <DatePicker
-              value={formData.date ? dayjs(formData.date) : null}
-              onChange={(date) => setFormData({ ...formData, date: date?.format('YYYY-MM-DD') || '' })}
-              disabled={isCreating}
-              style={{ width: '100%' }}
-            />
-          </Form.Item>
-
-          <Form.Item label="Category *" required>
-            <Select
-              placeholder="Select category"
-              value={formData.category_id || undefined}
-              onChange={(value) => setFormData({ ...formData, category_id: value })}
-              disabled={isCreating}
-              options={categories.map((cat) => ({
-                label: cat.name,
-                value: cat.id.toString(),
-              }))}
-            />
-          </Form.Item>
-
-          <Form.Item label="Particulars">
-            <Input
-              placeholder="Description"
-              value={formData.particulars}
-              onChange={(e) => setFormData({ ...formData, particulars: e.target.value })}
-              disabled={isCreating}
-            />
-          </Form.Item>
-
-          <Form.Item label="Payment Method">
-            <Select
-              value={formData.payment_method}
-              onChange={(value) => setFormData({ ...formData, payment_method: value })}
-              disabled={isCreating}
-              options={[
-                { label: 'Cash', value: 'cash' },
-                { label: 'Bank Transfer', value: 'bank' },
-                { label: 'Check', value: 'check' },
-                { label: 'Digital Payment', value: 'digital' },
-              ]}
-            />
-          </Form.Item>
-
-          <Form.Item label="Reference">
-            <Input
-              placeholder="Reference number"
-              value={formData.reference}
-              onChange={(e) => setFormData({ ...formData, reference: e.target.value })}
-              disabled={isCreating}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
-
       {/* Filters */}
       <Card>
-        <Row gutter={[16, 16]}>
-          <Col xs={24} sm={12} md={8} lg={4}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Text type="secondary" style={{ fontSize: 12 }}>Type</Text>
-              <Select
-                value={filters.type}
-                onChange={(value) => setFilters({ ...filters, type: value })}
-                options={[
-                  { label: 'All Types', value: 'all' },
-                  { label: 'Income', value: 'income' },
-                  { label: 'Expense', value: 'expense' },
-                ]}
-              />
+        <CardContent className="pt-6">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="space-y-2">
+              <Label>Type</Label>
+              <Select value={filters.type} onValueChange={(v) => setFilters({ ...filters, type: v })}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All types</SelectItem>
+                  <SelectItem value="income">Income</SelectItem>
+                  <SelectItem value="expense">Expense</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-          </Col>
-
-          <Col xs={24} sm={12} md={8} lg={4}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Text type="secondary" style={{ fontSize: 12 }}>From Date</Text>
-              <DatePicker
-                value={filters.dateFrom ? dayjs(filters.dateFrom) : null}
-                onChange={(date) => setFilters({ ...filters, dateFrom: date?.format('YYYY-MM-DD') || '' })}
-                style={{ width: '100%' }}
-              />
-            </div>
-          </Col>
-
-          <Col xs={24} sm={12} md={8} lg={4}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Text type="secondary" style={{ fontSize: 12 }}>To Date</Text>
-              <DatePicker
-                value={filters.dateTo ? dayjs(filters.dateTo) : null}
-                onChange={(date) => setFilters({ ...filters, dateTo: date?.format('YYYY-MM-DD') || '' })}
-                style={{ width: '100%' }}
-              />
-            </div>
-          </Col>
-
-          <Col xs={24} sm={12} md={8} lg={4}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Text type="secondary" style={{ fontSize: 12 }}>Category</Text>
+            <div className="space-y-2">
+              <Label>Category</Label>
               <Select
                 value={filters.category}
-                onChange={(value) => setFilters({ ...filters, category: value })}
-                options={[
-                  { label: 'All Categories', value: 'all' },
-                  ...categories.map((cat) => ({
-                    label: cat.name,
-                    value: cat.id.toString(),
-                  })),
-                ]}
-              />
+                onValueChange={(v) => setFilters({ ...filters, category: v })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All categories</SelectItem>
+                  {categories.map((c) => (
+                    <SelectItem key={c.id} value={String(c.id)}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-          </Col>
-
-          <Col xs={24} sm={12} md={8} lg={4}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Text type="secondary" style={{ fontSize: 12 }}>Payment Method</Text>
+            <div className="space-y-2">
+              <Label>Payment Method</Label>
               <Select
                 value={filters.paymentMethod}
-                onChange={(value) => setFilters({ ...filters, paymentMethod: value })}
-                options={[
-                  { label: 'All Methods', value: 'all' },
-                  { label: 'Cash', value: 'cash' },
-                  { label: 'Bank Transfer', value: 'bank' },
-                  { label: 'Check', value: 'check' },
-                  { label: 'Digital Payment', value: 'digital' },
-                ]}
-              />
+                onValueChange={(v) => setFilters({ ...filters, paymentMethod: v })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All methods</SelectItem>
+                  <SelectItem value="cash">Cash</SelectItem>
+                  <SelectItem value="bank">Bank</SelectItem>
+                  <SelectItem value="digital">Digital Wallet</SelectItem>
+                  <SelectItem value="cheque">Cheque</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-          </Col>
-
-          <Col xs={24} sm={12} md={8} lg={4}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <Text type="secondary" style={{ fontSize: 12 }}>Search</Text>
-              <Input
-                placeholder="Search..."
-                value={filters.search}
-                onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-              />
+            <div className="space-y-2">
+              <Label>Search</Label>
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Input
+                  className="pl-9"
+                  placeholder="Search particulars..."
+                  value={filters.search}
+                  onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+                />
+              </div>
             </div>
-          </Col>
-        </Row>
+          </div>
+        </CardContent>
       </Card>
 
-      {/* Transactions Table */}
+      {/* List */}
       <Card>
-        <Spin spinning={isLoading} indicator={<LoadingOutlined style={{ fontSize: 24 }} spin />}>
-          <Table
-            columns={columns}
-            dataSource={transactions}
-            rowKey="id"
-            pagination={false}
-            locale={{
-              emptyText: <Empty description="No transactions found" />,
-            }}
-            scroll={{ x: 800 }}
-          />
-        </Spin>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ArrowDownUp className="h-4 w-4" /> All Transactions
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="space-y-2">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-12 rounded bg-muted animate-pulse" />
+              ))}
+            </div>
+          ) : transactions.length === 0 ? (
+            <div className="flex flex-col items-center py-10 text-center">
+              <ArrowDownUp className="h-10 w-10 text-muted-foreground/40 mb-2" />
+              <p className="text-sm text-muted-foreground">No transactions yet</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Particulars</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Method</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {transactions.map((t) => (
+                    <tr key={t.id} className="border-b last:border-0 hover:bg-muted/40">
+                      <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
+                      <td className="py-3 px-3 font-medium">{t.particulars}</td>
+                      <td className="py-3 px-3 text-muted-foreground">{t.category}</td>
+                      <td className="py-3 px-3 capitalize text-muted-foreground">{t.payment_method}</td>
+                      <td className="py-3 px-3">
+                        <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>
+                          {t.type}
+                        </Badge>
+                      </td>
+                      <td
+                        className={`py-3 px-3 text-right font-semibold ${
+                          t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
+                        }`}
+                      >
+                        {formatCurrency(Number(t.amount))}
+                      </td>
+                      <td className="py-3 px-3 text-right">
+                        <div className="flex justify-end gap-1">
+                          <Button size="sm" variant="ghost" onClick={() => openEdit(t)}>
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-red-600 hover:text-red-700"
+                            onClick={() => handleDelete(t.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
       </Card>
+
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editingId ? 'Edit Transaction' : 'New Transaction'}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Type</Label>
+                <Select
+                  value={form.type}
+                  onValueChange={(v) =>
+                    setForm({ ...form, type: v as 'income' | 'expense', category_id: '' })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="income">Income</SelectItem>
+                    <SelectItem value="expense">Expense</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Date</Label>
+                <Input
+                  type="date"
+                  value={form.date}
+                  onChange={(e) => setForm({ ...form, date: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Amount</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.amount}
+                  onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Payment Method</Label>
+                <Select
+                  value={form.payment_method}
+                  onValueChange={(v) => setForm({ ...form, payment_method: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="cash">Cash</SelectItem>
+                    <SelectItem value="bank">Bank</SelectItem>
+                    <SelectItem value="digital">Digital Wallet</SelectItem>
+                    <SelectItem value="cheque">Cheque</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Category</Label>
+              <Select
+                value={form.category_id}
+                onValueChange={(v) => setForm({ ...form, category_id: v })}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Select category" />
+                </SelectTrigger>
+                <SelectContent>
+                  {filteredCategories.map((c) => (
+                    <SelectItem key={c.id} value={String(c.id)}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Particulars</Label>
+              <Textarea
+                value={form.particulars}
+                onChange={(e) => setForm({ ...form, particulars: e.target.value })}
+                placeholder="Description of the transaction"
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Reference (optional)</Label>
+              <Input
+                value={form.reference}
+                onChange={(e) => setForm({ ...form, reference: e.target.value })}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setModalOpen(false)}
+                disabled={saving}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? 'Saving...' : editingId ? 'Update' : 'Create'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
-  )
+  );
 }

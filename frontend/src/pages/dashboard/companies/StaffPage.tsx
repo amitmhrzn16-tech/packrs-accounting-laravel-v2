@@ -1,342 +1,264 @@
-import React, { useState, useEffect } from 'react'
-import { useParams } from 'react-router-dom'
-import api from '@/lib/api'
-import { formatCurrency } from '@/lib/utils'
+import { useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { Plus, Pencil, Trash2, UserCheck, Power } from 'lucide-react';
+import { toast } from 'sonner';
+import api from '@/lib/api';
+import { formatCurrency } from '@/lib/utils';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
 import {
-  Card,
-  Button,
-  Modal,
-  Form,
-  Input,
-  InputNumber,
-  Tag,
-  Switch,
-  Typography,
-  Space,
-  Popconfirm,
-  Spin,
-  Alert,
-  Table as AntTable,
-  Dropdown,
-} from 'antd'
-import { PlusOutlined, EditOutlined, DeleteOutlined, EllipsisOutlined } from '@ant-design/icons'
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 
 interface Staff {
-  id: number
-  name: string
-  phone: string
-  position: string
-  salary: number
-  status: 'active' | 'inactive'
+  id: number;
+  name: string;
+  phone: string;
+  position: string;
+  salary: number;
+  status: 'active' | 'inactive';
 }
 
-export default function StaffPage() {
-  const { companyId } = useParams<{ companyId: string }>()
-  const [staff, setStaff] = useState<Staff[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [isCreating, setIsCreating] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [editingId, setEditingId] = useState<number | null>(null)
-  const [form] = Form.useForm()
+const emptyForm = { name: '', phone: '', position: '', salary: '' };
 
-  const [formData, setFormData] = useState({
-    name: '',
-    phone: '',
-    position: '',
-    salary: '',
-  })
+export default function StaffPage() {
+  const { companyId } = useParams<{ companyId: string }>();
+  const [staff, setStaff] = useState<Staff[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [form, setForm] = useState(emptyForm);
 
   useEffect(() => {
-    loadStaff()
-  }, [companyId])
+    loadStaff();
+  }, [companyId]);
 
-  const loadStaff = async () => {
+  async function loadStaff() {
     try {
-      setIsLoading(true)
-      setError(null)
-      const response = await api.get(`/companies/${companyId}/staff`)
-      const payload = response.data?.data ?? response.data
-      setStaff(Array.isArray(payload) ? payload : [])
-    } catch (err) {
-      setError('Failed to load staff. Please try again.')
-      console.error('Error:', err)
+      setIsLoading(true);
+      const res = await api.get(`/companies/${companyId}/staff`);
+      const payload = res.data?.data ?? res.data;
+      setStaff(Array.isArray(payload) ? payload : []);
+    } catch {
+      toast.error('Failed to load staff');
     } finally {
-      setIsLoading(false)
+      setIsLoading(false);
     }
   }
 
-  const handleCreateStaff = async () => {
-    try {
-      await form.validateFields()
-      setIsCreating(true)
-      setError(null)
+  function openCreate() {
+    setEditingId(null);
+    setForm(emptyForm);
+    setModalOpen(true);
+  }
 
+  function openEdit(s: Staff) {
+    setEditingId(s.id);
+    setForm({
+      name: s.name,
+      phone: s.phone,
+      position: s.position,
+      salary: String(s.salary),
+    });
+    setModalOpen(true);
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      setSaving(true);
+      const payload = {
+        name: form.name,
+        phone: form.phone,
+        position: form.position,
+        salary: parseFloat(form.salary) || 0,
+      };
       if (editingId) {
-        await api.put(`/companies/${companyId}/staff/${editingId}`, {
-          name: formData.name,
-          phone: formData.phone,
-          position: formData.position,
-          salary: parseFloat(formData.salary),
-        })
+        await api.put(`/companies/${companyId}/staff/${editingId}`, payload);
+        toast.success('Staff updated');
       } else {
-        await api.post(`/companies/${companyId}/staff`, {
-          name: formData.name,
-          phone: formData.phone,
-          position: formData.position,
-          salary: parseFloat(formData.salary),
-        })
+        await api.post(`/companies/${companyId}/staff`, payload);
+        toast.success('Staff created');
       }
-
-      setModalOpen(false)
-      setEditingId(null)
-      setFormData({ name: '', phone: '', position: '', salary: '' })
-      form.resetFields()
-      await loadStaff()
-    } catch (err) {
-      setError('Failed to save staff member. Please try again.')
-      console.error('Error:', err)
+      setModalOpen(false);
+      await loadStaff();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save staff');
     } finally {
-      setIsCreating(false)
+      setSaving(false);
     }
   }
 
-  const handleDelete = async (staffId: number) => {
+  async function handleDelete(id: number) {
+    if (!confirm('Delete this staff member?')) return;
     try {
-      await api.delete(`/companies/${companyId}/staff/${staffId}`)
-      await loadStaff()
-    } catch (err) {
-      setError('Failed to delete staff member. Please try again.')
-      console.error('Error:', err)
+      await api.delete(`/companies/${companyId}/staff/${id}`);
+      toast.success('Staff deleted');
+      await loadStaff();
+    } catch {
+      toast.error('Failed to delete');
     }
   }
 
-  const handleToggleStatus = async (staffId: number, currentStatus: string) => {
+  async function handleToggleStatus(s: Staff) {
+    const next = s.status === 'active' ? 'inactive' : 'active';
     try {
-      const newStatus = currentStatus === 'active' ? 'inactive' : 'active'
-      await api.patch(`/companies/${companyId}/staff/${staffId}`, {
-        status: newStatus,
-      })
-      await loadStaff()
-    } catch (err) {
-      setError('Failed to update staff status. Please try again.')
-      console.error('Error:', err)
+      await api.put(`/companies/${companyId}/staff/${s.id}`, { status: next });
+      toast.success(`Staff ${next}`);
+      await loadStaff();
+    } catch {
+      toast.error('Failed to update status');
     }
   }
-
-  const getMenuItems = (member: Staff): any[] => [
-    {
-      key: 'edit',
-      label: 'Edit',
-      icon: <EditOutlined />,
-      onClick: () => {
-        setEditingId(member.id)
-        setFormData({
-          name: member.name,
-          phone: member.phone,
-          position: member.position,
-          salary: member.salary.toString(),
-        })
-        form.setFieldsValue({
-          name: member.name,
-          phone: member.phone,
-          position: member.position,
-          salary: member.salary,
-        })
-        setModalOpen(true)
-      },
-    },
-    {
-      key: 'status',
-      label: member.status === 'active' ? 'Deactivate' : 'Activate',
-      onClick: () => handleToggleStatus(member.id, member.status),
-    },
-    {
-      type: 'divider',
-    },
-    {
-      key: 'delete',
-      label: 'Delete',
-      danger: true,
-      onClick: () => handleDelete(member.id),
-    },
-  ]
-
-  if (isLoading) {
-    return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-        <Spin size="large" />
-      </div>
-    )
-  }
-
-  const columns = [
-    {
-      title: 'Name',
-      dataIndex: 'name',
-      key: 'name',
-      render: (text: string) => <span style={{ fontWeight: 500 }}>{text}</span>,
-    },
-    {
-      title: 'Phone',
-      dataIndex: 'phone',
-      key: 'phone',
-    },
-    {
-      title: 'Position',
-      dataIndex: 'position',
-      key: 'position',
-    },
-    {
-      title: 'Monthly Salary',
-      dataIndex: 'salary',
-      key: 'salary',
-      render: (salary: number) => formatCurrency(salary),
-    },
-    {
-      title: 'Status',
-      dataIndex: 'status',
-      key: 'status',
-      render: (status: string, record: Staff) => (
-        <Tag
-          color={status === 'active' ? 'green' : 'default'}
-          onClick={() => handleToggleStatus(record.id, status)}
-          style={{ cursor: 'pointer' }}
-        >
-          {status}
-        </Tag>
-      ),
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      width: 100,
-      align: 'right' as const,
-      render: (_: any, record: Staff) => (
-        <Dropdown menu={{ items: getMenuItems(record) }} trigger={['click']}>
-          <Button type="text" icon={<EllipsisOutlined />} />
-        </Dropdown>
-      ),
-    },
-  ]
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+    <div className="space-y-6">
+      <div className="flex items-start justify-between">
         <div>
-          <Typography.Title level={1} style={{ margin: '0 0 8px 0' }}>
-            Staff
-          </Typography.Title>
-          <Typography.Text type="secondary">
-            Manage riders and staff members
-          </Typography.Text>
+          <h1 className="text-2xl font-bold">Staff &amp; Riders</h1>
+          <p className="text-sm text-muted-foreground">Manage staff members</p>
         </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={() => {
-            setEditingId(null)
-            setFormData({ name: '', phone: '', position: '', salary: '' })
-            form.resetFields()
-            setModalOpen(true)
-          }}
-        >
-          Add Staff
+        <Button onClick={openCreate}>
+          <Plus className="mr-2 h-4 w-4" /> New Staff
         </Button>
       </div>
 
-      {error && (
-        <Alert
-          message={error}
-          type="error"
-          closable
-          onClose={() => setError(null)}
-        />
-      )}
-
-      <Modal
-        title={editingId ? 'Edit Staff Member' : 'Add Staff Member'}
-        open={modalOpen}
-        onOk={handleCreateStaff}
-        onCancel={() => {
-          setModalOpen(false)
-          setEditingId(null)
-          form.resetFields()
-        }}
-        confirmLoading={isCreating}
-      >
-        <Form
-          form={form}
-          layout="vertical"
-          style={{ marginTop: '16px' }}
-        >
-          <Form.Item
-            label="Name"
-            name="name"
-            rules={[{ required: true, message: 'Name is required' }]}
-          >
-            <Input
-              placeholder="Full name"
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              disabled={isCreating}
-            />
-          </Form.Item>
-
-          <Form.Item
-            label="Phone"
-            name="phone"
-            rules={[{ required: true, message: 'Phone is required' }]}
-          >
-            <Input
-              placeholder="+1234567890"
-              value={formData.phone}
-              onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-              disabled={isCreating}
-            />
-          </Form.Item>
-
-          <Form.Item
-            label="Position"
-            name="position"
-            rules={[{ required: true, message: 'Position is required' }]}
-          >
-            <Input
-              placeholder="e.g., Rider, Manager"
-              value={formData.position}
-              onChange={(e) => setFormData({ ...formData, position: e.target.value })}
-              disabled={isCreating}
-            />
-          </Form.Item>
-
-          <Form.Item
-            label="Monthly Salary"
-            name="salary"
-            rules={[{ required: true, message: 'Salary is required' }]}
-          >
-            <InputNumber
-              placeholder="0.00"
-              value={formData.salary ? parseFloat(formData.salary) : undefined}
-              onChange={(value) => setFormData({ ...formData, salary: value?.toString() || '' })}
-              disabled={isCreating}
-              min={0}
-              step={0.01}
-              style={{ width: '100%' }}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
-
       <Card>
-        <AntTable
-          columns={columns}
-          dataSource={staff.map((member) => ({ ...member, key: member.id }))}
-          pagination={false}
-          locale={{
-            emptyText: 'No staff members added yet',
-          }}
-        />
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <UserCheck className="h-4 w-4" /> Staff Directory
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="space-y-2">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-12 rounded bg-muted animate-pulse" />
+              ))}
+            </div>
+          ) : staff.length === 0 ? (
+            <div className="flex flex-col items-center py-10 text-center">
+              <UserCheck className="h-10 w-10 text-muted-foreground/40 mb-2" />
+              <p className="text-sm text-muted-foreground">No staff yet</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Name</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Phone</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Position</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Salary</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {staff.map((s) => (
+                    <tr key={s.id} className="border-b last:border-0 hover:bg-muted/40">
+                      <td className="py-3 px-3 font-medium">{s.name}</td>
+                      <td className="py-3 px-3 text-muted-foreground">{s.phone}</td>
+                      <td className="py-3 px-3 text-muted-foreground">{s.position}</td>
+                      <td className="py-3 px-3 text-right">{formatCurrency(Number(s.salary))}</td>
+                      <td className="py-3 px-3">
+                        <Badge variant={s.status === 'active' ? 'default' : 'secondary'}>
+                          {s.status}
+                        </Badge>
+                      </td>
+                      <td className="py-3 px-3 text-right">
+                        <div className="flex justify-end gap-1">
+                          <Button size="sm" variant="ghost" onClick={() => handleToggleStatus(s)} title="Toggle status">
+                            <Power className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-red-600 hover:text-red-700"
+                            onClick={() => handleDelete(s.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
       </Card>
+
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editingId ? 'Edit Staff' : 'New Staff'}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="space-y-2">
+              <Label>Name</Label>
+              <Input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                required
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Phone</Label>
+                <Input
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Position</Label>
+                <Input
+                  value={form.position}
+                  onChange={(e) => setForm({ ...form, position: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Monthly Salary</Label>
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={form.salary}
+                onChange={(e) => setForm({ ...form, salary: e.target.value })}
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setModalOpen(false)}
+                disabled={saving}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? 'Saving...' : editingId ? 'Update' : 'Create'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
-  )
+  );
 }

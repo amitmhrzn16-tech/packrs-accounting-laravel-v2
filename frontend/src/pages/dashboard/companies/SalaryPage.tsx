@@ -1,518 +1,373 @@
-import React, { useState, useEffect } from 'react'
-import { useParams } from 'react-router-dom'
-import api from '@/lib/api'
-import { formatCurrency } from '@/lib/utils'
+import { useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { Plus, Pencil, Trash2, Banknote, Check } from 'lucide-react';
+import { toast } from 'sonner';
+import api from '@/lib/api';
+import { formatCurrency } from '@/lib/utils';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
 import {
-  Card,
-  Button,
-  Modal,
-  Form,
-  Input,
-  InputNumber,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
   Select,
-  DatePicker,
-  Tag,
-  Typography,
-  Space,
-  Popconfirm,
-  Spin,
-  Alert,
-  Table as AntTable,
-  Row,
-  Col,
-  Statistic,
-  Dropdown,
-} from 'antd'
-import { PlusOutlined, EditOutlined, DeleteOutlined, EllipsisOutlined } from '@ant-design/icons'
-import dayjs from 'dayjs'
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 interface Salary {
-  id: number
-  staff_id: number
-  staff_name: string
-  month: string
-  base_salary: number
-  bonus: number
-  deductions: number
-  net_salary: number
-  status: 'pending' | 'paid'
-  paid_date?: string
+  id: number;
+  staff_id: number;
+  staff_name: string;
+  month: string;
+  base_salary: number;
+  bonus: number;
+  deductions: number;
+  net_salary: number;
+  status: 'pending' | 'paid';
 }
 
 interface Staff {
-  id: number
-  name: string
-  salary: number
+  id: number;
+  name: string;
+  salary: number;
 }
 
+function currentMonth() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+const emptyForm = {
+  staff_id: '',
+  month: currentMonth(),
+  base_salary: '',
+  bonus: '0',
+  deductions: '0',
+};
+
 export default function SalaryPage() {
-  const { companyId } = useParams<{ companyId: string }>()
-  const [salaries, setSalaries] = useState<Salary[]>([])
-  const [staffList, setStaffList] = useState<Staff[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [isCreating, setIsCreating] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [editingId, setEditingId] = useState<number | null>(null)
-  const [form] = Form.useForm()
-
-  const [filters, setFilters] = useState({
-    month: dayjs().format('YYYY-MM'),
-    staff_id: 'all',
-  })
-
-  const [formData, setFormData] = useState({
-    staff_id: '',
-    month: dayjs().format('YYYY-MM'),
-    base_salary: '',
-    bonus: '0',
-    deductions: '0',
-  })
+  const { companyId } = useParams<{ companyId: string }>();
+  const [salaries, setSalaries] = useState<Salary[]>([]);
+  const [staffList, setStaffList] = useState<Staff[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [form, setForm] = useState(emptyForm);
+  const [filters, setFilters] = useState({ month: currentMonth(), staff_id: 'all' });
 
   useEffect(() => {
-    loadSalariesAndStaff()
-  }, [companyId, filters])
+    loadData();
+  }, [companyId, filters]);
 
-  const loadSalariesAndStaff = async () => {
+  async function loadData() {
     try {
-      setIsLoading(true)
-      setError(null)
-
-      const params: any = {}
-      if (filters.month) params.month = filters.month
-      if (filters.staff_id !== 'all') params.staff_id = filters.staff_id
+      setIsLoading(true);
+      const params: Record<string, string> = {};
+      if (filters.month) params.month = filters.month;
+      if (filters.staff_id !== 'all') params.staff_id = filters.staff_id;
 
       const [salaryRes, staffRes] = await Promise.all([
         api.get(`/companies/${companyId}/salary`, { params }),
         api.get(`/companies/${companyId}/staff`),
-      ])
-
-      const salaryPayload = salaryRes.data?.data ?? salaryRes.data
-      const staffPayload = staffRes.data?.data ?? staffRes.data
-      setSalaries(Array.isArray(salaryPayload) ? salaryPayload : [])
-      setStaffList(Array.isArray(staffPayload) ? staffPayload : [])
-    } catch (err) {
-      setError('Failed to load salary data. Please try again.')
-      console.error('Error:', err)
+      ]);
+      const sal = salaryRes.data?.data ?? salaryRes.data;
+      const st = staffRes.data?.data ?? staffRes.data;
+      setSalaries(Array.isArray(sal) ? sal : []);
+      setStaffList(Array.isArray(st) ? st : []);
+    } catch {
+      toast.error('Failed to load salary data');
     } finally {
-      setIsLoading(false)
+      setIsLoading(false);
     }
   }
 
-  const handleCreateSalary = async () => {
-    try {
-      await form.validateFields()
-      setIsCreating(true)
-      setError(null)
+  function openCreate() {
+    setEditingId(null);
+    setForm({ ...emptyForm, month: filters.month });
+    setModalOpen(true);
+  }
 
+  function openEdit(s: Salary) {
+    setEditingId(s.id);
+    setForm({
+      staff_id: String(s.staff_id),
+      month: s.month,
+      base_salary: String(s.base_salary),
+      bonus: String(s.bonus),
+      deductions: String(s.deductions),
+    });
+    setModalOpen(true);
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    if (!form.staff_id || !form.base_salary) {
+      toast.error('Staff and base salary are required');
+      return;
+    }
+    try {
+      setSaving(true);
       const payload = {
-        staff_id: parseInt(formData.staff_id),
-        month: formData.month,
-        base_salary: parseFloat(formData.base_salary),
-        bonus: parseFloat(formData.bonus) || 0,
-        deductions: parseFloat(formData.deductions) || 0,
-      }
-
+        staff_id: parseInt(form.staff_id),
+        month: form.month,
+        base_salary: parseFloat(form.base_salary),
+        bonus: parseFloat(form.bonus) || 0,
+        deductions: parseFloat(form.deductions) || 0,
+      };
       if (editingId) {
-        await api.put(
-          `/companies/${companyId}/salary/${editingId}`,
-          payload
-        )
+        await api.put(`/companies/${companyId}/salary/${editingId}`, payload);
+        toast.success('Salary updated');
       } else {
-        await api.post(`/companies/${companyId}/salary`, payload)
+        await api.post(`/companies/${companyId}/salary`, payload);
+        toast.success('Salary created');
       }
-
-      setModalOpen(false)
-      setEditingId(null)
-      setFormData({
-        staff_id: '',
-        month: dayjs().format('YYYY-MM'),
-        base_salary: '',
-        bonus: '0',
-        deductions: '0',
-      })
-      form.resetFields()
-      await loadSalariesAndStaff()
-    } catch (err) {
-      setError('Failed to save salary. Please try again.')
-      console.error('Error:', err)
+      setModalOpen(false);
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save salary');
     } finally {
-      setIsCreating(false)
+      setSaving(false);
     }
   }
 
-  const handleDelete = async (salaryId: number) => {
+  async function handleDelete(id: number) {
+    if (!confirm('Delete this salary record?')) return;
     try {
-      await api.delete(`/companies/${companyId}/salary/${salaryId}`)
-      await loadSalariesAndStaff()
-    } catch (err) {
-      setError('Failed to delete salary. Please try again.')
-      console.error('Error:', err)
+      await api.delete(`/companies/${companyId}/salary/${id}`);
+      toast.success('Deleted');
+      await loadData();
+    } catch {
+      toast.error('Failed to delete');
     }
   }
 
-  const handleMarkAsPaid = async (salaryId: number) => {
+  async function handleMarkPaid(id: number) {
     try {
-      await api.patch(`/companies/${companyId}/salary/${salaryId}/mark-paid`)
-      await loadSalariesAndStaff()
-    } catch (err) {
-      setError('Failed to update salary status. Please try again.')
-      console.error('Error:', err)
+      await api.put(`/companies/${companyId}/salary/${id}`, { status: 'paid' });
+      toast.success('Marked as paid');
+      await loadData();
+    } catch {
+      toast.error('Failed to mark paid');
     }
   }
-
-  const getMenuItems = (salary: Salary) => {
-    const items: any[] = [
-      {
-        key: 'edit',
-        label: 'Edit',
-        icon: <EditOutlined />,
-        onClick: () => {
-          setEditingId(salary.id)
-          setFormData({
-            staff_id: salary.staff_id.toString(),
-            month: salary.month,
-            base_salary: salary.base_salary.toString(),
-            bonus: salary.bonus.toString(),
-            deductions: salary.deductions.toString(),
-          })
-          form.setFieldsValue({
-            staff_id: salary.staff_id,
-            month: dayjs(salary.month),
-            base_salary: salary.base_salary,
-            bonus: salary.bonus,
-            deductions: salary.deductions,
-          })
-          setModalOpen(true)
-        },
-      },
-    ]
-
-    if (salary.status === 'pending') {
-      items.push({
-        key: 'mark_paid',
-        label: 'Mark as Paid',
-        onClick: () => handleMarkAsPaid(salary.id),
-      })
-    }
-
-    items.push({
-      type: 'divider',
-      key: 'divider',
-    })
-
-    items.push({
-      key: 'delete',
-      label: 'Delete',
-      danger: true,
-      onClick: () => handleDelete(salary.id),
-    })
-
-    return items
-  }
-
-  if (isLoading) {
-    return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-        <Spin size="large" />
-      </div>
-    )
-  }
-
-  const totalBaseSalary = salaries.reduce((sum, s) => sum + s.base_salary, 0)
-  const totalBonus = salaries.reduce((sum, s) => sum + s.bonus, 0)
-  const totalDeductions = salaries.reduce((sum, s) => sum + s.deductions, 0)
-  const totalNetSalary = salaries.reduce((sum, s) => sum + s.net_salary, 0)
-
-  const columns = [
-    {
-      title: 'Staff',
-      dataIndex: 'staff_name',
-      key: 'staff_name',
-      render: (text: string) => <span style={{ fontWeight: 500 }}>{text}</span>,
-    },
-    {
-      title: 'Month',
-      dataIndex: 'month',
-      key: 'month',
-    },
-    {
-      title: 'Base Salary',
-      dataIndex: 'base_salary',
-      key: 'base_salary',
-      render: (value: number) => formatCurrency(value),
-    },
-    {
-      title: 'Bonus',
-      dataIndex: 'bonus',
-      key: 'bonus',
-      render: (value: number) => <span style={{ color: '#52c41a' }}>+{formatCurrency(value)}</span>,
-    },
-    {
-      title: 'Deductions',
-      dataIndex: 'deductions',
-      key: 'deductions',
-      render: (value: number) => <span style={{ color: '#ff4d4f' }}>-{formatCurrency(value)}</span>,
-    },
-    {
-      title: 'Net Salary',
-      dataIndex: 'net_salary',
-      key: 'net_salary',
-      render: (value: number) => <span style={{ fontWeight: 600 }}>{formatCurrency(value)}</span>,
-    },
-    {
-      title: 'Status',
-      dataIndex: 'status',
-      key: 'status',
-      render: (status: string) => (
-        <Tag color={status === 'paid' ? 'green' : 'default'}>
-          {status}
-        </Tag>
-      ),
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      width: 100,
-      align: 'right' as const,
-      render: (_: any, record: Salary) => (
-        <Dropdown menu={{ items: getMenuItems(record) }} trigger={['click']}>
-          <Button type="text" icon={<EllipsisOutlined />} />
-        </Dropdown>
-      ),
-    },
-  ]
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+    <div className="space-y-6">
+      <div className="flex items-start justify-between">
         <div>
-          <Typography.Title level={1} style={{ margin: '0 0 8px 0' }}>
-            Salary
-          </Typography.Title>
-          <Typography.Text type="secondary">
-            Manage salary payments and deductions
-          </Typography.Text>
+          <h1 className="text-2xl font-bold">Salary Payments</h1>
+          <p className="text-sm text-muted-foreground">Track monthly staff compensation</p>
         </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={() => {
-            setEditingId(null)
-            setFormData({
-              staff_id: '',
-              month: dayjs().format('YYYY-MM'),
-              base_salary: '',
-              bonus: '0',
-              deductions: '0',
-            })
-            form.resetFields()
-            setModalOpen(true)
-          }}
-        >
-          Add Salary
+        <Button onClick={openCreate}>
+          <Plus className="mr-2 h-4 w-4" /> New Salary
         </Button>
       </div>
 
-      {error && (
-        <Alert
-          message={error}
-          type="error"
-          closable
-          onClose={() => setError(null)}
-        />
-      )}
-
-      <Modal
-        title={editingId ? 'Edit Salary Entry' : 'Create Salary Entry'}
-        open={modalOpen}
-        onOk={handleCreateSalary}
-        onCancel={() => {
-          setModalOpen(false)
-          setEditingId(null)
-          form.resetFields()
-        }}
-        confirmLoading={isCreating}
-      >
-        <Form
-          form={form}
-          layout="vertical"
-          style={{ marginTop: '16px' }}
-        >
-          <Form.Item
-            label="Staff Member"
-            name="staff_id"
-            rules={[{ required: true, message: 'Please select staff member' }]}
-          >
-            <Select
-              placeholder="Select staff member"
-              value={formData.staff_id || undefined}
-              onChange={(value) => setFormData({ ...formData, staff_id: value })}
-              disabled={isCreating}
-              options={staffList.map((member) => ({
-                label: member.name,
-                value: member.id.toString(),
-              }))}
-            />
-          </Form.Item>
-
-          <Form.Item
-            label="Month"
-            name="month"
-            rules={[{ required: true, message: 'Please select month' }]}
-          >
-            <DatePicker
-              picker="month"
-              value={formData.month ? dayjs(formData.month) : undefined}
-              onChange={(date) => {
-                const monthStr = date?.format('YYYY-MM') || ''
-                setFormData({ ...formData, month: monthStr })
-              }}
-              disabled={isCreating}
-              style={{ width: '100%' }}
-            />
-          </Form.Item>
-
-          <Form.Item
-            label="Base Salary"
-            name="base_salary"
-            rules={[{ required: true, message: 'Base salary is required' }]}
-          >
-            <InputNumber
-              placeholder="0.00"
-              value={formData.base_salary ? parseFloat(formData.base_salary) : undefined}
-              onChange={(value) => setFormData({ ...formData, base_salary: value?.toString() || '' })}
-              disabled={isCreating}
-              min={0}
-              step={0.01}
-              style={{ width: '100%' }}
-            />
-          </Form.Item>
-
-          <Form.Item
-            label="Bonus"
-            name="bonus"
-          >
-            <InputNumber
-              placeholder="0.00"
-              value={formData.bonus ? parseFloat(formData.bonus) : undefined}
-              onChange={(value) => setFormData({ ...formData, bonus: value?.toString() || '0' })}
-              disabled={isCreating}
-              min={0}
-              step={0.01}
-              style={{ width: '100%' }}
-            />
-          </Form.Item>
-
-          <Form.Item
-            label="Deductions"
-            name="deductions"
-          >
-            <InputNumber
-              placeholder="0.00"
-              value={formData.deductions ? parseFloat(formData.deductions) : undefined}
-              onChange={(value) => setFormData({ ...formData, deductions: value?.toString() || '0' })}
-              disabled={isCreating}
-              min={0}
-              step={0.01}
-              style={{ width: '100%' }}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      <Row gutter={16}>
-        <Col xs={24} sm={12} lg={6}>
-          <Card>
-            <Statistic
-              title="Total Base Salary"
-              value={totalBaseSalary}
-              prefix="$"
-              formatter={(value) => formatCurrency(value as number)}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <Card>
-            <Statistic
-              title="Total Bonus"
-              value={totalBonus}
-              prefix="+"
-              valueStyle={{ color: '#52c41a' }}
-              formatter={(value) => formatCurrency(value as number)}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <Card>
-            <Statistic
-              title="Total Deductions"
-              value={totalDeductions}
-              prefix="-"
-              valueStyle={{ color: '#ff4d4f' }}
-              formatter={(value) => formatCurrency(value as number)}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <Card>
-            <Statistic
-              title="Total Net Salary"
-              value={totalNetSalary}
-              prefix="$"
-              valueStyle={{ color: '#1890ff' }}
-              formatter={(value) => formatCurrency(value as number)}
-            />
-          </Card>
-        </Col>
-      </Row>
+      <Card>
+        <CardContent className="pt-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label>Month</Label>
+              <Input
+                type="month"
+                value={filters.month}
+                onChange={(e) => setFilters({ ...filters, month: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Staff</Label>
+              <Select
+                value={filters.staff_id}
+                onValueChange={(v) => setFilters({ ...filters, staff_id: v })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All staff</SelectItem>
+                  {staffList.map((s) => (
+                    <SelectItem key={s.id} value={String(s.id)}>
+                      {s.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
-        <Row gutter={16}>
-          <Col xs={24} sm={12}>
-            <Form layout="vertical">
-              <Form.Item label="Month">
-                <DatePicker
-                  picker="month"
-                  value={dayjs(filters.month)}
-                  onChange={(date) => {
-                    setFilters({ ...filters, month: date?.format('YYYY-MM') || '' })
-                  }}
-                  style={{ width: '100%' }}
-                />
-              </Form.Item>
-            </Form>
-          </Col>
-          <Col xs={24} sm={12}>
-            <Form layout="vertical">
-              <Form.Item label="Staff Member">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Banknote className="h-4 w-4" /> Salary Records
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="space-y-2">
+              {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
+            </div>
+          ) : salaries.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">No salary records</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Month</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Base</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Bonus</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Deductions</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {salaries.map((s) => (
+                    <tr key={s.id} className="border-b last:border-0 hover:bg-muted/40">
+                      <td className="py-3 px-3 font-medium">{s.staff_name}</td>
+                      <td className="py-3 px-3 text-muted-foreground">{s.month}</td>
+                      <td className="py-3 px-3 text-right">{formatCurrency(Number(s.base_salary))}</td>
+                      <td className="py-3 px-3 text-right text-emerald-600">{formatCurrency(Number(s.bonus))}</td>
+                      <td className="py-3 px-3 text-right text-red-600">{formatCurrency(Number(s.deductions))}</td>
+                      <td className="py-3 px-3 text-right font-semibold">{formatCurrency(Number(s.net_salary))}</td>
+                      <td className="py-3 px-3">
+                        <Badge variant={s.status === 'paid' ? 'default' : 'secondary'}>{s.status}</Badge>
+                      </td>
+                      <td className="py-3 px-3 text-right">
+                        <div className="flex justify-end gap-1">
+                          {s.status === 'pending' && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-emerald-600"
+                              onClick={() => handleMarkPaid(s.id)}
+                              title="Mark as paid"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-red-600 hover:text-red-700"
+                            onClick={() => handleDelete(s.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editingId ? 'Edit Salary' : 'New Salary'}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Staff</Label>
                 <Select
-                  value={filters.staff_id}
-                  onChange={(value) => setFilters({ ...filters, staff_id: value })}
-                  options={[
-                    { label: 'All Staff', value: 'all' },
-                    ...staffList.map((member) => ({
-                      label: member.name,
-                      value: member.id.toString(),
-                    })),
-                  ]}
+                  value={form.staff_id}
+                  onValueChange={(v) => {
+                    const s = staffList.find((x) => x.id === Number(v));
+                    setForm({
+                      ...form,
+                      staff_id: v,
+                      base_salary: s ? String(s.salary) : form.base_salary,
+                    });
+                  }}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select staff" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {staffList.map((s) => (
+                      <SelectItem key={s.id} value={String(s.id)}>
+                        {s.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Month</Label>
+                <Input
+                  type="month"
+                  value={form.month}
+                  onChange={(e) => setForm({ ...form, month: e.target.value })}
+                  required
                 />
-              </Form.Item>
-            </Form>
-          </Col>
-        </Row>
-      </Card>
-
-      <Card>
-        <AntTable
-          columns={columns}
-          dataSource={salaries.map((salary) => ({ ...salary, key: salary.id }))}
-          pagination={false}
-          locale={{
-            emptyText: 'No salary entries found',
-          }}
-        />
-      </Card>
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="space-y-2">
+                <Label>Base Salary</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.base_salary}
+                  onChange={(e) => setForm({ ...form, base_salary: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Bonus</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.bonus}
+                  onChange={(e) => setForm({ ...form, bonus: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Deductions</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.deductions}
+                  onChange={(e) => setForm({ ...form, deductions: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setModalOpen(false)} disabled={saving}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? 'Saving...' : editingId ? 'Update' : 'Create'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
-  )
+  );
 }

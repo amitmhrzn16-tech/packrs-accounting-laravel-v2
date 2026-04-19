@@ -1,243 +1,244 @@
-import React, { useState, useEffect } from 'react'
-import { useParams } from 'react-router-dom'
-import api from '@/lib/api'
-import { Card, Form, Input, Select, InputNumber, Button, Typography, Divider, App, Spin } from 'antd'
-import { SaveOutlined, ExclamationCircleOutlined, CheckCircleOutlined } from '@ant-design/icons'
+import { useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { Save, Settings as SettingsIcon, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { toast } from 'sonner';
+import api from '@/lib/api';
+import { formatDate } from '@/lib/utils';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { SUPPORTED_CURRENCIES } from '@/lib/utils';
 
 interface CompanySettings {
-  id: number
-  name: string
-  currency: string
-  pan_vat?: string
-  fiscal_year_start?: string
-  opening_balance: number
-  slack_webhook_url?: string
-  created_at: string
+  id: number;
+  name: string;
+  currency: string;
+  pan_vat?: string;
+  fiscal_year_start?: string;
+  opening_balance: number;
+  slack_webhook_url?: string;
+  created_at: string;
 }
 
-const { Title, Text } = Typography
-
 export default function SettingsPage() {
-  const { companyId } = useParams<{ companyId: string }>()
-  const [company, setCompany] = useState<CompanySettings | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const [isSaving, setIsSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState(false)
-  const [form] = Form.useForm()
+  const { companyId } = useParams<{ companyId: string }>();
+  const [company, setCompany] = useState<CompanySettings | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
 
-  const [formData, setFormData] = useState({
+  const [form, setForm] = useState({
     name: '',
-    currency: 'USD',
+    currency: 'NPR',
     pan_vat: '',
     fiscal_year_start: '01-01',
-    opening_balance: 0,
+    opening_balance: '0',
     slack_webhook_url: '',
-  })
+  });
 
   useEffect(() => {
-    loadCompanySettings()
-  }, [companyId])
+    loadSettings();
+  }, [companyId]);
 
-  const loadCompanySettings = async () => {
+  async function loadSettings() {
     try {
-      setIsLoading(true)
-      setError(null)
-      const response = await api.get(`/companies/${companyId}`)
-      setCompany(response.data)
-      setFormData({
-        name: response.data.name,
-        currency: response.data.currency,
-        pan_vat: response.data.pan_vat || '',
-        fiscal_year_start: response.data.fiscal_year_start || '01-01',
-        opening_balance: response.data.opening_balance,
-        slack_webhook_url: response.data.slack_webhook_url || '',
-      })
-      form.setFieldsValue({
-        name: response.data.name,
-        currency: response.data.currency,
-        pan_vat: response.data.pan_vat || '',
-        fiscal_year_start: response.data.fiscal_year_start || '01-01',
-        opening_balance: response.data.opening_balance,
-        slack_webhook_url: response.data.slack_webhook_url || '',
-      })
-    } catch (err) {
-      setError('Failed to load company settings. Please try again.')
-      console.error('Error:', err)
+      setIsLoading(true);
+      setError(null);
+      const res = await api.get(`/companies/${companyId}`);
+      const data = res.data?.data ?? res.data;
+      setCompany(data);
+      setForm({
+        name: data.name || '',
+        currency: data.currency || 'NPR',
+        pan_vat: data.pan_vat || '',
+        fiscal_year_start: data.fiscal_year_start || '01-01',
+        opening_balance: String(data.opening_balance ?? 0),
+        slack_webhook_url: data.slack_webhook_url || '',
+      });
+    } catch {
+      setError('Failed to load company settings');
     } finally {
-      setIsLoading(false)
+      setIsLoading(false);
     }
   }
 
-  const handleSaveSettings = async (values: any) => {
-    setError(null)
-    setSuccess(false)
-
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSuccess(false);
     try {
-      setIsSaving(true)
+      setSaving(true);
       await api.put(`/companies/${companyId}`, {
-        name: values.name,
-        currency: values.currency,
-        pan_vat: values.pan_vat,
-        fiscal_year_start: values.fiscal_year_start,
-        opening_balance: values.opening_balance,
-        slack_webhook_url: values.slack_webhook_url,
-      })
-      setSuccess(true)
-      await loadCompanySettings()
-      setTimeout(() => setSuccess(false), 3000)
+        name: form.name,
+        currency: form.currency,
+        pan_vat: form.pan_vat,
+        fiscal_year_start: form.fiscal_year_start,
+        opening_balance: parseFloat(form.opening_balance) || 0,
+        slack_webhook_url: form.slack_webhook_url,
+      });
+      setSuccess(true);
+      toast.success('Settings saved');
+      await loadSettings();
+      setTimeout(() => setSuccess(false), 3000);
     } catch (err: any) {
-      setError(
-        err.response?.data?.message ||
-        'Failed to save settings. Please try again.'
-      )
+      setError(err?.response?.data?.message || 'Failed to save settings');
     } finally {
-      setIsSaving(false)
+      setSaving(false);
     }
   }
 
   if (isLoading) {
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh' }}>
-        <Spin size="large" />
+      <div className="space-y-4 max-w-3xl">
+        {[1, 2, 3].map((i) => <div key={i} className="h-32 rounded-xl border bg-card animate-pulse" />)}
       </div>
-    )
+    );
   }
 
   return (
-    <div style={{ maxWidth: '800px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
+    <div className="max-w-3xl space-y-6">
       <div>
-        <Title level={1} style={{ margin: 0, fontSize: '32px', fontWeight: 'bold' }}>
-          Company Settings
-        </Title>
-        <Text type="secondary" style={{ marginTop: '8px', display: 'block' }}>
-          Manage your company information and preferences
-        </Text>
+        <h1 className="text-2xl font-bold">Company Settings</h1>
+        <p className="text-sm text-muted-foreground">Manage your company information and integrations</p>
       </div>
 
       {error && (
-        <Card style={{ borderColor: '#ff4d4f', backgroundColor: '#fff2f0', padding: '16px' }}>
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
-            <ExclamationCircleOutlined style={{ color: '#ff4d4f', fontSize: '16px', marginTop: '2px' }} />
-            <Text style={{ color: '#ff4d4f', fontSize: '14px' }}>{error}</Text>
-          </div>
-        </Card>
+        <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-3">
+          <AlertCircle className="h-4 w-4 text-red-600 mt-0.5 shrink-0" />
+          <span className="text-sm text-red-700">{error}</span>
+        </div>
       )}
-
       {success && (
-        <Card style={{ borderColor: '#52c41a', backgroundColor: '#f6ffed', padding: '16px' }}>
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start' }}>
-            <CheckCircleOutlined style={{ color: '#52c41a', fontSize: '16px', marginTop: '2px' }} />
-            <Text style={{ color: '#52c41a', fontSize: '14px' }}>Settings saved successfully</Text>
-          </div>
-        </Card>
+        <div className="flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3">
+          <CheckCircle2 className="h-4 w-4 text-emerald-600 mt-0.5 shrink-0" />
+          <span className="text-sm text-emerald-700">Settings saved successfully</span>
+        </div>
       )}
 
-      {/* Company Information */}
-      <Card title="Company Information">
-        <Form
-          form={form}
-          layout="vertical"
-          onFinish={handleSaveSettings}
-        >
-          <Form.Item
-            label="Company Name"
-            name="name"
-            rules={[{ required: true, message: 'Company name is required' }]}
-          >
-            <Input disabled={isSaving} />
-          </Form.Item>
+      <form onSubmit={handleSave} className="space-y-6">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <SettingsIcon className="h-4 w-4" /> Company Information
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label>Company Name</Label>
+              <Input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                disabled={saving}
+                required
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Currency</Label>
+                <Select
+                  value={form.currency}
+                  onValueChange={(v) => setForm({ ...form, currency: v })}
+                  disabled={saving}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {SUPPORTED_CURRENCIES.map((c) => (
+                      <SelectItem key={c.code} value={c.code}>
+                        {c.code} — {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>PAN/VAT Number</Label>
+                <Input
+                  value={form.pan_vat}
+                  onChange={(e) => setForm({ ...form, pan_vat: e.target.value })}
+                  placeholder="Optional"
+                  disabled={saving}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Fiscal Year Start (MM-DD)</Label>
+                <Input
+                  value={form.fiscal_year_start}
+                  onChange={(e) => setForm({ ...form, fiscal_year_start: e.target.value })}
+                  placeholder="01-01"
+                  disabled={saving}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Opening Balance</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  value={form.opening_balance}
+                  onChange={(e) => setForm({ ...form, opening_balance: e.target.value })}
+                  disabled={saving}
+                />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
 
-          <Form.Item
-            label="Currency"
-            name="currency"
-          >
-            <Select disabled={isSaving}>
-              <Select.Option value="USD">USD</Select.Option>
-              <Select.Option value="INR">INR</Select.Option>
-              <Select.Option value="EUR">EUR</Select.Option>
-              <Select.Option value="GBP">GBP</Select.Option>
-              <Select.Option value="PKR">PKR</Select.Option>
-            </Select>
-          </Form.Item>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Integrations</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2">
+              <Label>Slack Webhook URL</Label>
+              <Input
+                value={form.slack_webhook_url}
+                onChange={(e) => setForm({ ...form, slack_webhook_url: e.target.value })}
+                placeholder="https://hooks.slack.com/services/..."
+                className="font-mono text-xs"
+                disabled={saving}
+              />
+              <p className="text-xs text-muted-foreground">
+                Enable Slack notifications for important accounting events
+              </p>
+            </div>
+          </CardContent>
+        </Card>
 
-          <Form.Item
-            label="PAN/VAT Number"
-            name="pan_vat"
-          >
-            <Input placeholder="e.g., ABC123DEF456" disabled={isSaving} />
-          </Form.Item>
+        <div className="flex justify-end">
+          <Button type="submit" disabled={saving}>
+            <Save className="mr-2 h-4 w-4" />
+            {saving ? 'Saving...' : 'Save Changes'}
+          </Button>
+        </div>
+      </form>
 
-          <Form.Item
-            label="Fiscal Year Start"
-            name="fiscal_year_start"
-          >
-            <Input placeholder="MM-DD" disabled={isSaving} />
-          </Form.Item>
-          <Text type="secondary" style={{ fontSize: '12px' }}>
-            Format: MM-DD (e.g., 01-01 for January 1st)
-          </Text>
-
-          <Form.Item
-            label="Opening Balance"
-            name="opening_balance"
-            style={{ marginTop: '16px' }}
-          >
-            <InputNumber step={0.01} placeholder="0.00" disabled={isSaving} style={{ width: '100%' }} />
-          </Form.Item>
-
-          <Form.Item style={{ marginTop: '24px' }}>
-            <Button type="primary" htmlType="submit" loading={isSaving} icon={<SaveOutlined />}>
-              Save Changes
-            </Button>
-          </Form.Item>
-        </Form>
-      </Card>
-
-      {/* Integration Settings */}
-      <Card title="Integration Settings">
-        <Form
-          layout="vertical"
-          onFinish={handleSaveSettings}
-        >
-          <Form.Item
-            label="Slack Webhook URL"
-            name="slack_webhook_url"
-          >
-            <Input
-              placeholder="https://hooks.slack.com/services/..."
-              disabled={isSaving}
-              style={{ fontFamily: 'monospace', fontSize: '12px' }}
-            />
-          </Form.Item>
-          <Text type="secondary" style={{ fontSize: '12px' }}>
-            Enable Slack notifications for important accounting events
-          </Text>
-
-          <Form.Item style={{ marginTop: '24px' }}>
-            <Button type="primary" htmlType="submit" loading={isSaving} icon={<SaveOutlined />}>
-              Save Changes
-            </Button>
-          </Form.Item>
-        </Form>
-      </Card>
-
-      {/* Company Information Summary */}
       {company && (
-        <Card title="Company Details" style={{ backgroundColor: '#fafafa' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <Text type="secondary">Created</Text>
-              <Text strong>{new Date(company.created_at).toLocaleDateString()}</Text>
+        <Card className="bg-muted/40">
+          <CardHeader>
+            <CardTitle className="text-base">Company Details</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <div className="flex items-center justify-between border-b pb-2">
+              <span className="text-sm text-muted-foreground">Company ID</span>
+              <span className="text-sm font-medium">{company.id}</span>
             </div>
-            <Divider style={{ margin: '8px 0' }} />
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <Text type="secondary">Company ID</Text>
-              <Text strong>{company.id}</Text>
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-muted-foreground">Created</span>
+              <span className="text-sm font-medium">{formatDate(company.created_at)}</span>
             </div>
-          </div>
+          </CardContent>
         </Card>
       )}
     </div>
-  )
+  );
 }

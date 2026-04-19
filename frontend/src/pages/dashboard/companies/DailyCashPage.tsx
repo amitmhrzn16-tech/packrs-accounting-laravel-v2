@@ -1,473 +1,349 @@
-import React, { useState, useEffect } from 'react'
-import { useParams } from 'react-router-dom'
-import dayjs from 'dayjs'
-import api from '@/lib/api'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { Plus, Pencil, Trash2, Coins } from 'lucide-react';
+import { toast } from 'sonner';
+import api from '@/lib/api';
+import { formatCurrency, formatDate } from '@/lib/utils';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import { Textarea } from '@/components/ui/textarea';
 import {
-  Table,
-  Button,
-  Modal,
-  Form,
-  Input,
-  InputNumber,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
   Select,
-  DatePicker,
-  Tag,
-  Typography,
-  Space,
-  Popconfirm,
-  App,
-  Row,
-  Col,
-  Card,
-} from 'antd'
-import { PlusOutlined, EditOutlined, DeleteOutlined, BankOutlined } from '@ant-design/icons'
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 interface DailyCash {
-  id: number
-  staff_id: number
-  staff_name: string
-  date: string
-  category: string
-  amount: number
-  description: string
-  status: 'pending' | 'approved' | 'rejected'
+  id: number;
+  staff_id: number;
+  staff_name: string;
+  date: string;
+  category: string;
+  amount: number;
+  description: string;
+  status: 'pending' | 'approved' | 'rejected';
 }
 
 interface Staff {
-  id: number
-  name: string
+  id: number;
+  name: string;
 }
 
-export default function DailyCashPage() {
-  const { companyId } = useParams<{ companyId: string }>()
-  const { message } = App.useApp()
-  const [form] = Form.useForm()
-  const [dailyCash, setDailyCash] = useState<DailyCash[]>([])
-  const [staffList, setStaffList] = useState<Staff[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [isCreating, setIsCreating] = useState(false)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [editingId, setEditingId] = useState<number | null>(null)
+const today = () => new Date().toISOString().split('T')[0];
 
-  const [filters, setFilters] = useState({
-    date: '',
-    staff_id: '',
-    status: '',
-  })
+const emptyForm = {
+  staff_id: '',
+  date: today(),
+  category: 'fuel',
+  amount: '',
+  description: '',
+};
+
+export default function DailyCashPage() {
+  const { companyId } = useParams<{ companyId: string }>();
+  const [entries, setEntries] = useState<DailyCash[]>([]);
+  const [staffList, setStaffList] = useState<Staff[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [form, setForm] = useState(emptyForm);
+  const [filters, setFilters] = useState({ date: '', staff_id: 'all', status: 'all' });
 
   useEffect(() => {
-    loadDailyCashAndStaff()
-  }, [companyId, filters])
+    loadData();
+  }, [companyId, filters]);
 
-  const loadDailyCashAndStaff = async () => {
+  async function loadData() {
     try {
-      setIsLoading(true)
-
-      const params: any = {}
-      if (filters.date) params.date = filters.date
-      if (filters.staff_id) params.staff_id = filters.staff_id
-      if (filters.status) params.status = filters.status
-
+      setIsLoading(true);
+      const params: Record<string, string> = {};
+      if (filters.date) params.date = filters.date;
+      if (filters.staff_id !== 'all') params.staff_id = filters.staff_id;
+      if (filters.status !== 'all') params.status = filters.status;
       const [cashRes, staffRes] = await Promise.all([
         api.get(`/companies/${companyId}/daily-cash`, { params }),
         api.get(`/companies/${companyId}/staff`),
-      ])
-
-      const cashPayload = cashRes.data?.data ?? cashRes.data
-      const staffPayload = staffRes.data?.data ?? staffRes.data
-      setDailyCash(Array.isArray(cashPayload) ? cashPayload : [])
-      setStaffList(Array.isArray(staffPayload) ? staffPayload : [])
-    } catch (err) {
-      message.error('Failed to load daily cash entries')
-      console.error('Error:', err)
+      ]);
+      const c = cashRes.data?.data ?? cashRes.data;
+      const s = staffRes.data?.data ?? staffRes.data;
+      setEntries(Array.isArray(c) ? c : []);
+      setStaffList(Array.isArray(s) ? s : []);
+    } catch {
+      toast.error('Failed to load daily cash entries');
     } finally {
-      setIsLoading(false)
+      setIsLoading(false);
     }
   }
 
-  const handleCreateEntry = async (values: any) => {
-    try {
-      setIsCreating(true)
+  function openCreate() {
+    setEditingId(null);
+    setForm({ ...emptyForm, date: today() });
+    setModalOpen(true);
+  }
 
+  function openEdit(d: DailyCash) {
+    setEditingId(d.id);
+    setForm({
+      staff_id: String(d.staff_id),
+      date: d.date?.split('T')[0] ?? today(),
+      category: d.category,
+      amount: String(d.amount),
+      description: d.description || '',
+    });
+    setModalOpen(true);
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    if (!form.staff_id || !form.amount) {
+      toast.error('Staff and amount are required');
+      return;
+    }
+    try {
+      setSaving(true);
       const payload = {
-        staff_id: values.staff_id,
-        date: values.date.format('YYYY-MM-DD'),
-        category: values.category,
-        amount: values.amount,
-        description: values.description || '',
-      }
-
+        staff_id: parseInt(form.staff_id),
+        date: form.date,
+        category: form.category,
+        amount: parseFloat(form.amount),
+        description: form.description,
+      };
       if (editingId) {
-        await api.put(`/companies/${companyId}/daily-cash/${editingId}`, payload)
-        message.success('Entry updated successfully')
+        await api.put(`/companies/${companyId}/daily-cash/${editingId}`, payload);
+        toast.success('Entry updated');
       } else {
-        await api.post(`/companies/${companyId}/daily-cash`, payload)
-        message.success('Entry created successfully')
+        await api.post(`/companies/${companyId}/daily-cash`, payload);
+        toast.success('Entry created');
       }
-
-      setModalOpen(false)
-      setEditingId(null)
-      form.resetFields()
-      await loadDailyCashAndStaff()
-    } catch (err) {
-      message.error('Failed to save entry')
-      console.error('Error:', err)
+      setModalOpen(false);
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save entry');
     } finally {
-      setIsCreating(false)
+      setSaving(false);
     }
   }
 
-  const handleApprove = async (entryId: number) => {
+  async function handleDelete(id: number) {
+    if (!confirm('Delete this entry?')) return;
     try {
-      await api.patch(`/companies/${companyId}/daily-cash/${entryId}/approve`)
-      message.success('Entry approved')
-      await loadDailyCashAndStaff()
-    } catch (err) {
-      message.error('Failed to approve entry')
-      console.error('Error:', err)
+      await api.delete(`/companies/${companyId}/daily-cash/${id}`);
+      toast.success('Entry deleted');
+      await loadData();
+    } catch {
+      toast.error('Failed to delete');
     }
   }
 
-  const handleReject = async (entryId: number) => {
+  async function handleStatusChange(id: number, status: 'approved' | 'rejected') {
     try {
-      await api.patch(`/companies/${companyId}/daily-cash/${entryId}/reject`)
-      message.success('Entry rejected')
-      await loadDailyCashAndStaff()
-    } catch (err) {
-      message.error('Failed to reject entry')
-      console.error('Error:', err)
+      await api.put(`/companies/${companyId}/daily-cash/${id}`, { status });
+      toast.success(`Entry ${status}`);
+      await loadData();
+    } catch {
+      toast.error('Failed to update status');
     }
   }
-
-  const handleDelete = async (entryId: number) => {
-    try {
-      await api.delete(`/companies/${companyId}/daily-cash/${entryId}`)
-      message.success('Entry deleted')
-      await loadDailyCashAndStaff()
-    } catch (err) {
-      message.error('Failed to delete entry')
-      console.error('Error:', err)
-    }
-  }
-
-  const handleEdit = (entry: DailyCash) => {
-    setEditingId(entry.id)
-    form.setFieldsValue({
-      staff_id: entry.staff_id,
-      date: dayjs(entry.date),
-      category: entry.category,
-      amount: entry.amount,
-      description: entry.description,
-    })
-    setModalOpen(true)
-  }
-
-  const handleCloseModal = () => {
-    setModalOpen(false)
-    setEditingId(null)
-    form.resetFields()
-  }
-
-  const totalAmount = dailyCash.reduce((sum, entry) => sum + entry.amount, 0)
-  const approvedAmount = dailyCash
-    .filter((e) => e.status === 'approved')
-    .reduce((sum, entry) => sum + entry.amount, 0)
-
-  const tableColumns = [
-    {
-      title: 'Date',
-      dataIndex: 'date',
-      key: 'date',
-      render: (text: string) => formatDate(text),
-    },
-    {
-      title: 'Staff',
-      dataIndex: 'staff_name',
-      key: 'staff_name',
-    },
-    {
-      title: 'Category',
-      dataIndex: 'category',
-      key: 'category',
-    },
-    {
-      title: 'Amount',
-      dataIndex: 'amount',
-      key: 'amount',
-      render: (text: number) => formatCurrency(text),
-    },
-    {
-      title: 'Description',
-      dataIndex: 'description',
-      key: 'description',
-    },
-    {
-      title: 'Status',
-      dataIndex: 'status',
-      key: 'status',
-      render: (status: string) => {
-        let color = 'default'
-        if (status === 'approved') color = 'green'
-        else if (status === 'rejected') color = 'red'
-        else if (status === 'pending') color = 'orange'
-        return <Tag color={color}>{status}</Tag>
-      },
-    },
-    {
-      title: 'Actions',
-      key: 'actions',
-      align: 'right' as const,
-      render: (_: any, record: DailyCash) => (
-        <Space size="small">
-          {record.status === 'pending' && (
-            <>
-              <Button
-                type="text"
-                size="small"
-                onClick={() => handleApprove(record.id)}
-              >
-                Approve
-              </Button>
-              <Button
-                type="text"
-                size="small"
-                danger
-                onClick={() => handleReject(record.id)}
-              >
-                Reject
-              </Button>
-            </>
-          )}
-          <Button
-            type="text"
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => handleEdit(record)}
-          />
-          <Popconfirm
-            title="Delete Entry"
-            description="Are you sure you want to delete this entry?"
-            onConfirm={() => handleDelete(record.id)}
-            okText="Yes"
-            cancelText="No"
-          >
-            <Button type="text" size="small" danger icon={<DeleteOutlined />} />
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ]
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-        }}
-      >
+    <div className="space-y-6">
+      <div className="flex items-start justify-between">
         <div>
-          <Typography.Title level={2} style={{ margin: 0 }}>
-            Daily Cash
-          </Typography.Title>
-          <Typography.Text type="secondary">
-            Track daily cash expenses
-          </Typography.Text>
+          <h1 className="text-2xl font-bold">Daily Cash</h1>
+          <p className="text-sm text-muted-foreground">Daily cash expense entries</p>
         </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={() => {
-            setEditingId(null)
-            form.resetFields()
-            setModalOpen(true)
-          }}
-        >
-          Add Entry
+        <Button onClick={openCreate}>
+          <Plus className="mr-2 h-4 w-4" /> New Entry
         </Button>
       </div>
 
-      {/* Summary Cards */}
-      <Row gutter={16}>
-        <Col xs={24} sm={12}>
-          <Card>
-            <div style={{ textAlign: 'center', padding: '12px 0' }}>
-              <Typography.Text type="secondary">Total Entries</Typography.Text>
-              <div style={{ fontSize: '24px', fontWeight: 'bold', marginTop: '8px' }}>
-                {formatCurrency(totalAmount)}
-              </div>
-            </div>
-          </Card>
-        </Col>
-        <Col xs={24} sm={12}>
-          <Card>
-            <div style={{ textAlign: 'center', padding: '12px 0' }}>
-              <Typography.Text type="secondary">Approved Amount</Typography.Text>
-              <div
-                style={{
-                  fontSize: '24px',
-                  fontWeight: 'bold',
-                  marginTop: '8px',
-                  color: '#52c41a',
-                }}
-              >
-                {formatCurrency(approvedAmount)}
-              </div>
-            </div>
-          </Card>
-        </Col>
-      </Row>
-
-      {/* Filters */}
       <Card>
-        <Row gutter={16}>
-          <Col xs={24} sm={8}>
-            <Form.Item label="Date" style={{ margin: 0 }}>
-              <DatePicker
-                value={filters.date ? dayjs(filters.date) : null}
-                onChange={(date) =>
-                  setFilters({
-                    ...filters,
-                    date: date ? date.format('YYYY-MM-DD') : '',
-                  })
-                }
-                style={{ width: '100%' }}
+        <CardContent className="pt-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="space-y-2">
+              <Label>Date</Label>
+              <Input
+                type="date"
+                value={filters.date}
+                onChange={(e) => setFilters({ ...filters, date: e.target.value })}
               />
-            </Form.Item>
-          </Col>
-          <Col xs={24} sm={8}>
-            <Form.Item label="Staff" style={{ margin: 0 }}>
-              <Select
-                value={filters.staff_id || undefined}
-                onChange={(value) => setFilters({ ...filters, staff_id: value || '' })}
-                placeholder="All Staff"
-                allowClear
-                options={staffList.map((member) => ({
-                  label: member.name,
-                  value: member.id.toString(),
-                }))}
-              />
-            </Form.Item>
-          </Col>
-          <Col xs={24} sm={8}>
-            <Form.Item label="Status" style={{ margin: 0 }}>
-              <Select
-                value={filters.status || undefined}
-                onChange={(value) => setFilters({ ...filters, status: value || '' })}
-                placeholder="All Status"
-                allowClear
-                options={[
-                  { label: 'Pending', value: 'pending' },
-                  { label: 'Approved', value: 'approved' },
-                  { label: 'Rejected', value: 'rejected' },
-                ]}
-              />
-            </Form.Item>
-          </Col>
-        </Row>
+            </div>
+            <div className="space-y-2">
+              <Label>Staff</Label>
+              <Select value={filters.staff_id} onValueChange={(v) => setFilters({ ...filters, staff_id: v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All staff</SelectItem>
+                  {staffList.map((s) => (
+                    <SelectItem key={s.id} value={String(s.id)}>{s.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Status</Label>
+              <Select value={filters.status} onValueChange={(v) => setFilters({ ...filters, status: v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All statuses</SelectItem>
+                  <SelectItem value="pending">Pending</SelectItem>
+                  <SelectItem value="approved">Approved</SelectItem>
+                  <SelectItem value="rejected">Rejected</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        </CardContent>
       </Card>
 
-      {/* Table */}
       <Card>
-        <Table
-          columns={tableColumns}
-          dataSource={dailyCash.map((item) => ({ ...item, key: item.id }))}
-          loading={isLoading}
-          pagination={{ pageSize: 10, showSizeChanger: true }}
-          locale={{
-            emptyText: (
-              <div style={{ textAlign: 'center', padding: '32px 0' }}>
-                <BankOutlined style={{ fontSize: '48px', color: '#bfbfbf' }} />
-                <p style={{ marginTop: '8px', color: '#8c8c8c' }}>No entries found</p>
-              </div>
-            ),
-          }}
-        />
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Coins className="h-4 w-4" /> Entries
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="space-y-2">
+              {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
+            </div>
+          ) : entries.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">No entries</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Description</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entries.map((d) => (
+                    <tr key={d.id} className="border-b last:border-0 hover:bg-muted/40">
+                      <td className="py-3 px-3 text-muted-foreground">{formatDate(d.date)}</td>
+                      <td className="py-3 px-3 font-medium">{d.staff_name}</td>
+                      <td className="py-3 px-3 capitalize text-muted-foreground">{d.category}</td>
+                      <td className="py-3 px-3 text-muted-foreground">{d.description}</td>
+                      <td className="py-3 px-3 text-right font-semibold">{formatCurrency(Number(d.amount))}</td>
+                      <td className="py-3 px-3">
+                        <Badge
+                          variant={
+                            d.status === 'approved' ? 'default' : d.status === 'rejected' ? 'destructive' : 'secondary'
+                          }
+                        >
+                          {d.status}
+                        </Badge>
+                      </td>
+                      <td className="py-3 px-3 text-right">
+                        <div className="flex justify-end gap-1">
+                          {d.status === 'pending' && (
+                            <>
+                              <Button size="sm" variant="ghost" className="text-emerald-600" onClick={() => handleStatusChange(d.id, 'approved')}>
+                                Approve
+                              </Button>
+                              <Button size="sm" variant="ghost" className="text-red-600" onClick={() => handleStatusChange(d.id, 'rejected')}>
+                                Reject
+                              </Button>
+                            </>
+                          )}
+                          <Button size="sm" variant="ghost" onClick={() => openEdit(d)}>
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={() => handleDelete(d.id)}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
       </Card>
 
-      {/* Modal */}
-      <Modal
-        title={editingId ? 'Edit Daily Cash Entry' : 'Add Daily Cash Entry'}
-        open={modalOpen}
-        onCancel={handleCloseModal}
-        footer={[
-          <Button key="cancel" onClick={handleCloseModal}>
-            Cancel
-          </Button>,
-          <Button
-            key="submit"
-            type="primary"
-            loading={isCreating}
-            onClick={() => form.submit()}
-          >
-            Save
-          </Button>,
-        ]}
-      >
-        <Form
-          form={form}
-          layout="vertical"
-          onFinish={handleCreateEntry}
-          initialValues={{
-            date: dayjs(),
-          }}
-        >
-          <Form.Item
-            name="staff_id"
-            label="Staff Member"
-            rules={[{ required: true, message: 'Please select staff member' }]}
-          >
-            <Select
-              placeholder="Select staff member"
-              options={staffList.map((member) => ({
-                label: member.name,
-                value: member.id,
-              }))}
-              disabled={isCreating}
-            />
-          </Form.Item>
-
-          <Form.Item
-            name="date"
-            label="Date"
-            rules={[{ required: true, message: 'Please select date' }]}
-          >
-            <DatePicker style={{ width: '100%' }} disabled={isCreating} />
-          </Form.Item>
-
-          <Form.Item
-            name="category"
-            label="Category"
-            rules={[{ required: true, message: 'Please enter category' }]}
-          >
-            <Input placeholder="e.g., Fuel, Maintenance" disabled={isCreating} />
-          </Form.Item>
-
-          <Form.Item
-            name="amount"
-            label="Amount"
-            rules={[{ required: true, message: 'Please enter amount' }]}
-          >
-            <InputNumber
-              placeholder="0.00"
-              min={0}
-              step={0.01}
-              style={{ width: '100%' }}
-              disabled={isCreating}
-            />
-          </Form.Item>
-
-          <Form.Item name="description" label="Description">
-            <Input.TextArea
-              placeholder="Additional details"
-              rows={3}
-              disabled={isCreating}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editingId ? 'Edit Entry' : 'New Entry'}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Staff</Label>
+                <Select value={form.staff_id} onValueChange={(v) => setForm({ ...form, staff_id: v })}>
+                  <SelectTrigger><SelectValue placeholder="Select staff" /></SelectTrigger>
+                  <SelectContent>
+                    {staffList.map((s) => (
+                      <SelectItem key={s.id} value={String(s.id)}>{s.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Date</Label>
+                <Input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Category</Label>
+                <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="fuel">Fuel</SelectItem>
+                    <SelectItem value="food">Food</SelectItem>
+                    <SelectItem value="maintenance">Maintenance</SelectItem>
+                    <SelectItem value="supplies">Supplies</SelectItem>
+                    <SelectItem value="other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Amount</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.amount}
+                  onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Description</Label>
+              <Textarea
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setModalOpen(false)} disabled={saving}>Cancel</Button>
+              <Button type="submit" disabled={saving}>{saving ? 'Saving...' : editingId ? 'Update' : 'Create'}</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
-  )
+  );
 }
