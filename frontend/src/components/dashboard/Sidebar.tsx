@@ -1,246 +1,184 @@
-import React, { useState, useEffect } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
-import { useAuth } from '@/contexts/AuthContext'
-import api from '@/lib/api'
-import { Menu, Button, Typography, Divider, Spin, Avatar, theme } from 'antd'
+import { Link, useLocation } from 'react-router-dom';
+import { useAuth } from '@/contexts/AuthContext';
+import { useSidebarCollapsed, toggleSidebar } from '@/hooks/use-sidebar';
 import {
-  DashboardOutlined,
-  UserOutlined,
-  SettingOutlined,
-  BankOutlined,
-  ArrowLeftOutlined,
-  TransactionOutlined,
-  TagsOutlined,
-  TeamOutlined,
-  WalletOutlined,
-  GiftOutlined,
-  DollarOutlined,
-  ShopOutlined,
-  FileTextOutlined,
-  RiseOutlined,
-} from '@ant-design/icons'
+  LayoutDashboard,
+  ArrowDownUp,
+  TrendingUp,
+  TrendingDown,
+  Settings,
+  LogOut,
+  FileSpreadsheet,
+  FileText,
+  Wallet,
+  Database,
+  PanelLeftClose,
+  PanelLeft,
+  Users,
+  UserCheck,
+  Banknote,
+  HandCoins,
+  Coins,
+  ArrowLeftRight,
+  Repeat,
+  Landmark,
+  Truck,
+  Store,
+  UserCog,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 interface SidebarProps {
-  companyId?: string
-  open: boolean
-  onClose: () => void
+  companyId?: string;
+  companyName?: string;
 }
 
-export function Sidebar({ companyId, open, onClose }: SidebarProps) {
-  const { user, logout } = useAuth()
-  const navigate = useNavigate()
-  const location = useLocation()
-  const { token } = theme.useToken()
-  const [companies, setCompanies] = useState<any[]>([])
-  const [selectedCompany, setSelectedCompany] = useState<any>(null)
-  const [isLoadingCompanies, setIsLoadingCompanies] = useState(false)
+export function Sidebar({ companyId, companyName }: SidebarProps) {
+  const location = useLocation();
+  const pathname = location.pathname;
+  const collapsed = useSidebarCollapsed();
+  const { user, logout } = useAuth();
 
-  useEffect(() => {
-    if (open && !companyId) {
-      loadCompanies()
-    }
-  }, [open, companyId])
+  const masterLinks = [
+    { to: '/dashboard', label: 'Master Dashboard', icon: LayoutDashboard },
+    ...(user?.role === 'super_admin'
+      ? [{ to: '/dashboard/users', label: 'User Management', icon: Users }]
+      : []),
+    { to: '/dashboard/account', label: 'My Account', icon: UserCog },
+  ];
 
-  const loadCompanies = async () => {
-    try {
-      setIsLoadingCompanies(true)
-      const response = await api.get('/companies')
-      const data = response.data.data || response.data
-      setCompanies(Array.isArray(data) ? data : [])
-    } catch (error) {
-      console.error('Failed to load companies:', error)
-    } finally {
-      setIsLoadingCompanies(false)
-    }
-  }
-
-  useEffect(() => {
-    if (companyId && companies.length > 0) {
-      const company = companies.find((c) => c.id === parseInt(companyId))
-      setSelectedCompany(company)
-    }
-  }, [companyId, companies])
-
-  const isActive = (path: string) => location.pathname.includes(path)
-
-  const mainNavItems = !companyId
+  const companyLinks = companyId
     ? [
-        { icon: DashboardOutlined, label: 'Dashboard', path: '/dashboard', key: 'dashboard' },
-        ...(user?.role === 'super_admin'
-          ? [{ icon: UserOutlined, label: 'Users', path: '/dashboard/users', key: 'users' }]
-          : []),
-        { icon: SettingOutlined, label: 'Account', path: '/dashboard/account', key: 'account' },
+        { to: `/dashboard/companies/${companyId}`, label: 'Dashboard', icon: LayoutDashboard },
+        { to: `/dashboard/companies/${companyId}/income`, label: 'Income', icon: TrendingUp },
+        { to: `/dashboard/companies/${companyId}/expenses`, label: 'Expenses', icon: TrendingDown },
+        { to: `/dashboard/companies/${companyId}/transactions`, label: 'Transactions', icon: ArrowDownUp },
+        { to: `/dashboard/companies/${companyId}/staff`, label: 'Staff & Riders', icon: UserCheck },
+        { to: `/dashboard/companies/${companyId}/salary`, label: 'Salary Payments', icon: Banknote },
+        { to: `/dashboard/companies/${companyId}/advances`, label: 'Advances', icon: HandCoins },
+        { to: `/dashboard/companies/${companyId}/daily-cash`, label: 'Daily Cash', icon: Coins },
+        { to: `/dashboard/companies/${companyId}/vendors`, label: 'Vendors / Clients', icon: Store },
+        { to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck },
+        { to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight },
+        { to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat },
+        { to: `/dashboard/companies/${companyId}/bank-recon`, label: 'Bank Reconciliation', icon: Landmark },
+        { to: `/dashboard/companies/${companyId}/reconciliation`, label: 'Legacy Reconciliation', icon: FileSpreadsheet },
+        { to: `/dashboard/companies/${companyId}/cash-reconciliation`, label: 'Cash Reconciliation', icon: Wallet },
+        { to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText },
+        { to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database },
+        { to: `/dashboard/companies/${companyId}/settings`, label: 'Settings', icon: Settings },
       ]
-    : [
-        { icon: DashboardOutlined, label: 'Overview', path: `/dashboard/companies/${companyId}`, key: 'overview' },
-        { icon: TransactionOutlined, label: 'Transactions', path: `/dashboard/companies/${companyId}/transactions`, key: 'transactions' },
-        { icon: RiseOutlined, label: 'Income', path: `/dashboard/companies/${companyId}/income`, key: 'income' },
-        { icon: RiseOutlined, label: 'Expenses', path: `/dashboard/companies/${companyId}/expenses`, key: 'expenses' },
-        { icon: TagsOutlined, label: 'Categories', path: `/dashboard/companies/${companyId}/categories`, key: 'categories' },
-        { icon: TeamOutlined, label: 'Staff', path: `/dashboard/companies/${companyId}/staff`, key: 'staff' },
-        { icon: WalletOutlined, label: 'Salary', path: `/dashboard/companies/${companyId}/salary`, key: 'salary' },
-        { icon: GiftOutlined, label: 'Advances', path: `/dashboard/companies/${companyId}/advances`, key: 'advances' },
-        { icon: DollarOutlined, label: 'Daily Cash', path: `/dashboard/companies/${companyId}/daily-cash`, key: 'daily-cash' },
-        { icon: ShopOutlined, label: 'COD Cashout', path: `/dashboard/companies/${companyId}/cod-cashout`, key: 'cod-cashout' },
-        { icon: BankOutlined, label: 'Vendors', path: `/dashboard/companies/${companyId}/vendors`, key: 'vendors' },
-        { icon: FileTextOutlined, label: 'Reports', path: `/dashboard/companies/${companyId}/reports`, key: 'reports' },
-        { icon: SettingOutlined, label: 'Settings', path: `/dashboard/companies/${companyId}/settings`, key: 'settings' },
-      ]
-
-  const menuItems: any[] = mainNavItems.map((item) => ({
-    key: item.key,
-    icon: <item.icon />,
-    label: item.label,
-    onClick: () => {
-      navigate(item.path)
-      onClose()
-    },
-  }))
-
-  const activeItem = mainNavItems.find((item) => location.pathname === item.path)
-    || mainNavItems.find((item) => item.path !== '/dashboard' && location.pathname.startsWith(item.path))
-    || mainNavItems.find((item) => item.path === '/dashboard')
-  const selectedKeys: string[] = activeItem ? [activeItem.key] : []
+    : [];
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        background: '#fff',
-      }}
+    <aside
+      className={cn(
+        'fixed left-0 top-0 z-40 h-screen border-r bg-card transition-all duration-300',
+        collapsed ? 'w-16' : 'w-64'
+      )}
     >
-      {/* Logo/Brand */}
-      <div
-        style={{
-          padding: '20px',
-          borderBottom: `1px solid ${token.colorBorder}`,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <Avatar
-            style={{
-              background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)',
-              fontSize: '16px',
-              fontWeight: 700,
-            }}
+      <div className="flex h-full flex-col">
+        <div className="flex h-16 items-center justify-between border-b px-3">
+          <Link
+            to="/dashboard"
+            className={cn('flex items-center gap-2', collapsed && 'justify-center w-full')}
           >
-            P
-          </Avatar>
-          <div>
-            <Typography.Title level={5} style={{ margin: 0, fontWeight: 700, fontSize: '16px' }}>
-              Packrs
-            </Typography.Title>
-            <Typography.Text
-              type="secondary"
-              style={{
-                fontSize: '10px',
-                fontWeight: 500,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-              }}
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground text-sm font-bold">
+              P
+            </div>
+            {!collapsed && <span className="text-lg font-bold">Packrs</span>}
+          </Link>
+          {!collapsed && (
+            <button
+              onClick={toggleSidebar}
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              title="Collapse sidebar"
             >
-              Accounting
-            </Typography.Text>
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        {collapsed && (
+          <div className="flex justify-center py-2">
+            <button
+              onClick={toggleSidebar}
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              title="Expand sidebar"
+            >
+              <PanelLeft className="h-4 w-4" />
+            </button>
           </div>
+        )}
+
+        <nav className="flex-1 space-y-1 overflow-y-auto p-2">
+          {!collapsed && (
+            <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Overview
+            </p>
+          )}
+          {masterLinks.map((link) => (
+            <Link
+              key={link.to}
+              to={link.to}
+              title={collapsed ? link.label : undefined}
+              className={cn(
+                'flex items-center rounded-lg py-2 text-sm font-medium transition-colors',
+                collapsed ? 'justify-center px-2' : 'gap-3 px-3',
+                pathname === link.to
+                  ? 'bg-primary/10 text-primary'
+                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+              )}
+            >
+              <link.icon className="h-4 w-4 shrink-0" />
+              {!collapsed && link.label}
+            </Link>
+          ))}
+
+          {companyId && (
+            <>
+              <div className="my-4 border-t" />
+              {!collapsed && (
+                <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  {companyName || 'Company'}
+                </p>
+              )}
+              {companyLinks.map((link) => (
+                <Link
+                  key={link.to}
+                  to={link.to}
+                  title={collapsed ? link.label : undefined}
+                  className={cn(
+                    'flex items-center rounded-lg py-2 text-sm font-medium transition-colors',
+                    collapsed ? 'justify-center px-2' : 'gap-3 px-3',
+                    pathname === link.to
+                      ? 'bg-primary/10 text-primary'
+                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  )}
+                >
+                  <link.icon className="h-4 w-4 shrink-0" />
+                  {!collapsed && link.label}
+                </Link>
+              ))}
+            </>
+          )}
+        </nav>
+
+        <div className="border-t p-2">
+          <button
+            type="button"
+            onClick={logout}
+            title={collapsed ? 'Sign Out' : undefined}
+            className={cn(
+              'flex w-full items-center rounded-lg py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+              collapsed ? 'justify-center px-2' : 'gap-3 px-3'
+            )}
+          >
+            <LogOut className="h-4 w-4 shrink-0" />
+            {!collapsed && 'Sign Out'}
+          </button>
         </div>
       </div>
-
-      {/* Company selector */}
-      {selectedCompany && (
-        <>
-          <div
-            style={{
-              padding: '14px 16px',
-              borderBottom: `1px solid ${token.colorBorder}`,
-              background: token.colorPrimaryBg,
-            }}
-          >
-            <Typography.Text
-              type="secondary"
-              style={{
-                display: 'block',
-                fontSize: '10px',
-                fontWeight: 600,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                marginBottom: 8,
-              }}
-            >
-              Current Company
-            </Typography.Text>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <Avatar
-                style={{
-                  background: token.colorPrimary,
-                  fontSize: '12px',
-                  fontWeight: 600,
-                }}
-              >
-                {selectedCompany.name?.charAt(0).toUpperCase()}
-              </Avatar>
-              <div>
-                <Typography.Text style={{ display: 'block', fontWeight: 600, fontSize: '14px' }}>
-                  {selectedCompany.name}
-                </Typography.Text>
-                <Typography.Text type="secondary" style={{ fontSize: '12px' }}>
-                  {selectedCompany.currency}
-                </Typography.Text>
-              </div>
-            </div>
-          </div>
-          <Divider style={{ margin: 0 }} />
-        </>
-      )}
-
-      {/* Navigation */}
-      <div
-        style={{
-          flex: 1,
-          overflowY: 'auto',
-          padding: '12px 8px',
-        }}
-      >
-        {isLoadingCompanies ? (
-          <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
-            <Spin />
-          </div>
-        ) : (
-          <Menu
-            mode="inline"
-            selectedKeys={selectedKeys}
-            items={menuItems}
-            style={{
-              border: 'none',
-              background: 'transparent',
-            }}
-            theme="light"
-          />
-        )}
-      </div>
-
-      {/* Back to companies button */}
-      {companyId && (
-        <>
-          <Divider style={{ margin: 0 }} />
-          <div style={{ padding: '12px 8px' }}>
-            <Button
-              block
-              icon={<ArrowLeftOutlined />}
-              onClick={() => {
-                navigate('/dashboard')
-                onClose()
-              }}
-              style={{
-                textAlign: 'left',
-              }}
-            >
-              Back to Companies
-            </Button>
-          </div>
-        </>
-      )}
-    </div>
-  )
+    </aside>
+  );
 }

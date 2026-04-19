@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { ConfigProvider, App as AntApp, Spin } from 'antd';
+import { Toaster } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 
 // Auth pages
@@ -24,12 +25,13 @@ import ReportsPage from '@/pages/dashboard/companies/ReportsPage';
 import SettingsPage from '@/pages/dashboard/companies/SettingsPage';
 import UsersPage from '@/pages/dashboard/UsersPage';
 import AccountPage from '@/pages/dashboard/AccountPage';
+import ComingSoonPage from '@/pages/dashboard/companies/ComingSoonPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'center', justifyContent: 'center' }}>
+      <div className="flex min-h-screen items-center justify-center">
         <Spin size="large" />
       </div>
     );
@@ -70,6 +72,7 @@ export default function App() {
   return (
     <ConfigProvider theme={theme}>
       <AntApp>
+        <Toaster position="top-right" richColors />
         <Routes>
           <Route path="/login" element={<GuestRoute><LoginPage /></GuestRoute>} />
           <Route path="/register" element={<GuestRoute><RegisterPage /></GuestRoute>} />
@@ -91,6 +94,16 @@ export default function App() {
             <Route path="companies/:companyId/vendors" element={<VendorsPage />} />
             <Route path="companies/:companyId/reports" element={<ReportsPage />} />
             <Route path="companies/:companyId/settings" element={<SettingsPage />} />
+
+            {/* Coming-soon placeholders for pages being ported from the reference */}
+            <Route path="companies/:companyId/income" element={<ComingSoonPage title="Income" />} />
+            <Route path="companies/:companyId/expenses" element={<ComingSoonPage title="Expenses" />} />
+            <Route path="companies/:companyId/intercompany" element={<ComingSoonPage title="Intercompany" />} />
+            <Route path="companies/:companyId/contra" element={<ComingSoonPage title="Contra Entries" />} />
+            <Route path="companies/:companyId/bank-recon" element={<ComingSoonPage title="Bank Reconciliation" />} />
+            <Route path="companies/:companyId/reconciliation" element={<ComingSoonPage title="Legacy Reconciliation" />} />
+            <Route path="companies/:companyId/cash-reconciliation" element={<ComingSoonPage title="Cash Reconciliation" />} />
+            <Route path="companies/:companyId/dms-sync" element={<ComingSoonPage title="DMS Sync" />} />
           </Route>
 
           <Route path="/" element={<Navigate to="/dashboard" replace />} />

@@ -1,233 +1,147 @@
-import React, { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Card, Button, Modal, Form, Input, Select, Typography, Row, Col, Empty, Spin, App } from 'antd'
-import { BankOutlined, PlusOutlined, LoadingOutlined } from '@ant-design/icons'
-import api from '@/lib/api'
-import { formatDate, formatCurrency } from '@/lib/utils'
-
-const { Title, Text, Paragraph } = Typography
+import { useEffect, useState } from 'react';
+import { Plus, Building2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
+import { CompanyCard } from '@/components/dashboard/CompanyCard';
+import api from '@/lib/api';
+import { toast } from 'sonner';
 
 interface Company {
-  id: number
-  name: string
-  currency: string
-  pan_vat: string | null
-  created_at: string
+  id: number;
+  name: string;
+  currency: string;
+  pan_vat?: string | null;
+  total_income?: number;
+  total_expense?: number;
+  net_balance?: number;
+  transaction_count?: number;
 }
 
 export default function CompanySwitcher() {
-  const [companies, setCompanies] = useState<Company[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [isCreating, setIsCreating] = useState(false)
-  const [modalOpen, setModalOpen] = useState(false)
-  const navigate = useNavigate()
-  const { message } = App.useApp()
-  const [form] = Form.useForm()
-
-  const [formData, setFormData] = useState({
-    name: '',
-    currency: 'USD',
-    pan_vat: '',
-  })
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    loadCompanies()
-  }, [])
+    fetchCompanies();
+  }, []);
 
-  const loadCompanies = async () => {
+  async function fetchCompanies() {
     try {
-      setIsLoading(true)
-      const response = await api.get('/companies')
-      const data = response.data.data || response.data
-      setCompanies(Array.isArray(data) ? data : [])
-    } catch (err) {
-      message.error('Failed to load companies. Please try again.')
-      console.error('Error loading companies:', err)
+      setLoading(true);
+      const res = await api.get('/companies');
+      const payload = res.data?.data ?? res.data;
+      setCompanies(Array.isArray(payload) ? payload : []);
+    } catch {
+      toast.error('Failed to load companies');
     } finally {
-      setIsLoading(false)
+      setLoading(false);
     }
   }
 
-  const handleCreateCompany = async () => {
-    if (!formData.name.trim()) {
-      message.error('Company name is required')
-      return
-    }
+  async function handleCreateCompany(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setCreating(true);
+    const formData = new FormData(e.currentTarget);
 
     try {
-      setIsCreating(true)
-      const response = await api.post('/companies', formData)
-      setCompanies([...companies, response.data])
-      setModalOpen(false)
-      setFormData({ name: '', currency: 'USD', pan_vat: '' })
-      form.resetFields()
-      message.success('Company created successfully')
-      navigate(`/dashboard/companies/${response.data.id}`)
-    } catch (err) {
-      message.error('Failed to create company. Please try again.')
-      console.error('Error creating company:', err)
+      await api.post('/companies', {
+        name: formData.get('name'),
+        pan_vat: formData.get('panVat') || undefined,
+        currency: formData.get('currency') || 'NPR',
+      });
+      toast.success('Company created successfully');
+      setDialogOpen(false);
+      fetchCompanies();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to create company');
     } finally {
-      setIsCreating(false)
+      setCreating(false);
     }
-  }
-
-  const handleModalClose = () => {
-    setModalOpen(false)
-    setFormData({ name: '', currency: 'USD', pan_vat: '' })
-    form.resetFields()
-  }
-
-  if (isLoading) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
-        <div style={{ textAlign: 'center' }}>
-          <Spin indicator={<LoadingOutlined style={{ fontSize: 32, color: '#1890ff' }} spin />} />
-          <Paragraph style={{ marginTop: 12, color: '#999', fontSize: 14 }}>Loading companies...</Paragraph>
-        </div>
-      </div>
-    )
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
         <div>
-          <Title level={2} style={{ margin: 0, marginBottom: 8 }}>Companies</Title>
-          <Text type="secondary">Select a company to view and manage its accounting</Text>
+          <h1 className="text-2xl font-bold">Master Dashboard</h1>
+          <p className="text-sm text-muted-foreground">
+            Select a company to view its accounting
+          </p>
         </div>
-        <Button
-          type="primary"
-          size="large"
-          icon={<PlusOutlined />}
-          onClick={() => setModalOpen(true)}
-        >
-          Create Company
-        </Button>
+        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <DialogTrigger asChild>
+            <Button>
+              <Plus className="mr-2 h-4 w-4" /> New Company
+            </Button>
+          </DialogTrigger>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Create New Company</DialogTitle>
+            </DialogHeader>
+            <form onSubmit={handleCreateCompany} className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="name">Company Name</Label>
+                <Input id="name" name="name" placeholder="e.g. Packrs Courier" required />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="panVat">PAN/VAT Number</Label>
+                <Input id="panVat" name="panVat" placeholder="Optional" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="currency">Currency</Label>
+                <Input id="currency" name="currency" defaultValue="NPR" />
+              </div>
+              <Button type="submit" className="w-full" disabled={creating}>
+                {creating ? 'Creating...' : 'Create Company'}
+              </Button>
+            </form>
+          </DialogContent>
+        </Dialog>
       </div>
 
-      <Modal
-        title="Create New Company"
-        open={modalOpen}
-        onOk={handleCreateCompany}
-        onCancel={handleModalClose}
-        confirmLoading={isCreating}
-      >
-        <Form layout="vertical" form={form}>
-          <Form.Item label="Company Name *" required>
-            <Input
-              placeholder="e.g., Packrs Express"
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              disabled={isCreating}
-            />
-          </Form.Item>
-
-          <Form.Item label="Currency">
-            <Select
-              value={formData.currency}
-              onChange={(value) => setFormData({ ...formData, currency: value })}
-              disabled={isCreating}
-              options={[
-                { label: 'USD - US Dollar', value: 'USD' },
-                { label: 'INR - Indian Rupee', value: 'INR' },
-                { label: 'EUR - Euro', value: 'EUR' },
-                { label: 'GBP - British Pound', value: 'GBP' },
-                { label: 'PKR - Pakistani Rupee', value: 'PKR' },
-              ]}
-            />
-          </Form.Item>
-
-          <Form.Item label="PAN/VAT (Optional)">
-            <Input
-              placeholder="e.g., ABC123DEF456"
-              value={formData.pan_vat}
-              onChange={(e) => setFormData({ ...formData, pan_vat: e.target.value })}
-              disabled={isCreating}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      {companies.length === 0 ? (
-        <Card style={{ borderStyle: 'dashed', borderWidth: 2, textAlign: 'center', padding: 64 }}>
-          <Empty
-            image={<BankOutlined style={{ fontSize: 48, color: '#1890ff' }} />}
-            description="No companies yet"
-            style={{ marginBottom: 24 }}
-          >
-            <Button
-              type="primary"
-              size="large"
-              icon={<PlusOutlined />}
-              onClick={() => setModalOpen(true)}
-            >
-              Create Company
-            </Button>
-          </Empty>
-        </Card>
-      ) : (
-        <Row gutter={[20, 20]}>
-          {companies.map((company) => (
-            <Col key={company.id} xs={24} sm={12} lg={8}>
-              <Card
-                hoverable
-                onClick={() => navigate(`/dashboard/companies/${company.id}`)}
-                style={{
-                  cursor: 'pointer',
-                  height: '100%',
-                  display: 'flex',
-                  flexDirection: 'column',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
-                  <div
-                    style={{
-                      width: 48,
-                      height: 48,
-                      background: '#1890ff',
-                      borderRadius: 8,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: '#fff',
-                    }}
-                  >
-                    <BankOutlined style={{ fontSize: 24 }} />
-                  </div>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: '#1890ff', background: '#f0f5ff', padding: '4px 10px', borderRadius: 4 }}>
-                    {company.currency}
-                  </span>
-                </div>
-
-                <Title level={4} style={{ margin: '0 0 8px 0' }}>
-                  {company.name}
-                </Title>
-
-                {company.pan_vat && (
-                  <Text type="secondary" style={{ fontSize: 12, marginBottom: 8, display: 'block' }}>
-                    PAN/VAT: {company.pan_vat}
-                  </Text>
-                )}
-
-                <Text type="secondary" style={{ fontSize: 12, marginBottom: 'auto' }}>
-                  Created {formatDate(company.created_at)}
-                </Text>
-
-                <Button
-                  block
-                  style={{ marginTop: 16 }}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    navigate(`/dashboard/companies/${company.id}`)
-                  }}
-                >
-                  View Dashboard
-                </Button>
-              </Card>
-            </Col>
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {[1, 2].map((i) => (
+            <div key={i} className="h-40 rounded-xl border bg-card animate-pulse" />
           ))}
-        </Row>
+        </div>
+      ) : companies.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-16">
+          <Building2 className="h-12 w-12 text-muted-foreground/50 mb-4" />
+          <h3 className="text-lg font-semibold mb-1">No companies yet</h3>
+          <p className="text-sm text-muted-foreground mb-4">
+            Create your first company to get started
+          </p>
+          <Button onClick={() => setDialogOpen(true)}>
+            <Plus className="mr-2 h-4 w-4" /> Create Company
+          </Button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {companies.map((company) => (
+            <CompanyCard
+              key={company.id}
+              id={company.id}
+              name={company.name}
+              currency={company.currency}
+              totalIncome={Number(company.total_income ?? 0)}
+              totalExpense={Number(company.total_expense ?? 0)}
+              netBalance={Number(company.net_balance ?? 0)}
+              transactionCount={Number(company.transaction_count ?? 0)}
+            />
+          ))}
+        </div>
       )}
     </div>
-  )
+  );
 }
