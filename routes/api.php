@@ -34,6 +34,7 @@ use App\Http\Controllers\Api\PaymentBalanceController;
 use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\SalaryPaymentController;
+use App\Http\Controllers\Api\ScheduledPaymentController;
 use App\Http\Controllers\Api\SessionController;
 use App\Http\Controllers\Api\StaffController;
 use App\Http\Controllers\Api\TransactionController;
@@ -227,6 +228,11 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::post('/cash-reconciliations', [CashReconciliationController::class, 'store']);
                 Route::put('/cash-reconciliations/{id}', [CashReconciliationController::class, 'update']);
                 Route::delete('/cash-reconciliations/{id}', [CashReconciliationController::class, 'destroy']);
+                Route::get('/scheduled-payments', [ScheduledPaymentController::class, 'index']);
+                Route::post('/scheduled-payments', [ScheduledPaymentController::class, 'store']);
+                Route::put('/scheduled-payments/{id}', [ScheduledPaymentController::class, 'update']);
+                Route::delete('/scheduled-payments/{id}', [ScheduledPaymentController::class, 'destroy']);
+                Route::post('/scheduled-payments/{id}/advance', [ScheduledPaymentController::class, 'advance']);
             });
 
             // === ar module (Sales / Invoices) ===
