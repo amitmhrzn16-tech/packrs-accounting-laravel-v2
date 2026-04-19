@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\GlBankReconciliationController;
 use App\Http\Controllers\Api\DmsSyncController;
 use App\Http\Controllers\Api\EntryLogController;
 use App\Http\Controllers\Api\IntercompanyController;
+use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PaymentBalanceController;
 use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\ReportController;
@@ -80,6 +81,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/user/pin/set', [PinController::class, 'set']);
         Route::post('/user/pin/verify', [PinController::class, 'verify']);
         Route::post('/user/pin/admin-reset', [PinController::class, 'adminReset']);
+
+        // Notifications
+        Route::get('/notifications/comments', [NotificationController::class, 'comments']);
 
         // Users (admin)
         Route::get('/users', [UserController::class, 'index'])->middleware('throttle:api-read');

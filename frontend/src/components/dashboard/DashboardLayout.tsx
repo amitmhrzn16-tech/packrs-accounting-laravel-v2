@@ -5,6 +5,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Sidebar } from './Sidebar';
 import { MainContent } from './MainContent';
 import { PinGate } from '@/components/pin/PinGate';
+import NotificationBell from '@/components/NotificationBell';
 
 export default function DashboardLayout() {
   const { companyId } = useParams();
@@ -36,6 +37,9 @@ export default function DashboardLayout() {
     <div className="flex min-h-screen bg-background">
       <Sidebar companyId={companyId} companyName={companyName} />
       <MainContent>
+        <div className="sticky top-0 z-30 flex h-14 items-center justify-end gap-2 border-b bg-card/80 px-6 backdrop-blur">
+          <NotificationBell />
+        </div>
         <div className="p-6">
           <Outlet />
         </div>
