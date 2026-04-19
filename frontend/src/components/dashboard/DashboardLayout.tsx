@@ -6,6 +6,7 @@ import { Sidebar } from './Sidebar';
 import { MainContent } from './MainContent';
 import { PinGate } from '@/components/pin/PinGate';
 import NotificationBell from '@/components/NotificationBell';
+import ChatWidget from '@/components/ChatWidget';
 
 export default function DashboardLayout() {
   const { companyId } = useParams();
@@ -44,6 +45,7 @@ export default function DashboardLayout() {
           <Outlet />
         </div>
       </MainContent>
+      <ChatWidget />
     </div>
   );
 
