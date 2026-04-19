@@ -61,7 +61,14 @@ export default function DailyCashPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState(emptyForm);
-  const [filters, setFilters] = useState({ date: '', staff_id: 'all', status: 'all' });
+  const [filters, setFilters] = useState({
+    date: '',
+    start_date: '',
+    end_date: '',
+    staff_id: 'all',
+    status: 'all',
+  });
+  const [rangeMode, setRangeMode] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -71,7 +78,9 @@ export default function DailyCashPage() {
     try {
       setIsLoading(true);
       const params: Record<string, string> = {};
-      if (filters.date) params.date = filters.date;
+      if (!rangeMode && filters.date) params.date = filters.date;
+      if (rangeMode && filters.start_date) params.start_date = filters.start_date;
+      if (rangeMode && filters.end_date) params.end_date = filters.end_date;
       if (filters.staff_id !== 'all') params.staff_id = filters.staff_id;
       if (filters.status !== 'all') params.status = filters.status;
       const [cashRes, staffRes] = await Promise.all([
@@ -174,14 +183,53 @@ export default function DailyCashPage() {
       <Card>
         <CardContent className="pt-6">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="space-y-2">
-              <Label>Date</Label>
-              <Input
-                type="date"
-                value={filters.date}
-                onChange={(e) => setFilters({ ...filters, date: e.target.value })}
-              />
+            <div className="md:col-span-3 flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={!rangeMode ? 'default' : 'outline'}
+                onClick={() => setRangeMode(false)}
+              >
+                Single Day
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={rangeMode ? 'default' : 'outline'}
+                onClick={() => setRangeMode(true)}
+              >
+                Range
+              </Button>
             </div>
+            {!rangeMode ? (
+              <div className="space-y-2">
+                <Label>Date</Label>
+                <Input
+                  type="date"
+                  value={filters.date}
+                  onChange={(e) => setFilters({ ...filters, date: e.target.value })}
+                />
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <Label>From</Label>
+                  <Input
+                    type="date"
+                    value={filters.start_date}
+                    onChange={(e) => setFilters({ ...filters, start_date: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>To</Label>
+                  <Input
+                    type="date"
+                    value={filters.end_date}
+                    onChange={(e) => setFilters({ ...filters, end_date: e.target.value })}
+                  />
+                </div>
+              </>
+            )}
             <div className="space-y-2">
               <Label>Staff</Label>
               <Select value={filters.staff_id} onValueChange={(v) => setFilters({ ...filters, staff_id: v })}>

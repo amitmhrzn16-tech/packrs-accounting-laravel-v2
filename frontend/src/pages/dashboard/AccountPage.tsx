@@ -89,18 +89,18 @@ export default function AccountPage() {
         <CardHeader>
           <CardTitle className="text-base">Profile Information</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex items-center justify-between border-b pb-2">
-            <span className="text-sm text-muted-foreground">Name</span>
-            <span className="text-sm font-medium">{user?.name}</span>
-          </div>
-          <div className="flex items-center justify-between border-b pb-2">
-            <span className="text-sm text-muted-foreground">Email</span>
-            <span className="text-sm font-medium">{user?.email}</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-muted-foreground">Role</span>
-            <Badge variant={roleBadgeVariant[role] || 'outline'}>{roleDisplayNames[role]}</Badge>
+        <CardContent>
+          <div className="flex items-center gap-4">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-bold text-white">
+              {(user?.name ?? 'U').charAt(0).toUpperCase()}
+            </div>
+            <div className="flex-1 space-y-1">
+              <p className="text-lg font-semibold">{user?.name}</p>
+              <p className="text-sm text-muted-foreground">{user?.email}</p>
+              <Badge variant={roleBadgeVariant[role] || 'outline'}>
+                {roleDisplayNames[role]}
+              </Badge>
+            </div>
           </div>
         </CardContent>
       </Card>
