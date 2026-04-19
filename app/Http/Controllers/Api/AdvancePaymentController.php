@@ -65,7 +65,7 @@ class AdvancePaymentController extends Controller
             'date' => 'required|date_format:Y-m-d',
             'reason' => 'nullable|string|max:1000',
             'payment_method' => 'nullable|string|max:100',
-            'status' => 'sometimes|in:active,recovered,partial,approved,pending',
+            'status' => 'sometimes|in:pending,partial,recovered,cancelled',
             'recovery_deadline' => 'nullable|date_format:Y-m-d',
             'interest_rate' => 'nullable|numeric|min:0|max:100',
             'monthly_deduction' => 'nullable|numeric|min:0',
@@ -75,7 +75,7 @@ class AdvancePaymentController extends Controller
         $validated['company_id'] = $companyId;
         $validated['created_by'] = $request->user()->id;
         $validated['recovered_amount'] = 0;
-        $validated['status'] = $validated['status'] ?? 'active';
+        $validated['status'] = $validated['status'] ?? 'pending';
 
         $advance = AdvancePayment::create($validated);
         $advance->load('staff', 'createdByUser', 'advanceRecoveries');
@@ -173,7 +173,7 @@ class AdvancePaymentController extends Controller
             'date' => 'sometimes|required|date_format:Y-m-d',
             'reason' => 'sometimes|nullable|string|max:1000',
             'payment_method' => 'sometimes|nullable|string|max:100',
-            'status' => 'sometimes|required|in:active,recovered,partial,approved,pending',
+            'status' => 'sometimes|required|in:pending,partial,recovered,cancelled',
             'recovery_deadline' => 'sometimes|nullable|date_format:Y-m-d',
             'interest_rate' => 'sometimes|nullable|numeric|min:0|max:100',
             'monthly_deduction' => 'sometimes|nullable|numeric|min:0',
