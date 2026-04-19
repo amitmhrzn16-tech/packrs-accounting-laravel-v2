@@ -1,34 +1,52 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\AccountController;
+use App\Http\Controllers\Api\AdvancePaymentController;
 use App\Http\Controllers\Api\AuthController;
-use App\Http\Controllers\Api\UserController;
-use App\Http\Controllers\Api\CompanyController;
-use App\Http\Controllers\Api\TransactionController;
-use App\Http\Controllers\Api\CategoryController;
-use App\Http\Controllers\Api\StaffController;
+use App\Http\Controllers\Api\FiscalPeriodController;
+use App\Http\Controllers\Api\GlReportController;
+use App\Http\Controllers\Api\JournalEntryController;
 use App\Http\Controllers\Api\BankAccountController;
 use App\Http\Controllers\Api\BankReconciliationController;
-use App\Http\Controllers\Api\SalaryPaymentController;
-use App\Http\Controllers\Api\AdvancePaymentController;
-use App\Http\Controllers\Api\DailyCashController;
-use App\Http\Controllers\Api\CodCashoutController;
-use App\Http\Controllers\Api\VendorController;
-use App\Http\Controllers\Api\PaymentBalanceController;
-use App\Http\Controllers\Api\ReportController;
-use App\Http\Controllers\Api\PinController;
+use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\ChatController;
+use App\Http\Controllers\Api\CodCashoutController;
 use App\Http\Controllers\Api\CommentController;
-use App\Http\Controllers\Api\UploadController;
+use App\Http\Controllers\Api\CompanyController;
+use App\Http\Controllers\Api\CompanyModuleController;
+use App\Http\Controllers\Api\CustomerController;
+use App\Http\Controllers\Api\BillController;
+use App\Http\Controllers\Api\CustomerPaymentController;
+use App\Http\Controllers\Api\DailyCashController;
+use App\Http\Controllers\Api\InvoiceController;
+use App\Http\Controllers\Api\ItemController;
+use App\Http\Controllers\Api\StockController;
+use App\Http\Controllers\Api\VendorPaymentController;
+use App\Http\Controllers\Api\WarehouseController;
+use App\Http\Controllers\Api\GlBankReconciliationController;
 use App\Http\Controllers\Api\DmsSyncController;
 use App\Http\Controllers\Api\EntryLogController;
 use App\Http\Controllers\Api\IntercompanyController;
+use App\Http\Controllers\Api\PaymentBalanceController;
+use App\Http\Controllers\Api\PinController;
+use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\SalaryPaymentController;
+use App\Http\Controllers\Api\SessionController;
+use App\Http\Controllers\Api\StaffController;
+use App\Http\Controllers\Api\TransactionController;
+use App\Http\Controllers\Api\TwoFactorController;
+use App\Http\Controllers\Api\UploadController;
+use App\Http\Controllers\Api\UserController;
+use App\Http\Controllers\Api\VendorController;
+use Illuminate\Support\Facades\Route;
 
 // ===== PUBLIC ROUTES =====
-Route::post('/auth/login', [AuthController::class, 'login']);
-Route::post('/auth/register', [AuthController::class, 'register']);
-Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword']);
-Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
+Route::middleware('throttle:auth')->group(function () {
+    Route::post('/auth/login', [AuthController::class, 'login']);
+    Route::post('/auth/register', [AuthController::class, 'register']);
+    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword']);
+    Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
+});
 
 // ===== PROTECTED ROUTES =====
 Route::middleware('auth:sanctum')->group(function () {
@@ -36,108 +54,236 @@ Route::middleware('auth:sanctum')->group(function () {
     // Auth
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::get('/auth/me', [AuthController::class, 'me']);
-    Route::post('/auth/change-password', [AuthController::class, 'changePassword']);
+    Route::post('/auth/change-password', [AuthController::class, 'changePassword'])
+        ->middleware('throttle:auth');
 
-    // PIN
-    Route::get('/user/pin', [PinController::class, 'status']);
-    Route::post('/user/pin/set', [PinController::class, 'set']);
-    Route::post('/user/pin/verify', [PinController::class, 'verify']);
-    Route::post('/user/pin/admin-reset', [PinController::class, 'adminReset']);
-
-    // Users (admin)
-    Route::get('/users', [UserController::class, 'index']);
-    Route::get('/users/{id}', [UserController::class, 'show']);
-    Route::put('/users/{id}', [UserController::class, 'update']);
-    Route::get('/users/{id}/companies', [UserController::class, 'userCompanies']);
-
-    // Companies
-    Route::get('/companies', [CompanyController::class, 'index']);
-    Route::post('/companies', [CompanyController::class, 'store']);
-    Route::get('/companies/{id}', [CompanyController::class, 'show']);
-    Route::put('/companies/{id}', [CompanyController::class, 'update']);
-
-    // Company-scoped routes
-    Route::prefix('companies/{companyId}')->group(function () {
-
-        // Transactions
-        Route::get('/transactions', [TransactionController::class, 'index']);
-        Route::post('/transactions', [TransactionController::class, 'store']);
-        Route::put('/transactions/{id}', [TransactionController::class, 'update']);
-        Route::delete('/transactions/{id}', [TransactionController::class, 'destroy']);
-        Route::post('/transactions/batch-delete', [TransactionController::class, 'batchDelete']);
-
-        // Categories
-        Route::get('/categories', [CategoryController::class, 'index']);
-        Route::post('/categories', [CategoryController::class, 'store']);
-
-        // Staff
-        Route::get('/staff', [StaffController::class, 'index']);
-        Route::post('/staff', [StaffController::class, 'store']);
-        Route::put('/staff/{id}', [StaffController::class, 'update']);
-        Route::delete('/staff/{id}', [StaffController::class, 'destroy']);
-
-        // Bank
-        Route::get('/bank-accounts', [BankAccountController::class, 'index']);
-        Route::post('/bank-accounts', [BankAccountController::class, 'store']);
-        Route::get('/bank-reconciliation', [BankReconciliationController::class, 'index']);
-        Route::post('/bank-reconciliation/import', [BankReconciliationController::class, 'import']);
-
-        // Salary
-        Route::get('/salary-payments', [SalaryPaymentController::class, 'index']);
-        Route::post('/salary-payments', [SalaryPaymentController::class, 'store']);
-        Route::get('/payroll-summary', [SalaryPaymentController::class, 'payrollSummary']);
-
-        // Advances
-        Route::get('/advance-payments', [AdvancePaymentController::class, 'index']);
-        Route::post('/advance-payments', [AdvancePaymentController::class, 'store']);
-        Route::post('/advance-payments/{id}/recover', [AdvancePaymentController::class, 'recover']);
-
-        // Daily Cash
-        Route::get('/daily-cash', [DailyCashController::class, 'index']);
-        Route::post('/daily-cash', [DailyCashController::class, 'store']);
-        Route::put('/daily-cash/{id}', [DailyCashController::class, 'update']);
-
-        // COD Cashouts
-        Route::get('/cod-cashouts', [CodCashoutController::class, 'index']);
-        Route::post('/cod-cashouts', [CodCashoutController::class, 'store']);
-
-        // Vendors
-        Route::get('/vendors', [VendorController::class, 'index']);
-        Route::post('/vendors', [VendorController::class, 'store']);
-        Route::put('/vendors/{id}', [VendorController::class, 'update']);
-
-        // Payment Balances
-        Route::get('/payment-balances', [PaymentBalanceController::class, 'index']);
-        Route::post('/payment-balances', [PaymentBalanceController::class, 'store']);
-
-        // Reports
-        Route::get('/reports', [ReportController::class, 'index']);
-
-        // DMS Sync
-        Route::get('/dms-sync/config', [DmsSyncController::class, 'config']);
-        Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig']);
-        Route::get('/dms-sync/logs', [DmsSyncController::class, 'logs']);
-        Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync']);
-
-        // Intercompany
-        Route::get('/intercompany', [IntercompanyController::class, 'index']);
-
-        // Comments
-        Route::get('/transactions/{transactionId}/comments', [CommentController::class, 'index']);
-        Route::post('/transactions/{transactionId}/comments', [CommentController::class, 'store']);
-        Route::post('/transactions/comment-counts', [CommentController::class, 'commentCounts']);
-
-        // Entry Logs
-        Route::get('/entry-logs', [EntryLogController::class, 'index']);
+    // Two-Factor Authentication
+    Route::prefix('auth/2fa')->middleware('throttle:auth')->group(function () {
+        Route::post('/enable', [TwoFactorController::class, 'enable']);
+        Route::post('/confirm', [TwoFactorController::class, 'confirm']);
+        Route::post('/disable', [TwoFactorController::class, 'disable']);
+        Route::post('/recovery-codes/regenerate', [TwoFactorController::class, 'regenerateRecoveryCodes']);
     });
 
-    // Chat
-    Route::get('/chat/conversations', [ChatController::class, 'conversations']);
-    Route::get('/chat/dm/{userId}', [ChatController::class, 'dmThread']);
-    Route::get('/chat/channel/{companyId}', [ChatController::class, 'channelMessages']);
-    Route::post('/chat/channel/{companyId}', [ChatController::class, 'sendChannelMessage']);
+    // Sessions / device management
+    Route::get('/auth/sessions', [SessionController::class, 'index']);
+    Route::delete('/auth/sessions/others', [SessionController::class, 'revokeOthers']);
+    Route::delete('/auth/sessions/{id}', [SessionController::class, 'revoke']);
 
-    // Upload & Attachments
-    Route::post('/upload', [UploadController::class, 'upload']);
-    Route::get('/attachments', [UploadController::class, 'attachments']);
+    // All other protected routes require 2FA if user has it enabled
+    Route::middleware('2fa')->group(function () {
+
+        // PIN
+        Route::get('/user/pin', [PinController::class, 'status']);
+        Route::post('/user/pin/set', [PinController::class, 'set']);
+        Route::post('/user/pin/verify', [PinController::class, 'verify']);
+        Route::post('/user/pin/admin-reset', [PinController::class, 'adminReset']);
+
+        // Users (admin)
+        Route::get('/users', [UserController::class, 'index'])->middleware('throttle:api-read');
+        Route::get('/users/{id}', [UserController::class, 'show'])->middleware('throttle:api-read');
+        Route::put('/users/{id}', [UserController::class, 'update'])->middleware('throttle:api-write');
+        Route::get('/users/{id}/companies', [UserController::class, 'userCompanies'])->middleware('throttle:api-read');
+
+        // Companies (global)
+        Route::get('/companies', [CompanyController::class, 'index'])->middleware('throttle:api-read');
+        Route::post('/companies', [CompanyController::class, 'store'])->middleware('throttle:api-write');
+        Route::get('/companies/{id}', [CompanyController::class, 'show'])->middleware('throttle:api-read');
+        Route::put('/companies/{id}', [CompanyController::class, 'update'])->middleware('throttle:api-write');
+
+        // Company-scoped routes — all protected by company.access middleware
+        Route::prefix('companies/{companyId}')->middleware(['company.access'])->group(function () {
+
+            // === Accounting / General Ledger ===
+            Route::middleware('throttle:api-read')->group(function () {
+                Route::get('/accounts', [AccountController::class, 'index']);
+                Route::get('/accounts/tree', [AccountController::class, 'tree']);
+                Route::get('/accounts/{accountId}', [AccountController::class, 'show']);
+                Route::get('/fiscal-years', [FiscalPeriodController::class, 'years']);
+                Route::get('/journal-entries', [JournalEntryController::class, 'index']);
+                Route::get('/journal-entries/{entryId}', [JournalEntryController::class, 'show']);
+                Route::get('/reports/trial-balance', [GlReportController::class, 'trialBalance']);
+                Route::get('/reports/income-statement', [GlReportController::class, 'incomeStatement']);
+                Route::get('/reports/balance-sheet', [GlReportController::class, 'balanceSheet']);
+                Route::get('/reports/cash-flow', [GlReportController::class, 'cashFlow']);
+                Route::get('/reports/vat-return', [GlReportController::class, 'vatReturn']);
+                Route::get('/reports/sales-book', [GlReportController::class, 'salesBook']);
+                Route::get('/reports/purchase-book', [GlReportController::class, 'purchaseBook']);
+                Route::get('/reports/ledger/{accountId}', [GlReportController::class, 'ledger']);
+            });
+            Route::middleware('throttle:api-write')->group(function () {
+                Route::post('/accounts', [AccountController::class, 'store']);
+                Route::put('/accounts/{accountId}', [AccountController::class, 'update']);
+                Route::delete('/accounts/{accountId}', [AccountController::class, 'destroy']);
+                Route::post('/fiscal-years', [FiscalPeriodController::class, 'storeYear']);
+                Route::post('/fiscal-periods/{periodId}/lock', [FiscalPeriodController::class, 'lock']);
+                Route::post('/fiscal-periods/{periodId}/unlock', [FiscalPeriodController::class, 'unlock']);
+                Route::post('/journal-entries', [JournalEntryController::class, 'store']);
+                Route::post('/journal-entries/{entryId}/post', [JournalEntryController::class, 'post']);
+                Route::post('/journal-entries/{entryId}/reverse', [JournalEntryController::class, 'reverse']);
+            });
+
+            // === Module subscription management ===
+            Route::get('/modules', [CompanyModuleController::class, 'index'])->middleware('throttle:api-read');
+            Route::put('/modules/{moduleKey}', [CompanyModuleController::class, 'update'])->middleware('throttle:api-write');
+
+            // === Legacy: always-available (transactions, categories, chat/comments, DMS, entry logs) ===
+            Route::middleware('throttle:api-read')->group(function () {
+                Route::get('/transactions', [TransactionController::class, 'index']);
+                Route::get('/categories', [CategoryController::class, 'index']);
+                Route::get('/dms-sync/config', [DmsSyncController::class, 'config']);
+                Route::get('/dms-sync/logs', [DmsSyncController::class, 'logs']);
+                Route::get('/intercompany', [IntercompanyController::class, 'index']);
+                Route::get('/transactions/{transactionId}/comments', [CommentController::class, 'index']);
+                Route::get('/entry-logs', [EntryLogController::class, 'index']);
+            });
+            Route::middleware('throttle:api-write')->group(function () {
+                Route::post('/transactions', [TransactionController::class, 'store']);
+                Route::put('/transactions/{id}', [TransactionController::class, 'update']);
+                Route::delete('/transactions/{id}', [TransactionController::class, 'destroy']);
+                Route::post('/transactions/batch-delete', [TransactionController::class, 'batchDelete']);
+                Route::post('/categories', [CategoryController::class, 'store']);
+                Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig']);
+                Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync']);
+                Route::post('/transactions/{transactionId}/comments', [CommentController::class, 'store']);
+                Route::post('/transactions/comment-counts', [CommentController::class, 'commentCounts']);
+            });
+
+            // === payroll module ===
+            Route::middleware('module:payroll')->group(function () {
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/staff', [StaffController::class, 'index']);
+                    Route::get('/salary-payments', [SalaryPaymentController::class, 'index']);
+                    Route::get('/payroll-summary', [SalaryPaymentController::class, 'payrollSummary']);
+                    Route::get('/advance-payments', [AdvancePaymentController::class, 'index']);
+                    Route::get('/daily-cash', [DailyCashController::class, 'index']);
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/staff', [StaffController::class, 'store']);
+                    Route::put('/staff/{id}', [StaffController::class, 'update']);
+                    Route::delete('/staff/{id}', [StaffController::class, 'destroy']);
+                    Route::post('/salary-payments', [SalaryPaymentController::class, 'store']);
+                    Route::post('/advance-payments', [AdvancePaymentController::class, 'store']);
+                    Route::post('/advance-payments/{id}/recover', [AdvancePaymentController::class, 'recover']);
+                    Route::post('/daily-cash', [DailyCashController::class, 'store']);
+                    Route::put('/daily-cash/{id}', [DailyCashController::class, 'update']);
+                    Route::delete('/daily-cash/{id}', [DailyCashController::class, 'destroy']);
+                    Route::post('/payroll-runs', [\App\Http\Controllers\Api\PayrollRunController::class, 'store']);
+                });
+            });
+
+            // === banking module ===
+            Route::middleware('module:banking')->group(function () {
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/bank-accounts', [BankAccountController::class, 'index']);
+                    Route::get('/bank-reconciliation', [BankReconciliationController::class, 'index']);
+                    Route::get('/cod-cashouts', [CodCashoutController::class, 'index']);
+                    Route::get('/payment-balances', [PaymentBalanceController::class, 'index']);
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/bank-accounts', [BankAccountController::class, 'store']);
+                    Route::post('/bank-reconciliation/import', [BankReconciliationController::class, 'import']);
+                    Route::post('/cod-cashouts', [CodCashoutController::class, 'store']);
+                    Route::post('/payment-balances', [PaymentBalanceController::class, 'store']);
+                });
+
+                // GL-aware reconciliation (new)
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/bank-statements/import', [GlBankReconciliationController::class, 'import']);
+                    Route::post('/bank-matches', [GlBankReconciliationController::class, 'match']);
+                    Route::delete('/bank-matches/{bankTransactionId}', [GlBankReconciliationController::class, 'unmatch']);
+                    Route::post('/bank-reconciliations', [GlBankReconciliationController::class, 'start']);
+                    Route::post('/bank-reconciliations/{reconId}/complete', [GlBankReconciliationController::class, 'complete']);
+                });
+            });
+
+            // === ar module (Sales / Invoices) ===
+            Route::middleware('module:ar')->group(function () {
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/customers', [CustomerController::class, 'index']);
+                    Route::get('/customers/{customerId}', [CustomerController::class, 'show']);
+                    Route::get('/invoices', [InvoiceController::class, 'index']);
+                    Route::get('/invoices/{invoiceId}', [InvoiceController::class, 'show']);
+                    Route::get('/reports/ar-aging', [InvoiceController::class, 'aging']);
+                    Route::get('/customer-payments', [CustomerPaymentController::class, 'index']);
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/customers', [CustomerController::class, 'store']);
+                    Route::put('/customers/{customerId}', [CustomerController::class, 'update']);
+                    Route::delete('/customers/{customerId}', [CustomerController::class, 'destroy']);
+                    Route::post('/invoices', [InvoiceController::class, 'store']);
+                    Route::post('/invoices/{invoiceId}/post', [InvoiceController::class, 'post']);
+                    Route::post('/invoices/{invoiceId}/void', [InvoiceController::class, 'void']);
+                    Route::post('/customer-payments', [CustomerPaymentController::class, 'store']);
+                });
+            });
+
+            // === inventory module ===
+            Route::middleware('module:inventory')->group(function () {
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/items', [ItemController::class, 'index']);
+                    Route::get('/items/{itemId}', [ItemController::class, 'show']);
+                    Route::get('/warehouses', [WarehouseController::class, 'index']);
+                    Route::get('/stock-movements', [StockController::class, 'movements']);
+                    Route::get('/reports/stock-valuation', [StockController::class, 'valuation']);
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/items', [ItemController::class, 'store']);
+                    Route::put('/items/{itemId}', [ItemController::class, 'update']);
+                    Route::delete('/items/{itemId}', [ItemController::class, 'destroy']);
+                    Route::post('/warehouses', [WarehouseController::class, 'store']);
+                    Route::post('/stock-adjustments', [StockController::class, 'adjust']);
+                });
+            });
+
+            // === fixed_assets module ===
+            Route::middleware('module:fixed_assets')->group(function () {
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/fixed-assets', [\App\Http\Controllers\Api\FixedAssetController::class, 'index']);
+                    Route::get('/fixed-assets/{assetId}', [\App\Http\Controllers\Api\FixedAssetController::class, 'show']);
+                    Route::get('/reports/asset-register', [\App\Http\Controllers\Api\FixedAssetController::class, 'register']);
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/fixed-assets', [\App\Http\Controllers\Api\FixedAssetController::class, 'store']);
+                    Route::post('/fixed-assets/{assetId}/run-depreciation', [\App\Http\Controllers\Api\FixedAssetController::class, 'runDepreciation']);
+                    Route::post('/fixed-assets/{assetId}/dispose', [\App\Http\Controllers\Api\FixedAssetController::class, 'dispose']);
+                });
+            });
+
+            // === ap module (Purchases / Bills / Vendor Payments) ===
+            Route::middleware('module:ap')->group(function () {
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/vendors', [VendorController::class, 'index']);
+                    Route::get('/bills', [BillController::class, 'index']);
+                    Route::get('/bills/{billId}', [BillController::class, 'show']);
+                    Route::get('/reports/ap-aging', [BillController::class, 'aging']);
+                    Route::get('/vendor-payments', [VendorPaymentController::class, 'index']);
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/vendors', [VendorController::class, 'store']);
+                    Route::put('/vendors/{id}', [VendorController::class, 'update']);
+                    Route::post('/bills', [BillController::class, 'store']);
+                    Route::post('/bills/{billId}/post', [BillController::class, 'post']);
+                    Route::post('/bills/{billId}/void', [BillController::class, 'void']);
+                    Route::post('/vendor-payments', [VendorPaymentController::class, 'store']);
+                });
+            });
+
+            // Reports (their own rate limiter — expensive)
+            Route::get('/reports', [ReportController::class, 'index'])->middleware('throttle:reports');
+        });
+
+        // Chat
+        Route::middleware('throttle:api-read')->group(function () {
+            Route::get('/chat/conversations', [ChatController::class, 'conversations']);
+            Route::get('/chat/dm/{userId}', [ChatController::class, 'dmThread']);
+            Route::get('/chat/channel/{companyId}', [ChatController::class, 'channelMessages']);
+        });
+        Route::post('/chat/channel/{companyId}', [ChatController::class, 'sendChannelMessage'])
+            ->middleware('throttle:api-write');
+
+        // Upload & Attachments
+        Route::post('/upload', [UploadController::class, 'upload'])->middleware('throttle:api-write');
+        Route::get('/attachments', [UploadController::class, 'attachments'])->middleware('throttle:api-read');
+    });
 });

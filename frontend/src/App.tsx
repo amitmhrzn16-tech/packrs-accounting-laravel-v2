@@ -26,6 +26,7 @@ import SettingsPage from '@/pages/dashboard/companies/SettingsPage';
 import UsersPage from '@/pages/dashboard/UsersPage';
 import AccountPage from '@/pages/dashboard/AccountPage';
 import ComingSoonPage from '@/pages/dashboard/companies/ComingSoonPage';
+import TypedTransactionsPage from '@/pages/dashboard/companies/TypedTransactionsPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -73,9 +74,10 @@ export default function App() {
           <Route path="companies/:companyId/reports" element={<ReportsPage />} />
           <Route path="companies/:companyId/settings" element={<SettingsPage />} />
 
+          <Route path="companies/:companyId/income" element={<TypedTransactionsPage type="income" />} />
+          <Route path="companies/:companyId/expenses" element={<TypedTransactionsPage type="expense" />} />
+
           {/* Coming-soon placeholders for pages being ported from the reference */}
-          <Route path="companies/:companyId/income" element={<ComingSoonPage title="Income" />} />
-          <Route path="companies/:companyId/expenses" element={<ComingSoonPage title="Expenses" />} />
           <Route path="companies/:companyId/intercompany" element={<ComingSoonPage title="Intercompany" />} />
           <Route path="companies/:companyId/contra" element={<ComingSoonPage title="Contra Entries" />} />
           <Route path="companies/:companyId/bank-recon" element={<ComingSoonPage title="Bank Reconciliation" />} />
