@@ -3,11 +3,12 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\LogsChangesToEntryLog;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 
 class Transaction extends Model
 {
-    use HasUuids;
+    use HasUuids, LogsChangesToEntryLog;
 
     protected $fillable = [
         'company_id', 'type', 'amount', 'category_id', 'particulars',

@@ -3,11 +3,14 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use App\Models\Concerns\LogsChangesToEntryLog;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 
 class Staff extends Model
 {
-    use HasUuids;
+    use HasUuids, LogsChangesToEntryLog;
+
+    public string $entryLogModule = 'staff';
 
     protected $table = 'staff';
 
