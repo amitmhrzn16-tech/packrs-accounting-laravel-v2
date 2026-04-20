@@ -29,9 +29,10 @@ class ReportController extends Controller
 
         $company = Company::findOrFail($companyId);
 
-        // Base query
-        $query = Transaction::where('company_id', $companyId)
-            ->whereBetween('date', [$startDate, $endDate]);
+        // Base query — fully qualify columns so adding joins downstream
+        // (category_breakdown) doesn't produce ambiguous column errors.
+        $query = Transaction::where('transactions.company_id', $companyId)
+            ->whereBetween('transactions.date', [$startDate, $endDate]);
 
         // Total income and expense
         $totalIncome = (clone $query)->where('type', 'income')->sum('amount');
