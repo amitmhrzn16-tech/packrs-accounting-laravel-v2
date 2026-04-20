@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { MessageSquare, X, Loader2 } from 'lucide-react';
 import api from '@/lib/api';
 
@@ -18,6 +19,7 @@ interface Props {
 }
 
 export default function CommentThread({ transactionId, initialCount = 0, onCountChange }: Props) {
+  const { companyId } = useParams<{ companyId: string }>();
   const [open, setOpen] = useState(false);
   const [comments, setComments] = useState<Comment[]>([]);
   const [draft, setDraft] = useState('');
@@ -35,7 +37,7 @@ export default function CommentThread({ transactionId, initialCount = 0, onCount
 
     const load = async () => {
       try {
-        const res = await api.get(`/transactions/${transactionId}/comments`);
+        const res = await api.get(`/companies/${companyId}/transactions/${transactionId}/comments`);
         if (cancelled) return;
         const payload = res.data?.data ?? res.data;
         const list: Comment[] = Array.isArray(payload) ? payload : [];
@@ -72,7 +74,7 @@ export default function CommentThread({ transactionId, initialCount = 0, onCount
     const content = draft.trim();
     setDraft('');
     try {
-      const res = await api.post(`/transactions/${transactionId}/comments`, { comment: content });
+      const res = await api.post(`/companies/${companyId}/transactions/${transactionId}/comments`, { comment: content });
       const newComment: Comment = res.data;
       setComments((prev) => {
         const next = [...prev, newComment];
