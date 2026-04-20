@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Coins } from 'lucide-react';
 import AttachmentManager from '@/components/AttachmentManager';
 import EntryLogDialog from '@/components/EntryLogDialog';
+import { useCanApprove } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -54,6 +55,7 @@ const emptyForm = {
 
 export default function DailyCashPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const canApprove = useCanApprove();
   const [entries, setEntries] = useState<DailyCash[]>([]);
   const [staffList, setStaffList] = useState<Staff[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -160,11 +162,15 @@ export default function DailyCashPage() {
 
   async function handleStatusChange(id: number, status: 'approved' | 'rejected') {
     try {
-      await api.put(`/companies/${companyId}/daily-cash/${id}`, { status });
+      if (status === 'approved') {
+        await api.post(`/companies/${companyId}/daily-cash/${id}/approve`);
+      } else {
+        await api.put(`/companies/${companyId}/daily-cash/${id}`, { status });
+      }
       toast.success(`Entry ${status}`);
       await loadData();
-    } catch {
-      toast.error('Failed to update status');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to update status');
     }
   }
 
@@ -310,7 +316,7 @@ export default function DailyCashPage() {
                             entryId={d.id}
                             companyId={companyId}
                           />
-                          {d.status === 'pending' && (
+                          {d.status === 'pending' && canApprove && (
                             <>
                               <Button size="sm" variant="ghost" className="text-emerald-600" onClick={() => handleStatusChange(d.id, 'approved')}>
                                 Approve

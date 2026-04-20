@@ -107,6 +107,15 @@ class User extends Authenticatable
         return in_array($this->role, ['super_admin', 'company_admin']);
     }
 
+    /**
+     * Only super_admin, company_admin, and accountant can approve entries
+     * (income, expense, advance, daily cash, cod cashout).
+     */
+    public function canApprove(): bool
+    {
+        return in_array($this->role, ['super_admin', 'company_admin', 'accountant']);
+    }
+
     public function hasCompanyAccess(string $companyId): bool
     {
         return $this->companyUsers()->where('company_id', $companyId)->exists();

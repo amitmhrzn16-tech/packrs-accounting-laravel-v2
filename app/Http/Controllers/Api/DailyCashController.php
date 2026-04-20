@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\DailyCashPayment as DailyCash;
+// approve action defined below
+
 use App\Models\Transaction;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -123,6 +125,23 @@ class DailyCashController extends Controller
             ->findOrFail($id);
 
         return response()->json($dailyCash);
+    }
+
+    public function approve(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->canApprove()) {
+            return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
+        }
+        $entry = DailyCash::where('company_id', $companyId)->findOrFail($id);
+        $entry->update([
+            'status' => 'approved',
+            'approved_by' => $request->user()->id,
+            'approved_at' => now(),
+        ]);
+        return response()->json($entry->fresh());
     }
 
     /**

@@ -155,6 +155,22 @@ class AdvancePaymentController extends Controller
         ], 201);
     }
 
+    public function approve(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->canApprove()) {
+            return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
+        }
+        $advance = AdvancePayment::where('company_id', $companyId)->findOrFail($id);
+        $advance->update([
+            'approved_by' => $request->user()->id,
+            'approved_at' => now(),
+        ]);
+        return response()->json($advance->fresh());
+    }
+
     /**
      * Update an advance payment.
      */

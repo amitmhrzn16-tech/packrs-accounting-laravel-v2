@@ -21,6 +21,8 @@ class AdvancePayment extends Model
         'payment_method',
         'recovered_amount',
         'status',
+        'approved_by',
+        'approved_at',
         'created_by',
         'recovery_deadline',
         'interest_rate',

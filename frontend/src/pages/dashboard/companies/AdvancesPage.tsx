@@ -27,6 +27,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { AlertTriangle } from 'lucide-react';
 import AttachmentManager from '@/components/AttachmentManager';
 import EntryLogDialog from '@/components/EntryLogDialog';
+import { useCanApprove } from '@/contexts/AuthContext';
+import { CheckCircle2 } from 'lucide-react';
 
 interface Advance {
   id: number;
@@ -62,6 +64,7 @@ const MONTHLY_LIMIT_PER_STAFF = 3000;
 
 export default function AdvancesPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const canApprove = useCanApprove();
   const [advances, setAdvances] = useState<Advance[]>([]);
   const [staffList, setStaffList] = useState<Staff[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -164,6 +167,16 @@ export default function AdvancesPage() {
       await loadData();
     } catch {
       toast.error('Failed to delete');
+    }
+  }
+
+  async function handleApprove(id: number) {
+    try {
+      await api.post(`/companies/${companyId}/advance-payments/${id}/approve`);
+      toast.success('Approved');
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to approve');
     }
   }
 
@@ -312,6 +325,17 @@ export default function AdvancesPage() {
                             entryId={a.id}
                             companyId={companyId}
                           />
+                          {!(a as any).approved_at && canApprove && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-emerald-600"
+                              onClick={() => handleApprove(a.id)}
+                              title="Approve"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                           {a.status !== 'recovered' && (
                             <Button
                               size="sm"

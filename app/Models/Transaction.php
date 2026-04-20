@@ -15,6 +15,8 @@ class Transaction extends Model
         'date', 'payment_method', 'reference_no', 'attachment_url',
         'is_reconciled', 'bank_account_id', 'bank_txn_id',
         'created_by_id', 'source', 'status',
+        'approved_by',
+        'approved_at',
     ];
 
     protected $casts = [

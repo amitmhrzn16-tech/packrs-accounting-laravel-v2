@@ -23,6 +23,8 @@ class DailyCashPayment extends Model
         'payment_method',
         'reference_no',
         'status',
+        'approved_by',
+        'approved_at',
         'transaction_id',
         'created_by',
     ];

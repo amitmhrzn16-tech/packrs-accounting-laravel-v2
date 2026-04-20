@@ -152,6 +152,23 @@ class TransactionController extends Controller
     /**
      * Delete multiple transactions by IDs.
      */
+    public function approve(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->canApprove()) {
+            return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
+        }
+        $txn = Transaction::where('company_id', $companyId)->findOrFail($id);
+        $txn->update([
+            'status' => 'approved',
+            'approved_by' => $request->user()->id,
+            'approved_at' => now(),
+        ]);
+        return response()->json($txn->fresh());
+    }
+
     public function batchDelete(Request $request, $companyId)
     {
         if (!$request->user()->hasCompanyAccess($companyId)) {

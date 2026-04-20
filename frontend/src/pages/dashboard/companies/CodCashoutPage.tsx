@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Truck, AlertCircle, CheckCircle2 } from 'lucide-react';
 import AttachmentManager from '@/components/AttachmentManager';
 import EntryLogDialog from '@/components/EntryLogDialog';
+import { useCanApprove } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -64,6 +65,7 @@ const emptyForm = {
 
 export default function CodCashoutPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const canApprove = useCanApprove();
   const [cashouts, setCashouts] = useState<CodCashout[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -175,11 +177,11 @@ export default function CodCashoutPage() {
 
   async function handleApprove(id: string) {
     try {
-      await api.put(`/companies/${companyId}/cod-cashouts/${id}`, { status: 'completed' });
-      toast.success('Completed');
+      await api.post(`/companies/${companyId}/cod-cashouts/${id}/approve`);
+      toast.success('Approved');
       await loadData();
-    } catch {
-      toast.error('Failed to mark completed');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to approve');
     }
   }
 
@@ -282,13 +284,13 @@ export default function CodCashoutPage() {
                               entryId={c.id}
                               companyId={companyId}
                             />
-                            {c.status !== 'completed' && (
+                            {c.status !== 'completed' && canApprove && (
                               <Button
                                 size="sm"
                                 variant="ghost"
                                 className="text-emerald-600"
                                 onClick={() => handleApprove(c.id)}
-                                title="Mark completed"
+                                title="Approve"
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
                               </Button>

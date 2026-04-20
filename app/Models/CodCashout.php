@@ -29,6 +29,8 @@ class CodCashout extends Model
         'reference_no',
         'description',
         'status',
+        'approved_by',
+        'approved_at',
         'attachment_url',
         'created_by',
     ];

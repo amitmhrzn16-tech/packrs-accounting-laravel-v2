@@ -92,3 +92,13 @@ export function useAuth() {
   if (!context) throw new Error('useAuth must be used within AuthProvider');
   return context;
 }
+
+/**
+ * Only super_admin, company_admin, and accountant roles can approve
+ * income / expense / advance / daily cash / cod cashout entries.
+ */
+export function useCanApprove(): boolean {
+  const { user } = useAuth();
+  if (!user) return false;
+  return ['super_admin', 'company_admin', 'accountant'].includes(user.role);
+}

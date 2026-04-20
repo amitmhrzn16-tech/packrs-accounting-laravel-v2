@@ -156,6 +156,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::put('/transactions/{id}', [TransactionController::class, 'update']);
                 Route::delete('/transactions/{id}', [TransactionController::class, 'destroy']);
                 Route::post('/transactions/batch-delete', [TransactionController::class, 'batchDelete']);
+                Route::post('/transactions/{id}/approve', [TransactionController::class, 'approve']);
                 Route::post('/categories', [CategoryController::class, 'store']);
                 Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig']);
                 Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync']);
@@ -185,6 +186,8 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::post('/daily-cash', [DailyCashController::class, 'store']);
                     Route::put('/daily-cash/{id}', [DailyCashController::class, 'update']);
                     Route::delete('/daily-cash/{id}', [DailyCashController::class, 'destroy']);
+                    Route::post('/daily-cash/{id}/approve', [DailyCashController::class, 'approve']);
+                    Route::post('/advance-payments/{id}/approve', [AdvancePaymentController::class, 'approve']);
                     Route::post('/payroll-runs', [\App\Http\Controllers\Api\PayrollRunController::class, 'store']);
                 });
             });
@@ -203,6 +206,7 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::post('/cod-cashouts', [CodCashoutController::class, 'store']);
                     Route::put('/cod-cashouts/{id}', [CodCashoutController::class, 'update']);
                     Route::delete('/cod-cashouts/{id}', [CodCashoutController::class, 'destroy']);
+                    Route::post('/cod-cashouts/{id}/approve', [CodCashoutController::class, 'approve']);
                     Route::post('/payment-balances', [PaymentBalanceController::class, 'store']);
                 });
 

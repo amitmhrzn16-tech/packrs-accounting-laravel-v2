@@ -144,6 +144,23 @@ class CodCashoutController extends Controller
         return response()->json($codCashout);
     }
 
+    public function approve(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->canApprove()) {
+            return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
+        }
+        $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
+        $entry->update([
+            'status' => 'completed',
+            'approved_by' => $request->user()->id,
+            'approved_at' => now(),
+        ]);
+        return response()->json($entry->fresh());
+    }
+
     /**
      * Delete a COD cashout entry.
      */
