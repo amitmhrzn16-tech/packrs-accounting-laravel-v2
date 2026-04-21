@@ -1,6 +1,7 @@
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSidebarCollapsed, toggleSidebar } from '@/hooks/use-sidebar';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 import {
   LayoutDashboard,
   ArrowDownUp,
@@ -38,6 +39,7 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
   const pathname = location.pathname;
   const collapsed = useSidebarCollapsed();
   const { user, logout } = useAuth();
+  const { has: hasFeature } = useCompanyFeatures(companyId);
 
   const masterLinks = [
     { to: '/dashboard', label: 'Master Dashboard', icon: LayoutDashboard },
@@ -47,28 +49,31 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
     { to: '/dashboard/account', label: 'My Account', icon: UserCog },
   ];
 
-  const companyLinks = companyId
+  const allCompanyLinks = companyId
     ? [
-        { to: `/dashboard/companies/${companyId}`, label: 'Dashboard', icon: LayoutDashboard },
-        { to: `/dashboard/companies/${companyId}/income`, label: 'Income', icon: TrendingUp },
-        { to: `/dashboard/companies/${companyId}/expenses`, label: 'Expenses', icon: TrendingDown },
-        { to: `/dashboard/companies/${companyId}/transactions`, label: 'Transactions', icon: ArrowDownUp },
-        { to: `/dashboard/companies/${companyId}/staff`, label: 'Staff & Riders', icon: UserCheck },
-        { to: `/dashboard/companies/${companyId}/salary`, label: 'Salary Payments', icon: Banknote },
-        { to: `/dashboard/companies/${companyId}/advances`, label: 'Advances', icon: HandCoins },
-        { to: `/dashboard/companies/${companyId}/daily-cash`, label: 'Daily Cash', icon: Coins },
-        { to: `/dashboard/companies/${companyId}/vendors`, label: 'Vendors / Clients', icon: Store },
-        { to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck },
-        { to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight },
-        { to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat },
-        { to: `/dashboard/companies/${companyId}/bank-recon`, label: 'Bank Reconciliation', icon: Landmark },
-        { to: `/dashboard/companies/${companyId}/reconciliation`, label: 'Legacy Reconciliation', icon: FileSpreadsheet },
-        { to: `/dashboard/companies/${companyId}/cash-reconciliation`, label: 'Cash Reconciliation', icon: Wallet },
-        { to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText },
-        { to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database },
-        { to: `/dashboard/companies/${companyId}/settings`, label: 'Settings', icon: Settings },
+        { to: `/dashboard/companies/${companyId}`, label: 'Dashboard', icon: LayoutDashboard, feature: 'dashboard' },
+        { to: `/dashboard/companies/${companyId}/income`, label: 'Income', icon: TrendingUp, feature: 'income' },
+        { to: `/dashboard/companies/${companyId}/expenses`, label: 'Expenses', icon: TrendingDown, feature: 'expenses' },
+        { to: `/dashboard/companies/${companyId}/transactions`, label: 'Transactions', icon: ArrowDownUp, feature: 'transactions' },
+        { to: `/dashboard/companies/${companyId}/staff`, label: 'Staff & Riders', icon: UserCheck, feature: 'staff' },
+        { to: `/dashboard/companies/${companyId}/salary`, label: 'Salary Payments', icon: Banknote, feature: 'salary' },
+        { to: `/dashboard/companies/${companyId}/advances`, label: 'Advances', icon: HandCoins, feature: 'advances' },
+        { to: `/dashboard/companies/${companyId}/daily-cash`, label: 'Daily Cash', icon: Coins, feature: 'daily_cash' },
+        { to: `/dashboard/companies/${companyId}/vendors`, label: 'Vendors / Clients', icon: Store, feature: 'vendors' },
+        { to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck, feature: 'cod_cashout' },
+        { to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight, feature: 'intercompany' },
+        { to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat, feature: 'contra' },
+        { to: `/dashboard/companies/${companyId}/bank-recon`, label: 'Bank Reconciliation', icon: Landmark, feature: 'bank_recon' },
+        { to: `/dashboard/companies/${companyId}/reconciliation`, label: 'Legacy Reconciliation', icon: FileSpreadsheet, feature: 'reconciliation' },
+        { to: `/dashboard/companies/${companyId}/cash-reconciliation`, label: 'Cash Reconciliation', icon: Wallet, feature: 'cash_reconciliation' },
+        { to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText, feature: 'reports' },
+        { to: `/dashboard/companies/${companyId}/profit-loss`, label: 'Profit & Loss', icon: TrendingUp, feature: 'reports' },
+        { to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
+        { to: `/dashboard/companies/${companyId}/settings`, label: 'Settings', icon: Settings, feature: 'settings' },
       ]
     : [];
+
+  const companyLinks = allCompanyLinks.filter((l) => hasFeature(l.feature));
 
   return (
     <aside

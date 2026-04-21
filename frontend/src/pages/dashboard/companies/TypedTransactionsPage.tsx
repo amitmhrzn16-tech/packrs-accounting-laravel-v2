@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, TrendingUp, TrendingDown, Search, CheckCircle2 } from 'lucide-react';
-import AttachmentManager from '@/components/AttachmentManager';
-import EntryLogDialog from '@/components/EntryLogDialog';
+import { Plus, Trash2, TrendingUp, TrendingDown, Search, CheckCircle2 } from 'lucide-react';
 import CommentThread from '@/components/CommentThread';
+import EntryActionsSheet from '@/components/EntryActionsSheet';
+import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -78,6 +78,7 @@ export default function TypedTransactionsPage({ type }: Props) {
     reference: '',
   };
   const [form, setForm] = useState(emptyForm);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
 
   useEffect(() => {
     loadData();
@@ -106,6 +107,7 @@ export default function TypedTransactionsPage({ type }: Props) {
   function openCreate() {
     setEditingId(null);
     setForm({ ...emptyForm, date: today() });
+    setPendingFiles([]);
     setModalOpen(true);
   }
 
@@ -119,6 +121,7 @@ export default function TypedTransactionsPage({ type }: Props) {
       payment_method: t.payment_method,
       reference: t.reference || '',
     });
+    setPendingFiles([]);
     setModalOpen(true);
   }
 
@@ -131,13 +134,24 @@ export default function TypedTransactionsPage({ type }: Props) {
     try {
       setSaving(true);
       const payload = { ...form, type, amount: parseFloat(form.amount) };
+      let savedId: number | string;
       if (editingId) {
         await api.put(`/companies/${companyId}/transactions/${editingId}`, payload);
+        savedId = editingId;
         toast.success('Updated');
       } else {
-        await api.post(`/companies/${companyId}/transactions`, payload);
+        const res = await api.post(`/companies/${companyId}/transactions`, payload);
+        savedId = res.data?.id ?? res.data?.data?.id;
         toast.success('Created');
       }
+      if (savedId && pendingFiles.length > 0) {
+        try {
+          await uploadPendingAttachments('transactions', savedId, pendingFiles);
+        } catch {
+          toast.error('Entry saved but some attachments failed to upload');
+        }
+      }
+      setPendingFiles([]);
       setModalOpen(false);
       await loadData();
     } catch (err: any) {
@@ -326,23 +340,25 @@ export default function TypedTransactionsPage({ type }: Props) {
                       </td>
                       <td className="py-3 px-3 text-right">
                         <div className="flex justify-end items-center gap-1">
-                          <AttachmentManager entityType="transaction" entityId={t.id} compact />
                           <CommentThread transactionId={t.id} />
-                          <EntryLogDialog module="transactions" entryId={t.id} companyId={companyId} />
-                          {t.status !== 'approved' && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="text-emerald-600"
-                              onClick={() => handleApprove(t.id)}
-                              title="Approve"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                          <Button size="sm" variant="ghost" onClick={() => openEdit(t)}>
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
+                          <EntryActionsSheet
+                            title={`${isIncome ? 'Income' : 'Expense'} — ${t.particulars}`}
+                            entryId={t.id}
+                            companyId={companyId}
+                            module="transactions"
+                            status={t.status}
+                            approveUrl={`/companies/${companyId}/transactions/${t.id}/approve`}
+                            rejectUrl={`/companies/${companyId}/transactions/${t.id}/reject`}
+                            onChanged={loadData}
+                            onEdit={() => openEdit(t)}
+                            details={[
+                              { label: 'Date', value: formatDate(t.date) },
+                              { label: 'Amount', value: formatCurrency(Number(t.amount)) },
+                              { label: 'Category', value: categoryName(t.category) || '—' },
+                              { label: 'Method', value: t.payment_method },
+                              { label: 'Reference', value: t.reference || '—' },
+                            ]}
+                          />
                           <Button
                             size="sm"
                             variant="ghost"
@@ -356,6 +372,18 @@ export default function TypedTransactionsPage({ type }: Props) {
                     </tr>
                   ))}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 bg-muted/40 font-semibold">
+                    <td className="py-3 px-3" colSpan={3}>
+                      Total — {transactions.length} {transactions.length === 1 ? 'entry' : 'entries'}
+                    </td>
+                    <td className="py-3 px-3" />
+                    <td className={`py-3 px-3 text-right ${isIncome ? 'text-emerald-700' : 'text-red-700'}`}>
+                      {formatCurrency(total)}
+                    </td>
+                    <td className="py-3 px-3" colSpan={2} />
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}
@@ -443,6 +471,12 @@ export default function TypedTransactionsPage({ type }: Props) {
                 onChange={(e) => setForm({ ...form, reference: e.target.value })}
               />
             </div>
+            <AttachmentsInput
+              entityType="transactions"
+              entityId={editingId}
+              pendingFiles={pendingFiles}
+              onPendingChange={setPendingFiles}
+            />
             <div className="flex justify-end gap-2">
               <Button
                 type="button"

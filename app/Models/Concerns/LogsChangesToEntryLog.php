@@ -40,7 +40,7 @@ trait LogsChangesToEntryLog
                     ?? \Illuminate\Support\Str::snake(class_basename(static::class)) . 's',
                 'entry_id' => (string) $this->getKey(),
                 'action' => $action,
-                'field_changes' => empty($changes) ? null : json_encode($changes),
+                'field_changes' => empty($changes) ? null : $changes,
                 'performed_by' => $user?->id,
                 'performed_by_name' => $user?->name,
                 'created_at' => now(),

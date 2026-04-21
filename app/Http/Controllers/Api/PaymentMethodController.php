@@ -1,0 +1,89 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\PaymentMethod;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+
+class PaymentMethodController extends Controller
+{
+    public function index(Request $request, string $companyId): JsonResponse
+    {
+        if (! $request->user()?->hasCompanyAccess($companyId) && $request->user()?->role !== 'super_admin') {
+            abort(403);
+        }
+
+        $methods = PaymentMethod::where('company_id', $companyId)
+            ->orderBy('label')
+            ->get();
+
+        return response()->json(['data' => $methods]);
+    }
+
+    public function store(Request $request, string $companyId): JsonResponse
+    {
+        $this->ensureAdmin($request);
+
+        $data = $request->validate([
+            'label' => ['required', 'string', 'max:100'],
+            'opening_balance' => ['nullable', 'numeric'],
+            'is_active' => ['nullable', 'boolean'],
+        ]);
+
+        $key = Str::slug($data['label'], '_');
+        $suffix = 1;
+        $baseKey = $key;
+        while (PaymentMethod::where('company_id', $companyId)->where('key', $key)->exists()) {
+            $key = $baseKey . '_' . (++$suffix);
+        }
+
+        $method = PaymentMethod::create([
+            'company_id' => $companyId,
+            'key' => $key,
+            'label' => $data['label'],
+            'opening_balance' => $data['opening_balance'] ?? 0,
+            'is_active' => $data['is_active'] ?? true,
+        ]);
+
+        return response()->json($method, 201);
+    }
+
+    public function update(Request $request, string $companyId, string $id): JsonResponse
+    {
+        $this->ensureAdmin($request);
+
+        $method = PaymentMethod::where('company_id', $companyId)->findOrFail($id);
+
+        $data = $request->validate([
+            'label' => ['sometimes', 'required', 'string', 'max:100'],
+            'opening_balance' => ['sometimes', 'nullable', 'numeric'],
+            'is_active' => ['sometimes', 'boolean'],
+        ]);
+
+        $method->update($data);
+
+        return response()->json($method);
+    }
+
+    public function destroy(Request $request, string $companyId, string $id): JsonResponse
+    {
+        $this->ensureAdmin($request);
+
+        $method = PaymentMethod::where('company_id', $companyId)->findOrFail($id);
+        $method->delete();
+
+        return response()->json(['message' => 'Deleted']);
+    }
+
+    private function ensureAdmin(Request $request): void
+    {
+        $user = $request->user();
+        if (! $user) abort(401);
+        if (! in_array($user->role, ['super_admin', 'company_admin'], true)) {
+            abort(403, 'Only admins can manage payment methods.');
+        }
+    }
+}

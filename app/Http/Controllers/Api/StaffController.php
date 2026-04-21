@@ -19,6 +19,7 @@ class StaffController extends Controller
 
         $validated = $request->validate([
             'is_active' => 'nullable|boolean',
+            'include_inactive' => 'nullable|boolean',
             'search' => 'nullable|string|max:255',
             'per_page' => 'nullable|integer|between:1,100',
         ]);
@@ -27,6 +28,8 @@ class StaffController extends Controller
 
         if (isset($validated['is_active'])) {
             $query->where('is_active', $validated['is_active']);
+        } elseif (empty($validated['include_inactive'])) {
+            $query->where('is_active', true);
         }
 
         if (!empty($validated['search'])) {

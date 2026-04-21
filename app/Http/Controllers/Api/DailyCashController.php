@@ -7,6 +7,7 @@ use App\Models\DailyCashPayment as DailyCash;
 // approve action defined below
 
 use App\Models\Transaction;
+use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -63,13 +64,26 @@ class DailyCashController extends Controller
         $validated = $request->validate([
             'staff_id' => 'required|string|exists:staff,id',
             'date' => 'required|date_format:Y-m-d',
-            'amount' => 'required|numeric|min:0.01',
+            'amount' => 'nullable|numeric|min:0',
             'description' => 'nullable|string|max:1000',
             'payment_method' => 'nullable|string|max:100',
             'category_id' => 'nullable|string|exists:categories,id',
+            'category' => 'nullable|string|max:100',
             'reference_no' => 'nullable|string|max:100',
             'status' => 'required|in:pending,approved,rejected',
+            'lines' => 'nullable|array',
+            'lines.*.payment_method' => 'nullable|string|max:100',
+            'lines.*.category' => 'nullable|string|max:100',
+            'lines.*.description' => 'nullable|string|max:500',
+            'lines.*.amount' => 'required_with:lines|numeric|min:0.01',
         ]);
+
+        if (!empty($validated['lines'])) {
+            $validated['amount'] = array_sum(array_map(fn ($l) => (float) $l['amount'], $validated['lines']));
+        }
+        if (empty($validated['amount']) || $validated['amount'] <= 0) {
+            return response()->json(['message' => 'Either amount or at least one line is required'], 422);
+        }
 
         try {
             return DB::transaction(function () use ($request, $companyId, $validated) {
@@ -100,6 +114,15 @@ class DailyCashController extends Controller
                 }
 
                 $dailyCash->load('staff', 'createdByUser');
+
+                app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Daily cash entry created', [
+                    'Staff' => optional($dailyCash->staff)->name,
+                    'Date' => $dailyCash->date?->toDateString() ?? $dailyCash->date,
+                    'Total amount' => number_format((float) $dailyCash->amount, 2),
+                    'Lines' => is_array($dailyCash->lines) ? count($dailyCash->lines) : 1,
+                    'Status' => $dailyCash->status,
+                    'Created by' => $request->user()->name ?? $request->user()->email,
+                ]);
 
                 return response()->json($dailyCash, 201);
             });
@@ -136,11 +159,40 @@ class DailyCashController extends Controller
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
         $entry = DailyCash::where('company_id', $companyId)->findOrFail($id);
-        $entry->update([
+        $entry->updateQuietly([
             'status' => 'approved',
             'approved_by' => $request->user()->id,
             'approved_at' => now(),
         ]);
+        $entry->writeEntryLog('approved');
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Daily cash approved', [
+            'Amount' => number_format((float) $entry->amount, 2),
+            'Date' => $entry->date,
+            'Approved by' => $request->user()->name ?? $request->user()->email,
+        ], '#22c55e');
+        return response()->json($entry->fresh());
+    }
+
+    public function reject(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->canApprove()) {
+            return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
+        }
+        $entry = DailyCash::where('company_id', $companyId)->findOrFail($id);
+        $entry->updateQuietly([
+            'status' => 'rejected',
+            'approved_by' => $request->user()->id,
+            'approved_at' => now(),
+        ]);
+        $entry->writeEntryLog('rejected');
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Daily cash rejected', [
+            'Amount' => number_format((float) $entry->amount, 2),
+            'Date' => $entry->date,
+            'Rejected by' => $request->user()->name ?? $request->user()->email,
+        ], '#ef4444');
         return response()->json($entry->fresh());
     }
 
@@ -159,13 +211,23 @@ class DailyCashController extends Controller
         $validated = $request->validate([
             'staff_id' => 'sometimes|required|string|exists:staff,id',
             'date' => 'sometimes|required|date_format:Y-m-d',
-            'amount' => 'sometimes|required|numeric|min:0.01',
+            'amount' => 'sometimes|nullable|numeric|min:0',
             'description' => 'sometimes|nullable|string|max:1000',
             'payment_method' => 'sometimes|nullable|string|max:100',
             'category_id' => 'sometimes|nullable|string|exists:categories,id',
+            'category' => 'sometimes|nullable|string|max:100',
             'reference_no' => 'sometimes|nullable|string|max:100',
             'status' => 'sometimes|required|in:pending,approved,rejected',
+            'lines' => 'sometimes|nullable|array',
+            'lines.*.payment_method' => 'nullable|string|max:100',
+            'lines.*.category' => 'nullable|string|max:100',
+            'lines.*.description' => 'nullable|string|max:500',
+            'lines.*.amount' => 'required_with:lines|numeric|min:0.01',
         ]);
+
+        if (array_key_exists('lines', $validated) && is_array($validated['lines']) && !empty($validated['lines'])) {
+            $validated['amount'] = array_sum(array_map(fn ($l) => (float) $l['amount'], $validated['lines']));
+        }
 
         try {
             return DB::transaction(function () use ($request, $dailyCash, $validated) {

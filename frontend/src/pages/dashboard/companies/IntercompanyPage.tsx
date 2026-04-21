@@ -287,7 +287,7 @@ export default function IntercompanyPage() {
                       <td className="py-3 px-3 text-right">
                         <div className="flex justify-end items-center gap-1">
                           <AttachmentManager entityType="intercompany" entityId={t.id} compact />
-                          <EntryLogDialog module="intercompany" entryId={t.id} companyId={companyId} />
+                          <EntryLogDialog module="transactions" entryId={t.id} companyId={companyId} />
                           {t.status !== 'approved' && (
                             <Button
                               size="sm"

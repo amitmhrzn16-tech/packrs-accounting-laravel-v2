@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Transaction;
+use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
 
 class TransactionController extends Controller
@@ -95,8 +96,23 @@ class TransactionController extends Controller
         $validated['company_id'] = $companyId;
         $validated['created_by_id'] = $request->user()->id;
 
+        if ($validated['type'] === 'expense') {
+            app(\App\Services\PaymentBalanceService::class)
+                ->assertSufficient($companyId, $validated['payment_method'] ?? null, (float) $validated['amount']);
+        }
+
         $transaction = Transaction::create($validated);
         $transaction->load('category', 'creator');
+
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, ucfirst($transaction->type) . ' transaction created', [
+            'Type' => $transaction->type,
+            'Amount' => number_format((float) $transaction->amount, 2),
+            'Date' => $transaction->date,
+            'Category' => optional($transaction->category)->name,
+            'Payment method' => $transaction->payment_method,
+            'Particulars' => $transaction->particulars,
+            'Created by' => $request->user()->name ?? $request->user()->email,
+        ]);
 
         return response()->json($transaction, 201);
     }
@@ -160,12 +176,41 @@ class TransactionController extends Controller
         if (!$request->user()->canApprove()) {
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
-        $txn = Transaction::where('company_id', $companyId)->findOrFail($id);
-        $txn->update([
+        $txn = Transaction::where('company_id', $companyId)->with('category')->findOrFail($id);
+        $txn->updateQuietly([
             'status' => 'approved',
             'approved_by' => $request->user()->id,
             'approved_at' => now(),
         ]);
+        $txn->writeEntryLog('approved');
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, ucfirst($txn->type) . ' approved', [
+            'Amount' => number_format((float) $txn->amount, 2),
+            'Category' => optional($txn->category)->name,
+            'Approved by' => $request->user()->name ?? $request->user()->email,
+        ], '#22c55e');
+        return response()->json($txn->fresh());
+    }
+
+    public function reject(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->canApprove()) {
+            return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
+        }
+        $txn = Transaction::where('company_id', $companyId)->with('category')->findOrFail($id);
+        $txn->updateQuietly([
+            'status' => 'rejected',
+            'approved_by' => $request->user()->id,
+            'approved_at' => now(),
+        ]);
+        $txn->writeEntryLog('rejected');
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, ucfirst($txn->type) . ' rejected', [
+            'Amount' => number_format((float) $txn->amount, 2),
+            'Category' => optional($txn->category)->name,
+            'Rejected by' => $request->user()->name ?? $request->user()->email,
+        ], '#ef4444');
         return response()->json($txn->fresh());
     }
 
@@ -173,6 +218,9 @@ class TransactionController extends Controller
     {
         if (!$request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->isSuperAdmin()) {
+            return response()->json(['message' => 'Bulk delete of income/expense is restricted to super admins'], 403);
         }
 
         $validated = $request->validate([

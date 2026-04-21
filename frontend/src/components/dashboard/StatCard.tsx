@@ -8,6 +8,7 @@ interface StatCardProps {
   subtitle?: string;
   change?: number;
   changeLabel?: string;
+  breakdown?: Array<{ label: string; value: string; tone?: 'positive' | 'negative' | 'neutral' }>;
 }
 
 export function StatCard({
@@ -17,6 +18,7 @@ export function StatCard({
   subtitle,
   change,
   changeLabel,
+  breakdown,
 }: StatCardProps) {
   const isPositive = change !== undefined && change >= 0;
   const isNegative = change !== undefined && change < 0;
@@ -35,6 +37,26 @@ export function StatCard({
 
           {subtitle && (
             <p className="mt-1 text-xs text-gray-500 break-words">{subtitle}</p>
+          )}
+
+          {breakdown && breakdown.length > 0 && (
+            <div className="mt-2 space-y-0.5 border-t pt-2">
+              {breakdown.map((b, i) => (
+                <div key={i} className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="capitalize text-gray-500 truncate">{b.label}</span>
+                  <span
+                    className={cn(
+                      'font-medium tabular-nums',
+                      b.tone === 'positive' && 'text-emerald-600',
+                      b.tone === 'negative' && 'text-red-600',
+                      (!b.tone || b.tone === 'neutral') && 'text-gray-700'
+                    )}
+                  >
+                    {b.value}
+                  </span>
+                </div>
+              ))}
+            </div>
           )}
 
           {change !== undefined && (

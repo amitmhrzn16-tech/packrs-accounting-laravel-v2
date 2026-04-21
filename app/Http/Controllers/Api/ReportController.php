@@ -3,13 +3,175 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\AdvancePayment;
+use App\Models\CodCashout;
 use App\Models\Company;
+use App\Models\SalaryPayment;
 use App\Models\Transaction;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class ReportController extends Controller
 {
+    /**
+     * Profit & Loss report.
+     *
+     * Income  = regular income transactions + COD charges earned
+     *           (commission + inside_valley + outside_valley + banking + cancellation)
+     *           — excludes COD additional_charges.
+     * Expense = regular expense transactions.
+     * Deductions = advance payments + salary payments (net).
+     * P&L     = Income - Expense - Advances - Salary.
+     *
+     * Optional `period` param (daily|weekly|monthly) returns a grouped time-series.
+     */
+    public function profitLoss(Request $request, $companyId)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'start_date' => 'required|date_format:Y-m-d',
+            'end_date' => 'required|date_format:Y-m-d|after_or_equal:start_date',
+            'period' => 'nullable|in:daily,weekly,monthly',
+        ]);
+
+        $start = $validated['start_date'];
+        $end = $validated['end_date'];
+        $period = $validated['period'] ?? null;
+
+        $incomeTxn = (float) Transaction::where('company_id', $companyId)
+            ->whereBetween('date', [$start, $end])
+            ->where('type', 'income')
+            ->sum('amount');
+
+        $expenseTxn = (float) Transaction::where('company_id', $companyId)
+            ->whereBetween('date', [$start, $end])
+            ->where('type', 'expense')
+            ->sum('amount');
+
+        $codRow = CodCashout::where('company_id', $companyId)
+            ->whereBetween('date', [$start, $end])
+            ->selectRaw('
+                COALESCE(SUM(commission), 0) as commission,
+                COALESCE(SUM(inside_valley_charges), 0) as inside_valley,
+                COALESCE(SUM(outside_valley_charges), 0) as outside_valley,
+                COALESCE(SUM(banking_charges), 0) as banking,
+                COALESCE(SUM(cancellation_charges), 0) as cancellation,
+                COALESCE(SUM(additional_charges), 0) as additional
+            ')
+            ->first();
+
+        $codCharges = [
+            'commission' => (float) $codRow->commission,
+            'inside_valley_charges' => (float) $codRow->inside_valley,
+            'outside_valley_charges' => (float) $codRow->outside_valley,
+            'banking_charges' => (float) $codRow->banking,
+            'cancellation_charges' => (float) $codRow->cancellation,
+        ];
+        $codChargesTotal = array_sum($codCharges);
+        $codAdditional = (float) $codRow->additional;
+
+        $advances = (float) AdvancePayment::where('company_id', $companyId)
+            ->whereBetween('date', [$start, $end])
+            ->whereNotIn('status', ['cancelled'])
+            ->sum('amount');
+
+        $salaries = (float) SalaryPayment::where('company_id', $companyId)
+            ->where('month', '>=', substr($start, 0, 7))
+            ->where('month', '<=', substr($end, 0, 7))
+            ->where('status', 'paid')
+            ->sum('net_amount');
+
+        $totalIncome = $incomeTxn + $codChargesTotal;
+        $totalExpense = $expenseTxn;
+        $netProfit = $totalIncome - $totalExpense - $advances - $salaries;
+
+        $response = [
+            'period' => ['start' => $start, 'end' => $end],
+            'income' => [
+                'transactions' => $incomeTxn,
+                'cod_charges' => $codChargesTotal,
+                'cod_charges_breakdown' => $codCharges,
+                'total' => $totalIncome,
+            ],
+            'expense' => [
+                'transactions' => $expenseTxn,
+                'total' => $totalExpense,
+            ],
+            'deductions' => [
+                'advances' => $advances,
+                'salaries' => $salaries,
+                'total' => $advances + $salaries,
+            ],
+            'cod_additional_charges_excluded' => $codAdditional,
+            'net_profit' => $netProfit,
+        ];
+
+        if ($period) {
+            $response['series'] = $this->buildSeries($companyId, $start, $end, $period);
+        }
+
+        return response()->json($response);
+    }
+
+    private function buildSeries(string $companyId, string $start, string $end, string $period): array
+    {
+        $driver = DB::connection()->getDriverName();
+        $dateExpr = match ($period) {
+            'daily' => $driver === 'pgsql' ? "to_char(date, 'YYYY-MM-DD')" : "DATE_FORMAT(date, '%Y-%m-%d')",
+            'weekly' => $driver === 'pgsql' ? "to_char(date_trunc('week', date), 'YYYY-MM-DD')" : "DATE_FORMAT(DATE_SUB(date, INTERVAL WEEKDAY(date) DAY), '%Y-%m-%d')",
+            'monthly' => $driver === 'pgsql' ? "to_char(date, 'YYYY-MM')" : "DATE_FORMAT(date, '%Y-%m')",
+        };
+
+        $txnRows = Transaction::where('company_id', $companyId)
+            ->whereBetween('date', [$start, $end])
+            ->selectRaw("$dateExpr as bucket, type, SUM(amount) as total")
+            ->groupBy('bucket', 'type')
+            ->orderBy('bucket')
+            ->get();
+
+        $codRows = CodCashout::where('company_id', $companyId)
+            ->whereBetween('date', [$start, $end])
+            ->selectRaw("$dateExpr as bucket,
+                COALESCE(SUM(commission), 0) + COALESCE(SUM(inside_valley_charges), 0) +
+                COALESCE(SUM(outside_valley_charges), 0) + COALESCE(SUM(banking_charges), 0) +
+                COALESCE(SUM(cancellation_charges), 0) as cod_income")
+            ->groupBy('bucket')
+            ->orderBy('bucket')
+            ->get();
+
+        $advanceRows = AdvancePayment::where('company_id', $companyId)
+            ->whereBetween('date', [$start, $end])
+            ->whereNotIn('status', ['cancelled'])
+            ->selectRaw("$dateExpr as bucket, SUM(amount) as total")
+            ->groupBy('bucket')
+            ->orderBy('bucket')
+            ->get();
+
+        $buckets = [];
+        foreach ($txnRows as $r) {
+            $buckets[$r->bucket] ??= ['bucket' => $r->bucket, 'income' => 0, 'cod_income' => 0, 'expense' => 0, 'advances' => 0, 'net' => 0];
+            if ($r->type === 'income') $buckets[$r->bucket]['income'] = (float) $r->total;
+            if ($r->type === 'expense') $buckets[$r->bucket]['expense'] = (float) $r->total;
+        }
+        foreach ($codRows as $r) {
+            $buckets[$r->bucket] ??= ['bucket' => $r->bucket, 'income' => 0, 'cod_income' => 0, 'expense' => 0, 'advances' => 0, 'net' => 0];
+            $buckets[$r->bucket]['cod_income'] = (float) $r->cod_income;
+        }
+        foreach ($advanceRows as $r) {
+            $buckets[$r->bucket] ??= ['bucket' => $r->bucket, 'income' => 0, 'cod_income' => 0, 'expense' => 0, 'advances' => 0, 'net' => 0];
+            $buckets[$r->bucket]['advances'] = (float) $r->total;
+        }
+        foreach ($buckets as &$b) {
+            $b['net'] = $b['income'] + $b['cod_income'] - $b['expense'] - $b['advances'];
+        }
+
+        ksort($buckets);
+        return array_values($buckets);
+    }
+
     /**
      * Generate comprehensive financial report with breakdowns.
      */

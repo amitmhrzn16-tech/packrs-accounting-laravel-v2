@@ -141,15 +141,50 @@ class CompanyController extends Controller
             ->where('type', 'expense')->sum('amount');
         $txnCount = Transaction::where('company_id', $id)->count();
 
+        $byMethod = Transaction::where('company_id', $id)
+            ->selectRaw("COALESCE(NULLIF(payment_method, ''), 'unspecified') as method, type, SUM(amount) as total, COUNT(*) as cnt")
+            ->groupBy('method', 'type')
+            ->get();
+
+        $incomeByMethod = [];
+        $expenseByMethod = [];
+        $countByMethod = [];
+        foreach ($byMethod as $r) {
+            $countByMethod[$r->method] = ($countByMethod[$r->method] ?? 0) + (int) $r->cnt;
+            if ($r->type === 'income') {
+                $incomeByMethod[$r->method] = (float) $r->total;
+            } elseif ($r->type === 'expense') {
+                $expenseByMethod[$r->method] = (float) $r->total;
+            }
+        }
+        $methods = array_unique(array_merge(array_keys($incomeByMethod), array_keys($expenseByMethod)));
+        $netByMethod = [];
+        foreach ($methods as $m) {
+            $netByMethod[$m] = ($incomeByMethod[$m] ?? 0) - ($expenseByMethod[$m] ?? 0);
+        }
+
+        $openingByMethod = \App\Models\PaymentMethod::where('company_id', $id)
+            ->where('is_active', true)
+            ->pluck('opening_balance', 'key')
+            ->map(fn ($v) => (float) $v)
+            ->filter(fn ($v) => $v != 0)
+            ->toArray();
+        $openingTotal = array_sum($openingByMethod);
+
         return response()->json([
             'id' => $company->id,
             'name' => $company->name,
             'currency' => $company->currency,
-            'opening_balance' => 0,
+            'opening_balance' => $openingTotal,
             'total_income' => $totalIncome,
             'total_expense' => $totalExpense,
-            'net_balance' => $totalIncome - $totalExpense,
+            'net_balance' => $openingTotal + $totalIncome - $totalExpense,
             'transaction_count' => $txnCount,
+            'income_by_method' => $incomeByMethod,
+            'expense_by_method' => $expenseByMethod,
+            'net_by_method' => $netByMethod,
+            'opening_balance_by_method' => $openingByMethod,
+            'transaction_count_by_method' => $countByMethod,
         ]);
     }
 

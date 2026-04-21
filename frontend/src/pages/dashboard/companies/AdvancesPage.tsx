@@ -26,8 +26,11 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { AlertTriangle } from 'lucide-react';
 import AttachmentManager from '@/components/AttachmentManager';
+import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
+import EntryActionsSheet from '@/components/EntryActionsSheet';
 import EntryLogDialog from '@/components/EntryLogDialog';
-import { useCanApprove } from '@/contexts/AuthContext';
+import { useCanApproveAdvances } from '@/contexts/AuthContext';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { CheckCircle2 } from 'lucide-react';
 
 interface Advance {
@@ -39,6 +42,22 @@ interface Advance {
   recovered: number;
   remaining: number;
   status: 'pending' | 'partial' | 'recovered';
+  interest_rate?: number;
+  approved_at?: string | null;
+  approved_by?: string | null;
+  recovery_deadline?: string | null;
+}
+
+function totalWithInterest(a: Advance): number {
+  const rate = Number(a.interest_rate ?? 0) / 100;
+  return Number(a.amount ?? 0) * (1 + rate);
+}
+
+function approvalStatus(a: Advance): 'approved' | 'rejected' | 'pending' {
+  const s = (a as any).status;
+  if (s === 'rejected' || s === 'cancelled') return 'rejected';
+  if (a.approved_at) return 'approved';
+  return 'pending';
 }
 
 interface Staff {
@@ -60,21 +79,28 @@ const emptyForm = {
   notes: '',
 };
 
-const MONTHLY_LIMIT_PER_STAFF = 3000;
+const OUTSTANDING_CAP_PER_STAFF = 3000;
 
 export default function AdvancesPage() {
   const { companyId } = useParams<{ companyId: string }>();
-  const canApprove = useCanApprove();
+  const roleCanApprove = useCanApproveAdvances();
+  const { can } = useCompanyFeatures(companyId);
+  const canAdd = can('advances', 'add');
+  const canEdit = can('advances', 'edit');
+  const canDelete = can('advances', 'delete');
+  const canApprove = roleCanApprove && can('advances', 'approve');
   const [advances, setAdvances] = useState<Advance[]>([]);
   const [staffList, setStaffList] = useState<Staff[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [recoveryId, setRecoveryId] = useState<number | null>(null);
   const [recoveryAmount, setRecoveryAmount] = useState('');
+  const [overrideApproved, setOverrideApproved] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -101,11 +127,15 @@ export default function AdvancesPage() {
   function openCreate() {
     setEditingId(null);
     setForm({ ...emptyForm, date: today() });
+    setPendingFiles([]);
+    setOverrideApproved(false);
     setModalOpen(true);
   }
 
   function openEdit(a: Advance) {
     setEditingId(a.id);
+    setPendingFiles([]);
+    setOverrideApproved(false);
     setForm({
       staff_id: String(a.staff_id),
       amount: String(a.amount),
@@ -143,13 +173,24 @@ export default function AdvancesPage() {
       };
       if (form.recovery_deadline) payload.recovery_deadline = form.recovery_deadline;
       if (form.monthly_deduction) payload.monthly_deduction = parseFloat(form.monthly_deduction);
+      if (overrideApproved) payload.override_approved = true;
+      let savedId: number | string | null = editingId;
       if (editingId) {
         await api.put(`/companies/${companyId}/advance-payments/${editingId}`, payload);
         toast.success('Advance updated');
       } else {
-        await api.post(`/companies/${companyId}/advance-payments`, payload);
+        const res = await api.post(`/companies/${companyId}/advance-payments`, payload);
+        savedId = res.data?.id ?? res.data?.data?.id ?? null;
         toast.success('Advance created');
       }
+      if (savedId && pendingFiles.length > 0) {
+        try {
+          await uploadPendingAttachments('advance_payments', savedId, pendingFiles);
+        } catch {
+          toast.error('Saved but some attachments failed to upload');
+        }
+      }
+      setPendingFiles([]);
       setModalOpen(false);
       await loadData();
     } catch (err: any) {
@@ -209,6 +250,13 @@ export default function AdvancesPage() {
   const [filterStaff, setFilterStaff] = useState('all');
   const [filterStatus, setFilterStatus] = useState('all');
 
+  const staffOutstanding = advances
+    .filter((a) => String(a.staff_id) === form.staff_id && a.id !== editingId && (a as any).status !== 'cancelled')
+    .reduce((s, a) => s + Number(a.remaining ?? 0), 0);
+  const projectedOutstanding = staffOutstanding + (parseFloat(form.amount) || 0);
+  const overCap = !editingId && form.staff_id !== '' && projectedOutstanding > OUTSTANDING_CAP_PER_STAFF;
+  const submitBlocked = overCap && !(canApprove && overrideApproved);
+
   const filteredAdvances = advances.filter((a) => {
     if (filterStaff !== 'all' && String(a.staff_id) !== filterStaff) return false;
     if (filterStatus !== 'all' && a.status !== filterStatus) return false;
@@ -224,10 +272,14 @@ export default function AdvancesPage() {
             Track advances given to staff — auto-set as due (receivable)
           </p>
         </div>
+        {canAdd && (
         <Button onClick={openCreate}>
           <Plus className="mr-2 h-4 w-4" /> Give Advance
         </Button>
+        )}
       </div>
+
+      <UnpaidAdvancesAlert advances={advances} />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard title="Total Given" value={formatCurrency(totalGiven)} icon={<HandCoins className="h-4 w-4 text-blue-500" />} />
@@ -292,50 +344,47 @@ export default function AdvancesPage() {
                 <thead>
                   <tr className="border-b">
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Recovered</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Remaining</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Interest Rate</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Total with Interest</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Approval</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredAdvances.map((a) => (
                     <tr key={a.id} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-3 px-3 font-medium">{a.staff_name}</td>
-                      <td className="py-3 px-3 text-muted-foreground">{formatDate(a.date)}</td>
+                      <td className="py-3 px-3">
+                        <div className="font-medium">{a.staff_name}</div>
+                        <div className="text-xs text-muted-foreground">{formatDate(a.date)}</div>
+                      </td>
                       <td className="py-3 px-3 text-right">{formatCurrency(Number(a.amount))}</td>
-                      <td className="py-3 px-3 text-right text-emerald-600">{formatCurrency(Number(a.recovered))}</td>
-                      <td className="py-3 px-3 text-right font-semibold">{formatCurrency(Number(a.remaining))}</td>
+                      <td className="py-3 px-3 text-right text-muted-foreground">{Number(a.interest_rate ?? 0)}%</td>
+                      <td className="py-3 px-3 text-right font-semibold">{formatCurrency(totalWithInterest(a))}</td>
                       <td className="py-3 px-3">
                         <Badge
                           variant={
-                            a.status === 'recovered' ? 'default' : a.status === 'partial' ? 'secondary' : 'outline'
+                            a.status === 'recovered' ? 'default' : a.status === 'partial' ? 'secondary' : 'destructive'
                           }
                         >
-                          {a.status}
+                          {a.status === 'pending' ? 'due' : a.status}
                         </Badge>
+                      </td>
+                      <td className="py-3 px-3">
+                        {(() => {
+                          const ap = approvalStatus(a);
+                          return (
+                            <Badge
+                              variant={ap === 'approved' ? 'default' : ap === 'rejected' ? 'destructive' : 'secondary'}
+                            >
+                              {ap}
+                            </Badge>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-3 text-right">
                         <div className="flex justify-end items-center gap-1">
-                          <AttachmentManager entityType="advance_payment" entityId={a.id} compact />
-                          <EntryLogDialog
-                            module="advance_payments"
-                            entryId={a.id}
-                            companyId={companyId}
-                          />
-                          {!(a as any).approved_at && canApprove && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="text-emerald-600"
-                              onClick={() => handleApprove(a.id)}
-                              title="Approve"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
                           {a.status !== 'recovered' && (
                             <Button
                               size="sm"
@@ -347,9 +396,28 @@ export default function AdvancesPage() {
                               <RefreshCcw className="h-3.5 w-3.5" />
                             </Button>
                           )}
-                          <Button size="sm" variant="ghost" onClick={() => openEdit(a)}>
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
+                          <EntryActionsSheet
+                            title={`Advance — ${a.staff_name} (${formatDate(a.date)})`}
+                            entryId={a.id}
+                            companyId={companyId}
+                            module="advance_payments"
+                            status={approvalStatus(a)}
+                            approveUrl={canApprove ? `/companies/${companyId}/advance-payments/${a.id}/approve` : undefined}
+                            rejectUrl={canApprove ? `/companies/${companyId}/advance-payments/${a.id}/reject` : undefined}
+                            onChanged={loadData}
+                            onEdit={canEdit ? () => openEdit(a) : undefined}
+                            details={[
+                              { label: 'Staff', value: a.staff_name },
+                              { label: 'Date', value: formatDate(a.date) },
+                              { label: 'Amount', value: formatCurrency(Number(a.amount)) },
+                              { label: 'Interest Rate', value: `${Number(a.interest_rate ?? 0)}%` },
+                              { label: 'Total with Interest', value: formatCurrency(totalWithInterest(a)) },
+                              { label: 'Recovered', value: formatCurrency(Number(a.recovered ?? 0)) },
+                              { label: 'Remaining', value: formatCurrency(Number(a.remaining ?? 0)) },
+                              { label: 'Recovery Deadline', value: a.recovery_deadline ? formatDate(a.recovery_deadline) : '—' },
+                            ]}
+                          />
+                          {canDelete && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -358,11 +426,27 @@ export default function AdvancesPage() {
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
                   ))}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 bg-muted/40 font-semibold">
+                    <td className="py-3 px-3">
+                      Total — {filteredAdvances.length} {filteredAdvances.length === 1 ? 'entry' : 'entries'}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      {formatCurrency(filteredAdvances.reduce((s, a) => s + Number(a.amount), 0))}
+                    </td>
+                    <td />
+                    <td className="py-3 px-3 text-right">
+                      {formatCurrency(filteredAdvances.reduce((s, a) => s + totalWithInterest(a), 0))}
+                    </td>
+                    <td className="py-3 px-3" colSpan={3} />
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}
@@ -370,7 +454,7 @@ export default function AdvancesPage() {
       </Card>
 
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editingId ? 'Edit Advance' : 'New Advance'}</DialogTitle>
           </DialogHeader>
@@ -379,8 +463,8 @@ export default function AdvancesPage() {
               <AlertTriangle className="h-4 w-4 text-orange-600 mt-0.5 shrink-0" />
               <p className="text-xs text-orange-800">
                 The advance amount will automatically be set as <strong>DUE</strong> (receivable) to
-                the staff member. Monthly limit per staff:{' '}
-                <strong>{formatCurrency(MONTHLY_LIMIT_PER_STAFF)}</strong>
+                the staff member. Outstanding cap per staff:{' '}
+                <strong>{formatCurrency(OUTSTANDING_CAP_PER_STAFF)}</strong>
               </p>
             </div>
             <div className="space-y-2">
@@ -401,6 +485,16 @@ export default function AdvancesPage() {
                 </SelectContent>
               </Select>
             </div>
+
+            <UnrecoveredAdvances
+              advances={advances}
+              staffId={form.staff_id}
+              editingId={editingId}
+              newAmount={parseFloat(form.amount) || 0}
+              canApprove={canApprove}
+              overrideApproved={overrideApproved}
+              onOverrideChange={setOverrideApproved}
+            />
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label>Amount</Label>
@@ -490,12 +584,39 @@ export default function AdvancesPage() {
                 rows={2}
               />
             </div>
+            <AttachmentsInput
+              entityType="advance_payments"
+              entityId={editingId}
+              pendingFiles={pendingFiles}
+              onPendingChange={setPendingFiles}
+            />
+            {form.staff_id && !editingId && (
+              <div className="rounded-md border-2 border-blue-300 bg-blue-50 p-3">
+                <div className="text-xs font-semibold text-blue-900 mb-2">Review summary</div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-blue-800">Existing outstanding</span>
+                    <span className="font-semibold">{formatCurrency(staffOutstanding)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-blue-800">This advance</span>
+                    <span className="font-semibold">+ {formatCurrency(parseFloat(form.amount) || 0)}</span>
+                  </div>
+                </div>
+                <div className="mt-2 flex items-center justify-between border-t border-blue-200 pt-2 text-sm">
+                  <span className="font-semibold text-blue-900">Total advances after confirm</span>
+                  <span className={`text-base font-bold ${overCap ? 'text-red-700' : 'text-blue-900'}`}>
+                    {formatCurrency(projectedOutstanding)}
+                  </span>
+                </div>
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)} disabled={saving}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving}>
-                {saving ? 'Saving...' : editingId ? 'Update' : 'Create'}
+              <Button type="submit" disabled={saving || submitBlocked}>
+                {saving ? 'Saving...' : editingId ? 'Update' : 'Review & Confirm'}
               </Button>
             </div>
           </form>
@@ -529,5 +650,201 @@ export default function AdvancesPage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function UnpaidAdvancesAlert({ advances }: { advances: Advance[] }) {
+  const due = advances.filter((a) => Number(a.remaining ?? 0) > 0);
+  if (due.length === 0) return null;
+
+  const byStaff = new Map<string, { name: string; rows: Advance[]; total: number }>();
+  for (const a of due) {
+    const key = String(a.staff_id);
+    const entry = byStaff.get(key) ?? { name: a.staff_name, rows: [], total: 0 };
+    entry.rows.push(a);
+    const rate = Number(a.interest_rate ?? 0) / 100;
+    entry.total += Number(a.remaining ?? 0) * (1 + rate);
+    byStaff.set(key, entry);
+  }
+
+  const totalDue = Array.from(byStaff.values()).reduce((s, g) => s + g.total, 0);
+
+  return (
+    <div className="rounded-md border border-red-300 bg-red-50 p-4">
+      <div className="flex items-center gap-2 border-b border-red-200 pb-2 mb-3">
+        <AlertTriangle className="h-4 w-4 text-red-600" />
+        <span className="text-sm font-semibold text-red-900">
+          Unpaid advances — {byStaff.size} {byStaff.size === 1 ? 'staff member' : 'staff members'},{' '}
+          {formatCurrency(totalDue)} due
+        </span>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        {Array.from(byStaff.entries()).map(([staffId, g]) => (
+          <div key={staffId} className="rounded border border-red-200 bg-white p-3 shadow-sm">
+            <div className="flex items-start justify-between gap-2">
+              <span className="font-semibold text-sm">{g.name}</span>
+              <Badge variant="destructive" className="text-[10px]">
+                due
+              </Badge>
+            </div>
+            <div className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+              {g.rows.map((a) => (
+                <div key={a.id} className="flex items-center justify-between">
+                  <span>
+                    {formatDate(a.date)} · {formatCurrency(Number(a.amount))}
+                    {Number(a.interest_rate ?? 0) > 0 ? ` @ ${a.interest_rate}%` : ''}
+                  </span>
+                  <span>{formatCurrency(Number(a.remaining ?? 0))}</span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-2 flex items-center justify-between border-t border-red-100 pt-1.5 text-xs font-semibold">
+              <span>Due (with interest)</span>
+              <span className="text-red-700">{formatCurrency(g.total)}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function UnrecoveredAdvances({
+  advances,
+  staffId,
+  editingId,
+  newAmount,
+  canApprove,
+  overrideApproved,
+  onOverrideChange,
+}: {
+  advances: Advance[];
+  staffId: string;
+  editingId: number | null;
+  newAmount: number;
+  canApprove: boolean;
+  overrideApproved: boolean;
+  onOverrideChange: (v: boolean) => void;
+}) {
+  if (!staffId) return null;
+
+  const unrecovered = advances.filter(
+    (a) =>
+      String(a.staff_id) === staffId &&
+      a.id !== editingId &&
+      Number(a.remaining ?? 0) > 0
+  );
+
+  const totalGiven = unrecovered.reduce((s, a) => s + Number(a.amount ?? 0), 0);
+  const totalRecovered = unrecovered.reduce((s, a) => s + Number(a.recovered ?? 0), 0);
+  const totalOutstanding = unrecovered.reduce((s, a) => s + Number(a.remaining ?? 0), 0);
+  const projectedOutstanding = totalOutstanding + newAmount;
+  const overCap = !editingId && projectedOutstanding > OUTSTANDING_CAP_PER_STAFF;
+
+  const capBanner = overCap ? (
+    <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-900 space-y-2">
+      <div className="flex items-start gap-2">
+        <AlertTriangle className="h-4 w-4 text-red-600 mt-0.5 shrink-0" />
+        <div>
+          <div className="font-semibold">
+            Outstanding cap of {formatCurrency(OUTSTANDING_CAP_PER_STAFF)} exceeded
+          </div>
+          <div className="text-red-800">
+            After this advance the staff would owe <strong>{formatCurrency(projectedOutstanding)}</strong>.
+            {canApprove
+              ? ' Approve an override to proceed.'
+              : ' Admin approval is required to exceed the cap.'}
+          </div>
+        </div>
+      </div>
+      {canApprove && (
+        <label className="flex items-center gap-2 rounded border border-red-200 bg-white px-2 py-1.5">
+          <input
+            type="checkbox"
+            checked={overrideApproved}
+            onChange={(e) => onOverrideChange(e.target.checked)}
+          />
+          <span className="font-medium">I approve exceeding the {formatCurrency(OUTSTANDING_CAP_PER_STAFF)} cap for this advance.</span>
+        </label>
+      )}
+    </div>
+  ) : null;
+
+  if (unrecovered.length === 0) {
+    return (
+      <>
+        {capBanner}
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+          No unrecovered advances for this staff member.
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {capBanner}
+    <div className="rounded-md border border-amber-200 bg-amber-50/40">
+      <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+        <AlertTriangle className="h-3.5 w-3.5" />
+        Unrecovered advances ({unrecovered.length})
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b text-left text-muted-foreground">
+              <th className="py-1.5 px-3 font-semibold">Date</th>
+              <th className="py-1.5 px-3 text-right font-semibold">Given</th>
+              <th className="py-1.5 px-3 text-right font-semibold">Recovered</th>
+              <th className="py-1.5 px-3 text-right font-semibold">Remaining</th>
+              <th className="py-1.5 px-3 font-semibold">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {unrecovered.map((a) => (
+              <tr key={a.id} className="border-b last:border-0">
+                <td className="py-1.5 px-3">{formatDate(a.date)}</td>
+                <td className="py-1.5 px-3 text-right">{formatCurrency(Number(a.amount))}</td>
+                <td className="py-1.5 px-3 text-right text-emerald-700">
+                  {formatCurrency(Number(a.recovered ?? 0))}
+                </td>
+                <td className="py-1.5 px-3 text-right font-semibold">
+                  {formatCurrency(Number(a.remaining ?? 0))}
+                </td>
+                <td className="py-1.5 px-3 capitalize">
+                  <Badge variant="outline" className="text-[10px]">
+                    {a.status}
+                  </Badge>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="bg-amber-100/50 font-semibold">
+              <td className="py-2 px-3">Existing total</td>
+              <td className="py-2 px-3 text-right">{formatCurrency(totalGiven)}</td>
+              <td className="py-2 px-3 text-right text-emerald-800">
+                {formatCurrency(totalRecovered)}
+              </td>
+              <td className="py-2 px-3 text-right">{formatCurrency(totalOutstanding)}</td>
+              <td />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      {newAmount > 0 && (
+        <div className="border-t border-amber-200 bg-amber-100/70 px-3 py-2 text-xs text-amber-900">
+          <div className="flex items-center justify-between">
+            <span>This new advance</span>
+            <span className="font-semibold">+ {formatCurrency(newAmount)}</span>
+          </div>
+          <div className="mt-1 flex items-center justify-between border-t border-amber-200 pt-1">
+            <span className="font-semibold">Outstanding after save</span>
+            <span className="font-bold">{formatCurrency(projectedOutstanding)}</span>
+          </div>
+        </div>
+      )}
+    </div>
+    </>
   );
 }

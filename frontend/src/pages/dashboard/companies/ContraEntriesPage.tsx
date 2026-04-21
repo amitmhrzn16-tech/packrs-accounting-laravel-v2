@@ -34,19 +34,36 @@ interface ContraEntry {
   id: string;
   date: string;
   reference?: string;
-  from_account_id: string;
-  to_account_id: string;
+  from_method?: string;
+  to_method?: string;
+  from_account_id: string | null;
+  to_account_id: string | null;
   amount: number;
   notes?: string;
   from_account?: BankAccount;
   to_account?: BankAccount;
 }
 
+interface PaymentMethodOption {
+  key: string;
+  label: string;
+}
+
 const today = () => new Date().toISOString().split('T')[0];
+
+const DEFAULT_METHODS: PaymentMethodOption[] = [
+  { key: 'cash', label: 'Cash' },
+  { key: 'bank', label: 'Bank' },
+  { key: 'esewa', label: 'Esewa' },
+  { key: 'fonepay', label: 'Fonepay' },
+  { key: 'cheque', label: 'Cheque' },
+];
 
 const emptyForm = {
   date: today(),
   reference: '',
+  from_method: 'cash',
+  to_method: 'esewa',
   from_account_id: '',
   to_account_id: '',
   amount: '',
@@ -58,10 +75,18 @@ function accountLabel(a?: BankAccount) {
   return a.bank_name || a.account_name || a.account_number || `Account ${a.id}`;
 }
 
+function endpointLabel(method: string | undefined, account?: BankAccount): string {
+  if (!method) return '—';
+  if (method === 'bank') return account ? `Bank · ${accountLabel(account)}` : 'Bank';
+  const found = DEFAULT_METHODS.find((m) => m.key === method);
+  return found?.label ?? method.charAt(0).toUpperCase() + method.slice(1);
+}
+
 export default function ContraEntriesPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [entries, setEntries] = useState<ContraEntry[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
+  const [methods, setMethods] = useState<PaymentMethodOption[]>(DEFAULT_METHODS);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -75,14 +100,28 @@ export default function ContraEntriesPage() {
   async function loadData() {
     try {
       setIsLoading(true);
-      const [entryRes, accRes] = await Promise.all([
+      const [entryRes, accRes, methodsRes] = await Promise.all([
         api.get(`/companies/${companyId}/contra-entries`),
         api.get(`/companies/${companyId}/bank-accounts`),
+        api.get(`/companies/${companyId}/payment-methods`).catch(() => null),
       ]);
       const entryPayload = entryRes.data?.data ?? entryRes.data;
       const accPayload = accRes.data?.data ?? accRes.data;
       setEntries(Array.isArray(entryPayload) ? entryPayload : []);
       setAccounts(Array.isArray(accPayload) ? accPayload : []);
+      if (methodsRes) {
+        const raw = methodsRes.data?.data ?? methodsRes.data;
+        const list: PaymentMethodOption[] = Array.isArray(raw)
+          ? raw
+              .filter((m: any) => m?.is_active !== false)
+              .map((m: any) => ({ key: String(m.key), label: String(m.label ?? m.key) }))
+          : [];
+        const merged = [...DEFAULT_METHODS];
+        for (const m of list) {
+          if (!merged.find((x) => x.key === m.key)) merged.push(m);
+        }
+        setMethods(merged);
+      }
     } catch {
       toast.error('Failed to load contra entries');
     } finally {
@@ -101,8 +140,10 @@ export default function ContraEntriesPage() {
     setForm({
       date: e.date?.split('T')[0] ?? today(),
       reference: e.reference || '',
-      from_account_id: e.from_account_id,
-      to_account_id: e.to_account_id,
+      from_method: e.from_method || (e.from_account_id ? 'bank' : 'cash'),
+      to_method: e.to_method || (e.to_account_id ? 'bank' : 'cash'),
+      from_account_id: e.from_account_id || '',
+      to_account_id: e.to_account_id || '',
       amount: String(e.amount),
       notes: e.notes || '',
     });
@@ -111,12 +152,22 @@ export default function ContraEntriesPage() {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.from_account_id || !form.to_account_id || !form.amount) {
-      toast.error('From, To, and Amount are required');
+    if (!form.from_method || !form.to_method || !form.amount) {
+      toast.error('From method, To method, and Amount are required');
       return;
     }
-    if (form.from_account_id === form.to_account_id) {
-      toast.error('From and To accounts must be different');
+    if (form.from_method === 'bank' && !form.from_account_id) {
+      toast.error('Select a bank account for the From side');
+      return;
+    }
+    if (form.to_method === 'bank' && !form.to_account_id) {
+      toast.error('Select a bank account for the To side');
+      return;
+    }
+    const fromKey = `${form.from_method}:${form.from_account_id}`;
+    const toKey = `${form.to_method}:${form.to_account_id}`;
+    if (fromKey === toKey) {
+      toast.error('From and To must be different');
       return;
     }
     try {
@@ -124,8 +175,10 @@ export default function ContraEntriesPage() {
       const payload = {
         date: form.date,
         reference: form.reference || null,
-        from_account_id: form.from_account_id,
-        to_account_id: form.to_account_id,
+        from_method: form.from_method,
+        to_method: form.to_method,
+        from_account_id: form.from_method === 'bank' ? form.from_account_id : null,
+        to_account_id: form.to_method === 'bank' ? form.to_account_id : null,
         amount: parseFloat(form.amount),
         notes: form.notes || null,
       };
@@ -162,25 +215,19 @@ export default function ContraEntriesPage() {
         <div>
           <h1 className="text-2xl font-bold">Contra Entries</h1>
           <p className="text-sm text-muted-foreground">
-            Transfers between your bank accounts
+            Transfers between payment methods (cash, bank, esewa, fonepay, cheque)
           </p>
         </div>
-        <Button onClick={openCreate} disabled={accounts.length < 2}>
+        <Button onClick={openCreate} disabled={methods.length < 2}>
           <Plus className="mr-2 h-4 w-4" /> New Entry
         </Button>
       </div>
 
-      {accounts.length < 2 && !isLoading && (
-        <div className="rounded-md border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-800">
-          You need at least two bank accounts to record contra entries.
-        </div>
-      )}
-
       {(() => {
         const movement = new Map<string, { label: string; inflow: number; outflow: number }>();
         for (const e of entries) {
-          const from = accountLabel(e.from_account);
-          const to = accountLabel(e.to_account);
+          const from = endpointLabel(e.from_method, e.from_account);
+          const to = endpointLabel(e.to_method, e.to_account);
           if (from && from !== '—') {
             const cur = movement.get(from) ?? { label: from, inflow: 0, outflow: 0 };
             cur.outflow += Number(e.amount);
@@ -271,11 +318,11 @@ export default function ContraEntriesPage() {
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-2 text-xs">
                           <span className="rounded bg-red-50 px-2 py-1 text-red-700">
-                            {accountLabel(entry.from_account)}
+                            {endpointLabel(entry.from_method, entry.from_account)}
                           </span>
                           <ArrowRight className="h-3 w-3 text-muted-foreground" />
                           <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-700">
-                            {accountLabel(entry.to_account)}
+                            {endpointLabel(entry.to_method, entry.to_account)}
                           </span>
                         </div>
                       </td>
@@ -329,33 +376,75 @@ export default function ContraEntriesPage() {
                 />
               </div>
             </div>
-            <div className="space-y-2">
-              <Label>From Account</Label>
-              <Select
-                value={form.from_account_id}
-                onValueChange={(v) => setForm({ ...form, from_account_id: v })}
-              >
-                <SelectTrigger><SelectValue placeholder="Select source account" /></SelectTrigger>
-                <SelectContent>
-                  {accounts.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>{accountLabel(a)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>From Method</Label>
+                <Select
+                  value={form.from_method}
+                  onValueChange={(v) =>
+                    setForm({ ...form, from_method: v, from_account_id: v === 'bank' ? form.from_account_id : '' })
+                  }
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {methods.map((m) => (
+                      <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {form.from_method === 'bank' && (
+                <div className="space-y-2">
+                  <Label>From Bank Account</Label>
+                  <Select
+                    value={form.from_account_id}
+                    onValueChange={(v) => setForm({ ...form, from_account_id: v })}
+                  >
+                    <SelectTrigger><SelectValue placeholder="Select account" /></SelectTrigger>
+                    <SelectContent>
+                      {accounts.map((a) => (
+                        <SelectItem key={a.id} value={a.id}>{accountLabel(a)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
             </div>
-            <div className="space-y-2">
-              <Label>To Account</Label>
-              <Select
-                value={form.to_account_id}
-                onValueChange={(v) => setForm({ ...form, to_account_id: v })}
-              >
-                <SelectTrigger><SelectValue placeholder="Select destination account" /></SelectTrigger>
-                <SelectContent>
-                  {accounts.filter((a) => a.id !== form.from_account_id).map((a) => (
-                    <SelectItem key={a.id} value={a.id}>{accountLabel(a)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>To Method</Label>
+                <Select
+                  value={form.to_method}
+                  onValueChange={(v) =>
+                    setForm({ ...form, to_method: v, to_account_id: v === 'bank' ? form.to_account_id : '' })
+                  }
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {methods.map((m) => (
+                      <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {form.to_method === 'bank' && (
+                <div className="space-y-2">
+                  <Label>To Bank Account</Label>
+                  <Select
+                    value={form.to_account_id}
+                    onValueChange={(v) => setForm({ ...form, to_account_id: v })}
+                  >
+                    <SelectTrigger><SelectValue placeholder="Select account" /></SelectTrigger>
+                    <SelectContent>
+                      {accounts
+                        .filter((a) => !(form.from_method === 'bank' && a.id === form.from_account_id))
+                        .map((a) => (
+                          <SelectItem key={a.id} value={a.id}>{accountLabel(a)}</SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
             </div>
             <div className="space-y-2">
               <Label>Amount</Label>

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\Transaction;
+use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
 
 class IntercompanyController extends Controller
@@ -48,6 +49,11 @@ class IntercompanyController extends Controller
         $to = Company::findOrFail($validated['to_company_id']);
         $isLoan = $validated['transfer_type'] === 'loan';
 
+        if ($isLoan) {
+            app(\App\Services\PaymentBalanceService::class)
+                ->assertSufficient($companyId, $validated['payment_method'] ?? 'bank', (float) $validated['amount']);
+        }
+
         $txn = Transaction::create([
             'company_id' => $companyId,
             'type' => $isLoan ? 'expense' : 'income',
@@ -68,6 +74,15 @@ class IntercompanyController extends Controller
         ]);
 
         $txn->load('company', 'category');
+
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Intercompany ' . $validated['transfer_type'], [
+            'From' => optional($txn->company)->name ?? $companyId,
+            'To' => $to->name,
+            'Amount' => number_format((float) $txn->amount, 2),
+            'Date' => $txn->date,
+            'Payment method' => $txn->payment_method,
+            'Created by' => $request->user()->name ?? $request->user()->email,
+        ]);
 
         return response()->json($txn, 201);
     }

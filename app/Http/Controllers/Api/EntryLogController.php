@@ -28,7 +28,7 @@ class EntryLogController extends Controller
         }
 
         $logs = $query->orderBy('created_at', 'desc')
-            ->with('user', 'company')
+            ->with('performedByUser', 'company')
             ->paginate(50);
 
         return response()->json($logs);

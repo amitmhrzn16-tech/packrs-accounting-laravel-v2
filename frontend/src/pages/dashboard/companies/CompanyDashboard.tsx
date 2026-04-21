@@ -40,6 +40,11 @@ interface Stats {
   net_balance: number;
   transaction_count?: number;
   currency?: string;
+  income_by_method?: Record<string, number>;
+  expense_by_method?: Record<string, number>;
+  net_by_method?: Record<string, number>;
+  opening_balance_by_method?: Record<string, number>;
+  transaction_count_by_method?: Record<string, number>;
 }
 
 interface Transaction {
@@ -227,6 +232,40 @@ export default function CompanyDashboard() {
   const incomeMethods = methodBreakdown.filter((m) => Number(m.income) > 0);
   const expenseMethods = methodBreakdown.filter((m) => Number(m.expense) > 0);
 
+  function toBreakdown(source?: Record<string, number>, tone?: 'positive' | 'negative' | 'neutral') {
+    if (!source) return undefined;
+    const entries = Object.entries(source)
+      .filter(([, v]) => Number(v) !== 0)
+      .sort((a, b) => Math.abs(Number(b[1])) - Math.abs(Number(a[1])))
+      .slice(0, 4);
+    if (entries.length === 0) return undefined;
+    return entries.map(([label, v]) => ({
+      label,
+      value: formatCurrency(Number(v), currency),
+      tone: tone ?? (Number(v) >= 0 ? 'positive' : 'negative'),
+    }));
+  }
+
+  const incomeBreakdown = toBreakdown(stats?.income_by_method, 'positive');
+  const expenseBreakdown = toBreakdown(stats?.expense_by_method, 'negative');
+  const netBreakdown = toBreakdown(stats?.net_by_method);
+  const openingBreakdown = toBreakdown(stats?.opening_balance_by_method);
+
+  const txnCountBreakdown = useMemo(() => {
+    const src = stats?.transaction_count_by_method;
+    if (!src) return undefined;
+    const entries = Object.entries(src)
+      .filter(([, v]) => Number(v) > 0)
+      .sort((a, b) => Number(b[1]) - Number(a[1]))
+      .slice(0, 4);
+    if (entries.length === 0) return undefined;
+    return entries.map(([label, v]) => ({
+      label,
+      value: `${v}`,
+      tone: 'neutral' as const,
+    }));
+  }, [stats?.transaction_count_by_method]);
+
   if (isLoading) {
     return (
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -250,26 +289,31 @@ export default function CompanyDashboard() {
           title="Opening Balance"
           value={formatCurrency(Number(stats?.opening_balance ?? 0), currency)}
           icon={<Landmark className="h-4 w-4 text-indigo-500" />}
+          breakdown={openingBreakdown}
         />
         <StatCard
           title="Total Income"
           value={formatCurrency(Number(stats?.total_income ?? 0), currency)}
           icon={<TrendingUp className="h-4 w-4 text-emerald-500" />}
+          breakdown={incomeBreakdown}
         />
         <StatCard
           title="Total Expenses"
           value={formatCurrency(Number(stats?.total_expense ?? 0), currency)}
           icon={<TrendingDown className="h-4 w-4 text-red-500" />}
+          breakdown={expenseBreakdown}
         />
         <StatCard
           title="Net Balance"
           value={formatCurrency(Number(stats?.net_balance ?? 0), currency)}
           icon={<Wallet className="h-4 w-4 text-blue-500" />}
+          breakdown={netBreakdown}
         />
         <StatCard
           title="Transactions"
           value={String(stats?.transaction_count ?? transactions.length)}
           icon={<ArrowDownUp className="h-4 w-4 text-orange-500" />}
+          breakdown={txnCountBreakdown}
         />
       </div>
 

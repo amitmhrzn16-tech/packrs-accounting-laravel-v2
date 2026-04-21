@@ -5,10 +5,14 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AdvancePayment;
 use App\Models\AdvanceRecovery;
+use App\Models\Staff;
+use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
 
 class AdvancePaymentController extends Controller
 {
+    public const OUTSTANDING_CAP_PER_STAFF = 3000.0;
+
     /**
      * List advance payments with filters.
      */
@@ -22,11 +26,18 @@ class AdvancePaymentController extends Controller
             'staff_id' => 'nullable|string',
             'status' => 'nullable|in:pending,partial,recovered,cancelled',
             'search' => 'nullable|string|max:255',
+            'include_inactive' => 'nullable|boolean',
             'per_page' => 'nullable|integer|between:1,100',
         ]);
 
         $query = AdvancePayment::where('company_id', $companyId)
             ->with('staff', 'createdByUser', 'advanceRecoveries');
+
+        if (empty($validated['include_inactive'])) {
+            $query->whereHas('staff', function ($q) {
+                $q->where('is_active', true);
+            });
+        }
 
         if (!empty($validated['staff_id'])) {
             $query->where('staff_id', $validated['staff_id']);
@@ -70,15 +81,65 @@ class AdvancePaymentController extends Controller
             'interest_rate' => 'nullable|numeric|min:0|max:100',
             'monthly_deduction' => 'nullable|numeric|min:0',
             'notes' => 'nullable|string|max:2000',
+            'override_approved' => 'sometimes|boolean',
         ]);
+
+        $overrideRequested = (bool) ($validated['override_approved'] ?? false);
+        unset($validated['override_approved']);
+
+        $outstanding = (float) AdvancePayment::where('company_id', $companyId)
+            ->where('staff_id', $validated['staff_id'])
+            ->whereNotIn('status', ['recovered', 'cancelled'])
+            ->selectRaw('COALESCE(SUM(amount - recovered_amount), 0) as total')
+            ->value('total');
+        $projected = $outstanding + (float) $validated['amount'];
+        $overCap = $projected > self::OUTSTANDING_CAP_PER_STAFF;
+
+        if ($overCap) {
+            if (!$overrideRequested || !$request->user()->canApproveAdvances()) {
+                return response()->json([
+                    'message' => sprintf(
+                        'Outstanding advance for this staff would reach %s, which exceeds the %s limit. Admin approval is required.',
+                        number_format($projected, 2),
+                        number_format(self::OUTSTANDING_CAP_PER_STAFF, 2)
+                    ),
+                    'outstanding' => $outstanding,
+                    'cap' => self::OUTSTANDING_CAP_PER_STAFF,
+                    'requires_override' => true,
+                ], 422);
+            }
+        }
 
         $validated['company_id'] = $companyId;
         $validated['created_by'] = $request->user()->id;
         $validated['recovered_amount'] = 0;
         $validated['status'] = $validated['status'] ?? 'pending';
 
+        if ($overCap && $overrideRequested) {
+            $validated['approved_by'] = $request->user()->id;
+            $validated['approved_at'] = now();
+        }
+
+        app(\App\Services\PaymentBalanceService::class)
+            ->assertSufficient($companyId, $validated['payment_method'] ?? null, (float) $validated['amount']);
+
         $advance = AdvancePayment::create($validated);
         $advance->load('staff', 'createdByUser', 'advanceRecoveries');
+
+        $totalOutstandingAfter = $outstanding + (float) $advance->amount;
+        app(SlackNotifier::class)->notify(
+            SlackNotifier::CHANNEL_ADVANCES,
+            $overCap && $overrideRequested ? 'Advance (admin override approved)' : 'New advance — awaiting approval',
+            [
+                'Staff' => optional($advance->staff)->name ?? $advance->staff_id,
+                'Amount' => number_format((float) $advance->amount, 2),
+                'Date' => $advance->date?->toDateString() ?? $advance->date,
+                'Outstanding after this' => number_format($totalOutstandingAfter, 2),
+                'Cap' => number_format(self::OUTSTANDING_CAP_PER_STAFF, 2),
+                'Created by' => $request->user()->name ?? $request->user()->email,
+                'Reason' => $advance->reason,
+            ]
+        );
 
         return response()->json($advance, 201);
     }
@@ -160,14 +221,44 @@ class AdvancePaymentController extends Controller
         if (!$request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove()) {
-            return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
+        if (!$request->user()->canApproveAdvances()) {
+            return response()->json(['message' => 'Only company admins can approve advances'], 403);
         }
-        $advance = AdvancePayment::where('company_id', $companyId)->findOrFail($id);
-        $advance->update([
+        $advance = AdvancePayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
+        $advance->updateQuietly([
             'approved_by' => $request->user()->id,
             'approved_at' => now(),
+            'status' => $advance->status === 'cancelled' ? 'pending' : $advance->status,
         ]);
+        $advance->writeEntryLog('approved');
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_ADVANCES, 'Advance approved', [
+            'Staff' => optional($advance->staff)->name,
+            'Amount' => number_format((float) $advance->amount, 2),
+            'Approved by' => $request->user()->name ?? $request->user()->email,
+        ], '#22c55e');
+        return response()->json($advance->fresh());
+    }
+
+    public function reject(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->canApproveAdvances()) {
+            return response()->json(['message' => 'Only company admins can reject advances'], 403);
+        }
+        $advance = AdvancePayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
+        $advance->updateQuietly([
+            'approved_by' => null,
+            'approved_at' => null,
+            'status' => 'cancelled',
+        ]);
+        $advance->writeEntryLog('rejected');
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_ADVANCES, 'Advance rejected', [
+            'Staff' => optional($advance->staff)->name,
+            'Amount' => number_format((float) $advance->amount, 2),
+            'Rejected by' => $request->user()->name ?? $request->user()->email,
+        ], '#ef4444');
         return response()->json($advance->fresh());
     }
 

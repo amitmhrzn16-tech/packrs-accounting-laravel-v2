@@ -1,0 +1,243 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\CompanyRole;
+use App\Models\CompanyUser;
+use App\Models\CompanyUserModule;
+use App\Models\User;
+use App\Support\CompanyFeature;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class CompanyUserController extends Controller
+{
+    private function availableRoleKeys(string $companyId): array
+    {
+        return CompanyRole::where('company_id', $companyId)
+            ->orderBy('label')
+            ->pluck('key')
+            ->all();
+    }
+
+    private function ensureSuperAdmin(Request $request): void
+    {
+        if ($request->user()?->role !== 'super_admin') {
+            abort(403, 'Only super admins can manage company permissions.');
+        }
+    }
+
+    public function index(Request $request, string $companyId): JsonResponse
+    {
+        $this->ensureSuperAdmin($request);
+
+        $rows = CompanyUser::query()
+            ->where('company_id', $companyId)
+            ->with(['user:id,name,email,role'])
+            ->get();
+
+        $grants = CompanyUserModule::query()
+            ->where('company_id', $companyId)
+            ->get()
+            ->groupBy('user_id');
+
+        $data = $rows->map(function (CompanyUser $cu) use ($grants) {
+            return [
+                'user_id' => $cu->user_id,
+                'name' => $cu->user?->name,
+                'email' => $cu->user?->email,
+                'global_role' => $cu->user?->role,
+                'role' => $cu->role,
+                'modules' => $this->collapseGrants($grants->get($cu->user_id, collect())),
+            ];
+        })->values();
+
+        $roles = CompanyRole::where('company_id', $companyId)
+            ->orderBy('is_system', 'desc')
+            ->orderBy('label')
+            ->get(['key', 'label', 'is_system']);
+
+        return response()->json([
+            'data' => $data,
+            'available_roles' => $roles->pluck('key'),
+            'role_details' => $roles,
+            'available_modules' => CompanyFeature::GRANTABLE,
+            'core_modules' => CompanyFeature::ALWAYS_ON,
+            'module_labels' => CompanyFeature::LABELS,
+            'available_actions' => CompanyFeature::ACTIONS,
+        ]);
+    }
+
+    public function myFeatures(Request $request, string $companyId): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user) abort(401);
+
+        if ($user->role === 'super_admin') {
+            $all = [];
+            foreach (CompanyFeature::all() as $m) {
+                $all[$m] = CompanyFeature::ACTIONS;
+            }
+            return response()->json(['modules' => $all, 'is_super_admin' => true]);
+        }
+
+        $grants = CompanyUserModule::where('company_id', $companyId)
+            ->where('user_id', $user->id)
+            ->get();
+
+        $modules = $this->collapseGrants($grants);
+
+        foreach (CompanyFeature::ALWAYS_ON as $m) {
+            $modules[$m] = CompanyFeature::ACTIONS;
+        }
+
+        return response()->json(['modules' => $modules, 'is_super_admin' => false]);
+    }
+
+    public function store(Request $request, string $companyId): JsonResponse
+    {
+        $this->ensureSuperAdmin($request);
+
+        $roles = $this->availableRoleKeys($companyId);
+        $data = $request->validate([
+            'user_id' => ['required', 'string', 'exists:users,id'],
+            'role' => ['required', 'string', 'in:' . implode(',', $roles)],
+            'modules' => ['array'],
+        ]);
+
+        if (CompanyUser::where('company_id', $companyId)->where('user_id', $data['user_id'])->exists()) {
+            return response()->json(['message' => 'User already belongs to this company.'], 422);
+        }
+
+        $modules = $this->sanitizeGrants($data['modules'] ?? []);
+
+        DB::transaction(function () use ($companyId, $data, $modules, $request) {
+            CompanyUser::create([
+                'company_id' => $companyId,
+                'user_id' => $data['user_id'],
+                'role' => $data['role'],
+            ]);
+
+            $this->writeGrants($companyId, $data['user_id'], $modules, $request->user()?->id);
+        });
+
+        return response()->json(['message' => 'User added to company.'], 201);
+    }
+
+    public function update(Request $request, string $companyId, string $userId): JsonResponse
+    {
+        $this->ensureSuperAdmin($request);
+
+        $roles = $this->availableRoleKeys($companyId);
+        $data = $request->validate([
+            'role' => ['required', 'string', 'in:' . implode(',', $roles)],
+            'modules' => ['array'],
+        ]);
+
+        $cu = CompanyUser::where('company_id', $companyId)
+            ->where('user_id', $userId)
+            ->firstOrFail();
+
+        $modules = $this->sanitizeGrants($data['modules'] ?? []);
+
+        DB::transaction(function () use ($companyId, $userId, $data, $modules, $cu, $request) {
+            $cu->update(['role' => $data['role']]);
+
+            CompanyUserModule::where('company_id', $companyId)
+                ->where('user_id', $userId)
+                ->delete();
+
+            $this->writeGrants($companyId, $userId, $modules, $request->user()?->id);
+        });
+
+        return response()->json(['message' => 'Permissions updated.']);
+    }
+
+    public function destroy(Request $request, string $companyId, string $userId): JsonResponse
+    {
+        $this->ensureSuperAdmin($request);
+
+        DB::transaction(function () use ($companyId, $userId) {
+            CompanyUserModule::where('company_id', $companyId)
+                ->where('user_id', $userId)
+                ->delete();
+
+            CompanyUser::where('company_id', $companyId)
+                ->where('user_id', $userId)
+                ->delete();
+        });
+
+        return response()->json(['message' => 'User removed from company.']);
+    }
+
+    public function candidates(Request $request, string $companyId): JsonResponse
+    {
+        $this->ensureSuperAdmin($request);
+
+        $existing = CompanyUser::where('company_id', $companyId)->pluck('user_id');
+
+        $users = User::query()
+            ->whereNotIn('id', $existing)
+            ->orderBy('name')
+            ->get(['id', 'name', 'email', 'role']);
+
+        return response()->json(['data' => $users]);
+    }
+
+    /** @param \Illuminate\Support\Collection<CompanyUserModule> $grants */
+    private function collapseGrants($grants): array
+    {
+        $out = [];
+        foreach ($grants as $g) {
+            $out[$g->module_key] ??= [];
+            if (! in_array($g->action, $out[$g->module_key], true)) {
+                $out[$g->module_key][] = $g->action;
+            }
+        }
+        return $out;
+    }
+
+    /** Returns [moduleKey => [action, ...]] filtered to known keys/actions. */
+    private function sanitizeGrants(array $requested): array
+    {
+        $out = [];
+        foreach ($requested as $module => $actions) {
+            if (! is_string($module) || ! in_array($module, CompanyFeature::GRANTABLE, true)) continue;
+            if (! is_array($actions)) continue;
+
+            $clean = array_values(array_unique(array_filter(
+                $actions,
+                fn ($a) => is_string($a) && in_array($a, CompanyFeature::ACTIONS, true)
+            )));
+
+            if (! empty($clean)) {
+                $out[$module] = $clean;
+            }
+        }
+        return $out;
+    }
+
+    private function writeGrants(string $companyId, string $userId, array $modules, ?string $grantedBy): void
+    {
+        $rows = [];
+        $now = now();
+        foreach ($modules as $module => $actions) {
+            foreach ($actions as $action) {
+                $rows[] = [
+                    'company_id' => $companyId,
+                    'user_id' => $userId,
+                    'module_key' => $module,
+                    'action' => $action,
+                    'granted_by' => $grantedBy,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+        }
+        if (! empty($rows)) {
+            CompanyUserModule::insert($rows);
+        }
+    }
+}

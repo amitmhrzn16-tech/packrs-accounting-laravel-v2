@@ -16,6 +16,8 @@ use App\Http\Controllers\Api\CodCashoutController;
 use App\Http\Controllers\Api\CommentController;
 use App\Http\Controllers\Api\CompanyController;
 use App\Http\Controllers\Api\CompanyModuleController;
+use App\Http\Controllers\Api\CompanyRoleController;
+use App\Http\Controllers\Api\CompanyUserController;
 use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\BillController;
 use App\Http\Controllers\Api\CustomerPaymentController;
@@ -30,6 +32,7 @@ use App\Http\Controllers\Api\DmsSyncController;
 use App\Http\Controllers\Api\EntryLogController;
 use App\Http\Controllers\Api\IntercompanyController;
 use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\PaymentMethodController;
 use App\Http\Controllers\Api\PaymentBalanceController;
 use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\ReportController;
@@ -138,6 +141,19 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/modules', [CompanyModuleController::class, 'index'])->middleware('throttle:api-read');
             Route::put('/modules/{moduleKey}', [CompanyModuleController::class, 'update'])->middleware('throttle:api-write');
 
+            // === Per-user permissions (super_admin only) ===
+            Route::get('/company-users', [CompanyUserController::class, 'index'])->middleware('throttle:api-read');
+            Route::get('/company-users/candidates', [CompanyUserController::class, 'candidates'])->middleware('throttle:api-read');
+            Route::get('/my-features', [CompanyUserController::class, 'myFeatures'])->middleware('throttle:api-read');
+            Route::post('/company-users', [CompanyUserController::class, 'store'])->middleware('throttle:api-write');
+            Route::put('/company-users/{userId}', [CompanyUserController::class, 'update'])->middleware('throttle:api-write');
+            Route::delete('/company-users/{userId}', [CompanyUserController::class, 'destroy'])->middleware('throttle:api-write');
+
+            Route::get('/company-roles', [CompanyRoleController::class, 'index'])->middleware('throttle:api-read');
+            Route::post('/company-roles', [CompanyRoleController::class, 'store'])->middleware('throttle:api-write');
+            Route::put('/company-roles/{id}', [CompanyRoleController::class, 'update'])->middleware('throttle:api-write');
+            Route::delete('/company-roles/{id}', [CompanyRoleController::class, 'destroy'])->middleware('throttle:api-write');
+
             // === Legacy: always-available (transactions, categories, chat/comments, DMS, entry logs) ===
             Route::middleware('throttle:api-read')->group(function () {
                 Route::get('/transactions', [TransactionController::class, 'index']);
@@ -151,12 +167,19 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::get('/transactions/{transactionId}/comments', [CommentController::class, 'index']);
                 Route::get('/entry-logs', [EntryLogController::class, 'index']);
             });
+            // Payment methods (admin CRUD) — listing open to anyone with company access
+            Route::get('/payment-methods', [PaymentMethodController::class, 'index'])->middleware('throttle:api-read');
+            Route::post('/payment-methods', [PaymentMethodController::class, 'store'])->middleware('throttle:api-write');
+            Route::put('/payment-methods/{id}', [PaymentMethodController::class, 'update'])->middleware('throttle:api-write');
+            Route::delete('/payment-methods/{id}', [PaymentMethodController::class, 'destroy'])->middleware('throttle:api-write');
+
             Route::middleware('throttle:api-write')->group(function () {
                 Route::post('/transactions', [TransactionController::class, 'store']);
                 Route::put('/transactions/{id}', [TransactionController::class, 'update']);
                 Route::delete('/transactions/{id}', [TransactionController::class, 'destroy']);
                 Route::post('/transactions/batch-delete', [TransactionController::class, 'batchDelete']);
                 Route::post('/transactions/{id}/approve', [TransactionController::class, 'approve']);
+                Route::post('/transactions/{id}/reject', [TransactionController::class, 'reject']);
                 Route::post('/categories', [CategoryController::class, 'store']);
                 Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig']);
                 Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync']);
@@ -187,7 +210,11 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::put('/daily-cash/{id}', [DailyCashController::class, 'update']);
                     Route::delete('/daily-cash/{id}', [DailyCashController::class, 'destroy']);
                     Route::post('/daily-cash/{id}/approve', [DailyCashController::class, 'approve']);
+                    Route::post('/daily-cash/{id}/reject', [DailyCashController::class, 'reject']);
+                    Route::post('/salary-payments/{id}/approve', [SalaryPaymentController::class, 'approve']);
+                    Route::post('/salary-payments/{id}/reject', [SalaryPaymentController::class, 'reject']);
                     Route::post('/advance-payments/{id}/approve', [AdvancePaymentController::class, 'approve']);
+                    Route::post('/advance-payments/{id}/reject', [AdvancePaymentController::class, 'reject']);
                     Route::post('/payroll-runs', [\App\Http\Controllers\Api\PayrollRunController::class, 'store']);
                 });
             });
@@ -207,6 +234,7 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::put('/cod-cashouts/{id}', [CodCashoutController::class, 'update']);
                     Route::delete('/cod-cashouts/{id}', [CodCashoutController::class, 'destroy']);
                     Route::post('/cod-cashouts/{id}/approve', [CodCashoutController::class, 'approve']);
+                    Route::post('/cod-cashouts/{id}/reject', [CodCashoutController::class, 'reject']);
                     Route::post('/payment-balances', [PaymentBalanceController::class, 'store']);
                 });
 
@@ -313,6 +341,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
             // Reports (their own rate limiter — expensive)
             Route::get('/reports', [ReportController::class, 'index'])->middleware('throttle:reports');
+            Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss'])->middleware('throttle:reports');
         });
 
         // Chat
@@ -327,5 +356,6 @@ Route::middleware('auth:sanctum')->group(function () {
         // Upload & Attachments
         Route::post('/upload', [UploadController::class, 'upload'])->middleware('throttle:api-write');
         Route::get('/attachments', [UploadController::class, 'attachments'])->middleware('throttle:api-read');
+        Route::delete('/attachments/{id}', [UploadController::class, 'destroy'])->middleware('throttle:api-write');
     });
 });

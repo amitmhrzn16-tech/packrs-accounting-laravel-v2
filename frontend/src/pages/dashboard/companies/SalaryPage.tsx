@@ -1,16 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Banknote, Check } from 'lucide-react';
-import AttachmentManager from '@/components/AttachmentManager';
-import EntryLogDialog from '@/components/EntryLogDialog';
+import {
+  Plus,
+  Trash2,
+  Banknote,
+  TrendingDown,
+  CheckCircle2,
+  CalendarDays,
+  Zap,
+  AlertTriangle,
+} from 'lucide-react';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
+import EntryActionsSheet from '@/components/EntryActionsSheet';
+import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, formatDate } from '@/lib/utils';
+import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Dialog,
   DialogContent,
@@ -33,8 +45,14 @@ interface Salary {
   base_salary: number;
   bonus: number;
   deductions: number;
-  net_salary: number;
-  status: 'pending' | 'paid';
+  advance_deduction?: number;
+  net_amount?: number;
+  net_salary?: number;
+  payment_method?: string;
+  reference_no?: string;
+  paid_date?: string | null;
+  status: 'pending' | 'paid' | 'rejected' | 'partial' | 'cancelled';
+  notes?: string | null;
 }
 
 interface Staff {
@@ -43,28 +61,97 @@ interface Staff {
   salary: number;
 }
 
+interface OutstandingAdvance {
+  id: string | number;
+  staff_id: number | string;
+  amount: number;
+  recovered: number;
+  remaining: number;
+  date: string;
+  interest_rate?: number;
+  monthly_deduction?: number | null;
+  status: string;
+}
+
+interface LineItem {
+  label: string;
+  amount: string;
+}
+
+function advanceWithInterest(a: OutstandingAdvance): number {
+  const rate = Number(a.interest_rate ?? 0) / 100;
+  return Number(a.remaining ?? 0) * (1 + rate);
+}
+
 function currentMonth() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-const emptyForm = {
-  staff_id: '',
-  month: currentMonth(),
-  base_salary: '',
-  bonus: '0',
-  deductions: '0',
-};
+const today = () => new Date().toISOString().split('T')[0];
+
+const DEFAULT_DEDUCTIONS: LineItem[] = [
+  { label: 'Leave', amount: '0' },
+  { label: 'SSF', amount: '0' },
+  { label: 'TDS', amount: '0' },
+];
+
+const DEFAULT_BONUSES: LineItem[] = [
+  { label: 'Lunch Allowance', amount: '0' },
+  { label: 'Overtime', amount: '0' },
+  { label: 'Vehicle Maintenance', amount: '0' },
+];
+
+function sumItems(items: LineItem[]): number {
+  return items.reduce((s, x) => s + (parseFloat(x.amount) || 0), 0);
+}
+
+function netAmount(s: Salary): number {
+  if (typeof s.net_amount === 'number') return Number(s.net_amount);
+  if (typeof s.net_salary === 'number') return Number(s.net_salary);
+  return (
+    Number(s.base_salary ?? 0) +
+    Number(s.bonus ?? 0) -
+    Number(s.deductions ?? 0) -
+    Number(s.advance_deduction ?? 0)
+  );
+}
 
 export default function SalaryPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const { can } = useCompanyFeatures(companyId);
+  const canAdd = can('salary', 'add');
+  const canEdit = can('salary', 'edit');
+  const canDelete = can('salary', 'delete');
+  const canApprove = can('salary', 'approve');
   const [salaries, setSalaries] = useState<Salary[]>([]);
   const [staffList, setStaffList] = useState<Staff[]>([]);
+  const [outstandingAdvances, setOutstandingAdvances] = useState<OutstandingAdvance[]>([]);
+  const [advanceRecoveryPlan, setAdvanceRecoveryPlan] = useState<Record<string, number>>({});
+  const [companyDefaults, setCompanyDefaults] = useState<{
+    deductions: LineItem[];
+    bonuses: LineItem[];
+  }>({ deductions: [], bonuses: [] });
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [bulkSaving, setBulkSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+
+  const emptyForm = {
+    staff_id: '',
+    month: currentMonth(),
+    base_salary: '',
+    payment_method: 'cash',
+    reference_no: '',
+    paid_date: today(),
+    notes: '',
+    status: 'pending' as Salary['status'],
+  };
   const [form, setForm] = useState(emptyForm);
+  const [deductions, setDeductionsState] = useState<LineItem[]>([...DEFAULT_DEDUCTIONS]);
+  const [bonuses, setBonusesState] = useState<LineItem[]>([...DEFAULT_BONUSES]);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [filters, setFilters] = useState({ month: currentMonth(), staff_id: 'all' });
 
   useEffect(() => {
@@ -78,14 +165,32 @@ export default function SalaryPage() {
       if (filters.month) params.month = filters.month;
       if (filters.staff_id !== 'all') params.staff_id = filters.staff_id;
 
-      const [salaryRes, staffRes] = await Promise.all([
+      const [salaryRes, staffRes, companyRes, advancesRes] = await Promise.all([
         api.get(`/companies/${companyId}/salary-payments`, { params }),
         api.get(`/companies/${companyId}/staff`),
+        api.get(`/companies/${companyId}`).catch(() => null),
+        api.get(`/companies/${companyId}/advance-payments`, { params: { per_page: 100 } }).catch(() => null),
       ]);
-      const sal = salaryRes.data?.data ?? salaryRes.data;
-      const st = staffRes.data?.data ?? staffRes.data;
-      setSalaries(Array.isArray(sal) ? sal : []);
-      setStaffList(Array.isArray(st) ? st : []);
+      setSalaries(Array.isArray(salaryRes.data?.data ?? salaryRes.data) ? (salaryRes.data?.data ?? salaryRes.data) : []);
+      setStaffList(Array.isArray(staffRes.data?.data ?? staffRes.data) ? (staffRes.data?.data ?? staffRes.data) : []);
+      if (advancesRes) {
+        const adv = advancesRes.data?.data ?? advancesRes.data;
+        const list: OutstandingAdvance[] = Array.isArray(adv) ? adv : [];
+        setOutstandingAdvances(
+          list.filter((a) => Number(a.remaining ?? 0) > 0 && a.status !== 'cancelled')
+        );
+      }
+      if (companyRes) {
+        const cd = companyRes.data?.data ?? companyRes.data;
+        setCompanyDefaults({
+          deductions: Array.isArray(cd?.payroll_default_deductions)
+            ? cd.payroll_default_deductions.map((d: any) => ({ label: d.label ?? '', amount: String(d.amount ?? 0) }))
+            : [],
+          bonuses: Array.isArray(cd?.payroll_default_bonuses)
+            ? cd.payroll_default_bonuses.map((b: any) => ({ label: b.label ?? '', amount: String(b.amount ?? 0) }))
+            : [],
+        });
+      }
     } catch {
       toast.error('Failed to load salary data');
     } finally {
@@ -93,9 +198,46 @@ export default function SalaryPage() {
     }
   }
 
+  // Derived stats for the filtered month
+  const paidStaffCount = useMemo(
+    () => new Set(salaries.filter((s) => s.status === 'paid').map((s) => String(s.staff_id))).size,
+    [salaries]
+  );
+  const totalPaid = useMemo(
+    () => salaries.filter((s) => s.status === 'paid').reduce((sum, s) => sum + netAmount(s), 0),
+    [salaries]
+  );
+  const totalDeductions = useMemo(
+    () => salaries.reduce((sum, s) => sum + Number(s.deductions ?? 0), 0),
+    [salaries]
+  );
+  const unpaidStaffCount = Math.max(0, staffList.length - paidStaffCount);
+
+  function buildRecoveryPlan(staffId: string): Record<string, number> {
+    if (!staffId) return {};
+    const plan: Record<string, number> = {};
+    for (const a of outstandingAdvances) {
+      if (String(a.staff_id) !== staffId) continue;
+      const remaining = Number(a.remaining ?? 0);
+      if (remaining <= 0) continue;
+      const cap = Number(a.monthly_deduction ?? 0);
+      const amount = cap > 0 ? Math.min(remaining, cap) : remaining;
+      if (amount > 0) plan[String(a.id)] = Number(amount.toFixed(2));
+    }
+    return plan;
+  }
+
   function openCreate() {
     setEditingId(null);
-    setForm({ ...emptyForm, month: filters.month });
+    setForm({ ...emptyForm, month: filters.month, paid_date: today() });
+    setDeductionsState(
+      companyDefaults.deductions.length ? [...companyDefaults.deductions] : [...DEFAULT_DEDUCTIONS]
+    );
+    setBonusesState(
+      companyDefaults.bonuses.length ? [...companyDefaults.bonuses] : [...DEFAULT_BONUSES]
+    );
+    setAdvanceRecoveryPlan({});
+    setPendingFiles([]);
     setModalOpen(true);
   }
 
@@ -105,34 +247,75 @@ export default function SalaryPage() {
       staff_id: String(s.staff_id),
       month: s.month,
       base_salary: String(s.base_salary),
-      bonus: String(s.bonus),
-      deductions: String(s.deductions),
+      payment_method: s.payment_method ?? 'cash',
+      reference_no: s.reference_no ?? '',
+      paid_date: s.paid_date ?? today(),
+      notes: (s as any).notes ?? '',
+      status: s.status,
     });
+    setDeductionsState([{ label: 'Deductions', amount: String(s.deductions ?? 0) }]);
+    setBonusesState([{ label: 'Bonus', amount: String(s.bonus ?? 0) }]);
+    setAdvanceRecoveryPlan({});
+    setPendingFiles([]);
     setModalOpen(true);
   }
+
+  const computedDeductions = sumItems(deductions);
+  const computedBonus = sumItems(bonuses);
+  const plannedAdvanceRecovery = Object.values(advanceRecoveryPlan).reduce(
+    (s, v) => s + (Number(v) || 0),
+    0
+  );
+  const liveNet =
+    (parseFloat(form.base_salary) || 0) +
+    computedBonus -
+    computedDeductions -
+    plannedAdvanceRecovery;
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!form.staff_id || !form.base_salary) {
-      toast.error('Staff and base salary are required');
+      toast.error('Staff and gross amount are required');
       return;
     }
     try {
       setSaving(true);
-      const payload = {
+      const recoveries = Object.entries(advanceRecoveryPlan)
+        .map(([advance_id, amount]) => ({ advance_id, amount: Number(amount) || 0 }))
+        .filter((r) => r.amount > 0);
+      const payload: Record<string, unknown> = {
         staff_id: form.staff_id,
         month: form.month,
         base_salary: parseFloat(form.base_salary),
-        bonus: parseFloat(form.bonus) || 0,
-        deductions: parseFloat(form.deductions) || 0,
+        bonus: computedBonus,
+        deductions: computedDeductions,
+        payment_method: form.payment_method || null,
+        reference_no: form.reference_no || null,
+        paid_date: form.paid_date || null,
+        status: form.status || 'pending',
       };
+      if (!editingId && recoveries.length > 0) {
+        payload.advance_recoveries = recoveries;
+        payload.advance_deduction = recoveries.reduce((s, r) => s + r.amount, 0);
+      }
+      let savedId: number | string;
       if (editingId) {
         await api.put(`/companies/${companyId}/salary-payments/${editingId}`, payload);
+        savedId = editingId;
         toast.success('Salary updated');
       } else {
-        await api.post(`/companies/${companyId}/salary-payments`, payload);
-        toast.success('Salary created');
+        const res = await api.post(`/companies/${companyId}/salary-payments`, payload);
+        savedId = res.data?.id ?? res.data?.data?.id;
+        toast.success('Salary recorded');
       }
+      if (savedId && pendingFiles.length > 0) {
+        try {
+          await uploadPendingAttachments('salary_payments', savedId, pendingFiles);
+        } catch {
+          toast.error('Saved but some attachments failed to upload');
+        }
+      }
+      setPendingFiles([]);
       setModalOpen(false);
       await loadData();
     } catch (err: any) {
@@ -153,14 +336,47 @@ export default function SalaryPage() {
     }
   }
 
-  async function handleMarkPaid(id: number) {
-    try {
-      await api.put(`/companies/${companyId}/salary-payments/${id}`, { status: 'paid' });
-      toast.success('Marked as paid');
-      await loadData();
-    } catch {
-      toast.error('Failed to mark paid');
+  async function handleBulkPay() {
+    const existing = new Set(salaries.map((s) => String(s.staff_id)));
+    const pending = staffList.filter((s) => !existing.has(String(s.id)));
+    if (pending.length === 0) {
+      toast.info('Every staff member already has a salary entry for this month.');
+      return;
     }
+    if (!confirm(`Create salary entries (status: pending) for ${pending.length} staff member(s) for ${filters.month}?`)) {
+      return;
+    }
+    try {
+      setBulkSaving(true);
+      let ok = 0;
+      for (const s of pending) {
+        try {
+          await api.post(`/companies/${companyId}/salary-payments`, {
+            staff_id: String(s.id),
+            month: filters.month,
+            base_salary: Number(s.salary ?? 0),
+            bonus: 0,
+            deductions: 0,
+            payment_method: 'cash',
+            status: 'pending',
+          });
+          ok += 1;
+        } catch {
+          /* continue on individual failures */
+        }
+      }
+      toast.success(`${ok}/${pending.length} salary entries created.`);
+      await loadData();
+    } finally {
+      setBulkSaving(false);
+    }
+  }
+
+  function approvalBadge(s: Salary) {
+    if (s.status === 'paid') return <Badge variant="default">Approved</Badge>;
+    if (s.status === 'rejected' || s.status === 'cancelled')
+      return <Badge variant="destructive">Rejected</Badge>;
+    return <Badge variant="secondary">Pending</Badge>;
   }
 
   return (
@@ -170,9 +386,40 @@ export default function SalaryPage() {
           <h1 className="text-2xl font-bold">Salary Payments</h1>
           <p className="text-sm text-muted-foreground">Track monthly staff compensation</p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="mr-2 h-4 w-4" /> New Salary
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={handleBulkPay} disabled={bulkSaving || staffList.length === 0}>
+            <Zap className="mr-2 h-4 w-4" />
+            {bulkSaving ? 'Creating...' : 'Bulk Pay All'}
+          </Button>
+          {canAdd && (
+            <Button onClick={openCreate}>
+              <Plus className="mr-2 h-4 w-4" /> Pay Salary
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard
+          title={`Total Paid (${filters.month})`}
+          value={formatCurrency(totalPaid)}
+          icon={<Banknote className="h-4 w-4 text-emerald-500" />}
+        />
+        <StatCard
+          title="Total Deductions"
+          value={formatCurrency(totalDeductions)}
+          icon={<TrendingDown className="h-4 w-4 text-red-500" />}
+        />
+        <StatCard
+          title="Paid Staff"
+          value={`${paidStaffCount} / ${staffList.length}`}
+          icon={<CheckCircle2 className="h-4 w-4 text-blue-500" />}
+        />
+        <StatCard
+          title="Unpaid Staff"
+          value={String(unpaidStaffCount)}
+          icon={<CalendarDays className="h-4 w-4 text-purple-500" />}
+        />
       </div>
 
       <Card>
@@ -218,7 +465,9 @@ export default function SalaryPage() {
         <CardContent>
           {isLoading ? (
             <div className="space-y-2">
-              {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-12 rounded bg-muted animate-pulse" />
+              ))}
             </div>
           ) : salaries.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No salary records</p>
@@ -229,11 +478,14 @@ export default function SalaryPage() {
                   <tr className="border-b">
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Month</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Base</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Gross</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Bonus</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Deductions</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net Paid</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Method</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Approval</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                   </tr>
                 </thead>
@@ -245,45 +497,74 @@ export default function SalaryPage() {
                       <td className="py-3 px-3 text-right">{formatCurrency(Number(s.base_salary))}</td>
                       <td className="py-3 px-3 text-right text-emerald-600">{formatCurrency(Number(s.bonus))}</td>
                       <td className="py-3 px-3 text-right text-red-600">{formatCurrency(Number(s.deductions))}</td>
-                      <td className="py-3 px-3 text-right font-semibold">{formatCurrency(Number(s.net_salary))}</td>
+                      <td className="py-3 px-3 text-right font-semibold">{formatCurrency(netAmount(s))}</td>
+                      <td className="py-3 px-3 capitalize text-muted-foreground">{s.payment_method ?? '—'}</td>
+                      <td className="py-3 px-3 text-muted-foreground">{s.paid_date ? formatDate(s.paid_date) : '—'}</td>
                       <td className="py-3 px-3">
-                        <Badge variant={s.status === 'paid' ? 'default' : 'secondary'}>{s.status}</Badge>
+                        <Badge variant={s.status === 'paid' ? 'default' : 'secondary'}>
+                          {s.status}
+                        </Badge>
                       </td>
+                      <td className="py-3 px-3">{approvalBadge(s)}</td>
                       <td className="py-3 px-3 text-right">
                         <div className="flex justify-end items-center gap-1">
-                          <AttachmentManager entityType="salary_payment" entityId={s.id} compact />
-                          <EntryLogDialog
-                            module="salary_payments"
+                          <EntryActionsSheet
+                            title={`Salary — ${s.staff_name} (${s.month})`}
                             entryId={s.id}
                             companyId={companyId}
+                            module="salary_payments"
+                            status={s.status}
+                            approveUrl={canApprove ? `/companies/${companyId}/salary-payments/${s.id}/approve` : undefined}
+                            rejectUrl={canApprove ? `/companies/${companyId}/salary-payments/${s.id}/reject` : undefined}
+                            onChanged={loadData}
+                            onEdit={canEdit ? () => openEdit(s) : undefined}
+                            details={[
+                              { label: 'Staff', value: s.staff_name },
+                              { label: 'Month', value: s.month },
+                              { label: 'Gross', value: formatCurrency(Number(s.base_salary)) },
+                              { label: 'Bonus', value: formatCurrency(Number(s.bonus)) },
+                              { label: 'Deductions', value: formatCurrency(Number(s.deductions)) },
+                              { label: 'Net', value: formatCurrency(netAmount(s)) },
+                              { label: 'Method', value: s.payment_method ?? '—' },
+                              { label: 'Paid Date', value: s.paid_date ? formatDate(s.paid_date) : '—' },
+                              { label: 'Reference', value: s.reference_no || '—' },
+                            ]}
                           />
-                          {s.status === 'pending' && (
+                          {canDelete && (
                             <Button
                               size="sm"
                               variant="ghost"
-                              className="text-emerald-600"
-                              onClick={() => handleMarkPaid(s.id)}
-                              title="Mark as paid"
+                              className="text-red-600 hover:text-red-700"
+                              onClick={() => handleDelete(s.id)}
                             >
-                              <Check className="h-3.5 w-3.5" />
+                              <Trash2 className="h-3.5 w-3.5" />
                             </Button>
                           )}
-                          <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-red-600 hover:text-red-700"
-                            onClick={() => handleDelete(s.id)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
                         </div>
                       </td>
                     </tr>
                   ))}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 bg-muted/40 font-semibold">
+                    <td className="py-3 px-3" colSpan={2}>
+                      Total — {salaries.length} {salaries.length === 1 ? 'entry' : 'entries'}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      {formatCurrency(salaries.reduce((s, x) => s + Number(x.base_salary ?? 0), 0))}
+                    </td>
+                    <td className="py-3 px-3 text-right text-emerald-700">
+                      {formatCurrency(salaries.reduce((s, x) => s + Number(x.bonus ?? 0), 0))}
+                    </td>
+                    <td className="py-3 px-3 text-right text-red-700">
+                      {formatCurrency(salaries.reduce((s, x) => s + Number(x.deductions ?? 0), 0))}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      {formatCurrency(salaries.reduce((s, x) => s + netAmount(x), 0))}
+                    </td>
+                    <td className="py-3 px-3" colSpan={5} />
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}
@@ -291,9 +572,9 @@ export default function SalaryPage() {
       </Card>
 
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editingId ? 'Edit Salary' : 'New Salary'}</DialogTitle>
+            <DialogTitle>{editingId ? 'Edit Salary' : 'Pay Salary'}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
@@ -302,12 +583,13 @@ export default function SalaryPage() {
                 <Select
                   value={form.staff_id}
                   onValueChange={(v) => {
-                    const s = staffList.find((x) => x.id === Number(v));
+                    const s = staffList.find((x) => String(x.id) === v);
                     setForm({
                       ...form,
                       staff_id: v,
                       base_salary: s ? String(s.salary) : form.base_salary,
                     });
+                    setAdvanceRecoveryPlan(editingId ? {} : buildRecoveryPlan(v));
                   }}
                 >
                   <SelectTrigger>
@@ -332,50 +614,318 @@ export default function SalaryPage() {
                 />
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="space-y-2">
+              <Label>Gross Amount</Label>
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={form.base_salary}
+                onChange={(e) => setForm({ ...form, base_salary: e.target.value })}
+                required
+              />
+            </div>
+
+            <LineItemBlock
+              title="Deductions"
+              colorClass="border-red-200 bg-red-50/40"
+              items={deductions}
+              onChange={setDeductionsState}
+            />
+            <LineItemBlock
+              title="Bonuses / Allowances"
+              colorClass="border-emerald-200 bg-emerald-50/40"
+              items={bonuses}
+              onChange={setBonusesState}
+            />
+
+            {!editingId && form.staff_id && (
+              <OutstandingAdvancesPanel
+                advances={outstandingAdvances.filter((a) => String(a.staff_id) === form.staff_id)}
+                plan={advanceRecoveryPlan}
+                onPlanChange={setAdvanceRecoveryPlan}
+              />
+            )}
+
+            <div className="rounded-md border bg-muted/40 p-3">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Gross</span>
+                <span>{formatCurrency(parseFloat(form.base_salary) || 0)}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-emerald-700">
+                <span>+ Bonuses</span>
+                <span>{formatCurrency(computedBonus)}</span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-red-700">
+                <span>− Deductions</span>
+                <span>{formatCurrency(computedDeductions)}</span>
+              </div>
+              {plannedAdvanceRecovery > 0 && (
+                <div className="flex items-center justify-between text-xs text-amber-700">
+                  <span>− Advance recovery</span>
+                  <span>{formatCurrency(plannedAdvanceRecovery)}</span>
+                </div>
+              )}
+              <div className="mt-1 flex items-center justify-between border-t pt-2 text-sm font-bold">
+                <span>Net Payable</span>
+                <span>{formatCurrency(Math.max(0, liveNet))}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
-                <Label>Base Salary</Label>
+                <Label>Payment Date</Label>
                 <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={form.base_salary}
-                  onChange={(e) => setForm({ ...form, base_salary: e.target.value })}
+                  type="date"
+                  value={form.paid_date}
+                  onChange={(e) => setForm({ ...form, paid_date: e.target.value })}
                   required
                 />
               </div>
               <div className="space-y-2">
-                <Label>Bonus</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={form.bonus}
-                  onChange={(e) => setForm({ ...form, bonus: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Deductions</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={form.deductions}
-                  onChange={(e) => setForm({ ...form, deductions: e.target.value })}
-                />
+                <Label>Payment Method</Label>
+                <Select
+                  value={form.payment_method}
+                  onValueChange={(v) => setForm({ ...form, payment_method: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="cash">Cash</SelectItem>
+                    <SelectItem value="bank">Bank</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
+
+            <div className="space-y-2">
+              <Label>Reference No. (optional)</Label>
+              <Input
+                value={form.reference_no}
+                onChange={(e) => setForm({ ...form, reference_no: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Notes</Label>
+              <Textarea
+                rows={2}
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              />
+            </div>
+
+            <AttachmentsInput
+              entityType="salary_payments"
+              entityId={editingId}
+              pendingFiles={pendingFiles}
+              onPendingChange={setPendingFiles}
+            />
+
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)} disabled={saving}>
                 Cancel
               </Button>
               <Button type="submit" disabled={saving}>
-                {saving ? 'Saving...' : editingId ? 'Update' : 'Create'}
+                {saving ? 'Saving...' : editingId ? 'Update' : 'Pay Salary'}
               </Button>
             </div>
           </form>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+function OutstandingAdvancesPanel({
+  advances,
+  plan,
+  onPlanChange,
+}: {
+  advances: OutstandingAdvance[];
+  plan: Record<string, number>;
+  onPlanChange: (p: Record<string, number>) => void;
+}) {
+  const totalRemaining = advances.reduce((s, a) => s + Number(a.remaining ?? 0), 0);
+  const totalWithInterest = advances.reduce((s, a) => s + advanceWithInterest(a), 0);
+  const totalInterest = totalWithInterest - totalRemaining;
+  const totalRecovering = Object.values(plan).reduce((s, v) => s + (Number(v) || 0), 0);
+
+  if (advances.length === 0) {
+    return (
+      <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+        No unrecovered advances for this staff member.
+      </div>
+    );
+  }
+
+  function updateRow(id: string, value: string) {
+    const next = { ...plan };
+    const num = parseFloat(value);
+    if (!value || Number.isNaN(num) || num <= 0) {
+      delete next[id];
+    } else {
+      next[id] = Number(num.toFixed(2));
+    }
+    onPlanChange(next);
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="rounded-md border border-red-300 bg-red-50 p-3">
+        <div className="flex items-center justify-between text-xs">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-red-600" />
+            <span className="font-semibold text-red-900">
+              Outstanding due (with interest)
+            </span>
+          </div>
+          <span className="text-lg font-bold text-red-700">
+            {formatCurrency(totalWithInterest)}
+          </span>
+        </div>
+        <div className="mt-1 grid grid-cols-3 gap-2 text-[11px] text-red-800">
+          <div className="flex justify-between border-t border-red-200 pt-1">
+            <span>Principal</span>
+            <span className="font-semibold">{formatCurrency(totalRemaining)}</span>
+          </div>
+          <div className="flex justify-between border-t border-red-200 pt-1">
+            <span>Interest</span>
+            <span className="font-semibold">{formatCurrency(totalInterest)}</span>
+          </div>
+          <div className="flex justify-between border-t border-red-200 pt-1">
+            <span>Advances</span>
+            <span className="font-semibold">{advances.length}</span>
+          </div>
+        </div>
+      </div>
+      <div className="rounded-md border border-amber-200 bg-amber-50/40">
+      <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+        <AlertTriangle className="h-3.5 w-3.5" />
+        Unrecovered advances ({advances.length}) — auto-deducted from this salary
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b text-left text-muted-foreground">
+              <th className="py-1.5 px-3 font-semibold">Date</th>
+              <th className="py-1.5 px-3 text-right font-semibold">Remaining</th>
+              <th className="py-1.5 px-3 text-right font-semibold">Rate</th>
+              <th className="py-1.5 px-3 text-right font-semibold">Due w/ interest</th>
+              <th className="py-1.5 px-3 text-right font-semibold">Deduct</th>
+            </tr>
+          </thead>
+          <tbody>
+            {advances.map((a) => (
+              <tr key={String(a.id)} className="border-b last:border-0">
+                <td className="py-1.5 px-3">{formatDate(a.date)}</td>
+                <td className="py-1.5 px-3 text-right">{formatCurrency(Number(a.remaining ?? 0))}</td>
+                <td className="py-1.5 px-3 text-right text-muted-foreground">
+                  {Number(a.interest_rate ?? 0)}%
+                </td>
+                <td className="py-1.5 px-3 text-right font-semibold text-amber-900">
+                  {formatCurrency(advanceWithInterest(a))}
+                </td>
+                <td className="py-1.5 px-3 text-right">
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max={Number(a.remaining ?? 0)}
+                    value={plan[String(a.id)] ?? ''}
+                    onChange={(e) => updateRow(String(a.id), e.target.value)}
+                    className="h-7 w-28 text-right"
+                    placeholder="0"
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="bg-amber-100/50 font-semibold">
+              <td className="py-2 px-3">Totals</td>
+              <td className="py-2 px-3 text-right">{formatCurrency(totalRemaining)}</td>
+              <td />
+              <td className="py-2 px-3 text-right">{formatCurrency(totalWithInterest)}</td>
+              <td className="py-2 px-3 text-right text-amber-900">{formatCurrency(totalRecovering)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      </div>
+    </div>
+  );
+}
+
+function LineItemBlock({
+  title,
+  items,
+  onChange,
+  colorClass,
+}: {
+  title: string;
+  items: LineItem[];
+  onChange: (items: LineItem[]) => void;
+  colorClass?: string;
+}) {
+  function addItem() {
+    onChange([...items, { label: '', amount: '0' }]);
+  }
+  function updateItem(idx: number, field: keyof LineItem, value: string) {
+    const next = [...items];
+    next[idx] = { ...next[idx], [field]: value };
+    onChange(next);
+  }
+  function removeItem(idx: number) {
+    onChange(items.filter((_, i) => i !== idx));
+  }
+  const total = sumItems(items);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <Label className="text-sm font-semibold">{title}</Label>
+        <Button type="button" size="sm" variant="outline" onClick={addItem}>
+          <Plus className="mr-1 h-3.5 w-3.5" /> Add
+        </Button>
+      </div>
+      <div className={`space-y-1.5 rounded-md border p-2 ${colorClass ?? ''}`}>
+        {items.length === 0 ? (
+          <p className="py-2 text-center text-xs text-muted-foreground">No {title.toLowerCase()}</p>
+        ) : (
+          items.map((item, i) => (
+            <div key={i} className="grid grid-cols-[1fr_150px_auto] gap-2">
+              <Input
+                placeholder="Label"
+                value={item.label}
+                onChange={(e) => updateItem(i, 'label', e.target.value)}
+              />
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0.00"
+                className="text-right"
+                value={item.amount}
+                onChange={(e) => updateItem(i, 'amount', e.target.value)}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="text-red-600"
+                onClick={() => removeItem(i)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))
+        )}
+        <div className="flex items-center justify-between border-t pt-1.5 text-xs font-semibold">
+          <span>Subtotal</span>
+          <span>{formatCurrency(total)}</span>
+        </div>
+      </div>
     </div>
   );
 }

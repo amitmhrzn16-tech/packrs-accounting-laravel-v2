@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CodCashout;
+use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
 
 class CodCashoutController extends Controller
@@ -77,15 +78,25 @@ class CodCashoutController extends Controller
             'payment_method' => 'nullable|string|max:100',
             'reference_no' => 'nullable|string|max:100',
             'description' => 'nullable|string|max:1000',
-            'status' => 'required|in:pending,completed,rejected',
+            'status' => 'sometimes|in:pending,completed,rejected',
             'attachment_url' => 'nullable|url',
         ]);
 
         $validated['company_id'] = $companyId;
         $validated['created_by'] = $request->user()->id;
+        $validated['status'] = $validated['status'] ?? 'pending';
 
         $codCashout = CodCashout::create($validated);
         $codCashout->load('createdByUser');
+
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'COD cashout created', [
+            'Vendor' => $codCashout->vendor_name,
+            'Cashout amount' => number_format((float) $codCashout->cashout_amount, 2),
+            'Commission' => number_format((float) ($codCashout->commission ?? 0), 2),
+            'Date' => $codCashout->date,
+            'Payment method' => $codCashout->payment_method,
+            'Created by' => $request->user()->name ?? $request->user()->email,
+        ]);
 
         return response()->json($codCashout, 201);
     }
@@ -153,11 +164,36 @@ class CodCashoutController extends Controller
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
-        $entry->update([
+        $entry->updateQuietly([
             'status' => 'completed',
             'approved_by' => $request->user()->id,
             'approved_at' => now(),
         ]);
+        $entry->writeEntryLog('approved');
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'COD cashout approved', [
+            'Vendor' => $entry->vendor_name,
+            'Cashout amount' => number_format((float) $entry->cashout_amount, 2),
+            'Approved by' => $request->user()->name ?? $request->user()->email,
+        ], '#22c55e');
+        return response()->json($entry->fresh());
+    }
+
+    public function reject(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->canApprove()) {
+            return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
+        }
+        $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
+        $entry->updateQuietly(['status' => 'cancelled']);
+        $entry->writeEntryLog('rejected');
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'COD cashout rejected', [
+            'Vendor' => $entry->vendor_name,
+            'Cashout amount' => number_format((float) $entry->cashout_amount, 2),
+            'Rejected by' => $request->user()->name ?? $request->user()->email,
+        ], '#ef4444');
         return response()->json($entry->fresh());
     }
 

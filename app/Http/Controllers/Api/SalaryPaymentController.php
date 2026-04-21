@@ -3,7 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\AdvancePayment;
+use App\Models\AdvanceRecovery;
 use App\Models\SalaryPayment;
+use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -23,11 +26,18 @@ class SalaryPaymentController extends Controller
             'month' => 'nullable|date_format:Y-m',
             'status' => 'nullable|in:pending,paid,rejected,partial',
             'search' => 'nullable|string|max:255',
+            'include_inactive' => 'nullable|boolean',
             'per_page' => 'nullable|integer|between:1,100',
         ]);
 
         $query = SalaryPayment::where('company_id', $companyId)
             ->with('staff', 'createdByUser');
+
+        if (empty($validated['include_inactive'])) {
+            $query->whereHas('staff', function ($q) {
+                $q->where('is_active', true);
+            });
+        }
 
         if (!empty($validated['staff_id'])) {
             $query->where('staff_id', $validated['staff_id']);
@@ -72,11 +82,25 @@ class SalaryPaymentController extends Controller
             'bonus' => 'nullable|numeric|min:0',
             'deductions' => 'nullable|numeric|min:0',
             'advance_deduction' => 'nullable|numeric|min:0',
+            'advance_recoveries' => 'sometimes|array',
+            'advance_recoveries.*.advance_id' => 'required_with:advance_recoveries|string|exists:advance_payments,id',
+            'advance_recoveries.*.amount' => 'required_with:advance_recoveries|numeric|min:0.01',
             'payment_method' => 'nullable|string|max:100',
             'reference_no' => 'nullable|string|max:100',
             'status' => 'required|in:pending,paid,rejected,partial',
             'paid_date' => 'nullable|date_format:Y-m-d',
         ]);
+
+        $recoveries = $validated['advance_recoveries'] ?? [];
+        unset($validated['advance_recoveries']);
+
+        $recoveryTotal = 0.0;
+        foreach ($recoveries as $r) {
+            $recoveryTotal += (float) $r['amount'];
+        }
+        if ($recoveryTotal > 0) {
+            $validated['advance_deduction'] = $recoveryTotal;
+        }
 
         $bonus = $validated['bonus'] ?? 0;
         $deductions = $validated['deductions'] ?? 0;
@@ -89,8 +113,47 @@ class SalaryPaymentController extends Controller
         $validated['created_by'] = $request->user()->id;
         $validated['net_amount'] = max(0, $netAmount);
 
-        $salaryPayment = SalaryPayment::create($validated);
+        $salaryPayment = DB::transaction(function () use ($companyId, $validated, $recoveries, $request) {
+            $payment = SalaryPayment::create($validated);
+
+            foreach ($recoveries as $r) {
+                $advance = AdvancePayment::where('company_id', $companyId)
+                    ->lockForUpdate()
+                    ->findOrFail($r['advance_id']);
+                $remaining = (float) $advance->amount - (float) $advance->recovered_amount;
+                $amount = min((float) $r['amount'], $remaining);
+                if ($amount <= 0) {
+                    continue;
+                }
+                AdvanceRecovery::create([
+                    'advance_id' => $advance->id,
+                    'amount' => $amount,
+                    'date' => $validated['paid_date'] ?? now()->toDateString(),
+                    'notes' => "Auto-recovered from salary {$validated['month']}",
+                    'recovered_by' => $request->user()->id,
+                ]);
+                $advance->recovered_amount = (float) $advance->recovered_amount + $amount;
+                if ((float) $advance->recovered_amount >= (float) $advance->amount) {
+                    $advance->status = 'recovered';
+                } elseif ((float) $advance->recovered_amount > 0) {
+                    $advance->status = 'partial';
+                }
+                $advance->save();
+            }
+
+            return $payment;
+        });
+
         $salaryPayment->load('staff', 'createdByUser');
+
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Salary entry created', [
+            'Staff' => optional($salaryPayment->staff)->name,
+            'Month' => $salaryPayment->month,
+            'Net' => number_format((float) $salaryPayment->net_amount, 2),
+            'Advance deduction' => number_format((float) ($salaryPayment->advance_deduction ?? 0), 2),
+            'Status' => $salaryPayment->status,
+            'Created by' => $request->user()->name ?? $request->user()->email,
+        ]);
 
         return response()->json($salaryPayment, 201);
     }
@@ -150,6 +213,45 @@ class SalaryPaymentController extends Controller
         $salaryPayment->load('staff', 'createdByUser');
 
         return response()->json($salaryPayment);
+    }
+
+    public function approve(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->canApprove()) {
+            return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
+        }
+        $entry = SalaryPayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
+        $entry->updateQuietly(['status' => 'paid']);
+        $entry->writeEntryLog('approved');
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Salary approved', [
+            'Staff' => optional($entry->staff)->name,
+            'Month' => $entry->month,
+            'Net' => number_format((float) $entry->net_amount, 2),
+            'Approved by' => $request->user()->name ?? $request->user()->email,
+        ], '#22c55e');
+        return response()->json($entry->fresh());
+    }
+
+    public function reject(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->canApprove()) {
+            return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
+        }
+        $entry = SalaryPayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
+        $entry->updateQuietly(['status' => 'rejected']);
+        $entry->writeEntryLog('rejected');
+        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Salary rejected', [
+            'Staff' => optional($entry->staff)->name,
+            'Month' => $entry->month,
+            'Rejected by' => $request->user()->name ?? $request->user()->email,
+        ], '#ef4444');
+        return response()->json($entry->fresh());
     }
 
     /**

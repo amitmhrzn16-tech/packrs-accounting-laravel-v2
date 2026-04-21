@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Truck, AlertCircle, CheckCircle2 } from 'lucide-react';
-import AttachmentManager from '@/components/AttachmentManager';
-import EntryLogDialog from '@/components/EntryLogDialog';
-import { useCanApprove } from '@/contexts/AuthContext';
+import { Plus, Trash2, Truck, AlertCircle } from 'lucide-react';
+import EntryActionsSheet from '@/components/EntryActionsSheet';
+import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -63,15 +62,21 @@ const emptyForm = {
   description: '',
 };
 
+interface VendorOption {
+  id: string;
+  name: string;
+}
+
 export default function CodCashoutPage() {
   const { companyId } = useParams<{ companyId: string }>();
-  const canApprove = useCanApprove();
   const [cashouts, setCashouts] = useState<CodCashout[]>([]);
+  const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
 
   useEffect(() => {
     loadData();
@@ -80,9 +85,21 @@ export default function CodCashoutPage() {
   async function loadData() {
     try {
       setIsLoading(true);
-      const res = await api.get(`/companies/${companyId}/cod-cashouts`);
-      const payload = res.data?.data ?? res.data;
+      const [coRes, venRes] = await Promise.all([
+        api.get(`/companies/${companyId}/cod-cashouts`),
+        api.get(`/companies/${companyId}/vendors`).catch(() => null),
+      ]);
+      const payload = coRes.data?.data ?? coRes.data;
       setCashouts(Array.isArray(payload) ? payload : []);
+      if (venRes) {
+        const vp = venRes.data?.data ?? venRes.data;
+        setVendors(
+          (Array.isArray(vp) ? vp : []).map((v: any) => ({
+            id: String(v.id),
+            name: v.name,
+          }))
+        );
+      }
     } catch {
       toast.error('Failed to load COD cashouts');
     } finally {
@@ -93,11 +110,13 @@ export default function CodCashoutPage() {
   function openCreate() {
     setEditingId(null);
     setForm({ ...emptyForm, date: today() });
+    setPendingFiles([]);
     setModalOpen(true);
   }
 
   function openEdit(c: CodCashout) {
     setEditingId(c.id);
+    setPendingFiles([]);
     setForm({
       vendor_name: c.vendor_name,
       date: c.date?.split('T')[0] ?? today(),
@@ -148,13 +167,24 @@ export default function CodCashoutPage() {
         reference_no: form.reference_no || null,
         description: form.description || null,
       };
+      let savedId: string;
       if (editingId) {
         await api.put(`/companies/${companyId}/cod-cashouts/${editingId}`, payload);
+        savedId = editingId;
         toast.success('Cashout updated');
       } else {
-        await api.post(`/companies/${companyId}/cod-cashouts`, payload);
+        const res = await api.post(`/companies/${companyId}/cod-cashouts`, payload);
+        savedId = res.data?.id ?? res.data?.data?.id;
         toast.success('Cashout created');
       }
+      if (savedId && pendingFiles.length > 0) {
+        try {
+          await uploadPendingAttachments('cod_cashouts', savedId, pendingFiles);
+        } catch {
+          toast.error('Cashout saved but some attachments failed to upload');
+        }
+      }
+      setPendingFiles([]);
       setModalOpen(false);
       await loadData();
     } catch (err: any) {
@@ -175,16 +205,6 @@ export default function CodCashoutPage() {
     }
   }
 
-  async function handleApprove(id: string) {
-    try {
-      await api.post(`/companies/${companyId}/cod-cashouts/${id}/approve`);
-      toast.success('Approved');
-      await loadData();
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Failed to approve');
-    }
-  }
-
   const totals = cashouts.reduce(
     (acc, c) => ({
       cod: acc.cod + Number(c.total_cod_payment ?? 0),
@@ -199,6 +219,24 @@ export default function CodCashoutPage() {
     }),
     { cod: 0, cashout: 0, charges: 0 }
   );
+
+  const chargesByCategory = cashouts.reduce(
+    (acc, c) => ({
+      commission: acc.commission + Number((c as any).commission ?? 0),
+      inside: acc.inside + Number(c.inside_valley_charges ?? 0),
+      outside: acc.outside + Number(c.outside_valley_charges ?? 0),
+      banking: acc.banking + Number(c.banking_charges ?? 0),
+      cancellation: acc.cancellation + Number(c.cancellation_charges ?? 0),
+      additional: acc.additional + Number(c.additional_charges ?? 0),
+    }),
+    { commission: 0, inside: 0, outside: 0, banking: 0, cancellation: 0, additional: 0 }
+  );
+  const earnedCharges =
+    chargesByCategory.commission +
+    chargesByCategory.inside +
+    chargesByCategory.outside +
+    chargesByCategory.banking +
+    chargesByCategory.cancellation;
 
   return (
     <div className="space-y-6">
@@ -220,6 +258,39 @@ export default function CodCashoutPage() {
         <StatCard title="Total Charges" value={formatCurrency(totals.charges)} icon={<Truck className="h-4 w-4 text-orange-500" />} />
         <StatCard title="Total Entries" value={String(cashouts.length)} icon={<Truck className="h-4 w-4 text-purple-500" />} />
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Charges Earned by Category</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-3 text-sm">
+            {[
+              { label: 'Commission', value: chargesByCategory.commission, tone: 'text-emerald-700' },
+              { label: 'Inside Valley', value: chargesByCategory.inside, tone: 'text-emerald-700' },
+              { label: 'Outside Valley', value: chargesByCategory.outside, tone: 'text-emerald-700' },
+              { label: 'Banking', value: chargesByCategory.banking, tone: 'text-emerald-700' },
+              { label: 'Cancellation', value: chargesByCategory.cancellation, tone: 'text-emerald-700' },
+              { label: 'Additional (excluded from P&L)', value: chargesByCategory.additional, tone: 'text-muted-foreground' },
+            ].map((c) => (
+              <div key={c.label} className="rounded-md border p-3">
+                <p className="text-xs text-muted-foreground">{c.label}</p>
+                <p className={`mt-1 text-base font-semibold ${c.tone}`}>
+                  {formatCurrency(c.value)}
+                </p>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex items-center justify-between rounded-md border-2 border-emerald-200 bg-emerald-50 px-3 py-2">
+            <span className="text-sm font-semibold text-emerald-900">
+              Earned charges (counted as income in P&L)
+            </span>
+            <span className="text-base font-bold text-emerald-700">
+              {formatCurrency(earnedCharges)}
+            </span>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -278,26 +349,27 @@ export default function CodCashoutPage() {
                         </td>
                         <td className="py-3 px-3 text-right">
                           <div className="flex justify-end items-center gap-1">
-                            <AttachmentManager entityType="cod_cashout" entityId={c.id} compact />
-                            <EntryLogDialog
-                              module="cod_cashouts"
+                            <EntryActionsSheet
+                              title={`COD Cashout — ${c.vendor_name} (${formatDate(c.date)})`}
                               entryId={c.id}
                               companyId={companyId}
+                              module="cod_cashouts"
+                              status={c.status}
+                              approveUrl={`/companies/${companyId}/cod-cashouts/${c.id}/approve`}
+                              rejectUrl={`/companies/${companyId}/cod-cashouts/${c.id}/reject`}
+                              onChanged={loadData}
+                              onEdit={() => openEdit(c)}
+                              details={[
+                                { label: 'Vendor', value: c.vendor_name },
+                                { label: 'Date', value: formatDate(c.date) },
+                                { label: 'COD Payment', value: formatCurrency(Number(c.total_cod_payment)) },
+                                { label: 'Charges', value: formatCurrency(charges) },
+                                { label: 'Net Cashout', value: formatCurrency(Number(c.cashout_amount)) },
+                                { label: 'Method', value: c.payment_method || '—' },
+                                { label: 'Reference', value: c.reference_no || '—' },
+                                { label: 'Description', value: c.description || '—' },
+                              ]}
                             />
-                            {c.status !== 'completed' && canApprove && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="text-emerald-600"
-                                onClick={() => handleApprove(c.id)}
-                                title="Approve"
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                              </Button>
-                            )}
-                            <Button size="sm" variant="ghost" onClick={() => openEdit(c)}>
-                              <Pencil className="h-3.5 w-3.5" />
-                            </Button>
                             <Button
                               size="sm"
                               variant="ghost"
@@ -312,6 +384,34 @@ export default function CodCashoutPage() {
                     );
                   })}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 bg-muted/40 font-semibold">
+                    <td className="py-3 px-3" colSpan={2}>
+                      Total — {cashouts.length} {cashouts.length === 1 ? 'entry' : 'entries'}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      {formatCurrency(cashouts.reduce((s, c) => s + Number(c.total_cod_payment ?? 0), 0))}
+                    </td>
+                    <td className="py-3 px-3 text-right text-orange-700">
+                      {formatCurrency(
+                        cashouts.reduce(
+                          (s, c) =>
+                            s +
+                            Number(c.inside_valley_charges ?? 0) +
+                            Number(c.outside_valley_charges ?? 0) +
+                            Number(c.banking_charges ?? 0) +
+                            Number(c.cancellation_charges ?? 0) +
+                            Number(c.additional_charges ?? 0),
+                          0
+                        )
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      {formatCurrency(cashouts.reduce((s, c) => s + Number(c.cashout_amount ?? 0), 0))}
+                    </td>
+                    <td className="py-3 px-3" colSpan={2} />
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}
@@ -326,13 +426,28 @@ export default function CodCashoutPage() {
           <form onSubmit={handleSave} className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
-                <Label>Vendor / Client Name</Label>
-                <Input
+                <Label>Vendor / Client</Label>
+                <Select
                   value={form.vendor_name}
-                  onChange={(e) => setForm({ ...form, vendor_name: e.target.value })}
-                  placeholder="e.g. Daraz, Sastodeal"
-                  required
-                />
+                  onValueChange={(v) => setForm({ ...form, vendor_name: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select vendor / client" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {vendors.length === 0 ? (
+                      <div className="px-3 py-2 text-xs text-muted-foreground">
+                        No vendors/clients — add them in Vendors / Clients first.
+                      </div>
+                    ) : (
+                      vendors.map((v) => (
+                        <SelectItem key={v.id} value={v.name}>
+                          {v.name}
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-2">
                 <Label>Date</Label>
@@ -477,6 +592,13 @@ export default function CodCashoutPage() {
                 rows={2}
               />
             </div>
+
+            <AttachmentsInput
+              entityType="cod_cashouts"
+              entityId={editingId}
+              pendingFiles={pendingFiles}
+              onPendingChange={setPendingFiles}
+            />
 
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)} disabled={saving}>

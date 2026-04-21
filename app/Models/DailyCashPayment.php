@@ -20,6 +20,7 @@ class DailyCashPayment extends Model
         'amount',
         'category',
         'description',
+        'lines',
         'payment_method',
         'reference_no',
         'status',
@@ -32,6 +33,7 @@ class DailyCashPayment extends Model
     protected $casts = [
         'date' => 'date',
         'amount' => 'decimal:2',
+        'lines' => 'array',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];

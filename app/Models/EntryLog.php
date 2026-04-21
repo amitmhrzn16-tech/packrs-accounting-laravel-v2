@@ -12,6 +12,17 @@ class EntryLog extends Model
 
     public $timestamps = false;
 
+    protected static function booted(): void
+    {
+        static::deleting(function () {
+            throw new \RuntimeException('Entry logs are immutable and cannot be deleted.');
+        });
+
+        static::updating(function () {
+            throw new \RuntimeException('Entry logs are immutable and cannot be updated.');
+        });
+    }
+
     protected $fillable = [
         'company_id',
         'module',

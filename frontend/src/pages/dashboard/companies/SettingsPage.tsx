@@ -11,15 +11,28 @@ import {
   Banknote,
   Trash2,
   Plus,
+  ShieldCheck,
+  Pencil,
+  FolderTree,
+  Wallet,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatDate } from '@/lib/utils';
+import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Select,
   SelectContent,
@@ -28,6 +41,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { SUPPORTED_CURRENCIES } from '@/lib/utils';
+import { FEATURE_LABELS } from '@/lib/company-features';
 
 interface CompanySettings {
   id: number;
@@ -57,8 +71,57 @@ interface LineItem {
   amount: string;
 }
 
+type ModuleAction = 'view' | 'add' | 'edit' | 'delete' | 'approve' | 'comments';
+
+interface RoleDetail {
+  key: string;
+  label: string;
+  is_system: boolean;
+}
+
+interface CompanyUserRow {
+  user_id: string;
+  name: string;
+  email: string;
+  global_role: string;
+  role: string;
+  modules: Record<string, ModuleAction[]>;
+}
+
+interface PermissionsData {
+  data: CompanyUserRow[];
+  available_roles: string[];
+  role_details: RoleDetail[];
+  available_modules: string[];
+  core_modules: string[];
+  available_actions: ModuleAction[];
+}
+
+const ACTION_LABELS: Record<ModuleAction, string> = {
+  view: 'View',
+  add: 'Add',
+  edit: 'Edit',
+  delete: 'Delete',
+  approve: 'Approve',
+  comments: 'Comments',
+};
+
+const ROLE_LABELS: Record<string, string> = {
+  company_admin: 'Company Admin',
+  accountant: 'Accountant',
+  viewer: 'Viewer',
+};
+
+function labelForRole(key: string, map?: Record<string, string>) {
+  return map?.[key] ?? ROLE_LABELS[key] ?? key;
+}
+
+const MODULE_LABELS = FEATURE_LABELS;
+
 export default function SettingsPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const { user: currentUser } = useAuth();
+  const isSuperAdmin = currentUser?.role === 'super_admin';
   const [company, setCompany] = useState<CompanySettings | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -214,7 +277,10 @@ export default function SettingsPage() {
           <TabsTrigger value="company">Company Info</TabsTrigger>
           <TabsTrigger value="branding">Branding &amp; Contact</TabsTrigger>
           <TabsTrigger value="payroll">Payroll &amp; Cash</TabsTrigger>
+          <TabsTrigger value="categories">Categories</TabsTrigger>
+          <TabsTrigger value="payment-methods">Payment Methods</TabsTrigger>
           <TabsTrigger value="integrations">Integrations</TabsTrigger>
+          {isSuperAdmin && <TabsTrigger value="permissions">Permissions</TabsTrigger>}
         </TabsList>
 
         {/* Company Info */}
@@ -400,6 +466,23 @@ export default function SettingsPage() {
           </Card>
         </TabsContent>
 
+        {/* Categories */}
+        <TabsContent value="categories">
+          <CategoriesTab companyId={companyId!} />
+        </TabsContent>
+
+        {/* Payment Methods */}
+        <TabsContent value="payment-methods">
+          <PaymentMethodsTab companyId={companyId!} />
+        </TabsContent>
+
+        {/* Permissions (super_admin only) */}
+        {isSuperAdmin && (
+          <TabsContent value="permissions">
+            <PermissionsTab companyId={companyId!} />
+          </TabsContent>
+        )}
+
         {/* Integrations */}
         <TabsContent value="integrations">
           <Card>
@@ -458,6 +541,1066 @@ export default function SettingsPage() {
         </Card>
       )}
     </div>
+  );
+}
+
+function PermissionsTab({ companyId }: { companyId: string }) {
+  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<CompanyUserRow[]>([]);
+  const [availableRoles, setAvailableRoles] = useState<string[]>([]);
+  const [roleDetails, setRoleDetails] = useState<RoleDetail[]>([]);
+  const [availableModules, setAvailableModules] = useState<string[]>([]);
+  const [coreModules, setCoreModules] = useState<string[]>([]);
+  const [availableActions, setAvailableActions] = useState<ModuleAction[]>([
+    'view',
+    'add',
+    'edit',
+    'delete',
+    'approve',
+    'comments',
+  ]);
+  const [addOpen, setAddOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<CompanyUserRow | null>(null);
+
+  const roleLabelMap: Record<string, string> = Object.fromEntries(
+    roleDetails.map((r) => [r.key, r.label])
+  );
+
+  useEffect(() => {
+    load();
+  }, [companyId]);
+
+  async function load() {
+    try {
+      setLoading(true);
+      const res = await api.get<PermissionsData>(`/companies/${companyId}/company-users`);
+      setRows(res.data.data);
+      setAvailableRoles(res.data.available_roles);
+      setRoleDetails(res.data.role_details ?? []);
+      setAvailableModules(res.data.available_modules);
+      setCoreModules(res.data.core_modules);
+      if (Array.isArray(res.data.available_actions)) {
+        setAvailableActions(res.data.available_actions);
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to load permissions');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRemove(userId: string) {
+    if (!confirm('Remove this user from the company? They will lose all access.')) return;
+    try {
+      await api.delete(`/companies/${companyId}/company-users/${userId}`);
+      toast.success('User removed');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to remove user');
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+    <RolesManager companyId={companyId} onRolesChanged={load} />
+    <Card>
+      <CardHeader>
+        <div className="flex items-center justify-between">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ShieldCheck className="h-4 w-4" /> User Permissions
+          </CardTitle>
+          <Button size="sm" onClick={() => setAddOpen(true)}>
+            <Plus className="mr-1 h-3.5 w-3.5" /> Add User
+          </Button>
+        </div>
+      </CardHeader>
+      <CardContent>
+        <p className="mb-3 text-xs text-muted-foreground">
+          Grant users access to this company and pick which modules they can use. Only
+          super admins can change these settings.
+        </p>
+        {loading ? (
+          <div className="space-y-2">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-12 rounded bg-muted animate-pulse" />
+            ))}
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="py-8 text-center text-sm text-muted-foreground">
+            No users have access to this company yet.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b text-left text-xs text-muted-foreground">
+                  <th className="py-2 px-3 font-semibold">Name</th>
+                  <th className="py-2 px-3 font-semibold">Role</th>
+                  <th className="py-2 px-3 font-semibold">Modules</th>
+                  <th className="py-2 px-3 text-right font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.user_id} className="border-b last:border-0 hover:bg-muted/40">
+                    <td className="py-3 px-3">
+                      <div className="font-medium">{r.name}</div>
+                      <div className="text-xs text-muted-foreground">{r.email}</div>
+                    </td>
+                    <td className="py-3 px-3">
+                      <Badge variant="secondary">{labelForRole(r.role, roleLabelMap)}</Badge>
+                    </td>
+                    <td className="py-3 px-3">
+                      {r.global_role === 'super_admin' ? (
+                        <span className="text-xs text-muted-foreground">All (super admin)</span>
+                      ) : Object.keys(r.modules).length === 0 ? (
+                        <span className="text-xs text-muted-foreground">None</span>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {Object.entries(r.modules).map(([m, acts]) => (
+                            <Badge key={m} variant="outline" className="text-[10px]">
+                              {MODULE_LABELS[m] ?? m} · {acts.length}/6
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setEditingUser(r)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-red-600 hover:text-red-700"
+                        onClick={() => handleRemove(r.user_id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+
+      <AddUserDialog
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        companyId={companyId}
+        availableRoles={availableRoles}
+        roleLabelMap={roleLabelMap}
+        availableModules={availableModules}
+        coreModules={coreModules}
+        availableActions={availableActions}
+        onSaved={load}
+      />
+
+      <EditUserDialog
+        user={editingUser}
+        onClose={() => setEditingUser(null)}
+        companyId={companyId}
+        availableRoles={availableRoles}
+        roleLabelMap={roleLabelMap}
+        availableModules={availableModules}
+        coreModules={coreModules}
+        availableActions={availableActions}
+        onSaved={load}
+      />
+    </Card>
+    </div>
+  );
+}
+
+function RolesManager({
+  companyId,
+  onRolesChanged,
+}: {
+  companyId: string;
+  onRolesChanged: () => void;
+}) {
+  const [roles, setRoles] = useState<RoleDetail[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [newLabel, setNewLabel] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editLabel, setEditLabel] = useState('');
+
+  useEffect(() => {
+    load();
+  }, [companyId]);
+
+  async function load() {
+    try {
+      setLoading(true);
+      const res = await api.get<{ data: (RoleDetail & { id: string })[] }>(
+        `/companies/${companyId}/company-roles`
+      );
+      setRoles(res.data.data);
+    } catch {
+      toast.error('Failed to load roles');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleAdd(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newLabel.trim()) return;
+    try {
+      setSaving(true);
+      await api.post(`/companies/${companyId}/company-roles`, { label: newLabel.trim() });
+      toast.success('Role added');
+      setNewLabel('');
+      await load();
+      onRolesChanged();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to add role');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSaveEdit(id: string) {
+    try {
+      await api.put(`/companies/${companyId}/company-roles/${id}`, { label: editLabel.trim() });
+      toast.success('Role renamed');
+      setEditingId(null);
+      await load();
+      onRolesChanged();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to rename');
+    }
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm('Delete this role?')) return;
+    try {
+      await api.delete(`/companies/${companyId}/company-roles/${id}`);
+      toast.success('Role deleted');
+      await load();
+      onRolesChanged();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to delete');
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <ShieldCheck className="h-4 w-4" /> Roles
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <p className="text-xs text-muted-foreground">
+          Roles are labels you assign to users in this company. Actual permissions are set per
+          user in the matrix below. System roles can't be renamed or deleted.
+        </p>
+        <form onSubmit={handleAdd} className="grid grid-cols-[1fr_auto] gap-2">
+          <Input
+            value={newLabel}
+            onChange={(e) => setNewLabel(e.target.value)}
+            placeholder="New role name (e.g. Manager, Auditor)"
+          />
+          <Button type="submit" disabled={saving || !newLabel.trim()}>
+            <Plus className="mr-1 h-3.5 w-3.5" /> Add Role
+          </Button>
+        </form>
+
+        {loading ? (
+          <div className="space-y-2">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-8 rounded bg-muted animate-pulse" />
+            ))}
+          </div>
+        ) : (
+          <ul className="divide-y rounded-md border">
+            {roles.map((r: any) => (
+              <li key={r.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                {editingId === r.id ? (
+                  <>
+                    <Input
+                      value={editLabel}
+                      onChange={(e) => setEditLabel(e.target.value)}
+                      className="flex-1"
+                    />
+                    <Button size="sm" onClick={() => handleSaveEdit(r.id)}>
+                      Save
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                      Cancel
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-sm">{r.label}</span>
+                      {r.is_system && (
+                        <Badge variant="outline" className="text-[9px]">
+                          system
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {!r.is_system && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setEditingId(r.id);
+                              setEditLabel(r.label);
+                            }}
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-red-600 hover:text-red-700"
+                            onClick={() => handleDelete(r.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+interface CandidateUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+}
+
+function AddUserDialog({
+  open,
+  onClose,
+  companyId,
+  availableRoles,
+  roleLabelMap,
+  availableModules,
+  coreModules,
+  availableActions,
+  onSaved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  companyId: string;
+  availableRoles: string[];
+  roleLabelMap: Record<string, string>;
+  availableModules: string[];
+  coreModules: string[];
+  availableActions: ModuleAction[];
+  onSaved: () => void;
+}) {
+  const [candidates, setCandidates] = useState<CandidateUser[]>([]);
+  const [userId, setUserId] = useState('');
+  const [role, setRole] = useState('');
+  const [grants, setGrants] = useState<Record<string, ModuleAction[]>>({});
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setUserId('');
+    setRole(availableRoles[0] ?? '');
+    setGrants({});
+    loadCandidates();
+  }, [open]);
+
+  async function loadCandidates() {
+    try {
+      const res = await api.get<{ data: CandidateUser[] }>(
+        `/companies/${companyId}/company-users/candidates`
+      );
+      setCandidates(res.data.data);
+    } catch {
+      toast.error('Failed to load users');
+    }
+  }
+
+  async function handleSave() {
+    if (!userId || !role) {
+      toast.error('Select a user and role');
+      return;
+    }
+    try {
+      setSaving(true);
+      await api.post(`/companies/${companyId}/company-users`, {
+        user_id: userId,
+        role,
+        modules: grants,
+      });
+      toast.success('User added');
+      onSaved();
+      onClose();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to add user');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Add User to Company</DialogTitle>
+          <DialogDescription>
+            Pick an existing user, assign a role, and choose which modules they can access.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label>User</Label>
+            <Select value={userId} onValueChange={setUserId}>
+              <SelectTrigger>
+                <SelectValue placeholder="Select a user" />
+              </SelectTrigger>
+              <SelectContent>
+                {candidates.length === 0 ? (
+                  <div className="px-3 py-2 text-xs text-muted-foreground">
+                    No users available
+                  </div>
+                ) : (
+                  candidates.map((u) => (
+                    <SelectItem key={u.id} value={u.id}>
+                      {u.name} — {u.email}
+                    </SelectItem>
+                  ))
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label>Role</Label>
+            <Select value={role} onValueChange={setRole}>
+              <SelectTrigger>
+                <SelectValue placeholder="Select a role" />
+              </SelectTrigger>
+              <SelectContent>
+                {availableRoles.map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {labelForRole(r, roleLabelMap)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <ModulePicker
+            availableModules={availableModules}
+            coreModules={coreModules}
+            availableActions={availableActions}
+            grants={grants}
+            onChange={setGrants}
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onClose} disabled={saving}>
+              Cancel
+            </Button>
+            <Button onClick={handleSave} disabled={saving}>
+              {saving ? 'Adding...' : 'Add User'}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditUserDialog({
+  user,
+  onClose,
+  companyId,
+  availableRoles,
+  roleLabelMap,
+  availableModules,
+  coreModules,
+  availableActions,
+  onSaved,
+}: {
+  user: CompanyUserRow | null;
+  onClose: () => void;
+  companyId: string;
+  availableRoles: string[];
+  roleLabelMap: Record<string, string>;
+  availableModules: string[];
+  coreModules: string[];
+  availableActions: ModuleAction[];
+  onSaved: () => void;
+}) {
+  const [role, setRole] = useState('');
+  const [grants, setGrants] = useState<Record<string, ModuleAction[]>>({});
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    setRole(user.role);
+    setGrants({ ...(user.modules ?? {}) });
+  }, [user]);
+
+  async function handleSave() {
+    if (!user) return;
+    try {
+      setSaving(true);
+      await api.put(`/companies/${companyId}/company-users/${user.user_id}`, {
+        role,
+        modules: grants,
+      });
+      toast.success('Permissions updated');
+      onSaved();
+      onClose();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to update');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={Boolean(user)} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Edit Permissions — {user?.name}</DialogTitle>
+          <DialogDescription>
+            Update this user's role and module access for this company.
+          </DialogDescription>
+        </DialogHeader>
+        {user?.global_role === 'super_admin' ? (
+          <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            This user is a super admin and always has full access — module toggles are
+            ignored.
+          </div>
+        ) : null}
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label>Role</Label>
+            <Select value={role} onValueChange={setRole}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {availableRoles.map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {labelForRole(r, roleLabelMap)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <ModulePicker
+            availableModules={availableModules}
+            coreModules={coreModules}
+            availableActions={availableActions}
+            grants={grants}
+            onChange={setGrants}
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onClose} disabled={saving}>
+              Cancel
+            </Button>
+            <Button onClick={handleSave} disabled={saving}>
+              {saving ? 'Saving...' : 'Save'}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ModulePicker({
+  availableModules,
+  coreModules,
+  availableActions,
+  grants,
+  onChange,
+}: {
+  availableModules: string[];
+  coreModules: string[];
+  availableActions: ModuleAction[];
+  grants: Record<string, ModuleAction[]>;
+  onChange: (next: Record<string, ModuleAction[]>) => void;
+}) {
+  function setActions(module: string, actions: ModuleAction[]) {
+    const next = { ...grants };
+    if (actions.length === 0) {
+      delete next[module];
+    } else {
+      next[module] = actions;
+    }
+    onChange(next);
+  }
+
+  function toggleAction(module: string, action: ModuleAction) {
+    const current = grants[module] ?? [];
+    if (current.includes(action)) {
+      setActions(module, current.filter((a) => a !== action));
+    } else {
+      setActions(module, [...current, action]);
+    }
+  }
+
+  function toggleAll(module: string, allOn: boolean) {
+    setActions(module, allOn ? [] : [...availableActions]);
+  }
+
+  return (
+    <div className="space-y-2">
+      <Label>Module Permissions</Label>
+      <div className="max-h-[55vh] overflow-auto rounded-md border">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b bg-muted/60 text-left">
+              <th className="py-2 px-3 font-semibold">Module</th>
+              {availableActions.map((a) => (
+                <th key={a} className="px-2 py-2 text-center font-semibold capitalize">
+                  {ACTION_LABELS[a] ?? a}
+                </th>
+              ))}
+              <th className="px-2 py-2 text-center font-semibold">All</th>
+            </tr>
+          </thead>
+          <tbody>
+            {availableModules.map((key) => {
+              const isCore = coreModules.includes(key);
+              const current = grants[key] ?? [];
+              const allOn = availableActions.every((a) => current.includes(a));
+              return (
+                <tr key={key} className="border-b last:border-0 hover:bg-muted/30">
+                  <td className="py-2 px-3">
+                    <div className="flex items-center gap-2">
+                      <span>{MODULE_LABELS[key] ?? key}</span>
+                      {isCore && (
+                        <Badge variant="outline" className="text-[9px]">
+                          always on
+                        </Badge>
+                      )}
+                    </div>
+                  </td>
+                  {availableActions.map((a) => (
+                    <td key={a} className="px-2 py-2 text-center">
+                      <input
+                        type="checkbox"
+                        checked={current.includes(a)}
+                        onChange={() => toggleAction(key, a)}
+                        className="h-4 w-4 rounded border-input"
+                      />
+                    </td>
+                  ))}
+                  <td className="px-2 py-2 text-center">
+                    <input
+                      type="checkbox"
+                      checked={allOn}
+                      onChange={() => toggleAll(key, allOn)}
+                      className="h-4 w-4 rounded border-input"
+                    />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+interface CategoryRow {
+  id: string;
+  name: string;
+  type: 'income' | 'expense';
+  parent_id?: string | null;
+}
+
+function CategoriesTab({ companyId }: { companyId: string }) {
+  const [loading, setLoading] = useState(true);
+  const [categories, setCategories] = useState<CategoryRow[]>([]);
+  const [name, setName] = useState('');
+  const [type, setType] = useState<'income' | 'expense'>('expense');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    load();
+  }, [companyId]);
+
+  async function load() {
+    try {
+      setLoading(true);
+      const [incRes, expRes] = await Promise.all([
+        api.get(`/companies/${companyId}/categories?type=income`),
+        api.get(`/companies/${companyId}/categories?type=expense`),
+      ]);
+      const inc = incRes.data?.data ?? incRes.data;
+      const exp = expRes.data?.data ?? expRes.data;
+      const flat: CategoryRow[] = [];
+      const pushWithChildren = (nodes: any[], t: 'income' | 'expense') => {
+        for (const n of Array.isArray(nodes) ? nodes : []) {
+          flat.push({ id: String(n.id), name: n.name, type: t, parent_id: n.parent_id ?? null });
+          if (Array.isArray(n.children)) pushWithChildren(n.children, t);
+        }
+      };
+      pushWithChildren(inc, 'income');
+      pushWithChildren(exp, 'expense');
+      setCategories(flat);
+    } catch {
+      toast.error('Failed to load categories');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleAdd(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    try {
+      setSaving(true);
+      await api.post(`/companies/${companyId}/categories`, { name: name.trim(), type });
+      toast.success('Category added');
+      setName('');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to add category');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm('Delete this category?')) return;
+    try {
+      await api.delete(`/companies/${companyId}/categories/${id}`);
+      toast.success('Deleted');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to delete');
+    }
+  }
+
+  const income = categories.filter((c) => c.type === 'income');
+  const expense = categories.filter((c) => c.type === 'expense');
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <FolderTree className="h-4 w-4" /> Categories
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <form onSubmit={handleAdd} className="grid grid-cols-[1fr_180px_auto] gap-2">
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Category name"
+          />
+          <Select value={type} onValueChange={(v) => setType(v as 'income' | 'expense')}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="income">Income</SelectItem>
+              <SelectItem value="expense">Expense</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button type="submit" disabled={saving || !name.trim()}>
+            <Plus className="mr-1 h-3.5 w-3.5" /> Add
+          </Button>
+        </form>
+
+        {loading ? (
+          <div className="space-y-2">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-8 rounded bg-muted animate-pulse" />
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <CategoryList title="Income" rows={income} onDelete={handleDelete} />
+            <CategoryList title="Expense" rows={expense} onDelete={handleDelete} />
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function CategoryList({
+  title,
+  rows,
+  onDelete,
+}: {
+  title: string;
+  rows: CategoryRow[];
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <div className="rounded-md border">
+      <div className="border-b bg-muted/40 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        {title} ({rows.length})
+      </div>
+      {rows.length === 0 ? (
+        <div className="px-3 py-6 text-center text-xs text-muted-foreground">
+          No {title.toLowerCase()} categories
+        </div>
+      ) : (
+        <ul className="divide-y">
+          {rows.map((c) => (
+            <li key={c.id} className="flex items-center justify-between px-3 py-2 text-sm">
+              <span className={c.parent_id ? 'pl-4 text-muted-foreground' : 'font-medium'}>
+                {c.parent_id && '↳ '}
+                {c.name}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-red-600 hover:text-red-700"
+                onClick={() => onDelete(c.id)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+interface PaymentMethodRow {
+  id: string;
+  key: string;
+  label: string;
+  opening_balance: number;
+  is_active: boolean;
+}
+
+function PaymentMethodsTab({ companyId }: { companyId: string }) {
+  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<PaymentMethodRow[]>([]);
+  const [label, setLabel] = useState('');
+  const [openingBalance, setOpeningBalance] = useState('0');
+  const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({ label: '', opening_balance: '0', is_active: true });
+
+  useEffect(() => {
+    load();
+  }, [companyId]);
+
+  async function load() {
+    try {
+      setLoading(true);
+      const res = await api.get(`/companies/${companyId}/payment-methods`);
+      const p = res.data?.data ?? res.data;
+      setRows(Array.isArray(p) ? p : []);
+    } catch {
+      toast.error('Failed to load payment methods');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleAdd(e: React.FormEvent) {
+    e.preventDefault();
+    if (!label.trim()) return;
+    try {
+      setSaving(true);
+      await api.post(`/companies/${companyId}/payment-methods`, {
+        label: label.trim(),
+        opening_balance: parseFloat(openingBalance) || 0,
+      });
+      toast.success('Payment method added');
+      setLabel('');
+      setOpeningBalance('0');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to add');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm('Delete this payment method?')) return;
+    try {
+      await api.delete(`/companies/${companyId}/payment-methods/${id}`);
+      toast.success('Deleted');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to delete');
+    }
+  }
+
+  function openEdit(m: PaymentMethodRow) {
+    setEditingId(m.id);
+    setEditForm({
+      label: m.label,
+      opening_balance: String(m.opening_balance ?? 0),
+      is_active: m.is_active,
+    });
+  }
+
+  async function handleSaveEdit() {
+    if (!editingId) return;
+    try {
+      await api.put(`/companies/${companyId}/payment-methods/${editingId}`, {
+        label: editForm.label.trim(),
+        opening_balance: parseFloat(editForm.opening_balance) || 0,
+        is_active: editForm.is_active,
+      });
+      toast.success('Updated');
+      setEditingId(null);
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to update');
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Wallet className="h-4 w-4" /> Payment Methods
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <form onSubmit={handleAdd} className="grid grid-cols-[1fr_180px_auto] gap-2">
+          <Input
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="Method name (e.g. Esewa, Khalti)"
+          />
+          <Input
+            type="number"
+            step="0.01"
+            value={openingBalance}
+            onChange={(e) => setOpeningBalance(e.target.value)}
+            placeholder="Opening balance"
+          />
+          <Button type="submit" disabled={saving || !label.trim()}>
+            <Plus className="mr-1 h-3.5 w-3.5" /> Add
+          </Button>
+        </form>
+
+        {loading ? (
+          <div className="space-y-2">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-10 rounded bg-muted animate-pulse" />
+            ))}
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="py-6 text-center text-sm text-muted-foreground">
+            No custom payment methods yet. Add one above.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b text-left text-xs text-muted-foreground">
+                  <th className="py-2 px-3 font-semibold">Method</th>
+                  <th className="py-2 px-3 font-semibold text-right">Opening Balance</th>
+                  <th className="py-2 px-3 font-semibold">Active</th>
+                  <th className="py-2 px-3 font-semibold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((m) =>
+                  editingId === m.id ? (
+                    <tr key={m.id} className="border-b bg-muted/40">
+                      <td className="py-2 px-3">
+                        <Input
+                          value={editForm.label}
+                          onChange={(e) => setEditForm({ ...editForm, label: e.target.value })}
+                        />
+                      </td>
+                      <td className="py-2 px-3">
+                        <Input
+                          type="number"
+                          step="0.01"
+                          value={editForm.opening_balance}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, opening_balance: e.target.value })
+                          }
+                          className="text-right"
+                        />
+                      </td>
+                      <td className="py-2 px-3">
+                        <input
+                          type="checkbox"
+                          checked={editForm.is_active}
+                          onChange={(e) =>
+                            setEditForm({ ...editForm, is_active: e.target.checked })
+                          }
+                          className="h-4 w-4 rounded border-input"
+                        />
+                      </td>
+                      <td className="py-2 px-3 text-right">
+                        <Button size="sm" onClick={handleSaveEdit}>
+                          Save
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setEditingId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr key={m.id} className="border-b last:border-0 hover:bg-muted/40">
+                      <td className="py-3 px-3 font-medium">{m.label}</td>
+                      <td className="py-3 px-3 text-right">
+                        {Number(m.opening_balance).toLocaleString(undefined, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </td>
+                      <td className="py-3 px-3">
+                        <Badge variant={m.is_active ? 'default' : 'outline'}>
+                          {m.is_active ? 'Active' : 'Inactive'}
+                        </Badge>
+                      </td>
+                      <td className="py-3 px-3 text-right">
+                        <Button size="sm" variant="ghost" onClick={() => openEdit(m)}>
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-red-600 hover:text-red-700"
+                          onClick={() => handleDelete(m.id)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </td>
+                    </tr>
+                  )
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

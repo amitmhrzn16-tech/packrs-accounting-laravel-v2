@@ -60,4 +60,21 @@ class UploadController extends Controller
 
         return response()->json($attachments);
     }
+
+    /**
+     * Delete an attachment by id.
+     */
+    public function destroy(Request $request, $id)
+    {
+        $attachment = Attachment::findOrFail($id);
+
+        if ($attachment->url) {
+            $relative = ltrim(str_replace('/storage/', '', $attachment->url), '/');
+            Storage::disk('public')->delete($relative);
+        }
+
+        $attachment->delete();
+
+        return response()->json(['message' => 'Attachment deleted']);
+    }
 }

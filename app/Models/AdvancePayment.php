@@ -34,9 +34,28 @@ class AdvancePayment extends Model
         'amount' => 'decimal:2',
         'date' => 'date',
         'recovered_amount' => 'decimal:2',
+        'interest_rate' => 'decimal:2',
+        'monthly_deduction' => 'decimal:2',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
+
+    protected $appends = ['recovered', 'remaining', 'staff_name'];
+
+    public function getRecoveredAttribute(): float
+    {
+        return (float) ($this->attributes['recovered_amount'] ?? 0);
+    }
+
+    public function getRemainingAttribute(): float
+    {
+        return max(0.0, (float) $this->amount - (float) ($this->attributes['recovered_amount'] ?? 0));
+    }
+
+    public function getStaffNameAttribute(): ?string
+    {
+        return $this->relationLoaded('staff') ? optional($this->staff)->name : null;
+    }
 
     public function company(): BelongsTo
     {

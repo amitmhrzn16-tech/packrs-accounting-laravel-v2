@@ -15,6 +15,8 @@ class ContraEntry extends Model
         'company_id',
         'date',
         'reference',
+        'from_method',
+        'to_method',
         'from_account_id',
         'to_account_id',
         'amount',

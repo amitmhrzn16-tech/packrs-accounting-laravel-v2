@@ -95,10 +95,19 @@ export function useAuth() {
 
 /**
  * Only super_admin, company_admin, and accountant roles can approve
- * income / expense / advance / daily cash / cod cashout entries.
+ * income / expense / daily cash / cod cashout entries.
  */
 export function useCanApprove(): boolean {
   const { user } = useAuth();
   if (!user) return false;
   return ['super_admin', 'company_admin', 'accountant'].includes(user.role);
+}
+
+/**
+ * Advances require admin sign-off — only super_admin and company_admin.
+ */
+export function useCanApproveAdvances(): boolean {
+  const { user } = useAuth();
+  if (!user) return false;
+  return ['super_admin', 'company_admin'].includes(user.role);
 }

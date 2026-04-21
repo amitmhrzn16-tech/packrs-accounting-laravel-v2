@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Coins } from 'lucide-react';
-import AttachmentManager from '@/components/AttachmentManager';
-import EntryLogDialog from '@/components/EntryLogDialog';
-import { useCanApprove } from '@/contexts/AuthContext';
+import { Plus, Trash2, Coins } from 'lucide-react';
+import EntryActionsSheet from '@/components/EntryActionsSheet';
+import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -27,14 +26,23 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
+interface CashLine {
+  payment_method: string;
+  category: string;
+  description: string;
+  amount: string;
+}
+
 interface DailyCash {
   id: number;
   staff_id: number;
   staff_name: string;
   date: string;
   category: string;
+  payment_method?: string;
   amount: number;
   description: string;
+  lines?: Array<{ payment_method?: string; category?: string; description?: string; amount: number }>;
   status: 'pending' | 'approved' | 'rejected';
 }
 
@@ -45,17 +53,24 @@ interface Staff {
 
 const today = () => new Date().toISOString().split('T')[0];
 
+const PAYMENT_METHODS = ['cash', 'bank', 'esewa', 'fonepay', 'cheque'];
+const CATEGORIES = ['fuel', 'food', 'maintenance', 'supplies', 'other'];
+
+const emptyLine = (): CashLine => ({
+  payment_method: 'cash',
+  category: 'fuel',
+  description: '',
+  amount: '',
+});
+
 const emptyForm = {
   staff_id: '',
   date: today(),
-  category: 'fuel',
-  amount: '',
-  description: '',
+  lines: [emptyLine()] as CashLine[],
 };
 
 export default function DailyCashPage() {
   const { companyId } = useParams<{ companyId: string }>();
-  const canApprove = useCanApprove();
   const [entries, setEntries] = useState<DailyCash[]>([]);
   const [staffList, setStaffList] = useState<Staff[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -63,6 +78,7 @@ export default function DailyCashPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [filters, setFilters] = useState({
     date: '',
     start_date: '',
@@ -102,44 +118,98 @@ export default function DailyCashPage() {
 
   function openCreate() {
     setEditingId(null);
-    setForm({ ...emptyForm, date: today() });
+    setForm({ staff_id: '', date: today(), lines: [emptyLine()] });
+    setPendingFiles([]);
     setModalOpen(true);
   }
 
   function openEdit(d: DailyCash) {
     setEditingId(d.id);
+    const lines: CashLine[] = Array.isArray(d.lines) && d.lines.length > 0
+      ? d.lines.map((l) => ({
+          payment_method: l.payment_method ?? d.payment_method ?? 'cash',
+          category: l.category ?? d.category ?? 'fuel',
+          description: l.description ?? '',
+          amount: String(l.amount ?? 0),
+        }))
+      : [{
+          payment_method: d.payment_method ?? 'cash',
+          category: d.category ?? 'fuel',
+          description: d.description ?? '',
+          amount: String(d.amount ?? ''),
+        }];
     setForm({
       staff_id: String(d.staff_id),
       date: d.date?.split('T')[0] ?? today(),
-      category: d.category,
-      amount: String(d.amount),
-      description: d.description || '',
+      lines,
     });
+    setPendingFiles([]);
     setModalOpen(true);
+  }
+
+  const linesTotal = form.lines.reduce((s, l) => s + (parseFloat(l.amount) || 0), 0);
+
+  function updateLine(idx: number, patch: Partial<CashLine>) {
+    const next = form.lines.map((l, i) => (i === idx ? { ...l, ...patch } : l));
+    setForm({ ...form, lines: next });
+  }
+  function addLine() {
+    setForm({ ...form, lines: [...form.lines, emptyLine()] });
+  }
+  function removeLine(idx: number) {
+    if (form.lines.length <= 1) return;
+    setForm({ ...form, lines: form.lines.filter((_, i) => i !== idx) });
   }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.staff_id || !form.amount) {
-      toast.error('Staff and amount are required');
+    if (!form.staff_id) {
+      toast.error('Staff is required');
+      return;
+    }
+    const cleanLines = form.lines
+      .filter((l) => parseFloat(l.amount) > 0)
+      .map((l) => ({
+        payment_method: l.payment_method,
+        category: l.category,
+        description: l.description || null,
+        amount: parseFloat(l.amount),
+      }));
+    if (cleanLines.length === 0) {
+      toast.error('Add at least one line with an amount');
       return;
     }
     try {
       setSaving(true);
-      const payload = {
+      const first = cleanLines[0];
+      const payload: Record<string, unknown> = {
         staff_id: form.staff_id,
         date: form.date,
-        category: form.category,
-        amount: parseFloat(form.amount),
-        description: form.description,
+        category: first.category,
+        payment_method: first.payment_method,
+        description: cleanLines.length === 1 ? first.description : null,
+        amount: cleanLines.reduce((s, l) => s + l.amount, 0),
+        lines: cleanLines,
+        status: 'pending',
       };
+      let savedId: number | string;
       if (editingId) {
         await api.put(`/companies/${companyId}/daily-cash/${editingId}`, payload);
+        savedId = editingId;
         toast.success('Entry updated');
       } else {
-        await api.post(`/companies/${companyId}/daily-cash`, payload);
+        const res = await api.post(`/companies/${companyId}/daily-cash`, payload);
+        savedId = res.data?.id ?? res.data?.data?.id;
         toast.success('Entry created');
       }
+      if (savedId && pendingFiles.length > 0) {
+        try {
+          await uploadPendingAttachments('daily_cash', savedId, pendingFiles);
+        } catch {
+          toast.error('Entry saved but some attachments failed to upload');
+        }
+      }
+      setPendingFiles([]);
       setModalOpen(false);
       await loadData();
     } catch (err: any) {
@@ -157,20 +227,6 @@ export default function DailyCashPage() {
       await loadData();
     } catch {
       toast.error('Failed to delete');
-    }
-  }
-
-  async function handleStatusChange(id: number, status: 'approved' | 'rejected') {
-    try {
-      if (status === 'approved') {
-        await api.post(`/companies/${companyId}/daily-cash/${id}/approve`);
-      } else {
-        await api.put(`/companies/${companyId}/daily-cash/${id}`, { status });
-      }
-      toast.success(`Entry ${status}`);
-      await loadData();
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Failed to update status');
     }
   }
 
@@ -310,25 +366,24 @@ export default function DailyCashPage() {
                       </td>
                       <td className="py-3 px-3 text-right">
                         <div className="flex justify-end items-center gap-1">
-                          <AttachmentManager entityType="daily_cash" entityId={d.id} compact />
-                          <EntryLogDialog
-                            module="daily_cash"
+                          <EntryActionsSheet
+                            title={`Daily Cash — ${d.staff_name} (${formatDate(d.date)})`}
                             entryId={d.id}
                             companyId={companyId}
+                            module="daily_cash"
+                            status={d.status}
+                            approveUrl={`/companies/${companyId}/daily-cash/${d.id}/approve`}
+                            rejectUrl={`/companies/${companyId}/daily-cash/${d.id}/reject`}
+                            onChanged={loadData}
+                            onEdit={() => openEdit(d)}
+                            details={[
+                              { label: 'Date', value: formatDate(d.date) },
+                              { label: 'Staff', value: d.staff_name },
+                              { label: 'Category', value: d.category },
+                              { label: 'Amount', value: formatCurrency(Number(d.amount)) },
+                              { label: 'Description', value: d.description || '—' },
+                            ]}
                           />
-                          {d.status === 'pending' && canApprove && (
-                            <>
-                              <Button size="sm" variant="ghost" className="text-emerald-600" onClick={() => handleStatusChange(d.id, 'approved')}>
-                                Approve
-                              </Button>
-                              <Button size="sm" variant="ghost" className="text-red-600" onClick={() => handleStatusChange(d.id, 'rejected')}>
-                                Reject
-                              </Button>
-                            </>
-                          )}
-                          <Button size="sm" variant="ghost" onClick={() => openEdit(d)}>
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
                           <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={() => handleDelete(d.id)}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
@@ -337,6 +392,17 @@ export default function DailyCashPage() {
                     </tr>
                   ))}
                 </tbody>
+                <tfoot>
+                  <tr className="border-t-2 bg-muted/40 font-semibold">
+                    <td className="py-3 px-3" colSpan={4}>
+                      Total — {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      {formatCurrency(entries.reduce((s, d) => s + Number(d.amount ?? 0), 0))}
+                    </td>
+                    <td className="py-3 px-3" colSpan={2} />
+                  </tr>
+                </tfoot>
               </table>
             </div>
           )}
@@ -366,39 +432,90 @@ export default function DailyCashPage() {
                 <Input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2">
-                <Label>Category</Label>
-                <Select value={form.category} onValueChange={(v) => setForm({ ...form, category: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="fuel">Fuel</SelectItem>
-                    <SelectItem value="food">Food</SelectItem>
-                    <SelectItem value="maintenance">Maintenance</SelectItem>
-                    <SelectItem value="supplies">Supplies</SelectItem>
-                    <SelectItem value="other">Other</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Amount</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={form.amount}
-                  onChange={(e) => setForm({ ...form, amount: e.target.value })}
-                  required
-                />
-              </div>
-            </div>
             <div className="space-y-2">
-              <Label>Description</Label>
-              <Textarea
-                value={form.description}
-                onChange={(e) => setForm({ ...form, description: e.target.value })}
-              />
+              <div className="flex items-center justify-between">
+                <Label>Lines</Label>
+                <Button type="button" size="sm" variant="outline" onClick={addLine}>
+                  <Plus className="mr-1 h-3.5 w-3.5" /> Add line
+                </Button>
+              </div>
+              <div className="space-y-2 rounded-md border bg-muted/20 p-2">
+                {form.lines.map((line, i) => (
+                  <div key={i} className="rounded border bg-background p-2 space-y-2">
+                    <div className="grid grid-cols-[1fr_1fr_140px_auto] gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-muted-foreground">Payment method</Label>
+                        <Select
+                          value={line.payment_method}
+                          onValueChange={(v) => updateLine(i, { payment_method: v })}
+                        >
+                          <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            {PAYMENT_METHODS.map((m) => (
+                              <SelectItem key={m} value={m} className="capitalize">{m}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-muted-foreground">Category</Label>
+                        <Select
+                          value={line.category}
+                          onValueChange={(v) => updateLine(i, { category: v })}
+                        >
+                          <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            {CATEGORIES.map((c) => (
+                              <SelectItem key={c} value={c} className="capitalize">{c}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-muted-foreground">Amount</Label>
+                        <Input
+                          className="h-8 text-right"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={line.amount}
+                          onChange={(e) => updateLine(i, { amount: e.target.value })}
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="self-end text-red-600"
+                        disabled={form.lines.length <= 1}
+                        onClick={() => removeLine(i)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">Description</Label>
+                      <Input
+                        className="h-8"
+                        placeholder="Optional note for this line"
+                        value={line.description}
+                        onChange={(e) => updateLine(i, { description: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between rounded border-t bg-muted/40 px-2 py-1.5 text-sm">
+                  <span className="font-medium">Total</span>
+                  <span className="font-bold">{formatCurrency(linesTotal)}</span>
+                </div>
+              </div>
             </div>
+            <AttachmentsInput
+              entityType="daily_cash"
+              entityId={editingId}
+              pendingFiles={pendingFiles}
+              onPendingChange={setPendingFiles}
+            />
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)} disabled={saving}>Cancel</Button>
               <Button type="submit" disabled={saving}>{saving ? 'Saving...' : editingId ? 'Update' : 'Create'}</Button>

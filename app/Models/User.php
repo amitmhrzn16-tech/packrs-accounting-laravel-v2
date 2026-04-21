@@ -109,11 +109,19 @@ class User extends Authenticatable
 
     /**
      * Only super_admin, company_admin, and accountant can approve entries
-     * (income, expense, advance, daily cash, cod cashout).
+     * (income, expense, daily cash, cod cashout).
      */
     public function canApprove(): bool
     {
         return in_array($this->role, ['super_admin', 'company_admin', 'accountant']);
+    }
+
+    /**
+     * Advances require admin sign-off — only super_admin and company_admin.
+     */
+    public function canApproveAdvances(): bool
+    {
+        return in_array($this->role, ['super_admin', 'company_admin']);
     }
 
     public function hasCompanyAccess(string $companyId): bool
