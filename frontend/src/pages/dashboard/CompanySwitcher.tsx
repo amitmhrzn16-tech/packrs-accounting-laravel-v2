@@ -14,6 +14,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -71,10 +78,42 @@ export default function CompanySwitcher() {
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [currencies, setCurrencies] = useState<{ id: number; code: string; name: string }[]>([]);
+  const [coaTemplates, setCoaTemplates] = useState<{ key: string; label: string }[]>([]);
+  const emptyNewCompany = {
+    name: '',
+    pan: '',
+    vat_number: '',
+    base_currency_id: '',
+    template: 'logistics',
+  };
+  const [newCompany, setNewCompany] = useState(emptyNewCompany);
 
   useEffect(() => {
     fetchAll();
+    loadFormOptions();
   }, []);
+
+  async function loadFormOptions() {
+    try {
+      const [curRes, tplRes] = await Promise.all([
+        api.get('/currencies'),
+        api.get('/coa-templates'),
+      ]);
+      const curList = curRes.data?.data ?? curRes.data;
+      const tplList = tplRes.data?.data ?? tplRes.data;
+      setCurrencies(Array.isArray(curList) ? curList : []);
+      setCoaTemplates(Array.isArray(tplList) ? tplList : []);
+      const nprId = (Array.isArray(curList) ? curList : []).find(
+        (c: { code: string }) => c.code === 'NPR'
+      )?.id;
+      if (nprId) {
+        setNewCompany((f) => ({ ...f, base_currency_id: String(nprId) }));
+      }
+    } catch {
+      // options missing — dialog submit will surface the real error
+    }
+  }
 
   async function fetchAll() {
     try {
@@ -166,19 +205,37 @@ export default function CompanySwitcher() {
 
   async function handleCreate(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!newCompany.name.trim()) {
+      toast.error('Company name is required');
+      return;
+    }
+    if (!newCompany.base_currency_id) {
+      toast.error('Please choose a base currency');
+      return;
+    }
+    if (!newCompany.template) {
+      toast.error('Please choose a chart-of-accounts template');
+      return;
+    }
     setCreating(true);
-    const formData = new FormData(e.currentTarget);
     try {
       await api.post('/companies', {
-        name: formData.get('name'),
-        pan_vat: formData.get('panVat') || undefined,
-        currency: formData.get('currency') || 'NPR',
+        name: newCompany.name.trim(),
+        pan: newCompany.pan.trim() || null,
+        vat_number: newCompany.vat_number.trim() || null,
+        base_currency_id: Number(newCompany.base_currency_id),
+        template: newCompany.template,
       });
       toast.success('Company created successfully');
       setDialogOpen(false);
+      setNewCompany((f) => ({ ...emptyNewCompany, base_currency_id: f.base_currency_id }));
       fetchAll();
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Failed to create company');
+      const resp = err?.response?.data;
+      const firstFieldError = resp?.errors
+        ? (Object.values(resp.errors)[0] as string[] | undefined)?.[0]
+        : null;
+      toast.error(firstFieldError || resp?.message || 'Failed to create company');
     } finally {
       setCreating(false);
     }
@@ -243,15 +300,73 @@ export default function CompanySwitcher() {
             <form onSubmit={handleCreate} className="space-y-4">
               <div className="space-y-2">
                 <Label htmlFor="name">Company Name</Label>
-                <Input id="name" name="name" placeholder="e.g. Packrs Courier" required />
+                <Input
+                  id="name"
+                  placeholder="e.g. Packrs Courier"
+                  required
+                  value={newCompany.name}
+                  onChange={(e) => setNewCompany({ ...newCompany, name: e.target.value })}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label htmlFor="pan">PAN Number</Label>
+                  <Input
+                    id="pan"
+                    placeholder="Optional"
+                    value={newCompany.pan}
+                    onChange={(e) => setNewCompany({ ...newCompany, pan: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="vat_number">VAT Number</Label>
+                  <Input
+                    id="vat_number"
+                    placeholder="Optional"
+                    value={newCompany.vat_number}
+                    onChange={(e) => setNewCompany({ ...newCompany, vat_number: e.target.value })}
+                  />
+                </div>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="panVat">PAN/VAT Number</Label>
-                <Input id="panVat" name="panVat" placeholder="Optional" />
+                <Label>Base Currency</Label>
+                <Select
+                  value={newCompany.base_currency_id}
+                  onValueChange={(v) => setNewCompany({ ...newCompany, base_currency_id: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Choose currency" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {currencies.map((c) => (
+                      <SelectItem key={c.id} value={String(c.id)}>
+                        {c.code} — {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="currency">Currency</Label>
-                <Input id="currency" name="currency" defaultValue="NPR" />
+                <Label>Chart of Accounts Template</Label>
+                <Select
+                  value={newCompany.template}
+                  onValueChange={(v) => setNewCompany({ ...newCompany, template: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Choose template" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {coaTemplates.map((t) => (
+                      <SelectItem key={t.key} value={t.key}>
+                        {t.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Seeds the company's default ledger accounts. Pick the closest fit — you
+                  can add or rename accounts later.
+                </p>
               </div>
               <Button type="submit" className="w-full" disabled={creating}>
                 {creating ? 'Creating...' : 'Create Company'}
