@@ -20,6 +20,19 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Behind Cloudways / nginx / load balancers, trust X-Forwarded-* so
+        // $request->secure() and cookie "secure" flags match HTTPS clients.
+        $trustedProxies = env('TRUSTED_PROXIES');
+        if ($trustedProxies !== null && $trustedProxies !== '') {
+            $middleware->trustProxies(
+                at: $trustedProxies === '*'
+                    ? '*'
+                    : array_values(array_filter(array_map('trim', explode(',', $trustedProxies))))
+            );
+        } elseif (env('APP_ENV') === 'production') {
+            $middleware->trustProxies(at: '*');
+        }
+
         $middleware->statefulApi();
 
         $middleware->appendToGroup('api', [

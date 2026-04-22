@@ -2,6 +2,36 @@
 
 use Laravel\Sanctum\Sanctum;
 
+/*
+ * When SANCTUM_STATEFUL_DOMAINS is set in .env it replaces Laravel's default list entirely.
+ * That often leaves production hosts out → Sanctum does not treat API requests as stateful
+ * → session cookie is ignored → 401 on every /api route after login.
+ *
+ * We always merge hosts parsed from APP_URL and FRONTEND_URL into this list.
+ */
+$defaultStateful = 'localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1'.Sanctum::currentApplicationUrlWithPort();
+
+$configured = array_values(array_filter(array_map(
+    'trim',
+    explode(',', (string) env('SANCTUM_STATEFUL_DOMAINS', $defaultStateful))
+)));
+
+$fromAppUrls = [];
+foreach ([env('APP_URL'), env('FRONTEND_URL')] as $url) {
+    if (! is_string($url) || $url === '') {
+        continue;
+    }
+    $parsed = parse_url($url);
+    if (! isset($parsed['host'])) {
+        continue;
+    }
+    $host = $parsed['host'];
+    if (isset($parsed['port'])) {
+        $host .= ':'.$parsed['port'];
+    }
+    $fromAppUrls[] = $host;
+}
+
 return [
 
     /*
@@ -15,12 +45,7 @@ return [
     |
     */
 
-    'stateful' => explode(',', env('SANCTUM_STATEFUL_DOMAINS', sprintf(
-        '%s%s',
-        'localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1',
-        Sanctum::currentApplicationUrlWithPort(),
-        // Sanctum::currentRequestHost(),
-    ))),
+    'stateful' => array_values(array_unique(array_merge($configured, $fromAppUrls))),
 
     /*
     |--------------------------------------------------------------------------

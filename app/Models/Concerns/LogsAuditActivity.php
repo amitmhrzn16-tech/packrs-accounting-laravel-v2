@@ -2,8 +2,8 @@
 
 namespace App\Models\Concerns;
 
-use Spatie\Activitylog\Models\Concerns\LogsActivity;
-use Spatie\Activitylog\Support\LogOptions;
+use Spatie\Activitylog\LogOptions;
+use Spatie\Activitylog\Traits\LogsActivity;
 
 trait LogsAuditActivity
 {
@@ -14,7 +14,7 @@ trait LogsAuditActivity
         return LogOptions::defaults()
             ->logFillable()
             ->logOnlyDirty()
-            ->dontLogEmptyChanges()
+            ->dontSubmitEmptyLogs()
             ->useLogName(class_basename($this));
     }
 }

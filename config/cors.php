@@ -11,9 +11,10 @@ return [
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => [
-        env('FRONTEND_URL', 'http://localhost:5173'),
-    ],
+    'allowed_origins' => array_values(array_unique(array_filter(array_merge(
+        [env('FRONTEND_URL', 'http://localhost:5173')],
+        env('APP_URL') ? [rtrim((string) env('APP_URL'), '/')] : [],
+    )))),
 
     // Allow any localhost / 127.0.0.1 port (dev convenience; tighten in prod).
     'allowed_origins_patterns' => [
