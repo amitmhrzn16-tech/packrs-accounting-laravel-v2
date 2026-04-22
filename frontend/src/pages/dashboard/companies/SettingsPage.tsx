@@ -12,6 +12,7 @@ import {
   Trash2,
   Plus,
   ShieldCheck,
+  ShieldAlert,
   Pencil,
   FolderTree,
   Wallet,
@@ -603,6 +604,33 @@ function PermissionsTab({ companyId }: { companyId: string }) {
   return (
     <div className="space-y-6">
     <RolesManager companyId={companyId} onRolesChanged={load} />
+
+    <Card className="border-amber-200 bg-amber-50/40">
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <ShieldAlert className="h-4 w-4 text-amber-600" />
+          Super-admin-only capabilities
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <p className="mb-2 text-xs text-muted-foreground">
+          These actions are reserved for global super admins and cannot be granted through
+          the role or module permissions below.
+        </p>
+        <ul className="space-y-1 text-xs">
+          <li className="flex items-start gap-2">
+            <Badge variant="outline" className="border-amber-300 text-amber-800">
+              Bulk delete
+            </Badge>
+            <span className="text-muted-foreground">
+              Permanently delete multiple Income / Expense entries at once from the
+              Income and Expenses pages.
+            </span>
+          </li>
+        </ul>
+      </CardContent>
+    </Card>
+
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between">

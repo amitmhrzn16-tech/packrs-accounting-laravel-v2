@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Plus, Trash2, TrendingUp, TrendingDown, Search, CheckCircle2 } from 'lucide-react';
 import CommentThread from '@/components/CommentThread';
@@ -6,6 +6,7 @@ import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -61,13 +62,47 @@ const today = () => new Date().toISOString().split('T')[0];
 
 export default function TypedTransactionsPage({ type }: Props) {
   const { companyId } = useParams<{ companyId: string }>();
+  const { user } = useAuth();
+  const isSuperAdmin = user?.role === 'super_admin';
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [companyId, type]);
+
+  const visibleIds = useMemo(() => transactions.map((t) => t.id), [transactions]);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
+  const someVisibleSelected = visibleIds.some((id) => selectedIds.has(id));
+
+  function toggleOne(id: number) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAllVisible() {
+    setSelectedIds((prev) => {
+      if (allVisibleSelected) {
+        const next = new Set(prev);
+        visibleIds.forEach((id) => next.delete(id));
+        return next;
+      }
+      const next = new Set(prev);
+      visibleIds.forEach((id) => next.add(id));
+      return next;
+    });
+  }
 
   const emptyForm = {
     amount: '',
@@ -172,6 +207,26 @@ export default function TypedTransactionsPage({ type }: Props) {
     }
   }
 
+  async function handleBulkDelete() {
+    if (!isSuperAdmin) return;
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (!confirm(`Permanently delete ${ids.length} ${type} ${ids.length === 1 ? 'entry' : 'entries'}? This cannot be undone.`)) {
+      return;
+    }
+    try {
+      setBulkDeleting(true);
+      const res = await api.post(`/companies/${companyId}/transactions/batch-delete`, { ids });
+      toast.success(res.data?.message || `${ids.length} entries deleted`);
+      setSelectedIds(new Set());
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to bulk delete');
+    } finally {
+      setBulkDeleting(false);
+    }
+  }
+
   async function handleApprove(id: number) {
     try {
       await api.put(`/companies/${companyId}/transactions/${id}`, { status: 'approved' });
@@ -221,6 +276,16 @@ export default function TypedTransactionsPage({ type }: Props) {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {isSuperAdmin && selectedIds.size > 0 && (
+            <Button
+              variant="destructive"
+              onClick={handleBulkDelete}
+              disabled={bulkDeleting}
+            >
+              <Trash2 className="mr-2 h-4 w-4" />
+              {bulkDeleting ? 'Deleting…' : `Delete ${selectedIds.size} selected`}
+            </Button>
+          )}
           {pendingCount > 0 && (
             <Button variant="outline" onClick={handleBulkApprove}>
               <CheckCircle2 className="mr-2 h-4 w-4 text-emerald-600" />
@@ -297,6 +362,20 @@ export default function TypedTransactionsPage({ type }: Props) {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
+                    {isSuperAdmin && (
+                      <th className="py-2 px-3 w-10">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all visible entries"
+                          className="h-4 w-4 cursor-pointer rounded border-input align-middle"
+                          checked={allVisibleSelected}
+                          ref={(el) => {
+                            if (el) el.indeterminate = !allVisibleSelected && someVisibleSelected;
+                          }}
+                          onChange={toggleAllVisible}
+                        />
+                      </th>
+                    )}
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Particulars</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
@@ -311,11 +390,24 @@ export default function TypedTransactionsPage({ type }: Props) {
                     <tr
                       key={t.id}
                       className={`border-b last:border-0 hover:bg-muted/40 ${
-                        (t.status ?? 'pending') === 'pending'
+                        selectedIds.has(t.id)
+                          ? 'bg-red-50/60'
+                          : (t.status ?? 'pending') === 'pending'
                           ? 'bg-amber-50/40'
                           : ''
                       }`}
                     >
+                      {isSuperAdmin && (
+                        <td className="py-3 px-3 w-10">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select entry ${t.particulars}`}
+                            className="h-4 w-4 cursor-pointer rounded border-input align-middle"
+                            checked={selectedIds.has(t.id)}
+                            onChange={() => toggleOne(t.id)}
+                          />
+                        </td>
+                      )}
                       <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
                       <td className="py-3 px-3 font-medium">{t.particulars}</td>
                       <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
@@ -374,7 +466,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 bg-muted/40 font-semibold">
-                    <td className="py-3 px-3" colSpan={3}>
+                    <td className="py-3 px-3" colSpan={isSuperAdmin ? 4 : 3}>
                       Total — {transactions.length} {transactions.length === 1 ? 'entry' : 'entries'}
                     </td>
                     <td className="py-3 px-3" />
