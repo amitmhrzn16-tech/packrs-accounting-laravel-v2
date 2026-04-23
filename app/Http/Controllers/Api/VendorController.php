@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Vendor;
+use App\Services\SpreadsheetImporter;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class VendorController extends Controller
 {
@@ -25,7 +28,7 @@ class VendorController extends Controller
         ]);
 
         $query = Vendor::where('company_id', $companyId)
-            ->with('createdByUser');
+            ->with(['createdByUser', 'activeSchedule']);
 
         if (!empty($validated['vendor_type'])) {
             $query->where('vendor_type', $validated['vendor_type']);
@@ -61,18 +64,9 @@ class VendorController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'contact_person' => 'nullable|string|max:255',
-            'phone' => 'nullable|string|max:20',
-            'email' => 'nullable|email|max:255',
-            'address' => 'nullable|string|max:500',
-            'pan_vat' => 'nullable|string|max:100',
-            'vendor_type' => 'nullable|string|max:100',
-            'notes' => 'nullable|string|max:1000',
-            'is_active' => 'required|boolean',
-        ]);
+        $validated = $request->validate(self::vendorRules(true));
 
+        $validated = self::normalizePaymentDays($validated);
         $validated['company_id'] = $companyId;
         $validated['created_by'] = $request->user()->id;
 
@@ -80,6 +74,58 @@ class VendorController extends Controller
         $vendor->load('createdByUser');
 
         return response()->json($vendor, 201);
+    }
+
+    /**
+     * Build validation rules shared by store() and update(). When $required is
+     * true, core fields are required; otherwise everything uses `sometimes`.
+     */
+    private static function vendorRules(bool $required): array
+    {
+        $core = $required ? 'required' : 'sometimes|required';
+        $opt = $required ? 'nullable' : 'sometimes|nullable';
+        return [
+            'name' => "{$core}|string|max:255",
+            'contact_person' => "{$opt}|string|max:255",
+            'phone' => "{$opt}|string|max:20",
+            'email' => "{$opt}|email|max:255",
+            'address' => "{$opt}|string|max:500",
+            'pan_vat' => "{$opt}|string|max:100",
+            'vendor_type' => "{$opt}|string|max:100",
+            'notes' => "{$opt}|string|max:1000",
+            'is_active' => ($required ? 'required' : 'sometimes|required') . '|boolean',
+            'payment_days' => "{$opt}|array|max:7",
+            'payment_days.*' => 'in:Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday',
+            'bank_name' => "{$opt}|string|max:100",
+            'bank_account_name' => "{$opt}|string|max:100",
+            'bank_account_number' => "{$opt}|string|max:50",
+            'bank_branch' => "{$opt}|string|max:100",
+            'khalti_name' => "{$opt}|string|max:100",
+            'khalti_number' => "{$opt}|string|max:50",
+            'citizenship_number' => "{$opt}|string|max:100",
+            'citizenship_issued_place' => "{$opt}|string|max:255",
+            'citizenship_issued_date' => "{$opt}|date_format:Y-m-d",
+        ];
+    }
+
+    /**
+     * Normalize the incoming payment_days array into a deduped, Sunday-first
+     * CSV string ready for the `payment_days` column.
+     */
+    private static function normalizePaymentDays(array $validated): array
+    {
+        if (! array_key_exists('payment_days', $validated)) {
+            return $validated;
+        }
+        $in = $validated['payment_days'];
+        if (!is_array($in)) {
+            $validated['payment_days'] = null;
+            return $validated;
+        }
+        $order = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        $days = array_values(array_intersect($order, array_unique($in)));
+        $validated['payment_days'] = $days ? implode(',', $days) : null;
+        return $validated;
     }
 
     /**
@@ -110,17 +156,8 @@ class VendorController extends Controller
         $vendor = Vendor::where('company_id', $companyId)
             ->findOrFail($id);
 
-        $validated = $request->validate([
-            'name' => 'sometimes|required|string|max:255',
-            'contact_person' => 'sometimes|nullable|string|max:255',
-            'phone' => 'sometimes|nullable|string|max:20',
-            'email' => 'sometimes|nullable|email|max:255',
-            'address' => 'sometimes|nullable|string|max:500',
-            'pan_vat' => 'sometimes|nullable|string|max:100',
-            'vendor_type' => 'sometimes|nullable|string|max:100',
-            'notes' => 'sometimes|nullable|string|max:1000',
-            'is_active' => 'sometimes|required|boolean',
-        ]);
+        $validated = $request->validate(self::vendorRules(false));
+        $validated = self::normalizePaymentDays($validated);
 
         $vendor->update($validated);
         $vendor->load('createdByUser');
@@ -143,5 +180,106 @@ class VendorController extends Controller
         $vendor->delete();
 
         return response()->json(['message' => 'Vendor deleted successfully']);
+    }
+
+    /**
+     * Download a CSV template for bulk import.
+     */
+    public function importTemplate(Request $request, $companyId): StreamedResponse
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            abort(403, 'Unauthorized');
+        }
+
+        $headers = ['name', 'vendor_type', 'contact_person', 'phone', 'email', 'address', 'pan_vat', 'notes'];
+        $example = ['ACME Supplies Pvt Ltd', 'vendor', 'John Doe', '9801234567', 'accounts@acme.example', 'Kathmandu', '601234567', 'Preferred supplier'];
+
+        return response()->streamDownload(function () use ($headers, $example) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, $headers);
+            fputcsv($out, $example);
+            fclose($out);
+        }, 'vendors_import_template.csv', ['Content-Type' => 'text/csv']);
+    }
+
+    /**
+     * Bulk-import vendors from an uploaded xlsx/xls/csv file.
+     * Expected headers (case-insensitive, underscores/spaces ok): name, vendor_type,
+     * contact_person, phone, email, address, pan_vat, notes.
+     */
+    public function import(Request $request, $companyId)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $request->validate([
+            'file' => 'required|file|mimes:xlsx,xls,csv,txt|max:5120',
+        ]);
+
+        try {
+            $parsed = SpreadsheetImporter::parse($request->file('file'));
+        } catch (\Throwable $e) {
+            return response()->json(['message' => 'Failed to read spreadsheet: ' . $e->getMessage()], 422);
+        }
+
+        if (empty($parsed['rows'])) {
+            return response()->json(['message' => 'Spreadsheet is empty or missing a header row.'], 422);
+        }
+
+        if (!in_array('name', $parsed['headers'], true)) {
+            return response()->json([
+                'message' => 'Missing required "name" column. Headers found: ' . implode(', ', $parsed['headers']),
+            ], 422);
+        }
+
+        $created = 0;
+        $skipped = 0;
+        $errors = [];
+
+        foreach ($parsed['rows'] as $idx => $row) {
+            $lineNo = $idx + 2;
+            $payload = [
+                'name' => (string) ($row['name'] ?? ''),
+                'vendor_type' => (string) ($row['vendor_type'] ?? 'vendor'),
+                'contact_person' => $row['contact_person'] ?? null,
+                'phone' => (string) ($row['phone'] ?? ''),
+                'email' => $row['email'] ?? null,
+                'address' => $row['address'] ?? null,
+                'pan_vat' => $row['pan_vat'] ?? null,
+                'notes' => $row['notes'] ?? null,
+            ];
+
+            $validator = Validator::make($payload, [
+                'name' => 'required|string|max:255',
+                'vendor_type' => 'nullable|string|max:100',
+                'contact_person' => 'nullable|string|max:255',
+                'phone' => 'nullable|string|max:50',
+                'email' => 'nullable|email|max:255',
+                'address' => 'nullable|string|max:500',
+                'pan_vat' => 'nullable|string|max:50',
+                'notes' => 'nullable|string|max:1000',
+            ]);
+
+            if ($validator->fails()) {
+                $errors[] = "Row {$lineNo}: " . $validator->errors()->first();
+                $skipped++;
+                continue;
+            }
+
+            Vendor::create(array_merge($payload, [
+                'company_id' => $companyId,
+                'is_active' => true,
+                'created_by' => $request->user()->id,
+            ]));
+            $created++;
+        }
+
+        return response()->json([
+            'message' => "Imported {$created} vendors (" . count($errors) . ' errors).',
+            'created' => $created,
+            'skipped' => $skipped,
+            'errors' => array_slice($errors, 0, 50),
+        ]);
     }
 }

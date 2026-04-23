@@ -14,7 +14,6 @@ trait LogsAuditActivity
         return LogOptions::defaults()
             ->logFillable()
             ->logOnlyDirty()
-            ->dontLogEmptyChanges()
             ->useLogName(class_basename($this));
     }
 }

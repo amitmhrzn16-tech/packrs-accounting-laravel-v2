@@ -160,6 +160,13 @@ class TransactionController extends Controller
         $transaction = Transaction::where('company_id', $companyId)
             ->findOrFail($id);
 
+        $moduleKey = $transaction->type === 'income' ? 'income' : 'expenses';
+        if (!$request->user()->hasFeatureAccess($companyId, $moduleKey, 'delete')) {
+            return response()->json([
+                'message' => "You do not have permission to delete {$moduleKey} entries.",
+            ], 403);
+        }
+
         $transaction->delete();
 
         return response()->json(['message' => 'Transaction deleted successfully']);
@@ -219,17 +226,28 @@ class TransactionController extends Controller
         if (!$request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->isSuperAdmin()) {
-            return response()->json(['message' => 'Bulk delete of income/expense is restricted to super admins'], 403);
-        }
 
         $validated = $request->validate([
             'ids' => 'required|array|min:1',
             'ids.*' => 'required|string',
         ]);
 
-        $deleted = Transaction::where('company_id', $companyId)
+        $transactions = Transaction::where('company_id', $companyId)
             ->whereIn('id', $validated['ids'])
+            ->get(['id', 'type']);
+
+        $needsIncomeDelete = $transactions->contains(fn ($t) => $t->type === 'income');
+        $needsExpenseDelete = $transactions->contains(fn ($t) => $t->type !== 'income');
+
+        if ($needsIncomeDelete && !$request->user()->hasFeatureAccess($companyId, 'income', 'delete')) {
+            return response()->json(['message' => 'You do not have permission to delete income entries.'], 403);
+        }
+        if ($needsExpenseDelete && !$request->user()->hasFeatureAccess($companyId, 'expenses', 'delete')) {
+            return response()->json(['message' => 'You do not have permission to delete expense entries.'], 403);
+        }
+
+        $deleted = Transaction::where('company_id', $companyId)
+            ->whereIn('id', $transactions->pluck('id'))
             ->delete();
 
         return response()->json([

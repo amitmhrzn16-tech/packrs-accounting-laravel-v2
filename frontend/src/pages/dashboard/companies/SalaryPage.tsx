@@ -218,10 +218,10 @@ export default function SalaryPage() {
     const plan: Record<string, number> = {};
     for (const a of outstandingAdvances) {
       if (String(a.staff_id) !== staffId) continue;
-      const remaining = Number(a.remaining ?? 0);
-      if (remaining <= 0) continue;
+      const dueWithInterest = advanceWithInterest(a);
+      if (dueWithInterest <= 0) continue;
       const cap = Number(a.monthly_deduction ?? 0);
-      const amount = cap > 0 ? Math.min(remaining, cap) : remaining;
+      const amount = cap > 0 ? Math.min(dueWithInterest, cap) : dueWithInterest;
       if (amount > 0) plan[String(a.id)] = Number(amount.toFixed(2));
     }
     return plan;
@@ -831,7 +831,7 @@ function OutstandingAdvancesPanel({
                     type="number"
                     step="0.01"
                     min="0"
-                    max={Number(a.remaining ?? 0)}
+                    max={advanceWithInterest(a)}
                     value={plan[String(a.id)] ?? ''}
                     onChange={(e) => updateRow(String(a.id), e.target.value)}
                     className="h-7 w-28 text-right"

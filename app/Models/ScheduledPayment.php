@@ -16,6 +16,7 @@ class ScheduledPayment extends Model
         'vendor_id',
         'amount',
         'frequency',
+        'payment_day',
         'start_date',
         'next_run_date',
         'end_date',
@@ -33,6 +34,23 @@ class ScheduledPayment extends Model
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
+
+    protected $appends = ['payment_days'];
+
+    /**
+     * Returns the set of scheduled weekdays as an array. Stored as a comma-
+     * separated list in payment_day for MySQL simplicity.
+     *
+     * @return string[]
+     */
+    public function getPaymentDaysAttribute(): array
+    {
+        $raw = (string) ($this->attributes['payment_day'] ?? '');
+        if ($raw === '') {
+            return [];
+        }
+        return array_values(array_filter(array_map('trim', explode(',', $raw))));
+    }
 
     public function company(): BelongsTo
     {

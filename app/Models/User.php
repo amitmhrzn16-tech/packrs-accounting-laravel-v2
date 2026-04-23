@@ -18,6 +18,7 @@ class User extends Authenticatable
         'email',
         'password_hash',
         'name',
+        'phone',
         'role',
         'slack_user_id',
         'totp_secret',
@@ -127,6 +128,27 @@ class User extends Authenticatable
     public function hasCompanyAccess(string $companyId): bool
     {
         return $this->companyUsers()->where('company_id', $companyId)->exists();
+    }
+
+    /**
+     * Does this user have a specific per-module action granted for a company?
+     * super_admin bypasses all checks; other users must have a matching row
+     * in company_user_modules.
+     *
+     * Module keys line up with App\Support\CompanyFeature::GRANTABLE
+     * ('income', 'expenses', 'staff', 'salary', ...). Actions are the values
+     * in CompanyFeature::ACTIONS ('view', 'add', 'edit', 'delete', ...).
+     */
+    public function hasFeatureAccess(string $companyId, string $moduleKey, string $action = 'view'): bool
+    {
+        if ($this->role === 'super_admin') {
+            return true;
+        }
+        return CompanyUserModule::where('company_id', $companyId)
+            ->where('user_id', $this->id)
+            ->where('module_key', $moduleKey)
+            ->where('action', $action)
+            ->exists();
     }
 
     public function companyRole(string $companyId): ?string

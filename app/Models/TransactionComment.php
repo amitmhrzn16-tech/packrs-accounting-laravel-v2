@@ -21,6 +21,14 @@ class TransactionComment extends Model
         'updated_at' => 'datetime',
     ];
 
+    protected $appends = ['comment'];
+
+    /** Frontend reads `comment`; DB column is `content`. */
+    public function getCommentAttribute(): ?string
+    {
+        return $this->attributes['content'] ?? null;
+    }
+
     public function transaction(): BelongsTo
     {
         return $this->belongsTo(Transaction::class);

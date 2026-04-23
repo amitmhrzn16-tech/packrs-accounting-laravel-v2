@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock } from 'lucide-react';
+import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye } from 'lucide-react';
+import { ImportDialog } from '@/components/dashboard/ImportDialog';
+import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
@@ -25,6 +28,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
+interface ActiveSchedule {
+  id: string;
+  frequency: 'one_time' | 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly';
+  payment_day?: string | null;
+  payment_days?: string[];
+  next_run_date: string;
+  amount: number | string;
+}
+
 interface Vendor {
   id: number;
   name: string;
@@ -37,7 +49,37 @@ interface Vendor {
   notes?: string;
   is_active?: boolean;
   status?: 'active' | 'inactive';
+  active_schedule?: ActiveSchedule | null;
+  payment_days?: string | null;
+  payment_days_list?: string[];
+  bank_name?: string | null;
+  bank_account_name?: string | null;
+  bank_account_number?: string | null;
+  bank_branch?: string | null;
+  khalti_name?: string | null;
+  khalti_number?: string | null;
+  citizenship_number?: string | null;
+  citizenship_issued_place?: string | null;
+  citizenship_issued_date?: string | null;
 }
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function weekdayOf(dateStr?: string | null): string | null {
+  if (!dateStr) return null;
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return null;
+  return WEEKDAYS[d.getDay()];
+}
+
+const FREQUENCY_LABELS: Record<string, string> = {
+  one_time: 'One-time',
+  daily: 'Daily',
+  weekly: 'Weekly',
+  monthly: 'Monthly',
+  quarterly: 'Quarterly',
+  yearly: 'Yearly',
+};
 
 const emptyForm = {
   name: '',
@@ -48,11 +90,22 @@ const emptyForm = {
   address: '',
   pan_vat: '',
   notes: '',
+  payment_days: [] as string[],
+  bank_name: '',
+  bank_account_name: '',
+  bank_account_number: '',
+  bank_branch: '',
+  khalti_name: '',
+  khalti_number: '',
+  citizenship_number: '',
+  citizenship_issued_place: '',
+  citizenship_issued_date: '',
 };
 
 const emptyScheduleForm = {
   amount: '',
-  frequency: 'monthly' as 'one_time' | 'weekly' | 'monthly' | 'quarterly' | 'yearly',
+  frequency: 'monthly' as 'one_time' | 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly',
+  payment_days: [] as string[],
   start_date: new Date().toISOString().split('T')[0],
   end_date: '',
   payment_method: 'bank',
@@ -61,6 +114,10 @@ const emptyScheduleForm = {
 
 export default function VendorsPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const { can } = useCompanyFeatures(companyId);
+  const canAdd = can('vendors', 'add');
+  const canEdit = can('vendors', 'edit');
+  const canDelete = can('vendors', 'delete');
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [codTotal, setCodTotal] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -72,11 +129,18 @@ export default function VendorsPage() {
   const [typeFilter, setTypeFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
 
+  const [frequencyFilter, setFrequencyFilter] = useState('all');
+  const [dayFilter, setDayFilter] = useState('all');
+
   // Scheduled payment state
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleVendor, setScheduleVendor] = useState<Vendor | null>(null);
   const [scheduleSaving, setScheduleSaving] = useState(false);
   const [scheduleForm, setScheduleForm] = useState(emptyScheduleForm);
+  const [scheduleFiles, setScheduleFiles] = useState<File[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [vendorPendingFiles, setVendorPendingFiles] = useState<File[]>([]);
+  const [viewVendor, setViewVendor] = useState<Vendor | null>(null);
 
   useEffect(() => {
     load();
@@ -106,6 +170,7 @@ export default function VendorsPage() {
   function openCreate() {
     setEditingId(null);
     setForm(emptyForm);
+    setVendorPendingFiles([]);
     setModalOpen(true);
   }
 
@@ -120,7 +185,20 @@ export default function VendorsPage() {
       address: v.address || '',
       pan_vat: v.pan_vat || '',
       notes: v.notes || '',
+      payment_days: v.payment_days_list ?? (v.payment_days ? v.payment_days.split(',').filter(Boolean) : []),
+      bank_name: v.bank_name || '',
+      bank_account_name: v.bank_account_name || '',
+      bank_account_number: v.bank_account_number || '',
+      bank_branch: v.bank_branch || '',
+      khalti_name: v.khalti_name || '',
+      khalti_number: v.khalti_number || '',
+      citizenship_number: v.citizenship_number || '',
+      citizenship_issued_place: v.citizenship_issued_place || '',
+      citizenship_issued_date: v.citizenship_issued_date
+        ? String(v.citizenship_issued_date).split('T')[0]
+        : '',
     });
+    setVendorPendingFiles([]);
     setModalOpen(true);
   }
 
@@ -128,14 +206,46 @@ export default function VendorsPage() {
     e.preventDefault();
     try {
       setSaving(true);
+      const payload: Record<string, unknown> = {
+        name: form.name,
+        vendor_type: form.vendor_type,
+        contact_person: form.contact_person || null,
+        phone: form.phone,
+        email: form.email || null,
+        address: form.address || null,
+        pan_vat: form.pan_vat || null,
+        notes: form.notes || null,
+        is_active: true,
+        payment_days: form.payment_days,
+        bank_name: form.bank_name || null,
+        bank_account_name: form.bank_account_name || null,
+        bank_account_number: form.bank_account_number || null,
+        bank_branch: form.bank_branch || null,
+        khalti_name: form.khalti_name || null,
+        khalti_number: form.khalti_number || null,
+        citizenship_number: form.citizenship_number || null,
+        citizenship_issued_place: form.citizenship_issued_place || null,
+        citizenship_issued_date: form.citizenship_issued_date || null,
+      };
+      let savedId: string | number | undefined = editingId ?? undefined;
       if (editingId) {
-        await api.put(`/companies/${companyId}/vendors/${editingId}`, form);
+        await api.put(`/companies/${companyId}/vendors/${editingId}`, payload);
         toast.success('Vendor updated');
       } else {
-        await api.post(`/companies/${companyId}/vendors`, form);
+        const res = await api.post(`/companies/${companyId}/vendors`, payload);
+        savedId = res.data?.id ?? res.data?.data?.id;
         toast.success('Vendor created');
       }
+      if (savedId && vendorPendingFiles.length > 0) {
+        try {
+          await uploadPendingAttachments('vendors', savedId, vendorPendingFiles);
+          toast.success(`${vendorPendingFiles.length} attachment(s) uploaded`);
+        } catch {
+          toast.error('Failed to upload some attachments');
+        }
+      }
       setModalOpen(false);
+      setVendorPendingFiles([]);
       await load();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save vendor');
@@ -158,6 +268,7 @@ export default function VendorsPage() {
   function openSchedule(v: Vendor) {
     setScheduleVendor(v);
     setScheduleForm({ ...emptyScheduleForm, start_date: new Date().toISOString().split('T')[0] });
+    setScheduleFiles([]);
     setScheduleOpen(true);
   }
 
@@ -166,17 +277,38 @@ export default function VendorsPage() {
     if (!scheduleVendor) return;
     try {
       setScheduleSaving(true);
-      await api.post(`/companies/${companyId}/scheduled-payments`, {
+      const res = await api.post(`/companies/${companyId}/scheduled-payments`, {
         vendor_id: scheduleVendor.id,
         amount: parseFloat(scheduleForm.amount),
         frequency: scheduleForm.frequency,
+        payment_days: scheduleForm.payment_days,
         start_date: scheduleForm.start_date,
         end_date: scheduleForm.end_date || null,
         payment_method: scheduleForm.payment_method,
         description: scheduleForm.description || null,
       });
+      const scheduleId = res.data?.id;
+      if (scheduleId && scheduleFiles.length > 0) {
+        let uploaded = 0;
+        for (const file of scheduleFiles) {
+          try {
+            const fd = new FormData();
+            fd.append('file', file);
+            fd.append('entity_type', 'scheduled_payments');
+            fd.append('entity_id', String(scheduleId));
+            await api.post(`/upload`, fd, {
+              headers: { 'Content-Type': 'multipart/form-data' },
+            });
+            uploaded++;
+          } catch {
+            toast.error(`Failed to upload ${file.name}`);
+          }
+        }
+        if (uploaded > 0) toast.success(`${uploaded} attachment(s) uploaded`);
+      }
       toast.success('Payment scheduled');
       setScheduleOpen(false);
+      await load();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to schedule payment');
     } finally {
@@ -190,6 +322,22 @@ export default function VendorsPage() {
       if (statusFilter === 'active' && !active) return false;
       if (statusFilter === 'inactive' && active) return false;
       if (typeFilter !== 'all' && (v.vendor_type ?? '').toLowerCase() !== typeFilter) return false;
+      if (frequencyFilter !== 'all') {
+        if (frequencyFilter === 'none') {
+          if (v.active_schedule) return false;
+        } else if ((v.active_schedule?.frequency ?? '') !== frequencyFilter) {
+          return false;
+        }
+      }
+      if (dayFilter !== 'all') {
+        const days = v.active_schedule?.payment_days ?? [];
+        if (days.length > 0) {
+          if (!days.includes(dayFilter)) return false;
+        } else {
+          const d = weekdayOf(v.active_schedule?.next_run_date ?? null);
+          if (d !== dayFilter) return false;
+        }
+      }
       if (search) {
         const q = search.toLowerCase();
         if (
@@ -201,7 +349,7 @@ export default function VendorsPage() {
       }
       return true;
     });
-  }, [vendors, search, typeFilter, statusFilter]);
+  }, [vendors, search, typeFilter, statusFilter, frequencyFilter, dayFilter]);
 
   const activeCount = vendors.filter((v) => (v.is_active ?? v.status === 'active') !== false).length;
 
@@ -214,10 +362,30 @@ export default function VendorsPage() {
             Manage vendors and clients for COD deliveries and cashouts
           </p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="mr-2 h-4 w-4" /> Add Vendor
-        </Button>
+        <div className="flex gap-2">
+          {canAdd && (
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <Upload className="mr-2 h-4 w-4" /> Import
+            </Button>
+          )}
+          {canAdd && (
+            <Button onClick={openCreate}>
+              <Plus className="mr-2 h-4 w-4" /> Add Vendor
+            </Button>
+          )}
+        </div>
       </div>
+      <ImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={load}
+        title="Bulk import vendors / clients"
+        description="Upload an .xlsx, .xls, or .csv file. Headers must match the template."
+        uploadPath={`/companies/${companyId}/vendors/import`}
+        templatePath={`/companies/${companyId}/vendors/import/template`}
+        templateFileName="vendors_import_template.csv"
+        expectedColumns={['name', 'vendor_type', 'contact_person', 'phone', 'email', 'address', 'pan_vat', 'notes']}
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <StatCard title="Total Vendors" value={String(vendors.length)} icon={<Store className="h-4 w-4 text-blue-500" />} />
@@ -231,7 +399,7 @@ export default function VendorsPage() {
 
       <Card>
         <CardContent className="pt-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
@@ -256,6 +424,28 @@ export default function VendorsPage() {
                 <SelectItem value="all">All Status</SelectItem>
                 <SelectItem value="active">Active</SelectItem>
                 <SelectItem value="inactive">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={frequencyFilter} onValueChange={setFrequencyFilter}>
+              <SelectTrigger><SelectValue placeholder="Frequency" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Frequencies</SelectItem>
+                <SelectItem value="none">No schedule</SelectItem>
+                <SelectItem value="one_time">One-time</SelectItem>
+                <SelectItem value="daily">Daily</SelectItem>
+                <SelectItem value="weekly">Weekly</SelectItem>
+                <SelectItem value="monthly">Monthly</SelectItem>
+                <SelectItem value="quarterly">Quarterly</SelectItem>
+                <SelectItem value="yearly">Yearly</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={dayFilter} onValueChange={setDayFilter}>
+              <SelectTrigger><SelectValue placeholder="Day" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Any Day</SelectItem>
+                {WEEKDAYS.map((d) => (
+                  <SelectItem key={d} value={d}>{d}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
@@ -295,6 +485,7 @@ export default function VendorsPage() {
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Contact</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Phone</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Email</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Next Payment</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                   </tr>
@@ -310,6 +501,31 @@ export default function VendorsPage() {
                         <td className="py-3 px-3 text-muted-foreground">{v.phone}</td>
                         <td className="py-3 px-3 text-muted-foreground">{v.email || '—'}</td>
                         <td className="py-3 px-3">
+                          {v.active_schedule ? (
+                            <div className="flex flex-col gap-0.5 text-xs">
+                              <div className="flex flex-wrap gap-1">
+                                <Badge variant="outline" className="w-fit">
+                                  {FREQUENCY_LABELS[v.active_schedule.frequency] ?? v.active_schedule.frequency}
+                                </Badge>
+                                {(v.active_schedule.payment_days ?? []).map((d) => (
+                                  <Badge key={d} variant="secondary" className="w-fit">
+                                    {d.slice(0, 3)}
+                                  </Badge>
+                                ))}
+                              </div>
+                              <span className="text-muted-foreground">
+                                {v.active_schedule.next_run_date}
+                                {(v.active_schedule.payment_days ?? []).length === 0 &&
+                                weekdayOf(v.active_schedule.next_run_date)
+                                  ? ` · ${weekdayOf(v.active_schedule.next_run_date)}`
+                                  : ''}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
                           <Badge variant={active ? 'default' : 'secondary'}>
                             {active ? 'active' : 'inactive'}
                           </Badge>
@@ -319,22 +535,36 @@ export default function VendorsPage() {
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => openSchedule(v)}
-                              title="Schedule payment"
+                              onClick={() => setViewVendor(v)}
+                              title="View details"
                             >
-                              <CalendarClock className="h-3.5 w-3.5" />
+                              <Eye className="h-3.5 w-3.5" />
                             </Button>
-                            <Button size="sm" variant="ghost" onClick={() => openEdit(v)}>
-                              <Pencil className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="text-red-600 hover:text-red-700"
-                              onClick={() => handleDelete(v.id)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
+                            {canEdit && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => openSchedule(v)}
+                                title="Schedule payment"
+                              >
+                                <CalendarClock className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            {canEdit && (
+                              <Button size="sm" variant="ghost" onClick={() => openEdit(v)}>
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            {canDelete && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-red-600 hover:text-red-700"
+                                onClick={() => handleDelete(v.id)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -381,6 +611,7 @@ export default function VendorsPage() {
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="one_time">One-time</SelectItem>
+                    <SelectItem value="daily">Daily</SelectItem>
                     <SelectItem value="weekly">Weekly</SelectItem>
                     <SelectItem value="monthly">Monthly</SelectItem>
                     <SelectItem value="quarterly">Quarterly</SelectItem>
@@ -388,6 +619,35 @@ export default function VendorsPage() {
                   </SelectContent>
                 </Select>
               </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Payment Days (optional, pick one or more)</Label>
+              <div className="grid grid-cols-4 gap-2 rounded-md border p-2 text-xs">
+                {WEEKDAYS.map((d) => {
+                  const checked = scheduleForm.payment_days.includes(d);
+                  return (
+                    <label
+                      key={d}
+                      className={`flex items-center gap-1.5 rounded px-2 py-1 cursor-pointer ${checked ? 'bg-primary/10 text-primary' : 'hover:bg-muted'}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const next = e.target.checked
+                            ? [...scheduleForm.payment_days, d]
+                            : scheduleForm.payment_days.filter((x) => x !== d);
+                          setScheduleForm({ ...scheduleForm, payment_days: next });
+                        }}
+                      />
+                      {d.slice(0, 3)}
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                If set, the next run date is snapped forward to the soonest selected weekday.
+              </p>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
@@ -437,6 +697,21 @@ export default function VendorsPage() {
                 }
                 rows={2}
               />
+            </div>
+            <div className="space-y-2">
+              <Label>Attachments (optional)</Label>
+              <input
+                type="file"
+                multiple
+                accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.heic,.heif"
+                onChange={(e) => setScheduleFiles(Array.from(e.target.files ?? []))}
+                className="block w-full text-sm file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-1.5 file:text-xs file:font-semibold hover:file:opacity-90"
+              />
+              {scheduleFiles.length > 0 && (
+                <div className="text-xs text-muted-foreground">
+                  {scheduleFiles.length} file(s) selected: {scheduleFiles.map((f) => f.name).join(', ')}
+                </div>
+              )}
             </div>
             <div className="flex justify-end gap-2">
               <Button
@@ -534,6 +809,139 @@ export default function VendorsPage() {
                 rows={2}
               />
             </div>
+
+            <div className="rounded-md border p-3 space-y-3">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Payment Days (weekday)
+              </div>
+              <div className="grid grid-cols-4 gap-2 text-xs">
+                {WEEKDAYS.map((d) => {
+                  const checked = form.payment_days.includes(d);
+                  return (
+                    <label
+                      key={d}
+                      className={`flex items-center gap-1.5 rounded px-2 py-1 cursor-pointer ${checked ? 'bg-primary/10 text-primary' : 'hover:bg-muted'}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const next = e.target.checked
+                            ? [...form.payment_days, d]
+                            : form.payment_days.filter((x) => x !== d);
+                          setForm({ ...form, payment_days: next });
+                        }}
+                      />
+                      {d.slice(0, 3)}
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Pick one or more weekdays this vendor expects payments on.
+              </p>
+            </div>
+
+            <div className="rounded-md border p-3 space-y-3">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Banking Details
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Bank Name</Label>
+                  <Input
+                    value={form.bank_name}
+                    onChange={(e) => setForm({ ...form, bank_name: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Account Name</Label>
+                  <Input
+                    value={form.bank_account_name}
+                    onChange={(e) => setForm({ ...form, bank_account_name: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Account Number</Label>
+                  <Input
+                    value={form.bank_account_number}
+                    onChange={(e) => setForm({ ...form, bank_account_number: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Branch Location</Label>
+                  <Input
+                    value={form.bank_branch}
+                    onChange={(e) => setForm({ ...form, bank_branch: e.target.value })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-md border p-3 space-y-3">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Khalti Wallet
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Khalti Name</Label>
+                  <Input
+                    value={form.khalti_name}
+                    onChange={(e) => setForm({ ...form, khalti_name: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Khalti Number</Label>
+                  <Input
+                    value={form.khalti_number}
+                    onChange={(e) => setForm({ ...form, khalti_number: e.target.value })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-md border p-3 space-y-3">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Citizenship Details
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Citizenship Number</Label>
+                  <Input
+                    value={form.citizenship_number}
+                    onChange={(e) => setForm({ ...form, citizenship_number: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Issued Place</Label>
+                  <Input
+                    value={form.citizenship_issued_place}
+                    onChange={(e) => setForm({ ...form, citizenship_issued_place: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Issued Date</Label>
+                  <Input
+                    type="date"
+                    value={form.citizenship_issued_date}
+                    onChange={(e) => setForm({ ...form, citizenship_issued_date: e.target.value })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-md border p-3 space-y-2">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Attachments
+              </div>
+              <AttachmentsInput
+                entityType="vendors"
+                entityId={editingId ?? null}
+                pendingFiles={vendorPendingFiles}
+                onPendingChange={setVendorPendingFiles}
+              />
+            </div>
+
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setModalOpen(false)} disabled={saving}>
                 Cancel
@@ -545,6 +953,72 @@ export default function VendorsPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={viewVendor !== null} onOpenChange={(v) => !v && setViewVendor(null)}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Vendor Details — {viewVendor?.name}</DialogTitle>
+          </DialogHeader>
+          {viewVendor && (
+            <div className="space-y-4 text-sm">
+              <Section title="Contact">
+                <Row label="Type" value={viewVendor.vendor_type || '—'} />
+                <Row label="Contact Person" value={viewVendor.contact_person || '—'} />
+                <Row label="Phone" value={viewVendor.phone || '—'} />
+                <Row label="Email" value={viewVendor.email || '—'} />
+                <Row label="Address" value={viewVendor.address || '—'} />
+                <Row label="PAN / VAT" value={viewVendor.pan_vat || '—'} />
+              </Section>
+              <Section title="Payment Days">
+                <div className="flex flex-wrap gap-1">
+                  {(viewVendor.payment_days_list ?? (viewVendor.payment_days ? viewVendor.payment_days.split(',') : [])).length === 0 ? (
+                    <span className="text-muted-foreground">—</span>
+                  ) : (
+                    (viewVendor.payment_days_list ?? viewVendor.payment_days!.split(',')).map((d) => (
+                      <Badge key={d} variant="secondary">{d}</Badge>
+                    ))
+                  )}
+                </div>
+              </Section>
+              <Section title="Banking">
+                <Row label="Bank Name" value={viewVendor.bank_name || '—'} />
+                <Row label="Account Name" value={viewVendor.bank_account_name || '—'} />
+                <Row label="Account Number" value={viewVendor.bank_account_number || '—'} />
+                <Row label="Branch" value={viewVendor.bank_branch || '—'} />
+              </Section>
+              <Section title="Khalti Wallet">
+                <Row label="Khalti Name" value={viewVendor.khalti_name || '—'} />
+                <Row label="Khalti Number" value={viewVendor.khalti_number || '—'} />
+              </Section>
+              <Section title="Citizenship">
+                <Row label="Citizenship Number" value={viewVendor.citizenship_number || '—'} />
+                <Row label="Issued Place" value={viewVendor.citizenship_issued_place || '—'} />
+                <Row label="Issued Date" value={viewVendor.citizenship_issued_date ? String(viewVendor.citizenship_issued_date).split('T')[0] : '—'} />
+              </Section>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-md border p-3 space-y-1.5">
+      <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        {title}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-4 border-b py-1 last:border-0">
+      <span className="text-muted-foreground text-xs">{label}</span>
+      <span className="font-medium text-right text-xs break-all">{value}</span>
     </div>
   );
 }
