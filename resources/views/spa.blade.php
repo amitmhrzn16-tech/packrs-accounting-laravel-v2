@@ -6,7 +6,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Packrs Accounting</title>
     @php
-      $manifest = json_decode(file_get_contents(public_path('build/.vite/manifest.json')), true);
+      $manifestPath = public_path('build/.vite/manifest.json');
+      $manifest = file_exists($manifestPath)
+        ? json_decode(file_get_contents($manifestPath), true)
+        : [];
       $entry = $manifest['index.html'] ?? null;
     @endphp
     @if($entry)

@@ -12,6 +12,7 @@ class DatabaseSeeder extends Seeder
             CurrencySeeder::class,
             PermissionSeeder::class,
             BackfillCompanyRolesSeeder::class,
+            SuperAdminSeeder::class,
         ]);
     }
 }

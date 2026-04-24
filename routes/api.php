@@ -97,6 +97,25 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/users/{id}', [UserController::class, 'destroy'])->middleware('throttle:api-write');
         Route::get('/users/{id}/companies', [UserController::class, 'userCompanies'])->middleware('throttle:api-read');
 
+        // Currencies (for company creation / settings dropdowns)
+        Route::get('/currencies', function () {
+            return \App\Models\Currency::select('id', 'code', 'name')->orderBy('code')->get();
+        })->middleware('throttle:api-read');
+
+        // Chart of Accounts templates (for company creation)
+        Route::get('/coa-templates', function () {
+            $labels = [
+                'service' => 'Service business',
+                'retail' => 'Retail / trading',
+                'manufacturing' => 'Manufacturing',
+                'logistics' => 'Logistics / courier',
+                'blank' => 'Blank (minimal)',
+            ];
+            return collect(\App\Services\Accounting\ChartOfAccountsTemplates::TEMPLATES)->map(
+                fn ($key) => ['key' => $key, 'label' => $labels[$key] ?? $key]
+            )->values();
+        })->middleware('throttle:api-read');
+
         // Companies (global)
         Route::get('/companies', [CompanyController::class, 'index'])->middleware('throttle:api-read');
         Route::post('/companies', [CompanyController::class, 'store'])->middleware('throttle:api-write');
@@ -324,21 +343,31 @@ Route::middleware('auth:sanctum')->group(function () {
                 });
             });
 
+            // Vendors directory — available to every company (used by COD Cashout,
+            // scheduled payments, and the AP module). AP-specific endpoints below
+            // are still gated by `module:ap`. Per-user `vendors` feature grants
+            // are enforced via the `feature:` middleware.
+            Route::middleware('throttle:api-read')->group(function () {
+                Route::get('/vendors/import/template', [VendorController::class, 'importTemplate'])->middleware('feature:vendors,view');
+                Route::get('/vendors', [VendorController::class, 'index'])->middleware('feature:vendors,view');
+                Route::get('/vendors/{id}', [VendorController::class, 'show'])->middleware('feature:vendors,view');
+            });
+            Route::middleware('throttle:api-write')->group(function () {
+                Route::post('/vendors/import', [VendorController::class, 'import'])->middleware('feature:vendors,add');
+                Route::post('/vendors', [VendorController::class, 'store'])->middleware('feature:vendors,add');
+                Route::put('/vendors/{id}', [VendorController::class, 'update'])->middleware('feature:vendors,edit');
+                Route::delete('/vendors/{id}', [VendorController::class, 'destroy'])->middleware('feature:vendors,delete');
+            });
+
             // === ap module (Purchases / Bills / Vendor Payments) ===
             Route::middleware('module:ap')->group(function () {
                 Route::middleware('throttle:api-read')->group(function () {
-                    Route::get('/vendors/import/template', [VendorController::class, 'importTemplate'])->middleware('feature:vendors,view');
-                    Route::get('/vendors', [VendorController::class, 'index'])->middleware('feature:vendors,view');
                     Route::get('/bills', [BillController::class, 'index']);
                     Route::get('/bills/{billId}', [BillController::class, 'show']);
                     Route::get('/reports/ap-aging', [BillController::class, 'aging']);
                     Route::get('/vendor-payments', [VendorPaymentController::class, 'index']);
                 });
                 Route::middleware('throttle:api-write')->group(function () {
-                    Route::post('/vendors/import', [VendorController::class, 'import'])->middleware('feature:vendors,add');
-                    Route::post('/vendors', [VendorController::class, 'store'])->middleware('feature:vendors,add');
-                    Route::put('/vendors/{id}', [VendorController::class, 'update'])->middleware('feature:vendors,edit');
-                    Route::delete('/vendors/{id}', [VendorController::class, 'destroy'])->middleware('feature:vendors,delete');
                     Route::post('/bills', [BillController::class, 'store']);
                     Route::post('/bills/{billId}/post', [BillController::class, 'post']);
                     Route::post('/bills/{billId}/void', [BillController::class, 'void']);
