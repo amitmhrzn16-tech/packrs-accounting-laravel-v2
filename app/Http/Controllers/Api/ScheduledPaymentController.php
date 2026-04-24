@@ -48,7 +48,10 @@ class ScheduledPaymentController extends Controller
         $validated = $request->validate([
             'vendor_id' => 'required|string|exists:vendors,id',
             'amount' => 'required|numeric|min:0.01',
-            'frequency' => 'required|in:one_time,weekly,monthly,quarterly,yearly',
+            'frequency' => 'required|in:one_time,daily,weekly,monthly,quarterly,yearly',
+            'payment_day' => 'nullable|in:Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday',
+            'payment_days' => 'nullable|array|max:7',
+            'payment_days.*' => 'in:Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday',
             'start_date' => 'required|date_format:Y-m-d',
             'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
             'payment_method' => 'nullable|string|max:50',
@@ -56,8 +59,15 @@ class ScheduledPaymentController extends Controller
             'status' => 'sometimes|in:active,paused,completed,cancelled',
         ]);
 
+        $days = self::normalizeDays($validated['payment_days'] ?? null, $validated['payment_day'] ?? null);
+        unset($validated['payment_days']);
+        $validated['payment_day'] = $days ? implode(',', $days) : null;
+
         $validated['company_id'] = $companyId;
-        $validated['next_run_date'] = $validated['start_date'];
+        $validated['next_run_date'] = self::alignToEarliestDay(
+            $validated['start_date'],
+            $days
+        );
         $validated['status'] = $validated['status'] ?? 'active';
         $validated['created_by'] = $request->user()->id;
 
@@ -65,6 +75,55 @@ class ScheduledPaymentController extends Controller
             ScheduledPayment::create($validated)->load('vendor:id,name'),
             201
         );
+    }
+
+    /**
+     * Dedupe + reorder the weekday list in standard Sunday-first order.
+     *
+     * @param  array<int, string>|null  $days
+     * @return string[]
+     */
+    private static function normalizeDays(?array $days, ?string $single): array
+    {
+        $in = $days ?? ($single ? [$single] : []);
+        $order = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        $set = array_values(array_intersect($order, array_unique($in)));
+        return $set;
+    }
+
+    /**
+     * Snap a YYYY-MM-DD date forward to the soonest occurrence of any of the
+     * given weekday names. Returns the date unchanged when no days are given.
+     *
+     * @param  string[]  $dayNames
+     */
+    private static function alignToEarliestDay(string $date, array $dayNames): string
+    {
+        if (empty($dayNames)) {
+            return $date;
+        }
+        $map = [
+            'Sunday' => CarbonImmutable::SUNDAY,
+            'Monday' => CarbonImmutable::MONDAY,
+            'Tuesday' => CarbonImmutable::TUESDAY,
+            'Wednesday' => CarbonImmutable::WEDNESDAY,
+            'Thursday' => CarbonImmutable::THURSDAY,
+            'Friday' => CarbonImmutable::FRIDAY,
+            'Saturday' => CarbonImmutable::SATURDAY,
+        ];
+        $start = CarbonImmutable::parse($date);
+        $candidates = [];
+        foreach ($dayNames as $name) {
+            if (! isset($map[$name])) continue;
+            $candidates[] = $start->dayOfWeek === $map[$name]
+                ? $start
+                : $start->next($map[$name]);
+        }
+        if (empty($candidates)) {
+            return $date;
+        }
+        usort($candidates, fn ($a, $b) => $a <=> $b);
+        return $candidates[0]->format('Y-m-d');
     }
 
     public function update(Request $request, $companyId, $id)
@@ -77,7 +136,10 @@ class ScheduledPaymentController extends Controller
 
         $validated = $request->validate([
             'amount' => 'sometimes|numeric|min:0.01',
-            'frequency' => 'sometimes|in:one_time,weekly,monthly,quarterly,yearly',
+            'frequency' => 'sometimes|in:one_time,daily,weekly,monthly,quarterly,yearly',
+            'payment_day' => 'sometimes|nullable|in:Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday',
+            'payment_days' => 'sometimes|nullable|array|max:7',
+            'payment_days.*' => 'in:Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday',
             'start_date' => 'sometimes|date_format:Y-m-d',
             'next_run_date' => 'sometimes|date_format:Y-m-d',
             'end_date' => 'sometimes|nullable|date_format:Y-m-d',
@@ -85,6 +147,15 @@ class ScheduledPaymentController extends Controller
             'description' => 'sometimes|nullable|string|max:2000',
             'status' => 'sometimes|in:active,paused,completed,cancelled',
         ]);
+
+        if (array_key_exists('payment_days', $validated) || array_key_exists('payment_day', $validated)) {
+            $days = self::normalizeDays(
+                $validated['payment_days'] ?? null,
+                $validated['payment_day'] ?? null
+            );
+            $validated['payment_day'] = $days ? implode(',', $days) : null;
+            unset($validated['payment_days']);
+        }
 
         $schedule->update($validated);
         $schedule->load('vendor:id,name');
@@ -117,6 +188,7 @@ class ScheduledPaymentController extends Controller
         $current = CarbonImmutable::parse($schedule->next_run_date);
 
         $next = match ($schedule->frequency) {
+            'daily' => $current->addDay(),
             'weekly' => $current->addWeek(),
             'monthly' => $current->addMonth(),
             'quarterly' => $current->addMonths(3),

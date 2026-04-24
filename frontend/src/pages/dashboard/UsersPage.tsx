@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Plus, ShieldAlert, Trash2, Users as UsersIcon } from 'lucide-react';
+import { Building2, Pencil, Plus, ShieldAlert, Trash2, Users as UsersIcon, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import api from '@/lib/api';
@@ -27,8 +27,20 @@ interface User {
   id: number;
   name: string;
   email: string;
+  phone?: string | null;
   role: 'super_admin' | 'company_admin' | 'accountant' | 'viewer';
   created_at: string;
+}
+
+interface UserCompany {
+  id: string;
+  name: string;
+  user_role: string;
+}
+
+interface CompanyOption {
+  id: string;
+  name: string;
 }
 
 const roleVariant: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
@@ -47,9 +59,18 @@ const roleDisplayNames: Record<string, string> = {
 
 const emptyForm = {
   name: '',
+  phone: '',
   email: '',
   password: '',
   role: 'accountant' as User['role'],
+};
+
+const emptyEditForm = {
+  name: '',
+  phone: '',
+  email: '',
+  role: 'accountant' as User['role'],
+  password: '',
 };
 
 export default function UsersPage() {
@@ -61,6 +82,18 @@ export default function UsersPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [editForm, setEditForm] = useState(emptyEditForm);
+  const [editSaving, setEditSaving] = useState(false);
+
+  const [assignUser, setAssignUser] = useState<User | null>(null);
+  const [assignCompanies, setAssignCompanies] = useState<UserCompany[]>([]);
+  const [assignAllCompanies, setAssignAllCompanies] = useState<CompanyOption[]>([]);
+  const [assignLoading, setAssignLoading] = useState(false);
+  const [assignSaving, setAssignSaving] = useState(false);
+  const [assignCompanyId, setAssignCompanyId] = useState<string>('');
+  const [assignRole, setAssignRole] = useState<string>('');
+  const [assignRoleOptions, setAssignRoleOptions] = useState<string[]>([]);
 
   useEffect(() => {
     loadUsers();
@@ -108,6 +141,118 @@ export default function UsersPage() {
       await loadUsers();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to delete user');
+    }
+  }
+
+  function openEdit(u: User) {
+    setEditingUser(u);
+    setEditForm({
+      name: u.name,
+      phone: u.phone ?? '',
+      email: u.email,
+      role: u.role,
+      password: '',
+    });
+  }
+
+  async function handleEditSave(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingUser) return;
+    if (editForm.password && editForm.password.length < 6) {
+      toast.error('Password must be at least 6 characters');
+      return;
+    }
+    try {
+      setEditSaving(true);
+      const payload: Record<string, unknown> = {
+        name: editForm.name,
+        phone: editForm.phone || null,
+        email: editForm.email,
+        role: editForm.role,
+      };
+      if (editForm.password) payload.password = editForm.password;
+      await api.put(`/users/${editingUser.id}`, payload);
+      toast.success(editForm.password ? 'User updated & password reset' : 'User updated');
+      setEditingUser(null);
+      await loadUsers();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to update user');
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  async function openAssign(u: User) {
+    setAssignUser(u);
+    setAssignCompanies([]);
+    setAssignAllCompanies([]);
+    setAssignCompanyId('');
+    setAssignRole('');
+    setAssignRoleOptions([]);
+    setAssignLoading(true);
+    try {
+      const [memberships, allCos] = await Promise.all([
+        api.get(`/users/${u.id}/companies`),
+        api.get('/companies', { params: { per_page: 100 } }),
+      ]);
+      const memData = (memberships.data?.data ?? memberships.data ?? []) as UserCompany[];
+      const allData = (allCos.data?.data ?? allCos.data ?? []) as CompanyOption[];
+      setAssignCompanies(Array.isArray(memData) ? memData : []);
+      setAssignAllCompanies(Array.isArray(allData) ? allData : []);
+    } catch {
+      toast.error('Failed to load companies');
+    } finally {
+      setAssignLoading(false);
+    }
+  }
+
+  async function loadRolesForCompany(companyId: string) {
+    if (!companyId) {
+      setAssignRoleOptions([]);
+      setAssignRole('');
+      return;
+    }
+    try {
+      const res = await api.get(`/companies/${companyId}/company-users`);
+      const roles = (res.data?.available_roles ?? []) as string[];
+      setAssignRoleOptions(roles);
+      setAssignRole(roles[0] ?? '');
+    } catch {
+      setAssignRoleOptions([]);
+      setAssignRole('');
+    }
+  }
+
+  async function handleAssignAdd() {
+    if (!assignUser || !assignCompanyId || !assignRole) {
+      toast.error('Pick a company and role');
+      return;
+    }
+    try {
+      setAssignSaving(true);
+      await api.post(`/companies/${assignCompanyId}/company-users`, {
+        user_id: assignUser.id,
+        role: assignRole,
+        modules: {},
+      });
+      toast.success('User added to company');
+      await openAssign(assignUser);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to add user to company');
+    } finally {
+      setAssignSaving(false);
+    }
+  }
+
+  async function handleAssignRemove(companyId: string) {
+    if (!assignUser) return;
+    if (!confirm('Remove this user from the company?')) return;
+    try {
+      await api.delete(`/companies/${companyId}/company-users/${assignUser.id}`);
+      toast.success('Removed');
+      await openAssign(assignUser);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to remove');
     }
   }
 
@@ -166,6 +311,14 @@ export default function UsersPage() {
               />
             </div>
             <div className="space-y-2">
+              <Label>Phone</Label>
+              <Input
+                value={form.phone}
+                onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                placeholder="Optional"
+              />
+            </div>
+            <div className="space-y-2">
               <Label>Email</Label>
               <Input
                 type="email"
@@ -218,6 +371,188 @@ export default function UsersPage() {
               </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={editingUser !== null} onOpenChange={(v) => !v && setEditingUser(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit User</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleEditSave} className="space-y-4">
+            <div className="space-y-2">
+              <Label>Name</Label>
+              <Input
+                value={editForm.name}
+                onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Phone</Label>
+              <Input
+                value={editForm.phone}
+                onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                placeholder="Optional"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Email</Label>
+              <Input
+                type="email"
+                value={editForm.email}
+                onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Role</Label>
+              <Select
+                value={editForm.role}
+                onValueChange={(v) =>
+                  setEditForm({ ...editForm, role: v as User['role'] })
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="super_admin">Super Admin</SelectItem>
+                  <SelectItem value="company_admin">Company Admin</SelectItem>
+                  <SelectItem value="accountant">Accountant</SelectItem>
+                  <SelectItem value="viewer">Viewer</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Reset Password</Label>
+              <Input
+                type="password"
+                value={editForm.password}
+                onChange={(e) => setEditForm({ ...editForm, password: e.target.value })}
+                placeholder="Leave blank to keep current password"
+              />
+              <p className="text-xs text-muted-foreground">
+                Enter a new password (≥6 chars) only if you want to reset it.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditingUser(null)}
+                disabled={editSaving}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={editSaving}>
+                {editSaving ? 'Saving...' : 'Save Changes'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={assignUser !== null} onOpenChange={(v) => !v && setAssignUser(null)}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Companies — {assignUser?.name}</DialogTitle>
+          </DialogHeader>
+          {assignLoading ? (
+            <div className="py-8 text-center text-sm text-muted-foreground">Loading…</div>
+          ) : (
+            <div className="space-y-6">
+              <div>
+                <div className="text-sm font-semibold mb-2">Current memberships</div>
+                {assignCompanies.length === 0 ? (
+                  <div className="text-sm text-muted-foreground">Not a member of any company.</div>
+                ) : (
+                  <div className="space-y-2">
+                    {assignCompanies.map((c) => (
+                      <div
+                        key={c.id}
+                        className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"
+                      >
+                        <div>
+                          <div className="font-medium">{c.name}</div>
+                          <div className="text-xs text-muted-foreground">
+                            Role: <Badge variant="secondary">{c.user_role}</Badge>
+                          </div>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-red-600 hover:text-red-700"
+                          onClick={() => handleAssignRemove(c.id)}
+                        >
+                          <X className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="border-t pt-4 space-y-3">
+                <div className="text-sm font-semibold">Add to a company</div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label>Company</Label>
+                    <Select
+                      value={assignCompanyId}
+                      onValueChange={(v) => {
+                        setAssignCompanyId(v);
+                        loadRolesForCompany(v);
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select company…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {assignAllCompanies
+                          .filter((c) => !assignCompanies.some((m) => m.id === c.id))
+                          .map((c) => (
+                            <SelectItem key={c.id} value={c.id}>
+                              {c.name}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Role</Label>
+                    <Select
+                      value={assignRole}
+                      onValueChange={setAssignRole}
+                      disabled={!assignCompanyId || assignRoleOptions.length === 0}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select role…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {assignRoleOptions.map((r) => (
+                          <SelectItem key={r} value={r}>
+                            {r}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Module-level permissions can be fine-tuned from the company's Settings → Users page.
+                </p>
+                <div className="flex justify-end">
+                  <Button
+                    onClick={handleAssignAdd}
+                    disabled={assignSaving || !assignCompanyId || !assignRole}
+                  >
+                    {assignSaving ? 'Adding…' : 'Add to Company'}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -285,6 +620,22 @@ export default function UsersPage() {
                         </Select>
                       </td>
                       <td className="py-3 px-3 text-right">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => openAssign(u)}
+                          title="Manage companies"
+                        >
+                          <Building2 className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => openEdit(u)}
+                          title="Edit user"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
                         {u.id !== (currentUser as any)?.id && (
                           <Button
                             size="sm"

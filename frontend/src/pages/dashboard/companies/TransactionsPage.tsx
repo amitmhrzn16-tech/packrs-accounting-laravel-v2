@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, ArrowDownUp, Search } from 'lucide-react';
+import { Plus, Trash2, ArrowDownUp, Search, Eye, History } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -51,6 +51,14 @@ interface Category {
   type?: 'income' | 'expense';
 }
 
+interface EntryLog {
+  id: string | number;
+  action: string;
+  performed_by_name?: string | null;
+  field_changes?: Record<string, unknown> | null;
+  created_at: string;
+}
+
 const today = () => new Date().toISOString().split('T')[0];
 
 const emptyForm = {
@@ -80,6 +88,10 @@ export default function TransactionsPage() {
     start_date: '',
     end_date: '',
   });
+  const [viewTx, setViewTx] = useState<Transaction | null>(null);
+  const [historyTx, setHistoryTx] = useState<Transaction | null>(null);
+  const [historyLogs, setHistoryLogs] = useState<EntryLog[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -111,23 +123,26 @@ export default function TransactionsPage() {
     }
   }
 
+  async function openHistory(t: Transaction) {
+    setHistoryTx(t);
+    setHistoryLogs([]);
+    setHistoryLoading(true);
+    try {
+      const res = await api.get(`/companies/${companyId}/entry-logs`, {
+        params: { module: 'transactions', entry_id: t.id },
+      });
+      const rows = res.data?.data ?? res.data;
+      setHistoryLogs(Array.isArray(rows) ? rows : []);
+    } catch {
+      toast.error('Failed to load history');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
   function openCreate() {
     setEditingId(null);
     setForm({ ...emptyForm, date: today() });
-    setModalOpen(true);
-  }
-
-  function openEdit(t: Transaction) {
-    setEditingId(t.id);
-    setForm({
-      type: t.type,
-      amount: String(t.amount),
-      date: t.date?.split('T')[0] ?? today(),
-      category_id: String(t.category_id || ''),
-      particulars: t.particulars,
-      payment_method: t.payment_method,
-      reference: t.reference || '',
-    });
     setModalOpen(true);
   }
 
@@ -350,8 +365,11 @@ export default function TransactionsPage() {
                       <td className="py-3 px-3 text-right">
                         <div className="flex justify-end items-center gap-1">
                           <CommentThread transactionId={t.id} />
-                          <Button size="sm" variant="ghost" onClick={() => openEdit(t)}>
-                            <Pencil className="h-3.5 w-3.5" />
+                          <Button size="sm" variant="ghost" onClick={() => setViewTx(t)} title="View details">
+                            <Eye className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => openHistory(t)} title="Change log">
+                            <History className="h-3.5 w-3.5" />
                           </Button>
                           <Button
                             size="sm"
@@ -486,6 +504,75 @@ export default function TransactionsPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={viewTx !== null} onOpenChange={(v) => !v && setViewTx(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Transaction Details</DialogTitle>
+          </DialogHeader>
+          {viewTx && (
+            <div className="space-y-2 text-sm">
+              <DetailRow label="Date" value={formatDate(viewTx.date)} />
+              <DetailRow label="Type" value={<Badge variant={viewTx.type === 'income' ? 'default' : 'destructive'}>{viewTx.type}</Badge>} />
+              <DetailRow label="Particulars" value={viewTx.particulars || '—'} />
+              <DetailRow label="Category" value={categoryName(viewTx.category) || '—'} />
+              <DetailRow label="Amount" value={formatCurrency(Number(viewTx.amount))} />
+              <DetailRow label="Payment Method" value={viewTx.payment_method} />
+              <DetailRow label="Reference" value={viewTx.reference || '—'} />
+              <DetailRow label="Status" value={viewTx.status} />
+              <DetailRow label="Reconciled" value={viewTx.is_reconciled ? 'Yes' : 'No'} />
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={historyTx !== null} onOpenChange={(v) => !v && setHistoryTx(null)}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Change Log — {historyTx?.particulars || 'Transaction'}</DialogTitle>
+          </DialogHeader>
+          {historyLoading ? (
+            <div className="py-8 text-center text-sm text-muted-foreground">Loading…</div>
+          ) : historyLogs.length === 0 ? (
+            <div className="py-6 text-center text-sm text-muted-foreground">No history entries.</div>
+          ) : (
+            <div className="space-y-3 max-h-[60vh] overflow-y-auto">
+              {historyLogs.map((log) => (
+                <div key={String(log.id)} className="rounded-md border p-3 text-xs">
+                  <div className="flex items-center justify-between mb-1">
+                    <Badge variant="outline" className="capitalize">{log.action}</Badge>
+                    <span className="text-muted-foreground">
+                      {new Date(log.created_at).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="text-muted-foreground">
+                    by {log.performed_by_name || 'system'}
+                  </div>
+                  {log.field_changes && Object.keys(log.field_changes).length > 0 && (
+                    <div className="mt-2 rounded bg-muted/40 p-2 font-mono text-[11px]">
+                      {Object.entries(log.field_changes).map(([k, v]) => (
+                        <div key={k} className="break-all">
+                          <span className="text-foreground">{k}:</span>{' '}
+                          <span className="text-muted-foreground">{JSON.stringify(v)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-4 border-b py-1.5 last:border-0">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-medium text-right">{value}</span>
     </div>
   );
 }

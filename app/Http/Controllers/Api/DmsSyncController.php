@@ -52,8 +52,20 @@ class DmsSyncController extends Controller
     {
         $company = Company::findOrFail($companyId);
 
-        $logs = DmsSyncLog::where('company_id', $companyId)
-            ->orderBy('created_at', 'desc')
+        $config = DmsSyncConfig::where('company_id', $companyId)->first();
+
+        if (! $config) {
+            return response()->json([
+                'data' => [],
+                'current_page' => 1,
+                'last_page' => 1,
+                'per_page' => 50,
+                'total' => 0,
+            ]);
+        }
+
+        $logs = DmsSyncLog::where('config_id', $config->id)
+            ->orderBy('started_at', 'desc')
             ->paginate(50);
 
         return response()->json($logs);
@@ -67,11 +79,20 @@ class DmsSyncController extends Controller
     {
         $company = Company::findOrFail($companyId);
 
+        $config = DmsSyncConfig::where('company_id', $companyId)->first();
+
+        if (! $config) {
+            return response()->json([
+                'message' => 'DMS sync is not configured for this company.',
+            ], 422);
+        }
+
         $log = DmsSyncLog::create([
-            'company_id' => $companyId,
+            'config_id' => $config->id,
+            'sync_type' => 'manual',
             'status' => 'manual_triggered',
-            'message' => 'Manual sync triggered by user',
-            'records_processed' => 0,
+            'sync_date' => now()->toDateString(),
+            'started_at' => now(),
         ]);
 
         return response()->json($log, 201);

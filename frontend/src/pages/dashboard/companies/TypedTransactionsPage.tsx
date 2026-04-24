@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { StatCard } from '@/components/dashboard/StatCard';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 import {
   Dialog,
   DialogContent,
@@ -62,6 +63,11 @@ const today = () => new Date().toISOString().split('T')[0];
 
 export default function TypedTransactionsPage({ type }: Props) {
   const { companyId } = useParams<{ companyId: string }>();
+  const moduleKey = type === 'income' ? 'income' : 'expenses';
+  const { can } = useCompanyFeatures(companyId);
+  const canAdd = can(moduleKey, 'add');
+  const canEdit = can(moduleKey, 'edit');
+  const canDelete = can(moduleKey, 'delete');
   const { user } = useAuth();
   const isSuperAdmin = user?.role === 'super_admin';
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -292,9 +298,11 @@ export default function TypedTransactionsPage({ type }: Props) {
               Verify {pendingCount} Pending
             </Button>
           )}
-          <Button onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" /> New {isIncome ? 'Income' : 'Expense'}
-          </Button>
+          {canAdd && (
+            <Button onClick={openCreate}>
+              <Plus className="mr-2 h-4 w-4" /> New {isIncome ? 'Income' : 'Expense'}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -451,14 +459,16 @@ export default function TypedTransactionsPage({ type }: Props) {
                               { label: 'Reference', value: t.reference || '—' },
                             ]}
                           />
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="text-red-600 hover:text-red-700"
-                            onClick={() => handleDelete(t.id)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
+                          {canDelete && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-red-600 hover:text-red-700"
+                              onClick={() => handleDelete(t.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>

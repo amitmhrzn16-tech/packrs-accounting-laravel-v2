@@ -22,7 +22,8 @@ class CategoryController extends Controller
         ]);
 
         $query = Category::where('company_id', $companyId)
-            ->with('children')
+            ->with(['children' => fn ($q) => $q->withCount('transactions')])
+            ->withCount('transactions')
             ->whereNull('parent_id');
 
         if (!empty($validated['type'])) {
@@ -136,14 +137,14 @@ class CategoryController extends Controller
         $category = Category::where('company_id', $companyId)
             ->findOrFail($id);
 
-        // Check if category has transactions
-        if ($category->transactions()->exists()) {
+        // Block everyone except super_admin from deleting categories that
+        // already have transactions linked.
+        if ($category->transactions()->exists() && ! $request->user()->isSuperAdmin()) {
             return response()->json([
-                'message' => 'Cannot delete category with existing transactions',
+                'message' => 'This category has transactions linked to it. Only a super admin can delete it.',
             ], 422);
         }
 
-        // Check if category has children
         if ($category->children()->exists()) {
             return response()->json([
                 'message' => 'Cannot delete category with child categories',

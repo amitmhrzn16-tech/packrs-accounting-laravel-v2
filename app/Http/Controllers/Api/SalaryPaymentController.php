@@ -120,8 +120,10 @@ class SalaryPaymentController extends Controller
                 $advance = AdvancePayment::where('company_id', $companyId)
                     ->lockForUpdate()
                     ->findOrFail($r['advance_id']);
-                $remaining = (float) $advance->amount - (float) $advance->recovered_amount;
-                $amount = min((float) $r['amount'], $remaining);
+                $principalRemaining = (float) $advance->amount - (float) $advance->recovered_amount;
+                $rate = (float) ($advance->interest_rate ?? 0) / 100;
+                $totalDueWithInterest = $principalRemaining * (1 + $rate);
+                $amount = min((float) $r['amount'], $totalDueWithInterest);
                 if ($amount <= 0) {
                     continue;
                 }
@@ -132,7 +134,11 @@ class SalaryPaymentController extends Controller
                     'notes' => "Auto-recovered from salary {$validated['month']}",
                     'recovered_by' => $request->user()->id,
                 ]);
-                $advance->recovered_amount = (float) $advance->recovered_amount + $amount;
+                $principalApplied = $rate > 0 ? $amount / (1 + $rate) : $amount;
+                $advance->recovered_amount = min(
+                    (float) $advance->amount,
+                    (float) $advance->recovered_amount + $principalApplied
+                );
                 if ((float) $advance->recovered_amount >= (float) $advance->amount) {
                     $advance->status = 'recovered';
                 } elseif ((float) $advance->recovered_amount > 0) {

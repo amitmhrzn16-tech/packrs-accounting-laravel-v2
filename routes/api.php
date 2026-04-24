@@ -177,12 +177,12 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::middleware('throttle:api-read')->group(function () {
                 Route::get('/transactions', [TransactionController::class, 'index']);
                 Route::get('/categories', [CategoryController::class, 'index']);
-                Route::get('/dms-sync/config', [DmsSyncController::class, 'config']);
-                Route::get('/dms-sync/logs', [DmsSyncController::class, 'logs']);
-                Route::get('/intercompany', [IntercompanyController::class, 'index']);
-                Route::post('/intercompany', [IntercompanyController::class, 'store'])->middleware('throttle:api-write');
-                Route::put('/intercompany/{id}', [IntercompanyController::class, 'update'])->middleware('throttle:api-write');
-                Route::delete('/intercompany/{id}', [IntercompanyController::class, 'destroy'])->middleware('throttle:api-write');
+                Route::get('/dms-sync/config', [DmsSyncController::class, 'config'])->middleware('feature:dms_sync,view');
+                Route::get('/dms-sync/logs', [DmsSyncController::class, 'logs'])->middleware('feature:dms_sync,view');
+                Route::get('/intercompany', [IntercompanyController::class, 'index'])->middleware('feature:intercompany,view');
+                Route::post('/intercompany', [IntercompanyController::class, 'store'])->middleware(['throttle:api-write', 'feature:intercompany,add']);
+                Route::put('/intercompany/{id}', [IntercompanyController::class, 'update'])->middleware(['throttle:api-write', 'feature:intercompany,edit']);
+                Route::delete('/intercompany/{id}', [IntercompanyController::class, 'destroy'])->middleware(['throttle:api-write', 'feature:intercompany,delete']);
                 Route::get('/transactions/{transactionId}/comments', [CommentController::class, 'index']);
                 Route::get('/entry-logs', [EntryLogController::class, 'index']);
             });
@@ -202,8 +202,8 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::post('/categories', [CategoryController::class, 'store']);
                 Route::put('/categories/{id}', [CategoryController::class, 'update']);
                 Route::delete('/categories/{id}', [CategoryController::class, 'destroy']);
-                Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig']);
-                Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync']);
+                Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig'])->middleware('feature:dms_sync,edit');
+                Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync'])->middleware('feature:dms_sync,edit');
                 Route::post('/transactions/{transactionId}/comments', [CommentController::class, 'store']);
                 Route::post('/transactions/comment-counts', [CommentController::class, 'commentCounts']);
             });
@@ -211,81 +211,83 @@ Route::middleware('auth:sanctum')->group(function () {
             // === payroll module ===
             Route::middleware('module:payroll')->group(function () {
                 Route::middleware('throttle:api-read')->group(function () {
-                    Route::get('/staff', [StaffController::class, 'index']);
-                    Route::get('/salary-payments', [SalaryPaymentController::class, 'index']);
-                    Route::get('/payroll-summary', [SalaryPaymentController::class, 'payrollSummary']);
-                    Route::get('/advance-payments', [AdvancePaymentController::class, 'index']);
-                    Route::get('/daily-cash', [DailyCashController::class, 'index']);
+                    Route::get('/staff/import/template', [StaffController::class, 'importTemplate'])->middleware('feature:staff,view');
+                    Route::get('/staff', [StaffController::class, 'index'])->middleware('feature:staff,view');
+                    Route::get('/salary-payments', [SalaryPaymentController::class, 'index'])->middleware('feature:salary,view');
+                    Route::get('/payroll-summary', [SalaryPaymentController::class, 'payrollSummary'])->middleware('feature:salary,view');
+                    Route::get('/advance-payments', [AdvancePaymentController::class, 'index'])->middleware('feature:advances,view');
+                    Route::get('/daily-cash', [DailyCashController::class, 'index'])->middleware('feature:daily_cash,view');
                 });
                 Route::middleware('throttle:api-write')->group(function () {
-                    Route::post('/staff', [StaffController::class, 'store']);
-                    Route::put('/staff/{id}', [StaffController::class, 'update']);
-                    Route::delete('/staff/{id}', [StaffController::class, 'destroy']);
-                    Route::post('/salary-payments', [SalaryPaymentController::class, 'store']);
-                    Route::put('/salary-payments/{id}', [SalaryPaymentController::class, 'update']);
-                    Route::post('/advance-payments', [AdvancePaymentController::class, 'store']);
-                    Route::put('/advance-payments/{id}', [AdvancePaymentController::class, 'update']);
-                    Route::delete('/advance-payments/{id}', [AdvancePaymentController::class, 'destroy']);
-                    Route::post('/advance-payments/{id}/recover', [AdvancePaymentController::class, 'recover']);
-                    Route::post('/daily-cash', [DailyCashController::class, 'store']);
-                    Route::put('/daily-cash/{id}', [DailyCashController::class, 'update']);
-                    Route::delete('/daily-cash/{id}', [DailyCashController::class, 'destroy']);
-                    Route::post('/daily-cash/{id}/approve', [DailyCashController::class, 'approve']);
-                    Route::post('/daily-cash/{id}/reject', [DailyCashController::class, 'reject']);
-                    Route::post('/salary-payments/{id}/approve', [SalaryPaymentController::class, 'approve']);
-                    Route::post('/salary-payments/{id}/reject', [SalaryPaymentController::class, 'reject']);
-                    Route::post('/advance-payments/{id}/approve', [AdvancePaymentController::class, 'approve']);
-                    Route::post('/advance-payments/{id}/reject', [AdvancePaymentController::class, 'reject']);
-                    Route::post('/payroll-runs', [\App\Http\Controllers\Api\PayrollRunController::class, 'store']);
+                    Route::post('/staff/import', [StaffController::class, 'import'])->middleware('feature:staff,add');
+                    Route::post('/staff', [StaffController::class, 'store'])->middleware('feature:staff,add');
+                    Route::put('/staff/{id}', [StaffController::class, 'update'])->middleware('feature:staff,edit');
+                    Route::delete('/staff/{id}', [StaffController::class, 'destroy'])->middleware('feature:staff,delete');
+                    Route::post('/salary-payments', [SalaryPaymentController::class, 'store'])->middleware('feature:salary,add');
+                    Route::put('/salary-payments/{id}', [SalaryPaymentController::class, 'update'])->middleware('feature:salary,edit');
+                    Route::post('/advance-payments', [AdvancePaymentController::class, 'store'])->middleware('feature:advances,add');
+                    Route::put('/advance-payments/{id}', [AdvancePaymentController::class, 'update'])->middleware('feature:advances,edit');
+                    Route::delete('/advance-payments/{id}', [AdvancePaymentController::class, 'destroy'])->middleware('feature:advances,delete');
+                    Route::post('/advance-payments/{id}/recover', [AdvancePaymentController::class, 'recover'])->middleware('feature:advances,edit');
+                    Route::post('/daily-cash', [DailyCashController::class, 'store'])->middleware('feature:daily_cash,add');
+                    Route::put('/daily-cash/{id}', [DailyCashController::class, 'update'])->middleware('feature:daily_cash,edit');
+                    Route::delete('/daily-cash/{id}', [DailyCashController::class, 'destroy'])->middleware('feature:daily_cash,delete');
+                    Route::post('/daily-cash/{id}/approve', [DailyCashController::class, 'approve'])->middleware('feature:daily_cash,approve');
+                    Route::post('/daily-cash/{id}/reject', [DailyCashController::class, 'reject'])->middleware('feature:daily_cash,approve');
+                    Route::post('/salary-payments/{id}/approve', [SalaryPaymentController::class, 'approve'])->middleware('feature:salary,approve');
+                    Route::post('/salary-payments/{id}/reject', [SalaryPaymentController::class, 'reject'])->middleware('feature:salary,approve');
+                    Route::post('/advance-payments/{id}/approve', [AdvancePaymentController::class, 'approve'])->middleware('feature:advances,approve');
+                    Route::post('/advance-payments/{id}/reject', [AdvancePaymentController::class, 'reject'])->middleware('feature:advances,approve');
+                    Route::post('/payroll-runs', [\App\Http\Controllers\Api\PayrollRunController::class, 'store'])->middleware('feature:salary,add');
                 });
             });
 
             // === banking module ===
             Route::middleware('module:banking')->group(function () {
                 Route::middleware('throttle:api-read')->group(function () {
-                    Route::get('/bank-accounts', [BankAccountController::class, 'index']);
-                    Route::get('/bank-reconciliation', [BankReconciliationController::class, 'index']);
-                    Route::get('/cod-cashouts', [CodCashoutController::class, 'index']);
-                    Route::get('/payment-balances', [PaymentBalanceController::class, 'index']);
+                    Route::get('/bank-accounts', [BankAccountController::class, 'index'])->middleware('feature:bank_recon,view');
+                    Route::get('/bank-reconciliation', [BankReconciliationController::class, 'index'])->middleware('feature:bank_recon,view');
+                    Route::get('/cod-cashouts', [CodCashoutController::class, 'index'])->middleware('feature:cod_cashout,view');
+                    Route::get('/payment-balances', [PaymentBalanceController::class, 'index'])->middleware('feature:bank_recon,view');
                 });
                 Route::middleware('throttle:api-write')->group(function () {
-                    Route::post('/bank-accounts', [BankAccountController::class, 'store']);
-                    Route::post('/bank-reconciliation/import', [BankReconciliationController::class, 'import']);
-                    Route::post('/cod-cashouts', [CodCashoutController::class, 'store']);
-                    Route::put('/cod-cashouts/{id}', [CodCashoutController::class, 'update']);
-                    Route::delete('/cod-cashouts/{id}', [CodCashoutController::class, 'destroy']);
-                    Route::post('/cod-cashouts/{id}/approve', [CodCashoutController::class, 'approve']);
-                    Route::post('/cod-cashouts/{id}/reject', [CodCashoutController::class, 'reject']);
-                    Route::post('/payment-balances', [PaymentBalanceController::class, 'store']);
+                    Route::post('/bank-accounts', [BankAccountController::class, 'store'])->middleware('feature:bank_recon,add');
+                    Route::post('/bank-reconciliation/import', [BankReconciliationController::class, 'import'])->middleware('feature:bank_recon,add');
+                    Route::post('/cod-cashouts', [CodCashoutController::class, 'store'])->middleware('feature:cod_cashout,add');
+                    Route::put('/cod-cashouts/{id}', [CodCashoutController::class, 'update'])->middleware('feature:cod_cashout,edit');
+                    Route::delete('/cod-cashouts/{id}', [CodCashoutController::class, 'destroy'])->middleware('feature:cod_cashout,delete');
+                    Route::post('/cod-cashouts/{id}/approve', [CodCashoutController::class, 'approve'])->middleware('feature:cod_cashout,approve');
+                    Route::post('/cod-cashouts/{id}/reject', [CodCashoutController::class, 'reject'])->middleware('feature:cod_cashout,approve');
+                    Route::post('/payment-balances', [PaymentBalanceController::class, 'store'])->middleware('feature:bank_recon,edit');
                 });
 
                 // GL-aware reconciliation (new)
                 Route::middleware('throttle:api-write')->group(function () {
-                    Route::post('/bank-statements/import', [GlBankReconciliationController::class, 'import']);
-                    Route::post('/bank-matches', [GlBankReconciliationController::class, 'match']);
-                    Route::delete('/bank-matches/{bankTransactionId}', [GlBankReconciliationController::class, 'unmatch']);
-                    Route::post('/bank-reconciliations', [GlBankReconciliationController::class, 'start']);
-                    Route::post('/bank-reconciliations/{reconId}/complete', [GlBankReconciliationController::class, 'complete']);
+                    Route::post('/bank-statements/import', [GlBankReconciliationController::class, 'import'])->middleware('feature:bank_recon,add');
+                    Route::post('/bank-matches', [GlBankReconciliationController::class, 'match'])->middleware('feature:bank_recon,edit');
+                    Route::delete('/bank-matches/{bankTransactionId}', [GlBankReconciliationController::class, 'unmatch'])->middleware('feature:bank_recon,edit');
+                    Route::post('/bank-reconciliations', [GlBankReconciliationController::class, 'start'])->middleware('feature:bank_recon,add');
+                    Route::post('/bank-reconciliations/{reconId}/complete', [GlBankReconciliationController::class, 'complete'])->middleware('feature:bank_recon,approve');
                 });
             });
 
             // === Contra entries & cash reconciliation (no module gate — always available) ===
             Route::middleware('throttle:api-read')->group(function () {
-                Route::get('/contra-entries', [ContraEntryController::class, 'index']);
-                Route::get('/cash-reconciliations', [CashReconciliationController::class, 'index']);
+                Route::get('/contra-entries', [ContraEntryController::class, 'index'])->middleware('feature:contra,view');
+                Route::get('/cash-reconciliations', [CashReconciliationController::class, 'index'])->middleware('feature:cash_reconciliation,view');
             });
             Route::middleware('throttle:api-write')->group(function () {
-                Route::post('/contra-entries', [ContraEntryController::class, 'store']);
-                Route::put('/contra-entries/{id}', [ContraEntryController::class, 'update']);
-                Route::delete('/contra-entries/{id}', [ContraEntryController::class, 'destroy']);
-                Route::post('/cash-reconciliations', [CashReconciliationController::class, 'store']);
-                Route::put('/cash-reconciliations/{id}', [CashReconciliationController::class, 'update']);
-                Route::delete('/cash-reconciliations/{id}', [CashReconciliationController::class, 'destroy']);
-                Route::get('/scheduled-payments', [ScheduledPaymentController::class, 'index']);
-                Route::post('/scheduled-payments', [ScheduledPaymentController::class, 'store']);
-                Route::put('/scheduled-payments/{id}', [ScheduledPaymentController::class, 'update']);
-                Route::delete('/scheduled-payments/{id}', [ScheduledPaymentController::class, 'destroy']);
-                Route::post('/scheduled-payments/{id}/advance', [ScheduledPaymentController::class, 'advance']);
+                Route::post('/contra-entries', [ContraEntryController::class, 'store'])->middleware('feature:contra,add');
+                Route::put('/contra-entries/{id}', [ContraEntryController::class, 'update'])->middleware('feature:contra,edit');
+                Route::delete('/contra-entries/{id}', [ContraEntryController::class, 'destroy'])->middleware('feature:contra,delete');
+                Route::post('/cash-reconciliations', [CashReconciliationController::class, 'store'])->middleware('feature:cash_reconciliation,add');
+                Route::put('/cash-reconciliations/{id}', [CashReconciliationController::class, 'update'])->middleware('feature:cash_reconciliation,edit');
+                Route::delete('/cash-reconciliations/{id}', [CashReconciliationController::class, 'destroy'])->middleware('feature:cash_reconciliation,delete');
+                Route::get('/scheduled-payments', [ScheduledPaymentController::class, 'index'])->middleware('feature:vendors,view');
+                Route::post('/scheduled-payments', [ScheduledPaymentController::class, 'store'])->middleware('feature:vendors,add');
+                Route::put('/scheduled-payments/{id}', [ScheduledPaymentController::class, 'update'])->middleware('feature:vendors,edit');
+                Route::delete('/scheduled-payments/{id}', [ScheduledPaymentController::class, 'destroy'])->middleware('feature:vendors,delete');
+                Route::post('/scheduled-payments/{id}/advance', [ScheduledPaymentController::class, 'advance'])->middleware('feature:vendors,edit');
             });
 
             // === ar module (Sales / Invoices) ===
@@ -343,15 +345,18 @@ Route::middleware('auth:sanctum')->group(function () {
 
             // Vendors directory — available to every company (used by COD Cashout,
             // scheduled payments, and the AP module). AP-specific endpoints below
-            // are still gated by `module:ap`.
+            // are still gated by `module:ap`. Per-user `vendors` feature grants
+            // are enforced via the `feature:` middleware.
             Route::middleware('throttle:api-read')->group(function () {
-                Route::get('/vendors', [VendorController::class, 'index']);
-                Route::get('/vendors/{id}', [VendorController::class, 'show']);
+                Route::get('/vendors/import/template', [VendorController::class, 'importTemplate'])->middleware('feature:vendors,view');
+                Route::get('/vendors', [VendorController::class, 'index'])->middleware('feature:vendors,view');
+                Route::get('/vendors/{id}', [VendorController::class, 'show'])->middleware('feature:vendors,view');
             });
             Route::middleware('throttle:api-write')->group(function () {
-                Route::post('/vendors', [VendorController::class, 'store']);
-                Route::put('/vendors/{id}', [VendorController::class, 'update']);
-                Route::delete('/vendors/{id}', [VendorController::class, 'destroy']);
+                Route::post('/vendors/import', [VendorController::class, 'import'])->middleware('feature:vendors,add');
+                Route::post('/vendors', [VendorController::class, 'store'])->middleware('feature:vendors,add');
+                Route::put('/vendors/{id}', [VendorController::class, 'update'])->middleware('feature:vendors,edit');
+                Route::delete('/vendors/{id}', [VendorController::class, 'destroy'])->middleware('feature:vendors,delete');
             });
 
             // === ap module (Purchases / Bills / Vendor Payments) ===
@@ -371,8 +376,8 @@ Route::middleware('auth:sanctum')->group(function () {
             });
 
             // Reports (their own rate limiter — expensive)
-            Route::get('/reports', [ReportController::class, 'index'])->middleware('throttle:reports');
-            Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss'])->middleware('throttle:reports');
+            Route::get('/reports', [ReportController::class, 'index'])->middleware(['throttle:reports', 'feature:reports,view']);
+            Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss'])->middleware(['throttle:reports', 'feature:reports,view']);
         });
 
         // Chat

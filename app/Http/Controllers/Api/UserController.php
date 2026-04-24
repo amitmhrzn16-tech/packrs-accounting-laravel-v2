@@ -20,7 +20,7 @@ class UserController extends Controller
 
         $validated = $request->validate([
             'search' => 'nullable|string|max:255',
-            'role' => 'nullable|in:super_admin,company_admin,user,staff',
+            'role' => 'nullable|in:super_admin,company_admin,accountant,viewer',
             'per_page' => 'nullable|integer|between:1,100',
         ]);
 
@@ -56,13 +56,15 @@ class UserController extends Controller
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
+            'phone' => 'nullable|string|max:50',
             'email' => 'required|email|unique:users,email',
-            'role' => 'required|in:super_admin,company_admin,accountant,viewer,user,staff',
+            'role' => 'required|in:super_admin,company_admin,accountant,viewer',
             'password' => 'required|string|min:6',
         ]);
 
         $user = User::create([
             'name' => $validated['name'],
+            'phone' => $validated['phone'] ?? null,
             'email' => $validated['email'],
             'role' => $validated['role'],
             'password_hash' => Hash::make($validated['password']),
@@ -117,11 +119,21 @@ class UserController extends Controller
 
         $validated = $request->validate([
             'name' => 'sometimes|required|string|max:255',
-            'role' => 'sometimes|required|in:super_admin,company_admin,user,staff',
+            'phone' => 'sometimes|nullable|string|max:50',
+            'role' => 'sometimes|required|in:super_admin,company_admin,accountant,viewer',
             'email' => 'sometimes|required|email|unique:users,email,' . $id,
+            'password' => 'sometimes|required|string|min:6',
         ]);
 
-        $user->update($validated);
+        $updates = collect($validated)->except('password')->all();
+
+        if (isset($validated['password'])) {
+            $updates['password_hash'] = Hash::make($validated['password']);
+            $updates['password_changed_at'] = now();
+            $updates['must_change_password'] = false;
+        }
+
+        $user->update($updates);
 
         $user->load('companyUsers.company');
 

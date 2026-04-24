@@ -10,7 +10,11 @@ import {
   Banknote,
   HandCoins,
   Search,
+  Upload,
 } from 'lucide-react';
+import { ImportDialog } from '@/components/dashboard/ImportDialog';
+import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
@@ -51,6 +55,8 @@ interface Staff {
   bank_account?: string;
   address?: string;
   notes?: string;
+  last_salary_date?: string | null;
+  last_salary_month?: string | null;
 }
 
 const emptyForm = {
@@ -70,6 +76,10 @@ const emptyForm = {
 
 export default function StaffPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const { can } = useCompanyFeatures(companyId);
+  const canAdd = can('staff', 'add');
+  const canEdit = can('staff', 'edit');
+  const canDelete = can('staff', 'delete');
   const [staff, setStaff] = useState<Staff[]>([]);
   const [advancesDue, setAdvancesDue] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -80,6 +90,8 @@ export default function StaffPage() {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
   const [showInactive, setShowInactive] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
 
   useEffect(() => {
     loadStaff();
@@ -109,6 +121,7 @@ export default function StaffPage() {
   function openCreate() {
     setEditingId(null);
     setForm(emptyForm);
+    setPendingFiles([]);
     setModalOpen(true);
   }
 
@@ -128,6 +141,7 @@ export default function StaffPage() {
       address: s.address || '',
       notes: s.notes || '',
     });
+    setPendingFiles([]);
     setModalOpen(true);
   }
 
@@ -149,14 +163,25 @@ export default function StaffPage() {
         notes: form.notes || null,
       };
       if (form.join_date) payload.join_date = form.join_date;
+      let savedId: string | number | undefined = editingId ?? undefined;
       if (editingId) {
         await api.put(`/companies/${companyId}/staff/${editingId}`, payload);
         toast.success('Staff updated');
       } else {
-        await api.post(`/companies/${companyId}/staff`, payload);
+        const res = await api.post(`/companies/${companyId}/staff`, payload);
+        savedId = res.data?.id ?? res.data?.data?.id;
         toast.success('Staff created');
       }
+      if (savedId && pendingFiles.length > 0) {
+        try {
+          await uploadPendingAttachments('staff', savedId, pendingFiles);
+          toast.success(`${pendingFiles.length} attachment(s) uploaded`);
+        } catch {
+          toast.error('Failed to upload some attachments');
+        }
+      }
       setModalOpen(false);
+      setPendingFiles([]);
       await loadStaff();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save staff');
@@ -222,10 +247,30 @@ export default function StaffPage() {
             Manage your riders, drivers, and office staff
           </p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="mr-2 h-4 w-4" /> Add Staff
-        </Button>
+        <div className="flex gap-2">
+          {canAdd && (
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <Upload className="mr-2 h-4 w-4" /> Import
+            </Button>
+          )}
+          {canAdd && (
+            <Button onClick={openCreate}>
+              <Plus className="mr-2 h-4 w-4" /> Add Staff
+            </Button>
+          )}
+        </div>
       </div>
+      <ImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={loadStaff}
+        title="Bulk import staff / riders"
+        description="Upload an .xlsx, .xls, or .csv file. Headers must match the template."
+        uploadPath={`/companies/${companyId}/staff/import`}
+        templatePath={`/companies/${companyId}/staff/import/template`}
+        templateFileName="staff_import_template.csv"
+        expectedColumns={['name', 'phone', 'email', 'position', 'designation', 'salary', 'join_date', 'emergency_contact', 'bank_name', 'bank_account', 'address', 'notes']}
+      />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard title="Total Staff" value={String(totalStaff)} icon={<UsersIcon className="h-4 w-4 text-blue-500" />} />
@@ -306,6 +351,7 @@ export default function StaffPage() {
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Phone</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Email</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Salary</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Last Salary</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                   </tr>
@@ -323,6 +369,18 @@ export default function StaffPage() {
                         <td className="py-3 px-3 text-muted-foreground">{s.phone}</td>
                         <td className="py-3 px-3 text-muted-foreground">{s.email ?? '—'}</td>
                         <td className="py-3 px-3 text-right">{formatCurrency(Number(s.salary))}</td>
+                        <td className="py-3 px-3 text-muted-foreground">
+                          {s.last_salary_date ? (
+                            <div className="flex flex-col gap-0.5 text-xs">
+                              <span>{s.last_salary_date}</span>
+                              {s.last_salary_month && (
+                                <span className="text-[11px]">({s.last_salary_month})</span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-xs">—</span>
+                          )}
+                        </td>
                         <td className="py-3 px-3">
                           <Badge variant={active ? 'default' : 'secondary'}>
                             {active ? 'active' : 'inactive'}
@@ -330,12 +388,17 @@ export default function StaffPage() {
                         </td>
                         <td className="py-3 px-3 text-right">
                           <div className="flex justify-end gap-1">
-                            <Button size="sm" variant="ghost" onClick={() => handleToggleStatus(s)} title="Toggle status">
-                              <Power className="h-3.5 w-3.5" />
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
-                              <Pencil className="h-3.5 w-3.5" />
-                            </Button>
+                            {canEdit && (
+                              <Button size="sm" variant="ghost" onClick={() => handleToggleStatus(s)} title="Toggle status">
+                                <Power className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            {canEdit && (
+                              <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            {canDelete && (
                             <Button
                               size="sm"
                               variant="ghost"
@@ -344,6 +407,7 @@ export default function StaffPage() {
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -473,6 +537,15 @@ export default function StaffPage() {
                 value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
                 rows={2}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Attachments</Label>
+              <AttachmentsInput
+                entityType="staff"
+                entityId={editingId ?? null}
+                pendingFiles={pendingFiles}
+                onPendingChange={setPendingFiles}
               />
             </div>
             <div className="flex justify-end gap-2">

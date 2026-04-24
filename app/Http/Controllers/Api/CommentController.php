@@ -10,11 +10,14 @@ use Illuminate\Http\Request;
 class CommentController extends Controller
 {
     /**
-     * List comments for a transaction with user info
+     * List comments for a transaction with user info.
+     *
+     * Route: GET /companies/{companyId}/transactions/{transactionId}/comments
+     * Both route params must be declared so Laravel binds them positionally.
      */
-    public function index($transactionId)
+    public function index(Request $request, $companyId, $transactionId)
     {
-        $transaction = Transaction::findOrFail($transactionId);
+        Transaction::where('company_id', $companyId)->findOrFail($transactionId);
 
         $comments = TransactionComment::where('transaction_id', $transactionId)
             ->orderBy('created_at', 'desc')
@@ -25,11 +28,11 @@ class CommentController extends Controller
     }
 
     /**
-     * Add comment to transaction
+     * Add comment to transaction.
      */
-    public function store(Request $request, $transactionId)
+    public function store(Request $request, $companyId, $transactionId)
     {
-        $transaction = Transaction::findOrFail($transactionId);
+        Transaction::where('company_id', $companyId)->findOrFail($transactionId);
 
         $validated = $request->validate([
             'comment' => 'required|string|max:5000',
@@ -38,21 +41,21 @@ class CommentController extends Controller
         $comment = TransactionComment::create([
             'transaction_id' => $transactionId,
             'user_id' => auth()->id(),
-            'comment' => $validated['comment'],
+            'content' => $validated['comment'],
         ]);
 
         return response()->json($comment->load('user'), 201);
     }
 
     /**
-     * Get comment counts for multiple transactions
-     * Accept array of transaction IDs, return count per ID
+     * Get comment counts for multiple transactions.
+     * Accepts UUID strings (transactions use UUID primary keys).
      */
     public function commentCounts(Request $request)
     {
         $validated = $request->validate([
             'transaction_ids' => 'required|array',
-            'transaction_ids.*' => 'integer|exists:transactions,id',
+            'transaction_ids.*' => 'string|exists:transactions,id',
         ]);
 
         $counts = TransactionComment::whereIn('transaction_id', $validated['transaction_ids'])

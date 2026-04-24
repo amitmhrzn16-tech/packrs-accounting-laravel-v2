@@ -42,6 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'company.access' => EnsureCompanyAccess::class,
             'module' => EnsureModuleEnabled::class,
+            'feature' => \App\Http\Middleware\EnsureFeatureAccess::class,
             '2fa' => EnsureTwoFactorVerified::class,
             'role' => \Spatie\Permission\Middleware\RoleMiddleware::class,
             'permission' => \Spatie\Permission\Middleware\PermissionMiddleware::class,

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { MessageSquare, X, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
 import api from '@/lib/api';
 
 interface Comment {
@@ -82,8 +83,9 @@ export default function CommentThread({ transactionId, initialCount = 0, onCount
         onCountChange?.(next.length);
         return next;
       });
-    } catch {
+    } catch (err: any) {
       setDraft(content);
+      toast.error(err?.response?.data?.message || 'Failed to post comment');
     } finally {
       setLoading(false);
     }

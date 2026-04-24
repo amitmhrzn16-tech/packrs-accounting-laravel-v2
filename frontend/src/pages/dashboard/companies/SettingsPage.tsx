@@ -251,7 +251,7 @@ export default function SettingsPage() {
         <div>
           <h1 className="text-2xl font-bold">Company Settings</h1>
           <p className="text-sm text-muted-foreground">
-            Manage company information, branding, integrations, and payroll defaults
+            Manage payroll defaults, categories, payment methods, and per-user permissions
           </p>
         </div>
         <Button onClick={handleSave} disabled={saving}>
@@ -273,168 +273,170 @@ export default function SettingsPage() {
         </div>
       )}
 
-      <Tabs defaultValue="company">
+      <Tabs defaultValue="payroll">
         <TabsList>
-          <TabsTrigger value="company">Company Info</TabsTrigger>
-          <TabsTrigger value="branding">Branding &amp; Contact</TabsTrigger>
+          {isSuperAdmin && <TabsTrigger value="company">Company Info</TabsTrigger>}
+          {isSuperAdmin && <TabsTrigger value="branding">Branding &amp; Contact</TabsTrigger>}
           <TabsTrigger value="payroll">Payroll &amp; Cash</TabsTrigger>
           <TabsTrigger value="categories">Categories</TabsTrigger>
           <TabsTrigger value="payment-methods">Payment Methods</TabsTrigger>
-          <TabsTrigger value="integrations">Integrations</TabsTrigger>
+          {isSuperAdmin && <TabsTrigger value="integrations">Integrations</TabsTrigger>}
           {isSuperAdmin && <TabsTrigger value="permissions">Permissions</TabsTrigger>}
         </TabsList>
 
-        {/* Company Info */}
-        <TabsContent value="company">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Building2 className="h-4 w-4" /> Company Information
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-2">
-                  <Label>Display Name</Label>
-                  <Input
-                    value={form.name}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label>Legal Name</Label>
-                  <Input
-                    value={form.legal_name}
-                    onChange={(e) => setForm({ ...form, legal_name: e.target.value })}
-                    placeholder="Optional"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-2">
-                  <Label>Currency</Label>
-                  <Select value={form.currency} onValueChange={(v) => setForm({ ...form, currency: v })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {SUPPORTED_CURRENCIES.map((c) => (
-                        <SelectItem key={c.code} value={c.code}>
-                          {c.code} — {c.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Fiscal Year Start Month</Label>
-                  <Select
-                    value={String(form.fiscal_year_start_month)}
-                    onValueChange={(v) => setForm({ ...form, fiscal_year_start_month: Number(v) })}
-                  >
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {['January','February','March','April','May','June','July','August','September','October','November','December'].map((m, i) => (
-                        <SelectItem key={i+1} value={String(i+1)}>{m}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-2">
-                  <Label>PAN</Label>
-                  <Input
-                    value={form.pan}
-                    onChange={(e) => setForm({ ...form, pan: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label>VAT Number</Label>
-                  <Input
-                    value={form.vat_number}
-                    onChange={(e) => setForm({ ...form, vat_number: e.target.value })}
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-2">
-                  <Label>Opening Balance</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    value={form.opening_balance}
-                    onChange={(e) => setForm({ ...form, opening_balance: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label className="flex items-center gap-2 mt-6">
-                    <input
-                      type="checkbox"
-                      checked={form.is_vat_registered}
-                      onChange={(e) => setForm({ ...form, is_vat_registered: e.target.checked })}
-                      className="h-4 w-4 rounded border-input"
+        {isSuperAdmin && (
+          <TabsContent value="company">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Building2 className="h-4 w-4" /> Company Information
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label>Display Name</Label>
+                    <Input
+                      value={form.name}
+                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      required
                     />
-                    VAT Registered
-                  </Label>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Legal Name</Label>
+                    <Input
+                      value={form.legal_name}
+                      onChange={(e) => setForm({ ...form, legal_name: e.target.value })}
+                      placeholder="Optional"
+                    />
+                  </div>
                 </div>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label>Currency</Label>
+                    <Select value={form.currency} onValueChange={(v) => setForm({ ...form, currency: v })}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {SUPPORTED_CURRENCIES.map((c) => (
+                          <SelectItem key={c.code} value={c.code}>
+                            {c.code} — {c.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Fiscal Year Start Month</Label>
+                    <Select
+                      value={String(form.fiscal_year_start_month)}
+                      onValueChange={(v) => setForm({ ...form, fiscal_year_start_month: Number(v) })}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {['January','February','March','April','May','June','July','August','September','October','November','December'].map((m, i) => (
+                          <SelectItem key={i+1} value={String(i+1)}>{m}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label>PAN</Label>
+                    <Input
+                      value={form.pan}
+                      onChange={(e) => setForm({ ...form, pan: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>VAT Number</Label>
+                    <Input
+                      value={form.vat_number}
+                      onChange={(e) => setForm({ ...form, vat_number: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label>Opening Balance</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={form.opening_balance}
+                      onChange={(e) => setForm({ ...form, opening_balance: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="flex items-center gap-2 mt-6">
+                      <input
+                        type="checkbox"
+                        checked={form.is_vat_registered}
+                        onChange={(e) => setForm({ ...form, is_vat_registered: e.target.checked })}
+                        className="h-4 w-4 rounded border-input"
+                      />
+                      VAT Registered
+                    </Label>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
 
-        {/* Branding & Contact */}
-        <TabsContent value="branding">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <ImageIcon className="h-4 w-4" /> Branding &amp; Contact
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label>Logo URL</Label>
-                <Input
-                  type="url"
-                  value={form.logo_url}
-                  onChange={(e) => setForm({ ...form, logo_url: e.target.value })}
-                  placeholder="https://.../logo.png"
-                />
-                {form.logo_url && (
-                  <img
-                    src={form.logo_url}
-                    alt="logo preview"
-                    className="mt-2 h-16 w-auto rounded border"
-                    onError={(e) => ((e.target as HTMLImageElement).style.display = 'none')}
-                  />
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-3">
+        {isSuperAdmin && (
+          <TabsContent value="branding">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <ImageIcon className="h-4 w-4" /> Branding &amp; Contact
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
                 <div className="space-y-2">
-                  <Label>Email</Label>
+                  <Label>Logo URL</Label>
                   <Input
-                    type="email"
-                    value={form.email}
-                    onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    type="url"
+                    value={form.logo_url}
+                    onChange={(e) => setForm({ ...form, logo_url: e.target.value })}
+                    placeholder="https://.../logo.png"
                   />
+                  {form.logo_url && (
+                    <img
+                      src={form.logo_url}
+                      alt="logo preview"
+                      className="mt-2 h-16 w-auto rounded border"
+                      onError={(e) => ((e.target as HTMLImageElement).style.display = 'none')}
+                    />
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label>Email</Label>
+                    <Input
+                      type="email"
+                      value={form.email}
+                      onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Phone</Label>
+                    <Input
+                      value={form.phone}
+                      onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    />
+                  </div>
                 </div>
                 <div className="space-y-2">
-                  <Label>Phone</Label>
+                  <Label>Address</Label>
                   <Input
-                    value={form.phone}
-                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    value={form.address}
+                    onChange={(e) => setForm({ ...form, address: e.target.value })}
                   />
                 </div>
-              </div>
-              <div className="space-y-2">
-                <Label>Address</Label>
-                <Input
-                  value={form.address}
-                  onChange={(e) => setForm({ ...form, address: e.target.value })}
-                />
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
 
         {/* Payroll & Cash */}
         <TabsContent value="payroll">
@@ -477,6 +479,45 @@ export default function SettingsPage() {
           <PaymentMethodsTab companyId={companyId!} />
         </TabsContent>
 
+        {/* Integrations (super_admin only) */}
+        {isSuperAdmin && (
+          <TabsContent value="integrations">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <LinkIcon className="h-4 w-4" /> Integrations &amp; Notifications
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-2">
+                  <Label>Slack Webhook URL</Label>
+                  <Input
+                    value={form.slack_webhook_url}
+                    onChange={(e) => setForm({ ...form, slack_webhook_url: e.target.value })}
+                    placeholder="https://hooks.slack.com/services/..."
+                    className="font-mono text-xs"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Posts approval/notification events to this channel
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label>Notification Email</Label>
+                  <Input
+                    type="email"
+                    value={form.notification_email}
+                    onChange={(e) => setForm({ ...form, notification_email: e.target.value })}
+                    placeholder="alerts@example.com"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Recipient for system-generated email notifications
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
+
         {/* Permissions (super_admin only) */}
         {isSuperAdmin && (
           <TabsContent value="permissions">
@@ -484,42 +525,6 @@ export default function SettingsPage() {
           </TabsContent>
         )}
 
-        {/* Integrations */}
-        <TabsContent value="integrations">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <LinkIcon className="h-4 w-4" /> Integrations &amp; Notifications
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label>Slack Webhook URL</Label>
-                <Input
-                  value={form.slack_webhook_url}
-                  onChange={(e) => setForm({ ...form, slack_webhook_url: e.target.value })}
-                  placeholder="https://hooks.slack.com/services/..."
-                  className="font-mono text-xs"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Posts approval/notification events to this channel
-                </p>
-              </div>
-              <div className="space-y-2">
-                <Label>Notification Email</Label>
-                <Input
-                  type="email"
-                  value={form.notification_email}
-                  onChange={(e) => setForm({ ...form, notification_email: e.target.value })}
-                  placeholder="alerts@example.com"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Recipient for system-generated email notifications
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
       </Tabs>
 
       {company && (
@@ -1256,9 +1261,12 @@ interface CategoryRow {
   name: string;
   type: 'income' | 'expense';
   parent_id?: string | null;
+  transactions_count: number;
 }
 
 function CategoriesTab({ companyId }: { companyId: string }) {
+  const { user } = useAuth();
+  const isSuperAdmin = user?.role === 'super_admin';
   const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState<CategoryRow[]>([]);
   const [name, setName] = useState('');
@@ -1281,7 +1289,13 @@ function CategoriesTab({ companyId }: { companyId: string }) {
       const flat: CategoryRow[] = [];
       const pushWithChildren = (nodes: any[], t: 'income' | 'expense') => {
         for (const n of Array.isArray(nodes) ? nodes : []) {
-          flat.push({ id: String(n.id), name: n.name, type: t, parent_id: n.parent_id ?? null });
+          flat.push({
+            id: String(n.id),
+            name: n.name,
+            type: t,
+            parent_id: n.parent_id ?? null,
+            transactions_count: Number(n.transactions_count ?? 0),
+          });
           if (Array.isArray(n.children)) pushWithChildren(n.children, t);
         }
       };
@@ -1361,8 +1375,18 @@ function CategoriesTab({ companyId }: { companyId: string }) {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <CategoryList title="Income" rows={income} onDelete={handleDelete} />
-            <CategoryList title="Expense" rows={expense} onDelete={handleDelete} />
+            <CategoryList
+              title="Income"
+              rows={income}
+              onDelete={handleDelete}
+              isSuperAdmin={isSuperAdmin}
+            />
+            <CategoryList
+              title="Expense"
+              rows={expense}
+              onDelete={handleDelete}
+              isSuperAdmin={isSuperAdmin}
+            />
           </div>
         )}
       </CardContent>
@@ -1374,10 +1398,12 @@ function CategoryList({
   title,
   rows,
   onDelete,
+  isSuperAdmin,
 }: {
   title: string;
   rows: CategoryRow[];
   onDelete: (id: string) => void;
+  isSuperAdmin: boolean;
 }) {
   return (
     <div className="rounded-md border">
@@ -1390,22 +1416,39 @@ function CategoryList({
         </div>
       ) : (
         <ul className="divide-y">
-          {rows.map((c) => (
-            <li key={c.id} className="flex items-center justify-between px-3 py-2 text-sm">
-              <span className={c.parent_id ? 'pl-4 text-muted-foreground' : 'font-medium'}>
-                {c.parent_id && '↳ '}
-                {c.name}
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="text-red-600 hover:text-red-700"
-                onClick={() => onDelete(c.id)}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            </li>
-          ))}
+          {rows.map((c) => {
+            const locked = c.transactions_count > 0 && !isSuperAdmin;
+            return (
+              <li key={c.id} className="flex items-center justify-between px-3 py-2 text-sm">
+                <span className={c.parent_id ? 'pl-4 text-muted-foreground' : 'font-medium'}>
+                  {c.parent_id && '↳ '}
+                  {c.name}
+                  {c.transactions_count > 0 && (
+                    <span className="ml-2 text-xs text-muted-foreground">
+                      · {c.transactions_count} txn{c.transactions_count === 1 ? '' : 's'}
+                    </span>
+                  )}
+                </span>
+                {locked ? (
+                  <span
+                    title="This category has transactions linked. Only a super admin can delete it."
+                    className="text-xs text-muted-foreground"
+                  >
+                    locked
+                  </span>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-red-600 hover:text-red-700"
+                    onClick={() => onDelete(c.id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
