@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Landmark,
@@ -11,6 +11,7 @@ import {
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -60,10 +61,21 @@ export default function BankReconciliationPage() {
   const [uploadAccountId, setUploadAccountId] = useState('');
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
 
   useEffect(() => {
     loadAccounts();
   }, [companyId]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filters, perPage]);
+
+  const pageRows = useMemo(
+    () => transactions.slice((page - 1) * perPage, page * perPage),
+    [transactions, page, perPage],
+  );
 
   useEffect(() => {
     loadTransactions();
@@ -326,7 +338,7 @@ export default function BankReconciliationPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {transactions.map((t) => (
+                      {pageRows.map((t) => (
                         <tr key={String(t.id)} className="border-b last:border-0 hover:bg-muted/40">
                           <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
                           <td className="py-3 px-3">{t.description || '—'}</td>
@@ -352,6 +364,13 @@ export default function BankReconciliationPage() {
                       ))}
                     </tbody>
                   </table>
+                  <Pagination
+                    page={page}
+                    perPage={perPage}
+                    total={transactions.length}
+                    onPageChange={setPage}
+                    onPerPageChange={setPerPage}
+                  />
                 </div>
               )}
             </CardContent>
