@@ -10,6 +10,20 @@ use Illuminate\Support\Str;
 
 class PaymentMethodController extends Controller
 {
+    /**
+     * Default starter set seeded the first time a company asks for its
+     * payment methods. Lets existing data flows that referenced "cash" /
+     * "bank" / etc. by string key keep working after the hardcoded UI
+     * dropdowns were removed.
+     */
+    private const DEFAULT_METHODS = [
+        ['key' => 'cash',    'label' => 'Cash'],
+        ['key' => 'bank',    'label' => 'Bank'],
+        ['key' => 'esewa',   'label' => 'Esewa'],
+        ['key' => 'fonepay', 'label' => 'Fonepay'],
+        ['key' => 'cheque',  'label' => 'Cheque'],
+    ];
+
     public function index(Request $request, string $companyId): JsonResponse
     {
         if (! $request->user()?->hasCompanyAccess($companyId) && $request->user()?->role !== 'super_admin') {
@@ -20,7 +34,24 @@ class PaymentMethodController extends Controller
             ->orderBy('label')
             ->get();
 
+        if ($methods->isEmpty()) {
+            $this->seedDefaultsFor($companyId);
+            $methods = PaymentMethod::where('company_id', $companyId)
+                ->orderBy('label')
+                ->get();
+        }
+
         return response()->json(['data' => $methods]);
+    }
+
+    private function seedDefaultsFor(string $companyId): void
+    {
+        foreach (self::DEFAULT_METHODS as $row) {
+            PaymentMethod::firstOrCreate(
+                ['company_id' => $companyId, 'key' => $row['key']],
+                ['label' => $row['label'], 'opening_balance' => 0, 'is_active' => true],
+            );
+        }
     }
 
     public function store(Request $request, string $companyId): JsonResponse

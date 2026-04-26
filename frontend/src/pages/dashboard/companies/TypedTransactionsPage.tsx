@@ -9,6 +9,7 @@ import api, { fetchAllPages } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
+import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -559,20 +560,11 @@ export default function TypedTransactionsPage({ type }: Props) {
             </div>
             <div className="space-y-2">
               <Label>Payment Method</Label>
-              <Select
+              <PaymentMethodSelect
+                companyId={companyId}
                 value={form.payment_method}
-                onValueChange={(v) => setForm({ ...form, payment_method: v })}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="cash">Cash</SelectItem>
-                  <SelectItem value="bank">Bank</SelectItem>
-                  <SelectItem value="digital">Digital Wallet</SelectItem>
-                  <SelectItem value="cheque">Cheque</SelectItem>
-                </SelectContent>
-              </Select>
+                onChange={(v) => setForm({ ...form, payment_method: v })}
+              />
             </div>
             <div className="space-y-2">
               <Label>Particulars</Label>

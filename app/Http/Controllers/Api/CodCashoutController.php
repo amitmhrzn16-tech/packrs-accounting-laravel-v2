@@ -4,8 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CodCashout;
+use App\Models\Transaction;
+use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class CodCashoutController extends Controller
 {
@@ -86,7 +89,37 @@ class CodCashoutController extends Controller
         $validated['created_by'] = $request->user()->id;
         $validated['status'] = $validated['status'] ?? 'pending';
 
-        $codCashout = CodCashout::create($validated);
+        // Block the entry if the chosen payment method doesn't have enough
+        // available balance. Existing data without a registered payment
+        // method skips the check (returns null).
+        if (! empty($validated['payment_method'])) {
+            app(PaymentBalanceService::class)->assertSufficient(
+                $companyId,
+                $validated['payment_method'],
+                (float) $validated['cashout_amount'],
+            );
+        }
+
+        $codCashout = DB::transaction(function () use ($validated, $companyId, $request) {
+            $cashout = CodCashout::create($validated);
+
+            // Mirror the cashout into transactions so it appears in Cash
+            // Reconciliation alongside other expense entries.
+            Transaction::create([
+                'company_id' => $companyId,
+                'type' => 'expense',
+                'amount' => (float) $validated['cashout_amount'],
+                'particulars' => 'COD cashout — ' . ($validated['vendor_name'] ?? ''),
+                'date' => $validated['date'],
+                'payment_method' => $validated['payment_method'] ?? null,
+                'reference_no' => $validated['reference_no'] ?? null,
+                'source' => 'cod_cashout',
+                'created_by_id' => $request->user()->id,
+                'status' => 'completed',
+            ]);
+
+            return $cashout;
+        });
         $codCashout->load('createdByUser');
 
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_COD_CASHOUT, 'COD cashout created', [

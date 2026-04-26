@@ -7,6 +7,8 @@ import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
+import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
+import { Combobox } from '@/components/ui/combobox';
 import { RiderCollectionsBanner } from '@/components/dashboard/RiderCollectionsBanner';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -55,12 +57,9 @@ interface Staff {
 
 const today = () => new Date().toISOString().split('T')[0];
 
-const PAYMENT_METHODS = ['cash', 'bank', 'esewa', 'fonepay', 'cheque'];
-const CATEGORIES = ['fuel', 'food', 'maintenance', 'supplies', 'other'];
-
 const emptyLine = (): CashLine => ({
-  payment_method: 'cash',
-  category: 'fuel',
+  payment_method: '',
+  category: '',
   description: '',
   amount: '',
 });
@@ -91,6 +90,26 @@ export default function DailyCashPage() {
   const [rangeMode, setRangeMode] = useState(false);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
+  const [categories, setCategories] = useState<{ id: number | string; name: string }[]>([]);
+
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.get(`/companies/${companyId}/categories`, {
+          params: { type: 'daily_cash' },
+        });
+        const rows: any[] = res.data?.data ?? res.data ?? [];
+        if (!cancelled) setCategories(Array.isArray(rows) ? rows : []);
+      } catch {
+        if (!cancelled) setCategories([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
 
   useEffect(() => {
     loadData();
@@ -465,31 +484,22 @@ export default function DailyCashPage() {
                     <div className="grid grid-cols-[1fr_1fr_140px_auto] gap-2">
                       <div className="space-y-1">
                         <Label className="text-[11px] text-muted-foreground">Payment method</Label>
-                        <Select
+                        <PaymentMethodSelect
+                          companyId={companyId}
                           value={line.payment_method}
-                          onValueChange={(v) => updateLine(i, { payment_method: v })}
-                        >
-                          <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            {PAYMENT_METHODS.map((m) => (
-                              <SelectItem key={m} value={m} className="capitalize">{m}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          onChange={(v) => updateLine(i, { payment_method: v })}
+                          className="h-8"
+                        />
                       </div>
                       <div className="space-y-1">
                         <Label className="text-[11px] text-muted-foreground">Category</Label>
-                        <Select
+                        <Combobox
                           value={line.category}
-                          onValueChange={(v) => updateLine(i, { category: v })}
-                        >
-                          <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            {CATEGORIES.map((c) => (
-                              <SelectItem key={c} value={c} className="capitalize">{c}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          onChange={(v) => updateLine(i, { category: v })}
+                          placeholder={categories.length === 0 ? 'No categories — add in Settings' : 'Search...'}
+                          options={categories.map((c) => ({ value: c.name, label: c.name }))}
+                          className="h-8"
+                        />
                       </div>
                       <div className="space-y-1">
                         <Label className="text-[11px] text-muted-foreground">Amount</Label>

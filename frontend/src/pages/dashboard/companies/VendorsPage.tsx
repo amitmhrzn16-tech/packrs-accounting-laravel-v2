@@ -4,6 +4,7 @@ import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye,
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Combobox } from '@/components/ui/combobox';
+import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { toast } from 'sonner';
@@ -748,19 +749,11 @@ export default function VendorsPage() {
             </div>
             <div className="space-y-2">
               <Label>Payment Method</Label>
-              <Select
+              <PaymentMethodSelect
+                companyId={companyId}
                 value={scheduleForm.payment_method}
-                onValueChange={(v) => setScheduleForm({ ...scheduleForm, payment_method: v })}
-              >
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="bank">Bank Transfer</SelectItem>
-                  <SelectItem value="cash">Cash</SelectItem>
-                  <SelectItem value="esewa">Esewa</SelectItem>
-                  <SelectItem value="fonepay">Fonepay</SelectItem>
-                  <SelectItem value="cheque">Cheque</SelectItem>
-                </SelectContent>
-              </Select>
+                onChange={(v) => setScheduleForm({ ...scheduleForm, payment_method: v })}
+              />
             </div>
             <div className="space-y-2">
               <Label>Description</Label>

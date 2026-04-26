@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
+import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -243,20 +244,13 @@ export default function BankReconciliationPage() {
             <CardContent className="pt-6">
               <div className="mb-4 space-y-2">
                 <Label>Payment Method</Label>
-                <Select
+                <PaymentMethodSelect
+                  companyId={companyId}
                   value={filters.payment_method}
-                  onValueChange={(v) => setFilters({ ...filters, payment_method: v })}
-                >
-                  <SelectTrigger className="max-w-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All methods</SelectItem>
-                    <SelectItem value="bank">Bank</SelectItem>
-                    <SelectItem value="cash">Cash</SelectItem>
-                    <SelectItem value="digital">Digital Wallet</SelectItem>
-                  </SelectContent>
-                </Select>
+                  onChange={(v) => setFilters({ ...filters, payment_method: v })}
+                  includeAll
+                  className="max-w-xs"
+                />
                 <p className="text-xs text-muted-foreground">
                   Filter which payment method transactions to include in reconciliation
                 </p>
