@@ -121,11 +121,47 @@ export default function TransactionsPage() {
       if (filters.start_date) params.start_date = filters.start_date;
       if (filters.end_date) params.end_date = filters.end_date;
 
-      const [txRows, catRows] = await Promise.all([
+      const [txRows, catRows, dailyCashRows] = await Promise.all([
         fetchAllPages<Transaction>(`/companies/${companyId}/transactions`, params),
         fetchAllPages<Category>(`/companies/${companyId}/categories`),
+        // Daily cash entries are COD collection — they don't get
+        // Transaction rows of their own, so we pull them separately and
+        // surface each leg here so the listing reflects them.
+        fetchAllPages<any>(`/companies/${companyId}/daily-cash`).catch(() => [] as any[]),
       ]);
-      setTransactions(txRows);
+
+      const dcAsTx: Transaction[] = (dailyCashRows ?? []).flatMap((dc: any) => {
+        const inDateRange =
+          (!filters.start_date || dc.date >= filters.start_date) &&
+          (!filters.end_date || dc.date <= filters.end_date);
+        if (!inDateRange) return [];
+        const lines: any[] = Array.isArray(dc.lines) && dc.lines.length > 0
+          ? dc.lines
+          : [{ payment_method: dc.payment_method, amount: dc.amount, description: dc.description }];
+        return lines
+          .filter((l) => Number(l.amount ?? 0) > 0)
+          .filter((l) =>
+            filters.paymentMethod === 'all' || (l.payment_method ?? '') === filters.paymentMethod,
+          )
+          .map((l, idx) => ({
+            id: ('dc:' + dc.id + ':' + idx) as any,
+            date: dc.date,
+            particulars: 'COD collection' + (dc.staff_name ? ` — ${dc.staff_name}` : '') + (l.description ? ` (${l.description})` : ''),
+            category: 'COD collection',
+            category_id: 0 as any,
+            amount: Number(l.amount ?? 0),
+            type: 'income' as const,
+            payment_method: l.payment_method ?? 'cash',
+            status: dc.status ?? 'approved',
+          }));
+      });
+
+      const merged = filters.type === 'all' || filters.type === 'income'
+        ? [...txRows, ...dcAsTx]
+        : txRows;
+      merged.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+
+      setTransactions(merged);
       setCategories(catRows);
     } catch {
       toast.error('Failed to load transactions');

@@ -117,16 +117,43 @@ export default function CashReconciliationPage() {
   async function load() {
     try {
       setIsLoading(true);
-      const [reconRows, txRows] = await Promise.all([
+      const [reconRows, txRows, dailyCashRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/cash-reconciliations`),
         fetchAllPages<any>(`/companies/${companyId}/transactions`, {
           payment_method: 'cash',
           start_date: range.start,
           end_date: range.end,
         }),
+        // Daily cash entries are COD collection, not income transactions —
+        // we pull them separately and surface their cash legs here so the
+        // cash balance reflects what riders/staff have handed in.
+        fetchAllPages<any>(`/companies/${companyId}/daily-cash`).catch(() => [] as any[]),
       ]);
+
+      const dailyCashAsTx = (dailyCashRows ?? []).flatMap((dc: any) => {
+        const inRange =
+          (!range.start || dc.date >= range.start) &&
+          (!range.end || dc.date <= range.end);
+        if (!inRange) return [];
+        const lines: any[] = Array.isArray(dc.lines) && dc.lines.length > 0
+          ? dc.lines
+          : [{ payment_method: dc.payment_method, amount: dc.amount, description: dc.description }];
+        return lines
+          .filter((l) => (l.payment_method ?? '').toLowerCase() === 'cash' && Number(l.amount ?? 0) > 0)
+          .map((l, idx) => ({
+            id: `dc:${dc.id}:${idx}`,
+            date: dc.date,
+            particulars: `COD collection${dc.staff_name ? ` — ${dc.staff_name}` : ''}${l.description ? ` (${l.description})` : ''}`,
+            category: 'COD collection',
+            amount: Number(l.amount ?? 0),
+            type: 'income' as const,
+            payment_method: 'cash',
+            __source: 'daily_cash',
+          }));
+      });
+
       setRecons(reconRows);
-      setCashTransactions(txRows);
+      setCashTransactions([...txRows, ...dailyCashAsTx]);
     } catch {
       toast.error('Failed to load cash reconciliation data');
     } finally {

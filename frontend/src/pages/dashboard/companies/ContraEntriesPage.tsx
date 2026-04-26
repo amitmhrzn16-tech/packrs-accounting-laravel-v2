@@ -112,12 +112,38 @@ export default function ContraEntriesPage() {
   async function loadData() {
     try {
       setIsLoading(true);
-      const [entryRows, accRows, methodsRes] = await Promise.all([
+      const [entryRows, accRows, methodsRes, dailyCashRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/contra-entries`),
         fetchAllPages<any>(`/companies/${companyId}/bank-accounts`),
         api.get(`/companies/${companyId}/payment-methods`).catch(() => null),
+        // Daily cash entries are COD collection — surfaced here as
+        // synthetic transfers from "cod_collection" → the bucket the
+        // cash landed in, so the contra view shows the held cash.
+        fetchAllPages<any>(`/companies/${companyId}/daily-cash`).catch(() => [] as any[]),
       ]);
-      setEntries(entryRows);
+
+      const dcAsContra: ContraEntry[] = (dailyCashRows ?? []).flatMap((dc: any) => {
+        const lines: any[] = Array.isArray(dc.lines) && dc.lines.length > 0
+          ? dc.lines
+          : [{ payment_method: dc.payment_method, amount: dc.amount, description: dc.description }];
+        return lines
+          .filter((l) => Number(l.amount ?? 0) > 0)
+          .map((l, idx) => ({
+            id: `dc:${dc.id}:${idx}`,
+            date: dc.date,
+            reference: '',
+            from_method: 'cod_collection',
+            to_method: l.payment_method ?? 'cash',
+            from_account_id: null,
+            to_account_id: null,
+            amount: Number(l.amount ?? 0),
+            notes: 'COD collection' + (dc.staff_name ? ` — ${dc.staff_name}` : '') + (l.description ? ` (${l.description})` : ''),
+          }));
+      });
+
+      const merged = [...entryRows, ...dcAsContra];
+      merged.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+      setEntries(merged);
       setAccounts(accRows);
       if (methodsRes) {
         const raw = methodsRes.data?.data ?? methodsRes.data;

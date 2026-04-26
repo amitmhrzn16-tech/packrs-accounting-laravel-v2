@@ -93,42 +93,11 @@ class DailyCashController extends Controller
 
                 $dailyCash = DailyCash::create($validated);
 
-                // Create one Transaction per payment-method leg so each leg
-                // syncs into Cash Reconciliation and per-method balances —
-                // regardless of the daily-cash row's own approval status, so
-                // the cash movement is visible the moment it's recorded.
-                $legs = !empty($validated['lines'])
-                    ? $validated['lines']
-                    : [[
-                        'payment_method' => $validated['payment_method'] ?? null,
-                        'description' => $validated['description'] ?? null,
-                        'amount' => $validated['amount'],
-                    ]];
-
-                $primaryTxId = null;
-                foreach ($legs as $leg) {
-                    $tx = Transaction::create([
-                        'company_id' => $companyId,
-                        'type' => 'income',
-                        'amount' => (float) $leg['amount'],
-                        'category_id' => $validated['category_id'] ?? null,
-                        'particulars' => $leg['description']
-                            ?? $validated['description']
-                            ?? 'Daily cash entry',
-                        'date' => $validated['date'],
-                        'payment_method' => $leg['payment_method'] ?? $validated['payment_method'] ?? null,
-                        'reference_no' => $validated['reference_no'] ?? null,
-                        'source' => 'daily_cash',
-                        'created_by_id' => $request->user()->id,
-                        'status' => 'approved',
-                    ]);
-                    if ($primaryTxId === null) $primaryTxId = $tx->id;
-                }
-
-                if ($primaryTxId !== null) {
-                    $dailyCash->transaction_id = $primaryTxId;
-                    $dailyCash->save();
-                }
+                // Daily cash entries are COD collection (held cash to be
+                // settled via COD cashout) — not income or expense. We do
+                // not create a Transaction row here so they don't pollute
+                // P&L. Cash Reconciliation, Transactions list, and Contra
+                // pages query /daily-cash directly to surface them.
 
                 $dailyCash->load('staff', 'createdByUser');
 
@@ -247,34 +216,10 @@ class DailyCashController extends Controller
         }
 
         try {
-            return DB::transaction(function () use ($request, $dailyCash, $validated) {
-                $oldStatus = $dailyCash->status;
-                $newStatus = $validated['status'] ?? $oldStatus;
-
-                // Handle status transitions
-                if ($oldStatus !== 'approved' && $newStatus === 'approved') {
-                    // Create transaction when approving
-                    $transaction = Transaction::create([
-                        'company_id' => $dailyCash->company_id,
-                        'type' => 'income',
-                        'amount' => $validated['amount'] ?? $dailyCash->amount,
-                        'category_id' => $validated['category_id'] ?? $dailyCash->category_id,
-                        'particulars' => $validated['description'] ?? $dailyCash->description ?? 'Daily cash entry',
-                        'date' => $validated['date'] ?? $dailyCash->date,
-                        'payment_method' => $validated['payment_method'] ?? $dailyCash->payment_method,
-                        'reference_no' => $validated['reference_no'] ?? $dailyCash->reference_no,
-                        'source' => 'daily_cash',
-                        'created_by_id' => $request->user()->id,
-                        'status' => 'approved',
-                    ]);
-
-                    $validated['transaction_id'] = $transaction->id;
-                } elseif ($oldStatus === 'approved' && $newStatus !== 'approved' && $dailyCash->transaction_id) {
-                    // Delete transaction when unapproving
-                    Transaction::find($dailyCash->transaction_id)?->delete();
-                    $validated['transaction_id'] = null;
-                }
-
+            return DB::transaction(function () use ($dailyCash, $validated) {
+                // Daily cash entries are COD collection — held cash settled
+                // separately via COD cashout. They no longer create or
+                // touch Transaction rows; approval flips status only.
                 $dailyCash->update($validated);
                 $dailyCash->load('staff', 'createdByUser');
 
