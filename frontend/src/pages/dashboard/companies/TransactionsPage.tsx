@@ -131,9 +131,11 @@ export default function TransactionsPage() {
       ]);
 
       const dcAsTx: Transaction[] = (dailyCashRows ?? []).flatMap((dc: any) => {
+        // dc.date can be full ISO; compare only the YYYY-MM-DD portion
+        const day = String(dc.date ?? '').slice(0, 10);
         const inDateRange =
-          (!filters.start_date || dc.date >= filters.start_date) &&
-          (!filters.end_date || dc.date <= filters.end_date);
+          (!filters.start_date || day >= filters.start_date) &&
+          (!filters.end_date || day <= filters.end_date);
         if (!inDateRange) return [];
         const lines: any[] = Array.isArray(dc.lines) && dc.lines.length > 0
           ? dc.lines
