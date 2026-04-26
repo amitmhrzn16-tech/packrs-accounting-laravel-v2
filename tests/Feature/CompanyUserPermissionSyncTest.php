@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Company;
+use App\Models\CompanyModule;
 use App\Models\CompanyRole;
 use App\Models\CompanyUser;
 use App\Models\CompanyUserModule;
@@ -192,6 +193,106 @@ class CompanyUserPermissionSyncTest extends TestCase
             ->all();
 
         $this->assertSame(['view'], $remaining);
+    }
+
+    public function test_route_middleware_denies_viewer_with_stale_edit_grant(): void
+    {
+        // The 2026_04_28_000006 backfill migration left every existing member
+        // with edit/delete/approve rows in company_user_modules. That is the
+        // condition where the user originally reported "viewer still has edit
+        // access" — middleware was authorizing on raw rows.
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $this->member->id,
+            'role' => 'viewer',
+        ]);
+        foreach (['view', 'add', 'edit', 'delete', 'approve', 'comments'] as $a) {
+            CompanyUserModule::create([
+                'company_id' => $this->company->id,
+                'user_id' => $this->member->id,
+                'module_key' => 'staff',
+                'action' => $a,
+                'granted_by' => null,
+            ]);
+        }
+
+        // Enable payroll so the module-enabled gate passes — otherwise the
+        // request would 404 before the feature middleware ever fires.
+        CompanyModule::create([
+            'company_id' => $this->company->id,
+            'module_key' => 'payroll',
+            'enabled' => true,
+            'enabled_at' => now(),
+        ]);
+
+        $this->actingAs($this->member);
+
+        // PUT /api/companies/{id}/staff/{id} is gated by feature:staff,edit.
+        // We use a non-existent staff id intentionally — the middleware runs
+        // before the controller, so an authorized viewer would 404 (not
+        // found) and an unauthorized viewer must 403. We assert 403.
+        $this->putJson(
+            "/api/companies/{$this->company->id}/staff/00000000-0000-0000-0000-000000000000",
+            ['name' => 'X']
+        )->assertStatus(403);
+    }
+
+    public function test_route_middleware_denies_viewer_with_stale_delete_grant(): void
+    {
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $this->member->id,
+            'role' => 'viewer',
+        ]);
+        foreach (['view', 'delete'] as $a) {
+            CompanyUserModule::create([
+                'company_id' => $this->company->id,
+                'user_id' => $this->member->id,
+                'module_key' => 'staff',
+                'action' => $a,
+                'granted_by' => null,
+            ]);
+        }
+        CompanyModule::create([
+            'company_id' => $this->company->id,
+            'module_key' => 'payroll',
+            'enabled' => true,
+            'enabled_at' => now(),
+        ]);
+
+        $this->actingAs($this->member);
+
+        $this->deleteJson(
+            "/api/companies/{$this->company->id}/staff/00000000-0000-0000-0000-000000000000"
+        )->assertStatus(403);
+    }
+
+    public function test_route_middleware_allows_viewer_view_action(): void
+    {
+        // Sanity check — the role cap must not block actions the role *is*
+        // allowed to take, so a viewer can still GET /staff.
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $this->member->id,
+            'role' => 'viewer',
+        ]);
+        CompanyUserModule::create([
+            'company_id' => $this->company->id,
+            'user_id' => $this->member->id,
+            'module_key' => 'staff',
+            'action' => 'view',
+            'granted_by' => null,
+        ]);
+        CompanyModule::create([
+            'company_id' => $this->company->id,
+            'module_key' => 'payroll',
+            'enabled' => true,
+            'enabled_at' => now(),
+        ]);
+
+        $this->actingAs($this->member);
+
+        $this->getJson("/api/companies/{$this->company->id}/staff")->assertOk();
     }
 
     public function test_my_features_clamps_legacy_overgrants_for_viewer(): void
