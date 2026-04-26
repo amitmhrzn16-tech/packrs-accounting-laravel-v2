@@ -14,7 +14,7 @@ import {
   Coins,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -95,16 +95,16 @@ export default function CashReconciliationPage() {
   async function load() {
     try {
       setIsLoading(true);
-      const [reconRes, txRes] = await Promise.all([
-        api.get(`/companies/${companyId}/cash-reconciliations`),
-        api.get(`/companies/${companyId}/transactions`, {
-          params: { payment_method: 'cash', start_date: range.start, end_date: range.end, per_page: 100 },
+      const [reconRows, txRows] = await Promise.all([
+        fetchAllPages<any>(`/companies/${companyId}/cash-reconciliations`),
+        fetchAllPages<any>(`/companies/${companyId}/transactions`, {
+          payment_method: 'cash',
+          start_date: range.start,
+          end_date: range.end,
         }),
       ]);
-      const r = reconRes.data?.data ?? reconRes.data;
-      const t = txRes.data?.data ?? txRes.data;
-      setRecons(Array.isArray(r) ? r : []);
-      setCashTransactions(Array.isArray(t) ? t : []);
+      setRecons(reconRows);
+      setCashTransactions(txRows);
     } catch {
       toast.error('Failed to load cash reconciliation data');
     } finally {
