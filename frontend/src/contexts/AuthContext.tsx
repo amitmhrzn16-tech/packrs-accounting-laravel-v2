@@ -9,6 +9,8 @@ interface User {
   role: string;
   two_factor_enabled?: boolean;
   must_change_password?: boolean;
+  is_staff_account?: boolean;
+  company_id?: string;
 }
 
 interface AuthContextType {
@@ -28,8 +30,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
-  // Boot: ask the server who we are. A 401 here is expected when logged-out —
-  // it must not redirect on the /login page itself. api.ts handles that gate.
+  // Boot: ask the server who we are. Try user session first, fall back to staff
+  // (rider) session. A 401 from both is expected when fully logged out.
   useEffect(() => {
     (async () => {
       try {
@@ -37,7 +39,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(res.data);
         localStorage.setItem('user', JSON.stringify(res.data));
       } catch {
-        localStorage.removeItem('user');
+        try {
+          const staffRes = await api.get('/auth/staff/me');
+          setUser(staffRes.data);
+          localStorage.setItem('user', JSON.stringify(staffRes.data));
+        } catch {
+          localStorage.removeItem('user');
+        }
       } finally {
         setLoading(false);
       }
@@ -46,12 +54,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, password: string, totp_code?: string) => {
     await ensureCsrf();
-    const res = await api.post('/auth/login', { email, password, totp_code });
-    if (res.status === 202 && res.data?.two_factor_required) {
-      const err: any = new Error('two_factor_required');
-      err.two_factor_required = true;
-      throw err;
+    // Try the regular user login first; if creds don't match a User row,
+    // fall back to the Staff (rider) login endpoint.
+    try {
+      const res = await api.post('/auth/login', { email, password, totp_code });
+      if (res.status === 202 && res.data?.two_factor_required) {
+        const err: any = new Error('two_factor_required');
+        err.two_factor_required = true;
+        throw err;
+      }
+      setUser(res.data);
+      localStorage.setItem('user', JSON.stringify(res.data));
+      return;
+    } catch (err: any) {
+      if (err?.two_factor_required) throw err;
+      const status = err?.response?.status;
+      // Only fall through on auth/validation errors — surface 5xx etc.
+      if (status !== 401 && status !== 403 && status !== 422) throw err;
     }
+
+    const res = await api.post('/auth/staff/login', { email, password });
     setUser(res.data);
     localStorage.setItem('user', JSON.stringify(res.data));
   };
@@ -69,7 +91,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
-    api.post('/auth/logout').catch(() => {});
+    const path = user?.is_staff_account ? '/auth/staff/logout' : '/auth/logout';
+    api.post(path).catch(() => {});
     localStorage.removeItem('user');
     setUser(null);
     navigate('/login');

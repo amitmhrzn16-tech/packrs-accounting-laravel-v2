@@ -58,6 +58,8 @@ interface Staff {
   notes?: string;
   last_salary_date?: string | null;
   last_salary_month?: string | null;
+  can_login?: boolean;
+  last_login_at?: string | null;
 }
 
 const emptyForm = {
@@ -73,6 +75,8 @@ const emptyForm = {
   bank_account: '',
   address: '',
   notes: '',
+  can_login: false,
+  password: '',
 };
 
 export default function StaffPage() {
@@ -154,6 +158,8 @@ export default function StaffPage() {
       bank_account: s.bank_account || '',
       address: s.address || '',
       notes: s.notes || '',
+      can_login: !!s.can_login,
+      password: '',
     });
     setPendingFiles([]);
     setModalOpen(true);
@@ -175,7 +181,9 @@ export default function StaffPage() {
         bank_account: form.bank_account || null,
         address: form.address || null,
         notes: form.notes || null,
+        can_login: form.can_login,
       };
+      if (form.password) payload.password = form.password;
       if (form.join_date) payload.join_date = form.join_date;
       let savedId: string | number | undefined = editingId ?? undefined;
       if (editingId) {
@@ -554,6 +562,33 @@ export default function StaffPage() {
                 onChange={(e) => setForm({ ...form, notes: e.target.value })}
                 rows={2}
               />
+            </div>
+            <div className="rounded-md border p-3 space-y-3">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Rider Portal Login
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.can_login}
+                  onChange={(e) => setForm({ ...form, can_login: e.target.checked })}
+                  className="h-4 w-4 rounded border-input"
+                />
+                Allow this person to log in to the rider portal
+              </label>
+              <div className="space-y-2">
+                <Label>{editingId ? 'Reset Password' : 'Password'}</Label>
+                <Input
+                  type="password"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  placeholder={editingId ? 'Leave blank to keep current password' : 'At least 6 characters'}
+                  autoComplete="new-password"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Email + this password are used to sign in at <code>/login</code>.
+                </p>
+              </div>
             </div>
             <div className="space-y-2">
               <Label>Attachments</Label>

@@ -91,11 +91,18 @@ class StaffController extends Controller
             'bank_account' => 'nullable|string|max:255',
             'address' => 'nullable|string|max:1000',
             'notes' => 'nullable|string|max:2000',
+            'can_login' => 'nullable|boolean',
+            'password' => 'nullable|string|min:6',
         ]);
 
         $validated['company_id'] = $companyId;
         $validated['is_active'] = true;
         $validated['created_by'] = $request->user()->id;
+
+        if (empty($validated['password'])) {
+            unset($validated['password']);
+            $validated['can_login'] = false;
+        }
 
         $staff = Staff::create($validated);
 
@@ -144,7 +151,13 @@ class StaffController extends Controller
             'bank_account' => 'sometimes|nullable|string|max:255',
             'address' => 'sometimes|nullable|string|max:1000',
             'notes' => 'sometimes|nullable|string|max:2000',
+            'can_login' => 'sometimes|boolean',
+            'password' => 'sometimes|nullable|string|min:6',
         ]);
+
+        if (array_key_exists('password', $validated) && empty($validated['password'])) {
+            unset($validated['password']);
+        }
 
         $staff->update($validated);
 

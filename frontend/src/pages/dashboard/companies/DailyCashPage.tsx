@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
+import { RiderCollectionsBanner } from '@/components/dashboard/RiderCollectionsBanner';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -251,6 +252,8 @@ export default function DailyCashPage() {
           <Plus className="mr-2 h-4 w-4" /> New Entry
         </Button>
       </div>
+
+      <RiderCollectionsBanner companyId={companyId} onChanged={loadData} />
 
       <Card>
         <CardContent className="pt-6">
