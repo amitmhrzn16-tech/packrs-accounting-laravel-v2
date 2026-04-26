@@ -133,7 +133,7 @@ export default function ContraEntriesPage() {
   async function loadData() {
     try {
       setIsLoading(true);
-      const [entryRows, accRows, methodsRes, dailyCashRows] = await Promise.all([
+      const [entryRows, accRows, methodsRes, dailyCashRows, codRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/contra-entries`),
         fetchAllPages<any>(`/companies/${companyId}/bank-accounts`),
         api.get(`/companies/${companyId}/payment-methods`).catch(() => null),
@@ -141,6 +141,9 @@ export default function ContraEntriesPage() {
         // synthetic transfers from "cod_collection" → the bucket the
         // cash landed in, so the contra view shows the held cash.
         fetchAllPages<any>(`/companies/${companyId}/daily-cash`).catch(() => [] as any[]),
+        // COD cashouts pay vendors back from a method bucket — also a
+        // movement for this view.
+        fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`).catch(() => [] as any[]),
       ]);
 
       const dcAsContra: ContraEntry[] = (dailyCashRows ?? []).flatMap((dc: any) => {
@@ -162,7 +165,23 @@ export default function ContraEntriesPage() {
           }));
       });
 
-      const merged = [...entryRows, ...dcAsContra];
+      const codAsContra: ContraEntry[] = (codRows ?? []).flatMap((c: any) => {
+        const amount = Number(c.cashout_amount ?? 0);
+        if (amount <= 0) return [];
+        return [{
+          id: `cod:${c.id}`,
+          date: c.date,
+          reference: c.reference_no ?? '',
+          from_method: c.payment_method ?? 'cash',
+          to_method: 'vendor_cashout',
+          from_account_id: null,
+          to_account_id: null,
+          amount,
+          notes: `COD cashout — ${c.vendor_name ?? ''}`,
+        }];
+      });
+
+      const merged = [...entryRows, ...dcAsContra, ...codAsContra];
       merged.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
       setEntries(merged);
       setAccounts(accRows);

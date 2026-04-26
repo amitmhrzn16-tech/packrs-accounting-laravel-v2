@@ -103,20 +103,37 @@ class CodCashoutController extends Controller
         $codCashout = DB::transaction(function () use ($validated, $companyId, $request) {
             $cashout = CodCashout::create($validated);
 
-            // Mirror the cashout into transactions so it appears in Cash
-            // Reconciliation alongside other expense entries.
-            Transaction::create([
-                'company_id' => $companyId,
-                'type' => 'expense',
-                'amount' => (float) $validated['cashout_amount'],
-                'particulars' => 'COD cashout — ' . ($validated['vendor_name'] ?? ''),
-                'date' => $validated['date'],
-                'payment_method' => $validated['payment_method'] ?? null,
-                'reference_no' => $validated['reference_no'] ?? null,
-                'source' => 'cod_cashout',
-                'created_by_id' => $request->user()->id,
-                'status' => 'approved',
-            ]);
+            // The cashout itself is a settlement — paying back cash that
+            // was collected from customers on the vendor's behalf — so it
+            // is NOT an expense. The company's actual revenue is the sum
+            // of charges deducted from the collection. Record those as a
+            // single income Transaction so they appear in P&L / reports.
+            $charges = (float) ($validated['commission'] ?? 0)
+                + (float) ($validated['inside_valley_charges'] ?? 0)
+                + (float) ($validated['outside_valley_charges'] ?? 0)
+                + (float) ($validated['banking_charges'] ?? 0)
+                + (float) ($validated['cancellation_charges'] ?? 0)
+                + (float) ($validated['additional_charges'] ?? 0);
+
+            if ($charges > 0) {
+                // payment_method intentionally left null — charges are
+                // already physically in the cash bucket (collected from
+                // customer, retained when paying vendor the lower
+                // cashout_amount). This row is purely for P&L reporting;
+                // it must NOT double-count toward any method's balance.
+                Transaction::create([
+                    'company_id' => $companyId,
+                    'type' => 'income',
+                    'amount' => $charges,
+                    'particulars' => 'COD service charges — ' . ($validated['vendor_name'] ?? ''),
+                    'date' => $validated['date'],
+                    'payment_method' => null,
+                    'reference_no' => $validated['reference_no'] ?? null,
+                    'source' => 'cod_cashout',
+                    'created_by_id' => $request->user()->id,
+                    'status' => 'approved',
+                ]);
+            }
 
             return $cashout;
         });

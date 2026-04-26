@@ -270,10 +270,16 @@ export default function CashReconciliationPage() {
   const cashIncome = cashTransactions
     .filter((t) => t.type === 'income')
     .reduce((s, t) => s + Number(t.amount), 0);
-  const cashExpense = cashTransactions
-    .filter((t) => t.type === 'expense')
+  // COD cashouts reduce cash but they are NOT expenses — they're
+  // settlements paying back held cash to vendors. Track them separately
+  // so the Cash Expenses stat reflects only real spend.
+  const codSettlements = cashTransactions
+    .filter((t) => t.type === 'expense' && (t as any).__source === 'cod_cashout')
     .reduce((s, t) => s + Number(t.amount), 0);
-  const systemBalance = cashIncome - cashExpense;
+  const cashExpense = cashTransactions
+    .filter((t) => t.type === 'expense' && (t as any).__source !== 'cod_cashout')
+    .reduce((s, t) => s + Number(t.amount), 0);
+  const systemBalance = cashIncome - cashExpense - codSettlements;
   const incomeCount = cashTransactions.filter((t) => t.type === 'income').length;
   const expenseCount = cashTransactions.filter((t) => t.type === 'expense').length;
 
