@@ -100,12 +100,25 @@ export default function StaffPage() {
   async function loadStaff() {
     try {
       setIsLoading(true);
-      const [staffRes, advRes] = await Promise.all([
-        api.get(`/companies/${companyId}/staff`),
-        api.get(`/companies/${companyId}/advance-payments`).catch(() => null),
-      ]);
-      const p = staffRes.data?.data ?? staffRes.data;
-      setStaff(Array.isArray(p) ? p : []);
+      // Backend paginates at 20/page (max 100). Walk every page so the UI
+      // shows the full staff list regardless of how many were imported.
+      const all: Staff[] = [];
+      let page = 1;
+      while (true) {
+        const res = await api.get(`/companies/${companyId}/staff`, {
+          params: { per_page: 100, page },
+        });
+        const body = res.data;
+        const rows: Staff[] = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
+        all.push(...rows);
+        const lastPage = Number(body?.last_page ?? 1);
+        if (!Number.isFinite(lastPage) || page >= lastPage || rows.length === 0) break;
+        page += 1;
+      }
+      const advRes = await api
+        .get(`/companies/${companyId}/advance-payments`)
+        .catch(() => null);
+      setStaff(all);
       if (advRes) {
         const a = advRes.data?.data ?? advRes.data;
         const list: any[] = Array.isArray(a) ? a : [];

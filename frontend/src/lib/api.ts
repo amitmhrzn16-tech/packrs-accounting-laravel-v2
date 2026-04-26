@@ -48,4 +48,28 @@ api.interceptors.response.use(
   }
 );
 
+/**
+ * Walk every page of a Laravel paginated endpoint and return the merged
+ * `data` array. Backends here paginate at 15 by default and cap at 100, so
+ * pages that only fire a single request silently truncate large datasets.
+ */
+export async function fetchAllPages<T = any>(
+  url: string,
+  params: Record<string, any> = {},
+  perPage: number = 100,
+): Promise<T[]> {
+  const out: T[] = [];
+  let page = 1;
+  for (let safety = 0; safety < 200; safety++) {
+    const res = await api.get(url, { params: { ...params, per_page: perPage, page } });
+    const body = res.data ?? {};
+    const rows: T[] = Array.isArray(body) ? body : (body.data ?? []);
+    out.push(...rows);
+    const lastPage = Number(body?.last_page ?? 1);
+    if (!Number.isFinite(lastPage) || page >= lastPage || rows.length === 0) break;
+    page += 1;
+  }
+  return out;
+}
+
 export default api;

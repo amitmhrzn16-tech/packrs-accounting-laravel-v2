@@ -222,7 +222,14 @@ class StaffController extends Controller
 
         $created = 0;
         $skipped = 0;
+        $duplicates = 0;
         $errors = [];
+
+        $existingKeys = Staff::where('company_id', $companyId)
+            ->get(['name', 'phone'])
+            ->map(fn ($s) => strtolower(trim((string) $s->name)) . '|' . strtolower(trim((string) $s->phone)))
+            ->flip();
+        $seenInThisFile = [];
 
         foreach ($parsed['rows'] as $idx => $row) {
             $lineNo = $idx + 2;
@@ -272,6 +279,13 @@ class StaffController extends Controller
                 continue;
             }
 
+            $key = strtolower(trim($payload['name'])) . '|' . strtolower(trim($payload['phone']));
+            if ($existingKeys->has($key) || isset($seenInThisFile[$key])) {
+                $duplicates++;
+                continue;
+            }
+            $seenInThisFile[$key] = true;
+
             Staff::create(array_merge($payload, [
                 'company_id' => $companyId,
                 'is_active' => true,
@@ -281,9 +295,10 @@ class StaffController extends Controller
         }
 
         return response()->json([
-            'message' => "Imported {$created} staff (" . count($errors) . ' errors).',
+            'message' => "Imported {$created} staff, skipped {$duplicates} duplicates (" . count($errors) . ' errors).',
             'created' => $created,
             'skipped' => $skipped,
+            'duplicates' => $duplicates,
             'errors' => array_slice($errors, 0, 50),
         ]);
     }

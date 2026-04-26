@@ -75,7 +75,7 @@ class IntercompanyController extends Controller
 
         $txn->load('company', 'category');
 
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Intercompany ' . $validated['transfer_type'], [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_INTERCOMPANY, 'Intercompany ' . $validated['transfer_type'], [
             'From' => optional($txn->company)->name ?? $companyId,
             'To' => $to->name,
             'Amount' => number_format((float) $txn->amount, 2),

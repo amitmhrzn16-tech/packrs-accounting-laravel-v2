@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, HandCoins, RefreshCcw, TrendingDown, TrendingUp, FileText } from 'lucide-react';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -109,14 +109,12 @@ export default function AdvancesPage() {
   async function loadData() {
     try {
       setIsLoading(true);
-      const [advRes, staffRes] = await Promise.all([
-        api.get(`/companies/${companyId}/advance-payments`),
-        api.get(`/companies/${companyId}/staff`),
+      const [advRows, staffRows] = await Promise.all([
+        fetchAllPages<any>(`/companies/${companyId}/advance-payments`),
+        fetchAllPages<any>(`/companies/${companyId}/staff`),
       ]);
-      const adv = advRes.data?.data ?? advRes.data;
-      const st = staffRes.data?.data ?? staffRes.data;
-      setAdvances(Array.isArray(adv) ? adv : []);
-      setStaffList(Array.isArray(st) ? st : []);
+      setAdvances(advRows);
+      setStaffList(staffRows);
     } catch {
       toast.error('Failed to load advances');
     } finally {

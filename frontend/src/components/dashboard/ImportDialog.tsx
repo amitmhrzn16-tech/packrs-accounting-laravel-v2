@@ -13,6 +13,7 @@ import {
 interface ImportResult {
   created: number;
   skipped: number;
+  duplicates?: number;
   errors: string[];
   message?: string;
 }
@@ -133,7 +134,7 @@ export function ImportDialog({
           {result && (
             <div className="rounded-md border p-3 text-xs space-y-2">
               <div className="font-semibold">
-                Imported {result.created} · Skipped {result.skipped}
+                Imported {result.created} · Duplicates {result.duplicates ?? 0} · Skipped {result.skipped}
               </div>
               {result.errors && result.errors.length > 0 && (
                 <div>

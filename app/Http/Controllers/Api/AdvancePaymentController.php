@@ -127,8 +127,9 @@ class AdvancePaymentController extends Controller
         $advance->load('staff', 'createdByUser', 'advanceRecoveries');
 
         $totalOutstandingAfter = $outstanding + (float) $advance->amount;
-        app(SlackNotifier::class)->notify(
-            SlackNotifier::CHANNEL_ADVANCES,
+        app(SlackNotifier::class)->notifyForCompanyId(
+            $companyId,
+            SlackNotifier::MODULE_ADVANCES,
             $overCap && $overrideRequested ? 'Advance (admin override approved)' : 'New advance — awaiting approval',
             [
                 'Staff' => optional($advance->staff)->name ?? $advance->staff_id,
@@ -231,7 +232,7 @@ class AdvancePaymentController extends Controller
             'status' => $advance->status === 'cancelled' ? 'pending' : $advance->status,
         ]);
         $advance->writeEntryLog('approved');
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_ADVANCES, 'Advance approved', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_ADVANCES, 'Advance approved', [
             'Staff' => optional($advance->staff)->name,
             'Amount' => number_format((float) $advance->amount, 2),
             'Approved by' => $request->user()->name ?? $request->user()->email,
@@ -254,7 +255,7 @@ class AdvancePaymentController extends Controller
             'status' => 'cancelled',
         ]);
         $advance->writeEntryLog('rejected');
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_ADVANCES, 'Advance rejected', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_ADVANCES, 'Advance rejected', [
             'Staff' => optional($advance->staff)->name,
             'Amount' => number_format((float) $advance->amount, 2),
             'Rejected by' => $request->user()->name ?? $request->user()->email,

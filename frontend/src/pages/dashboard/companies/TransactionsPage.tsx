@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Plus, Trash2, ArrowDownUp, Search, Eye, History } from 'lucide-react';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -108,14 +108,12 @@ export default function TransactionsPage() {
       if (filters.start_date) params.start_date = filters.start_date;
       if (filters.end_date) params.end_date = filters.end_date;
 
-      const [txRes, catRes] = await Promise.all([
-        api.get(`/companies/${companyId}/transactions`, { params }),
-        api.get(`/companies/${companyId}/categories`),
+      const [txRows, catRows] = await Promise.all([
+        fetchAllPages<Transaction>(`/companies/${companyId}/transactions`, params),
+        fetchAllPages<Category>(`/companies/${companyId}/categories`),
       ]);
-      const txPayload = txRes.data?.data ?? txRes.data;
-      const catPayload = catRes.data?.data ?? catRes.data;
-      setTransactions(Array.isArray(txPayload) ? txPayload : []);
-      setCategories(Array.isArray(catPayload) ? catPayload : []);
+      setTransactions(txRows);
+      setCategories(catRows);
     } catch {
       toast.error('Failed to load transactions');
     } finally {

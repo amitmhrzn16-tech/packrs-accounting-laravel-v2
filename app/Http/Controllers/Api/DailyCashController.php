@@ -115,7 +115,7 @@ class DailyCashController extends Controller
 
                 $dailyCash->load('staff', 'createdByUser');
 
-                app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Daily cash entry created', [
+                app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_DAILY_CASH, 'Daily cash entry created', [
                     'Staff' => optional($dailyCash->staff)->name,
                     'Date' => $dailyCash->date?->toDateString() ?? $dailyCash->date,
                     'Total amount' => number_format((float) $dailyCash->amount, 2),
@@ -165,7 +165,7 @@ class DailyCashController extends Controller
             'approved_at' => now(),
         ]);
         $entry->writeEntryLog('approved');
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Daily cash approved', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_DAILY_CASH, 'Daily cash approved', [
             'Amount' => number_format((float) $entry->amount, 2),
             'Date' => $entry->date,
             'Approved by' => $request->user()->name ?? $request->user()->email,
@@ -188,7 +188,7 @@ class DailyCashController extends Controller
             'approved_at' => now(),
         ]);
         $entry->writeEntryLog('rejected');
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Daily cash rejected', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_DAILY_CASH, 'Daily cash rejected', [
             'Amount' => number_format((float) $entry->amount, 2),
             'Date' => $entry->date,
             'Rejected by' => $request->user()->name ?? $request->user()->email,

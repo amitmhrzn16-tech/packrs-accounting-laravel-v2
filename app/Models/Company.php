@@ -28,6 +28,7 @@ class Company extends Model
         'opening_balance',
         'logo_url',
         'slack_webhook_url',
+        'slack_modules',
         'is_archived',
         'email',
         'phone',
@@ -45,6 +46,7 @@ class Company extends Model
         'fiscal_year_start_month' => 'integer',
         'payroll_default_deductions' => 'array',
         'payroll_default_bonuses' => 'array',
+        'slack_modules' => 'array',
     ];
 
     public function creator()

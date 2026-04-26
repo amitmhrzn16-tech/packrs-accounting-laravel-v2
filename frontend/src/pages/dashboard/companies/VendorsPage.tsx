@@ -149,12 +149,25 @@ export default function VendorsPage() {
   async function load() {
     try {
       setIsLoading(true);
-      const [venRes, codRes] = await Promise.all([
-        api.get(`/companies/${companyId}/vendors`),
-        api.get(`/companies/${companyId}/cod-cashouts`).catch(() => null),
-      ]);
-      const p = venRes.data?.data ?? venRes.data;
-      setVendors(Array.isArray(p) ? p : []);
+      // Backend paginates at 20/page (max 100). Walk every page so the UI
+      // shows the full vendor list regardless of how many were imported.
+      const all: Vendor[] = [];
+      let page = 1;
+      while (true) {
+        const res = await api.get(`/companies/${companyId}/vendors`, {
+          params: { per_page: 100, page },
+        });
+        const body = res.data;
+        const rows: Vendor[] = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
+        all.push(...rows);
+        const lastPage = Number(body?.last_page ?? 1);
+        if (!Number.isFinite(lastPage) || page >= lastPage || rows.length === 0) break;
+        page += 1;
+      }
+      const codRes = await api
+        .get(`/companies/${companyId}/cod-cashouts`)
+        .catch(() => null);
+      setVendors(all);
       if (codRes) {
         const c = codRes.data?.data ?? codRes.data;
         const list: any[] = Array.isArray(c) ? c : [];

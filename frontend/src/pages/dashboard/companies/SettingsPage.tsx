@@ -58,6 +58,7 @@ interface CompanySettings {
   opening_balance: number;
   logo_url?: string;
   slack_webhook_url?: string;
+  slack_modules?: Record<string, boolean> | null;
   notification_email?: string;
   email?: string;
   phone?: string;
@@ -120,6 +121,23 @@ function labelForRole(key: string, map?: Record<string, string>) {
 
 const MODULE_LABELS = FEATURE_LABELS;
 
+const SLACK_MODULES: Array<{ key: string; label: string }> = [
+  { key: 'transactions', label: 'Transactions (income/expense)' },
+  { key: 'advances', label: 'Advance payments' },
+  { key: 'salaries', label: 'Salary payments' },
+  { key: 'contra', label: 'Contra entries' },
+  { key: 'intercompany', label: 'Intercompany transfers' },
+  { key: 'daily_cash', label: 'Daily cash' },
+  { key: 'cod_cashout', label: 'COD cashouts' },
+];
+
+function defaultSlackModules(): Record<string, boolean> {
+  return SLACK_MODULES.reduce<Record<string, boolean>>((acc, m) => {
+    acc[m.key] = true;
+    return acc;
+  }, {});
+}
+
 export default function SettingsPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { user: currentUser } = useAuth();
@@ -145,7 +163,9 @@ export default function SettingsPage() {
     address: '',
     slack_webhook_url: '',
     notification_email: '',
+    slack_modules: defaultSlackModules(),
   });
+  const [testingSlack, setTestingSlack] = useState(false);
 
   const [deductions, setDeductions] = useState<LineItem[]>([]);
   const [bonuses, setBonuses] = useState<LineItem[]>([]);
@@ -176,6 +196,7 @@ export default function SettingsPage() {
         address: data.address || '',
         slack_webhook_url: data.slack_webhook_url || '',
         notification_email: data.notification_email || '',
+        slack_modules: { ...defaultSlackModules(), ...(data.slack_modules ?? {}) },
       });
       setDeductions(
         Array.isArray(data.payroll_default_deductions)
@@ -219,6 +240,7 @@ export default function SettingsPage() {
         phone: form.phone || null,
         address: form.address || null,
         slack_webhook_url: form.slack_webhook_url || null,
+        slack_modules: form.slack_modules,
         notification_email: form.notification_email || null,
         payroll_default_deductions: deductions
           .filter((d) => d.label.trim())
@@ -501,7 +523,82 @@ export default function SettingsPage() {
                   <p className="text-xs text-muted-foreground">
                     Posts approval/notification events to this channel
                   </p>
+                  <div className="pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={testingSlack || !form.slack_webhook_url}
+                      onClick={async () => {
+                        try {
+                          setTestingSlack(true);
+                          await api.post(`/companies/${companyId}/integrations/slack/test`);
+                          toast.success('Test message sent — check Slack');
+                        } catch (err: any) {
+                          toast.error(err?.response?.data?.message || 'Test failed');
+                        } finally {
+                          setTestingSlack(false);
+                        }
+                      }}
+                    >
+                      {testingSlack ? 'Sending…' : 'Send test message'}
+                    </Button>
+                  </div>
                 </div>
+
+                <div className="space-y-2 rounded-md border p-3">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-sm font-semibold">Notify Slack from</Label>
+                    <div className="flex gap-2 text-xs">
+                      <button
+                        type="button"
+                        className="text-primary underline"
+                        onClick={() => setForm({ ...form, slack_modules: defaultSlackModules() })}
+                      >
+                        Enable all
+                      </button>
+                      <span className="text-muted-foreground">·</span>
+                      <button
+                        type="button"
+                        className="text-primary underline"
+                        onClick={() => setForm({
+                          ...form,
+                          slack_modules: SLACK_MODULES.reduce<Record<string, boolean>>((acc, m) => {
+                            acc[m.key] = false;
+                            return acc;
+                          }, {}),
+                        })}
+                      >
+                        Disable all
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Pick which modules send messages to Slack. Disabled modules stay silent even when the webhook is set.
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                    {SLACK_MODULES.map((m) => (
+                      <label
+                        key={m.key}
+                        className="flex cursor-pointer items-center gap-2 rounded border bg-background px-3 py-2 text-sm hover:bg-muted/50"
+                      >
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4"
+                          checked={Boolean(form.slack_modules[m.key])}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              slack_modules: { ...form.slack_modules, [m.key]: e.target.checked },
+                            })
+                          }
+                        />
+                        <span>{m.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="space-y-2">
                   <Label>Notification Email</Label>
                   <Input

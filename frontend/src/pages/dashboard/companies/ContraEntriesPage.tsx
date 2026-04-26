@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Repeat, ArrowRight, TrendingDown, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -100,15 +100,13 @@ export default function ContraEntriesPage() {
   async function loadData() {
     try {
       setIsLoading(true);
-      const [entryRes, accRes, methodsRes] = await Promise.all([
-        api.get(`/companies/${companyId}/contra-entries`),
-        api.get(`/companies/${companyId}/bank-accounts`),
+      const [entryRows, accRows, methodsRes] = await Promise.all([
+        fetchAllPages<any>(`/companies/${companyId}/contra-entries`),
+        fetchAllPages<any>(`/companies/${companyId}/bank-accounts`),
         api.get(`/companies/${companyId}/payment-methods`).catch(() => null),
       ]);
-      const entryPayload = entryRes.data?.data ?? entryRes.data;
-      const accPayload = accRes.data?.data ?? accRes.data;
-      setEntries(Array.isArray(entryPayload) ? entryPayload : []);
-      setAccounts(Array.isArray(accPayload) ? accPayload : []);
+      setEntries(entryRows);
+      setAccounts(accRows);
       if (methodsRes) {
         const raw = methodsRes.data?.data ?? methodsRes.data;
         const list: PaymentMethodOption[] = Array.isArray(raw)

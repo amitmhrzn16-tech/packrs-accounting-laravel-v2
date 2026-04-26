@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Building2, Pencil, Plus, ShieldAlert, Trash2, Users as UsersIcon, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -191,14 +191,13 @@ export default function UsersPage() {
     setAssignRoleOptions([]);
     setAssignLoading(true);
     try {
-      const [memberships, allCos] = await Promise.all([
+      const [membershipsRes, allCoRows] = await Promise.all([
         api.get(`/users/${u.id}/companies`),
-        api.get('/companies', { params: { per_page: 100 } }),
+        fetchAllPages<CompanyOption>('/companies'),
       ]);
-      const memData = (memberships.data?.data ?? memberships.data ?? []) as UserCompany[];
-      const allData = (allCos.data?.data ?? allCos.data ?? []) as CompanyOption[];
+      const memData = (membershipsRes.data?.data ?? membershipsRes.data ?? []) as UserCompany[];
       setAssignCompanies(Array.isArray(memData) ? memData : []);
-      setAssignAllCompanies(Array.isArray(allData) ? allData : []);
+      setAssignAllCompanies(allCoRows);
     } catch {
       toast.error('Failed to load companies');
     } finally {

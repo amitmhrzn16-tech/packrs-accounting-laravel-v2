@@ -89,7 +89,7 @@ class CodCashoutController extends Controller
         $codCashout = CodCashout::create($validated);
         $codCashout->load('createdByUser');
 
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'COD cashout created', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_COD_CASHOUT, 'COD cashout created', [
             'Vendor' => $codCashout->vendor_name,
             'Cashout amount' => number_format((float) $codCashout->cashout_amount, 2),
             'Commission' => number_format((float) ($codCashout->commission ?? 0), 2),
@@ -170,7 +170,7 @@ class CodCashoutController extends Controller
             'approved_at' => now(),
         ]);
         $entry->writeEntryLog('approved');
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'COD cashout approved', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_COD_CASHOUT, 'COD cashout approved', [
             'Vendor' => $entry->vendor_name,
             'Cashout amount' => number_format((float) $entry->cashout_amount, 2),
             'Approved by' => $request->user()->name ?? $request->user()->email,
@@ -189,7 +189,7 @@ class CodCashoutController extends Controller
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
         $entry->updateQuietly(['status' => 'cancelled']);
         $entry->writeEntryLog('rejected');
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'COD cashout rejected', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_COD_CASHOUT, 'COD cashout rejected', [
             'Vendor' => $entry->vendor_name,
             'Cashout amount' => number_format((float) $entry->cashout_amount, 2),
             'Rejected by' => $request->user()->name ?? $request->user()->email,

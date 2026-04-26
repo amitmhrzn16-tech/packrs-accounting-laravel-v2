@@ -11,6 +11,7 @@ use App\Models\CompanyUser;
 use App\Models\Transaction;
 use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Accounting\OpeningBalanceService;
+use App\Services\SlackNotifier;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -229,5 +230,37 @@ class CompanyController extends Controller
         $company->load('baseCurrency:id,code,symbol', 'modules');
 
         return response()->json($company);
+    }
+
+    public function testSlack(Request $request, string $id): JsonResponse
+    {
+        if (! $request->user()->isSuperAdmin() && ! $request->user()->hasCompanyAccess($id)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $company = Company::findOrFail($id);
+        if (! trim((string) $company->slack_webhook_url)) {
+            return response()->json(['message' => 'No Slack webhook URL configured for this company.'], 422);
+        }
+
+        // Bypass module toggle for the test — the user is explicitly asking to ping.
+        $company->slack_modules = array_merge(
+            (array) ($company->slack_modules ?? []),
+            [SlackNotifier::MODULE_TRANSACTIONS => true],
+        );
+
+        app(SlackNotifier::class)->notifyCompany(
+            $company,
+            SlackNotifier::MODULE_TRANSACTIONS,
+            'Slack integration test',
+            [
+                'Company' => $company->name,
+                'Triggered by' => $request->user()->name ?? $request->user()->email,
+                'When' => now()->toDateTimeString(),
+            ],
+            '#22c55e',
+        );
+
+        return response()->json(['message' => 'Test message sent.']);
     }
 }

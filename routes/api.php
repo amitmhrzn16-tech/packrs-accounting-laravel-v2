@@ -123,6 +123,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/companies/{id}/stats', [CompanyController::class, 'stats'])->middleware('throttle:api-read');
         Route::get('/companies/{id}/chart-data', [CompanyController::class, 'chartData'])->middleware('throttle:api-read');
         Route::put('/companies/{id}', [CompanyController::class, 'update'])->middleware('throttle:api-write');
+        Route::post('/companies/{id}/integrations/slack/test', [CompanyController::class, 'testSlack'])->middleware('throttle:api-write');
 
         // Company-scoped routes — all protected by company.access middleware
         Route::prefix('companies/{companyId}')->middleware(['company.access'])->group(function () {
