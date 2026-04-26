@@ -117,16 +117,73 @@ export default function CashReconciliationPage() {
   async function load() {
     try {
       setIsLoading(true);
-      const [reconRows, txRows] = await Promise.all([
+      const [reconRows, txRows, dailyCashRows, codRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/cash-reconciliations`),
         fetchAllPages<any>(`/companies/${companyId}/transactions`, {
           payment_method: 'cash',
           start_date: range.start,
           end_date: range.end,
         }),
+        // Daily cash entries are COD collection, not income transactions —
+        // we pull them separately and surface their cash legs here so the
+        // cash balance reflects what riders/staff have handed in.
+        fetchAllPages<any>(`/companies/${companyId}/daily-cash`).catch(() => [] as any[]),
+        // COD cashouts created before the Transaction-creation patch
+        // landed have no transaction row. Pull /cod-cashouts directly so
+        // historical entries still flow into cash reconciliation.
+        fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`).catch(() => [] as any[]),
       ]);
+
+      // Drop transaction rows sourced from cod_cashouts so we don't
+      // double-count them with the /cod-cashouts merge below.
+      const filteredTxRows = (txRows ?? []).filter((t: any) => t.source !== 'cod_cashout');
+
+      const dailyCashAsTx = (dailyCashRows ?? []).flatMap((dc: any) => {
+        // dc.date can come back as full ISO ("2026-04-20T00:00:00.000Z")
+        // — compare only the YYYY-MM-DD portion so same-day entries pass.
+        const day = String(dc.date ?? '').slice(0, 10);
+        const inRange =
+          (!range.start || day >= range.start) &&
+          (!range.end || day <= range.end);
+        if (!inRange) return [];
+        const lines: any[] = Array.isArray(dc.lines) && dc.lines.length > 0
+          ? dc.lines
+          : [{ payment_method: dc.payment_method, amount: dc.amount, description: dc.description }];
+        return lines
+          .filter((l) => (l.payment_method ?? '').toLowerCase() === 'cash' && Number(l.amount ?? 0) > 0)
+          .map((l, idx) => ({
+            id: `dc:${dc.id}:${idx}`,
+            date: dc.date,
+            particulars: `COD collection${(dc.staff_name || dc.staff?.name) ? ` — ${dc.staff_name || dc.staff.name}` : ''}${l.description ? ` (${l.description})` : ''}`,
+            category: 'COD collection',
+            amount: Number(l.amount ?? 0),
+            type: 'income' as const,
+            payment_method: 'cash',
+            __source: 'daily_cash',
+          }));
+      });
+
+      const codAsTx = (codRows ?? []).flatMap((c: any) => {
+        const day = String(c.date ?? '').slice(0, 10);
+        const inRange =
+          (!range.start || day >= range.start) &&
+          (!range.end || day <= range.end);
+        const method = String(c.payment_method ?? '').toLowerCase();
+        if (!inRange || method !== 'cash' || Number(c.cashout_amount ?? 0) <= 0) return [];
+        return [{
+          id: `cod:${c.id}`,
+          date: c.date,
+          particulars: `COD cashout — ${c.vendor_name ?? ''}`,
+          category: 'COD cashout',
+          amount: Number(c.cashout_amount ?? 0),
+          type: 'expense' as const,
+          payment_method: 'cash',
+          __source: 'cod_cashout',
+        }];
+      });
+
       setRecons(reconRows);
-      setCashTransactions(txRows);
+      setCashTransactions([...filteredTxRows, ...dailyCashAsTx, ...codAsTx]);
     } catch {
       toast.error('Failed to load cash reconciliation data');
     } finally {
@@ -213,10 +270,16 @@ export default function CashReconciliationPage() {
   const cashIncome = cashTransactions
     .filter((t) => t.type === 'income')
     .reduce((s, t) => s + Number(t.amount), 0);
-  const cashExpense = cashTransactions
-    .filter((t) => t.type === 'expense')
+  // COD cashouts reduce cash but they are NOT expenses — they're
+  // settlements paying back held cash to vendors. Track them separately
+  // so the Cash Expenses stat reflects only real spend.
+  const codSettlements = cashTransactions
+    .filter((t) => t.type === 'expense' && (t as any).__source === 'cod_cashout')
     .reduce((s, t) => s + Number(t.amount), 0);
-  const systemBalance = cashIncome - cashExpense;
+  const cashExpense = cashTransactions
+    .filter((t) => t.type === 'expense' && (t as any).__source !== 'cod_cashout')
+    .reduce((s, t) => s + Number(t.amount), 0);
+  const systemBalance = cashIncome - cashExpense - codSettlements;
   const incomeCount = cashTransactions.filter((t) => t.type === 'income').length;
   const expenseCount = cashTransactions.filter((t) => t.type === 'expense').length;
 

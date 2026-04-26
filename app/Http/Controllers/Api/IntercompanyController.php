@@ -7,6 +7,8 @@ use App\Models\Company;
 use App\Models\Transaction;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class IntercompanyController extends Controller
 {
@@ -47,6 +49,7 @@ class IntercompanyController extends Controller
         ]);
 
         $to = Company::findOrFail($validated['to_company_id']);
+        $from = Company::findOrFail($companyId);
         $isLoan = $validated['transfer_type'] === 'loan';
 
         if ($isLoan) {
@@ -54,24 +57,51 @@ class IntercompanyController extends Controller
                 ->assertSufficient($companyId, $validated['payment_method'] ?? 'bank', (float) $validated['amount']);
         }
 
-        $txn = Transaction::create([
-            'company_id' => $companyId,
-            'type' => $isLoan ? 'expense' : 'income',
+        // Shared link id stored in reference_no — lets either side find the
+        // counterpart if we ever need to update or unwind the pair.
+        $linkId = (string) Str::uuid();
+        $linkRef = ($validated['reference_no'] ?? '') !== ''
+            ? trim($validated['reference_no']) . ' [ic:' . substr($linkId, 0, 8) . ']'
+            : 'IC-' . substr($linkId, 0, 8);
+
+        $payload = [
             'amount' => $validated['amount'],
             'date' => $validated['date'],
             'payment_method' => $validated['payment_method'] ?? 'bank',
-            'reference_no' => $validated['reference_no'] ?? null,
-            'particulars' => sprintf(
-                '%s %s %s: %s',
-                $isLoan ? 'Loan to' : 'Repayment from',
-                $to->name,
-                $validated['transfer_type'],
-                $validated['description'] ?? ''
-            ),
+            'reference_no' => $linkRef,
             'source' => 'intercompany',
             'status' => 'pending',
             'created_by_id' => $request->user()->id,
-        ]);
+        ];
+
+        $txn = DB::transaction(function () use ($payload, $companyId, $to, $from, $isLoan, $validated) {
+            // Side A — the company that initiated the entry.
+            $a = Transaction::create($payload + [
+                'company_id' => $companyId,
+                'type' => $isLoan ? 'expense' : 'income',
+                'particulars' => sprintf(
+                    '%s %s%s',
+                    $isLoan ? 'Loan to' : 'Repayment from',
+                    $to->name,
+                    !empty($validated['description']) ? ': ' . $validated['description'] : '',
+                ),
+            ]);
+
+            // Side B — mirror in the counterparty's books with opposite
+            // direction so the loan / repayment is visible on both sides.
+            Transaction::create($payload + [
+                'company_id' => $to->id,
+                'type' => $isLoan ? 'income' : 'expense',
+                'particulars' => sprintf(
+                    '%s %s%s',
+                    $isLoan ? 'Loan from' : 'Repayment to',
+                    $from->name,
+                    !empty($validated['description']) ? ': ' . $validated['description'] : '',
+                ),
+            ]);
+
+            return $a;
+        });
 
         $txn->load('company', 'category');
 
@@ -106,7 +136,30 @@ class IntercompanyController extends Controller
             'status' => 'sometimes|in:pending,approved,rejected',
         ]);
 
-        $txn->update($validated);
+        DB::transaction(function () use ($txn, $validated) {
+            $txn->update($validated);
+
+            // Propagate to the mirror in the counterparty's books so both
+            // sides stay in sync. Particulars are perspective-specific
+            // ("Loan to" vs "Loan from") so we don't overwrite the
+            // mirror's. Reference_no carries the IC link tag — leave it
+            // untouched too so the pair stays joined.
+            if ($txn->reference_no) {
+                $mirror = Transaction::where('source', 'intercompany')
+                    ->where('reference_no', $txn->reference_no)
+                    ->where('id', '!=', $txn->id)
+                    ->first();
+
+                if ($mirror) {
+                    $mirrorPayload = $validated;
+                    unset($mirrorPayload['particulars'], $mirrorPayload['reference_no']);
+                    if (! empty($mirrorPayload)) {
+                        $mirror->update($mirrorPayload);
+                    }
+                }
+            }
+        });
+
         $txn->load('company', 'category');
 
         return response()->json($txn);
@@ -118,10 +171,21 @@ class IntercompanyController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        Transaction::where('company_id', $companyId)
+        $txn = Transaction::where('company_id', $companyId)
             ->where('source', 'intercompany')
-            ->findOrFail($id)
-            ->delete();
+            ->findOrFail($id);
+
+        DB::transaction(function () use ($txn) {
+            // Drop the mirror in the counterparty's books too — both rows
+            // share the same reference_no (the IC link tag).
+            if ($txn->reference_no) {
+                Transaction::where('source', 'intercompany')
+                    ->where('reference_no', $txn->reference_no)
+                    ->where('id', '!=', $txn->id)
+                    ->delete();
+            }
+            $txn->delete();
+        });
 
         return response()->json(['message' => 'Deleted']);
     }

@@ -200,29 +200,10 @@ class DailyCollectionController extends Controller
                 'daily_collection_id' => $collection->id,
             ]);
 
-            // Create a Transaction per payment leg so cash and fonepay totals
-            // both flow into Cash Reconciliation / reports — same pattern as
-            // DailyCashController::store when status is approved.
-            $primaryTransactionId = null;
-            foreach ($lines as $line) {
-                $tx = Transaction::create([
-                    'company_id' => $companyId,
-                    'type' => 'income',
-                    'amount' => (float) $line['amount'],
-                    'particulars' => $description,
-                    'date' => $collection->date,
-                    'payment_method' => $line['payment_method'],
-                    'source' => 'daily_cash',
-                    'status' => 'approved',
-                    'created_by_id' => $user->id,
-                ]);
-                if ($primaryTransactionId === null) {
-                    $primaryTransactionId = $tx->id;
-                }
-            }
-            if ($primaryTransactionId !== null) {
-                $payment->forceFill(['transaction_id' => $primaryTransactionId])->save();
-            }
+            // Daily cash entries are COD collection (held cash settled
+            // later via COD cashout) — not income or expense. Skip
+            // Transaction creation; pages query daily_cash_payments
+            // directly for visibility.
 
             $collection->update([
                 'status' => 'approved',

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\PaymentMethod;
+use App\Services\PaymentBalanceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -42,6 +43,41 @@ class PaymentMethodController extends Controller
         }
 
         return response()->json(['data' => $methods]);
+    }
+
+    /**
+     * Returns each active payment method paired with its current available
+     * balance — what the Contra Entries page uses to show "you can transfer
+     * up to X from this method".
+     */
+    public function balances(Request $request, string $companyId): JsonResponse
+    {
+        if (! $request->user()?->hasCompanyAccess($companyId) && $request->user()?->role !== 'super_admin') {
+            abort(403);
+        }
+
+        $methods = PaymentMethod::where('company_id', $companyId)
+            ->where('is_active', true)
+            ->orderBy('label')
+            ->get();
+
+        if ($methods->isEmpty()) {
+            $this->seedDefaultsFor($companyId);
+            $methods = PaymentMethod::where('company_id', $companyId)
+                ->where('is_active', true)
+                ->orderBy('label')
+                ->get();
+        }
+
+        $service = app(PaymentBalanceService::class);
+        $rows = $methods->map(fn ($m) => [
+            'key' => $m->key,
+            'label' => $m->label,
+            'opening_balance' => (float) $m->opening_balance,
+            'balance' => (float) ($service->balanceFor($companyId, $m->key) ?? 0),
+        ]);
+
+        return response()->json(['data' => $rows]);
     }
 
     private function seedDefaultsFor(string $companyId): void

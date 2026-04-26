@@ -45,6 +45,33 @@ class PaymentBalanceService
             })
             ->sum('amount');
 
+        // Daily cash entries are COD collection held in this method bucket
+        // until paid out via COD cashout. New entries don't create
+        // Transaction rows (so we sum them here); historical entries
+        // linked to a Transaction are counted via the income subquery
+        // above and skipped here to avoid double-counting.
+        $dailyCash = (float) DB::table('daily_cash_payments')
+            ->where('company_id', $companyId)
+            ->where('payment_method', $methodKey)
+            ->whereNull('transaction_id')
+            ->sum('amount');
+
+        $rowsWithLines = DB::table('daily_cash_payments')
+            ->where('company_id', $companyId)
+            ->whereNotNull('lines')
+            ->whereNull('transaction_id')
+            ->where('payment_method', '!=', $methodKey)
+            ->select('lines')
+            ->get();
+        foreach ($rowsWithLines as $row) {
+            $lines = is_string($row->lines) ? (json_decode($row->lines, true) ?: []) : (is_array($row->lines) ? $row->lines : []);
+            foreach ($lines as $l) {
+                if (($l['payment_method'] ?? null) === $methodKey) {
+                    $dailyCash += (float) ($l['amount'] ?? 0);
+                }
+            }
+        }
+
         $cod = (float) DB::table('cod_cashouts')
             ->where('company_id', $companyId)
             ->where('payment_method', $methodKey)
@@ -60,7 +87,7 @@ class PaymentBalanceService
             ->where('payment_method', $methodKey)
             ->sum('net_amount');
 
-        return (float) $pm->opening_balance + $income - $expense - $cod - $advances - $salary;
+        return (float) $pm->opening_balance + $income + $dailyCash - $expense - $cod - $advances - $salary;
     }
 
     public function assertSufficient(string $companyId, ?string $methodKey, float $amount): void
