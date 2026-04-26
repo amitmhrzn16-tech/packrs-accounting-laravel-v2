@@ -136,7 +136,30 @@ class IntercompanyController extends Controller
             'status' => 'sometimes|in:pending,approved,rejected',
         ]);
 
-        $txn->update($validated);
+        DB::transaction(function () use ($txn, $validated) {
+            $txn->update($validated);
+
+            // Propagate to the mirror in the counterparty's books so both
+            // sides stay in sync. Particulars are perspective-specific
+            // ("Loan to" vs "Loan from") so we don't overwrite the
+            // mirror's. Reference_no carries the IC link tag — leave it
+            // untouched too so the pair stays joined.
+            if ($txn->reference_no) {
+                $mirror = Transaction::where('source', 'intercompany')
+                    ->where('reference_no', $txn->reference_no)
+                    ->where('id', '!=', $txn->id)
+                    ->first();
+
+                if ($mirror) {
+                    $mirrorPayload = $validated;
+                    unset($mirrorPayload['particulars'], $mirrorPayload['reference_no']);
+                    if (! empty($mirrorPayload)) {
+                        $mirror->update($mirrorPayload);
+                    }
+                }
+            }
+        });
+
         $txn->load('company', 'category');
 
         return response()->json($txn);
