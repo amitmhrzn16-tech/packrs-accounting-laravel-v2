@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\DailyCashPayment;
 use App\Models\DailyCollection;
 use App\Models\Staff;
+use App\Models\Transaction;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -178,24 +179,50 @@ class DailyCollectionController extends Controller
 
             $total = (float) $collection->cash_in + (float) $collection->fonepay_in;
 
+            $description = $collection->notes ?: sprintf(
+                'Rider collection — %d parcels, %d delivered, %d returned',
+                (int) $collection->total_parcels,
+                (int) $collection->delivery_count,
+                (int) $collection->return_count,
+            );
+
             $payment = DailyCashPayment::create([
                 'company_id' => $companyId,
                 'staff_id' => $collection->staff_id,
                 'date' => $collection->date,
                 'amount' => $total,
                 'category' => 'rider_collection',
-                'description' => $collection->notes ?: sprintf(
-                    'Rider collection — %d parcels, %d delivered, %d returned',
-                    (int) $collection->total_parcels,
-                    (int) $collection->delivery_count,
-                    (int) $collection->return_count,
-                ),
+                'description' => $description,
                 'payment_method' => count($lines) === 1 ? $lines[0]['payment_method'] : 'mixed',
                 'status' => 'approved',
                 'lines' => $lines ?: null,
                 'created_by' => $user->id,
                 'daily_collection_id' => $collection->id,
             ]);
+
+            // Create a Transaction per payment leg so cash and fonepay totals
+            // both flow into Cash Reconciliation / reports — same pattern as
+            // DailyCashController::store when status is approved.
+            $primaryTransactionId = null;
+            foreach ($lines as $line) {
+                $tx = Transaction::create([
+                    'company_id' => $companyId,
+                    'type' => 'income',
+                    'amount' => (float) $line['amount'],
+                    'particulars' => $description,
+                    'date' => $collection->date,
+                    'payment_method' => $line['payment_method'],
+                    'source' => 'daily_cash',
+                    'status' => 'completed',
+                    'created_by_id' => $user->id,
+                ]);
+                if ($primaryTransactionId === null) {
+                    $primaryTransactionId = $tx->id;
+                }
+            }
+            if ($primaryTransactionId !== null) {
+                $payment->forceFill(['transaction_id' => $primaryTransactionId])->save();
+            }
 
             $collection->update([
                 'status' => 'approved',
