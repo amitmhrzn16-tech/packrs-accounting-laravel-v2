@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
 use App\Models\Concerns\LogsChangesToEntryLog;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Laravel\Sanctum\HasApiTokens;
 
-class Staff extends Model
+class Staff extends Authenticatable
 {
-    use HasUuids, LogsChangesToEntryLog;
+    use HasApiTokens, HasUuids, LogsChangesToEntryLog;
 
     public string $entryLogModule = 'staff';
 
@@ -19,12 +20,20 @@ class Staff extends Model
         'salary', 'join_date', 'is_active', 'created_by',
         'designation', 'emergency_contact', 'bank_name',
         'bank_account', 'address', 'notes',
+        'password', 'can_login', 'last_login_at',
+    ];
+
+    protected $hidden = [
+        'password', 'remember_token',
     ];
 
     protected $casts = [
         'salary' => 'decimal:2',
         'join_date' => 'date',
         'is_active' => 'boolean',
+        'can_login' => 'boolean',
+        'password' => 'hashed',
+        'last_login_at' => 'datetime',
     ];
 
     public function company()
@@ -45,5 +54,15 @@ class Staff extends Model
     public function dailyCash()
     {
         return $this->hasMany(DailyCashPayment::class);
+    }
+
+    public function dailyCollections()
+    {
+        return $this->hasMany(DailyCollection::class);
+    }
+
+    public function leaveRequests()
+    {
+        return $this->hasMany(LeaveRequest::class);
     }
 }

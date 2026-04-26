@@ -33,6 +33,13 @@ import DmsSyncPage from '@/pages/dashboard/companies/DmsSyncPage';
 import BankReconciliationPage from '@/pages/dashboard/companies/BankReconciliationPage';
 import ContraEntriesPage from '@/pages/dashboard/companies/ContraEntriesPage';
 import CashReconciliationPage from '@/pages/dashboard/companies/CashReconciliationPage';
+import LeaveRequestsPage from '@/pages/dashboard/companies/LeaveRequestsPage';
+
+// Rider portal
+import RiderLayout from '@/components/rider/RiderLayout';
+import RiderDashboardPage from '@/pages/rider/RiderDashboardPage';
+import RiderCollectionsPage from '@/pages/rider/RiderCollectionsPage';
+import RiderLeavesPage from '@/pages/rider/RiderLeavesPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -44,13 +51,15 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     );
   }
   if (!user) return <Navigate to="/login" replace />;
+  // Riders shouldn't see the admin dashboard.
+  if (user.is_staff_account) return <Navigate to="/r" replace />;
   return <>{children}</>;
 }
 
 function GuestRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return null;
-  if (user) return <Navigate to="/dashboard" replace />;
+  if (user) return <Navigate to={user.is_staff_account ? '/r' : '/dashboard'} replace />;
   return <>{children}</>;
 }
 
@@ -91,6 +100,14 @@ export default function App() {
           <Route path="companies/:companyId/reconciliation" element={<BankReconciliationPage />} />
           <Route path="companies/:companyId/cash-reconciliation" element={<CashReconciliationPage />} />
           <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
+          <Route path="companies/:companyId/leave-requests" element={<LeaveRequestsPage />} />
+        </Route>
+
+        {/* Rider portal */}
+        <Route path="/r" element={<RiderLayout />}>
+          <Route index element={<RiderDashboardPage />} />
+          <Route path="collections" element={<RiderCollectionsPage />} />
+          <Route path="leaves" element={<RiderLeavesPage />} />
         </Route>
 
         <Route path="/" element={<Navigate to="/dashboard" replace />} />

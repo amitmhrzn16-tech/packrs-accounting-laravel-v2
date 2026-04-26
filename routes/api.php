@@ -22,6 +22,9 @@ use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\BillController;
 use App\Http\Controllers\Api\CustomerPaymentController;
 use App\Http\Controllers\Api\DailyCashController;
+use App\Http\Controllers\Api\DailyCollectionController;
+use App\Http\Controllers\Api\LeaveRequestController;
+use App\Http\Controllers\Api\StaffAuthController;
 use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\StockController;
@@ -53,6 +56,20 @@ Route::middleware('throttle:auth')->group(function () {
     Route::post('/auth/register', [AuthController::class, 'register']);
     Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword']);
     Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
+    Route::post('/auth/staff/login', [StaffAuthController::class, 'login']);
+});
+
+// ===== RIDER (Staff guard) ROUTES =====
+Route::middleware('auth:staff')->group(function () {
+    Route::get('/auth/staff/me', [StaffAuthController::class, 'me']);
+    Route::post('/auth/staff/logout', [StaffAuthController::class, 'logout']);
+    Route::post('/auth/staff/change-password', [StaffAuthController::class, 'changePassword'])
+        ->middleware('throttle:auth');
+
+    Route::get('/rider/daily-collections', [DailyCollectionController::class, 'riderIndex']);
+    Route::post('/rider/daily-collections', [DailyCollectionController::class, 'riderStore']);
+    Route::get('/rider/leave-requests', [LeaveRequestController::class, 'riderIndex']);
+    Route::post('/rider/leave-requests', [LeaveRequestController::class, 'riderStore']);
 });
 
 // ===== PROTECTED ROUTES =====
@@ -241,6 +258,25 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::post('/advance-payments/{id}/approve', [AdvancePaymentController::class, 'approve'])->middleware('feature:advances,approve');
                     Route::post('/advance-payments/{id}/reject', [AdvancePaymentController::class, 'reject'])->middleware('feature:advances,approve');
                     Route::post('/payroll-runs', [\App\Http\Controllers\Api\PayrollRunController::class, 'store'])->middleware('feature:salary,add');
+                });
+
+                // === Rider daily collections (admin side) ===
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/daily-collections', [DailyCollectionController::class, 'index'])->middleware('feature:daily_cash,view');
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::put('/daily-collections/{id}', [DailyCollectionController::class, 'update'])->middleware('feature:daily_cash,edit');
+                    Route::post('/daily-collections/{id}/approve', [DailyCollectionController::class, 'approve'])->middleware('feature:daily_cash,approve');
+                    Route::post('/daily-collections/{id}/reject', [DailyCollectionController::class, 'reject'])->middleware('feature:daily_cash,approve');
+                });
+
+                // === Leave requests (admin side) ===
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/leave-requests', [LeaveRequestController::class, 'index'])->middleware('feature:staff,view');
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/leave-requests/{id}/approve', [LeaveRequestController::class, 'approve'])->middleware('feature:staff,approve');
+                    Route::post('/leave-requests/{id}/reject', [LeaveRequestController::class, 'reject'])->middleware('feature:staff,approve');
                 });
             });
 
