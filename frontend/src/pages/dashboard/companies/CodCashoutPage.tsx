@@ -85,21 +85,34 @@ export default function CodCashoutPage() {
   async function loadData() {
     try {
       setIsLoading(true);
-      const [coRes, venRes] = await Promise.all([
-        api.get(`/companies/${companyId}/cod-cashouts`),
-        api.get(`/companies/${companyId}/vendors`).catch(() => null),
-      ]);
+      // Walk every vendor page so the dropdown isn't capped at 20 (the
+      // backend's default per_page). Without this, importing >20 vendors
+      // leaves later ones unselectable in the cashout form.
+      const allVendors: any[] = [];
+      let vendorPage = 1;
+      while (true) {
+        const res = await api
+          .get(`/companies/${companyId}/vendors`, {
+            params: { per_page: 100, page: vendorPage },
+          })
+          .catch(() => null);
+        if (!res) break;
+        const body = res.data;
+        const rows: any[] = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
+        allVendors.push(...rows);
+        const lastPage = Number(body?.last_page ?? 1);
+        if (!Number.isFinite(lastPage) || vendorPage >= lastPage || rows.length === 0) break;
+        vendorPage += 1;
+      }
+      const coRes = await api.get(`/companies/${companyId}/cod-cashouts`);
       const payload = coRes.data?.data ?? coRes.data;
       setCashouts(Array.isArray(payload) ? payload : []);
-      if (venRes) {
-        const vp = venRes.data?.data ?? venRes.data;
-        setVendors(
-          (Array.isArray(vp) ? vp : []).map((v: any) => ({
-            id: String(v.id),
-            name: v.name,
-          }))
-        );
-      }
+      setVendors(
+        allVendors.map((v: any) => ({
+          id: String(v.id),
+          name: v.name,
+        })),
+      );
     } catch {
       toast.error('Failed to load COD cashouts');
     } finally {

@@ -26,7 +26,15 @@ trait LogsChangesToEntryLog
         });
 
         static::deleted(function ($model) {
-            $model->writeEntryLog('deleted');
+            // Snapshot the row's attributes BEFORE the delete hook runs so the
+            // entry log preserves full details of what was removed (otherwise
+            // the user can see "X was deleted" but never what X contained).
+            // getOriginal() works here because Eloquent caches attributes when
+            // the model is loaded; by the time `deleted` fires the DB row is
+            // gone but the cache is still intact.
+            $snapshot = $model->getOriginal();
+            unset($snapshot['updated_at'], $snapshot['created_at']);
+            $model->writeEntryLog('deleted', $snapshot);
         });
     }
 

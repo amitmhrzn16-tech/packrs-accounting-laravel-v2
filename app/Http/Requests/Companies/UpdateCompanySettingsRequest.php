@@ -42,6 +42,8 @@ class UpdateCompanySettingsRequest extends FormRequest
             'logo_url' => ['sometimes', 'nullable', 'url'],
             'is_archived' => ['sometimes', 'boolean'],
             'slack_webhook_url' => ['sometimes', 'nullable', 'url', 'max:500'],
+            'slack_modules' => ['sometimes', 'nullable', 'array'],
+            'slack_modules.*' => ['boolean'],
             'notification_email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'payroll_default_deductions' => ['sometimes', 'nullable', 'array'],
             'payroll_default_deductions.*.label' => ['required_with:payroll_default_deductions', 'string', 'max:100'],

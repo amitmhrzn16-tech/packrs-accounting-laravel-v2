@@ -4,7 +4,7 @@ import { Plus, Trash2, Coins } from 'lucide-react';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -101,14 +101,12 @@ export default function DailyCashPage() {
       if (rangeMode && filters.end_date) params.end_date = filters.end_date;
       if (filters.staff_id !== 'all') params.staff_id = filters.staff_id;
       if (filters.status !== 'all') params.status = filters.status;
-      const [cashRes, staffRes] = await Promise.all([
-        api.get(`/companies/${companyId}/daily-cash`, { params }),
-        api.get(`/companies/${companyId}/staff`),
+      const [cashRows, staffRows] = await Promise.all([
+        fetchAllPages<any>(`/companies/${companyId}/daily-cash`, params),
+        fetchAllPages<any>(`/companies/${companyId}/staff`),
       ]);
-      const c = cashRes.data?.data ?? cashRes.data;
-      const s = staffRes.data?.data ?? staffRes.data;
-      setEntries(Array.isArray(c) ? c : []);
-      setStaffList(Array.isArray(s) ? s : []);
+      setEntries(cashRows);
+      setStaffList(staffRows);
     } catch {
       toast.error('Failed to load daily cash entries');
     } finally {

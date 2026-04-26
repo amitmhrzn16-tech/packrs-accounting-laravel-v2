@@ -123,6 +123,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/companies/{id}/stats', [CompanyController::class, 'stats'])->middleware('throttle:api-read');
         Route::get('/companies/{id}/chart-data', [CompanyController::class, 'chartData'])->middleware('throttle:api-read');
         Route::put('/companies/{id}', [CompanyController::class, 'update'])->middleware('throttle:api-write');
+        Route::post('/companies/{id}/integrations/slack/test', [CompanyController::class, 'testSlack'])->middleware('throttle:api-write');
 
         // Company-scoped routes — all protected by company.access middleware
         Route::prefix('companies/{companyId}')->middleware(['company.access'])->group(function () {
@@ -177,6 +178,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::middleware('throttle:api-read')->group(function () {
                 Route::get('/transactions', [TransactionController::class, 'index']);
                 Route::get('/categories', [CategoryController::class, 'index']);
+                Route::get('/categories/meta', [CategoryController::class, 'meta']);
                 Route::get('/dms-sync/config', [DmsSyncController::class, 'config'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/logs', [DmsSyncController::class, 'logs'])->middleware('feature:dms_sync,view');
                 Route::get('/intercompany', [IntercompanyController::class, 'index'])->middleware('feature:intercompany,view');

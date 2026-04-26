@@ -152,7 +152,7 @@ class SalaryPaymentController extends Controller
 
         $salaryPayment->load('staff', 'createdByUser');
 
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Salary entry created', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_SALARIES, 'Salary entry created', [
             'Staff' => optional($salaryPayment->staff)->name,
             'Month' => $salaryPayment->month,
             'Net' => number_format((float) $salaryPayment->net_amount, 2),
@@ -232,7 +232,7 @@ class SalaryPaymentController extends Controller
         $entry = SalaryPayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
         $entry->updateQuietly(['status' => 'paid']);
         $entry->writeEntryLog('approved');
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Salary approved', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_SALARIES, 'Salary approved', [
             'Staff' => optional($entry->staff)->name,
             'Month' => $entry->month,
             'Net' => number_format((float) $entry->net_amount, 2),
@@ -252,7 +252,7 @@ class SalaryPaymentController extends Controller
         $entry = SalaryPayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
         $entry->updateQuietly(['status' => 'rejected']);
         $entry->writeEntryLog('rejected');
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Salary rejected', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_SALARIES, 'Salary rejected', [
             'Staff' => optional($entry->staff)->name,
             'Month' => $entry->month,
             'Rejected by' => $request->user()->name ?? $request->user()->email,

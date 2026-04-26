@@ -235,7 +235,17 @@ class VendorController extends Controller
 
         $created = 0;
         $skipped = 0;
+        $duplicates = 0;
         $errors = [];
+
+        // Dedup keys: lowercased "name|phone" of existing vendors in this company.
+        // Re-importing the same file (or a file containing rows that already exist)
+        // is the single biggest source of duplicate clutter in production.
+        $existingKeys = Vendor::where('company_id', $companyId)
+            ->get(['name', 'phone'])
+            ->map(fn ($v) => strtolower(trim((string) $v->name)) . '|' . strtolower(trim((string) $v->phone)))
+            ->flip();
+        $seenInThisFile = [];
 
         foreach ($parsed['rows'] as $idx => $row) {
             $lineNo = $idx + 2;
@@ -267,6 +277,13 @@ class VendorController extends Controller
                 continue;
             }
 
+            $key = strtolower(trim($payload['name'])) . '|' . strtolower(trim($payload['phone']));
+            if ($existingKeys->has($key) || isset($seenInThisFile[$key])) {
+                $duplicates++;
+                continue;
+            }
+            $seenInThisFile[$key] = true;
+
             Vendor::create(array_merge($payload, [
                 'company_id' => $companyId,
                 'is_active' => true,
@@ -276,9 +293,10 @@ class VendorController extends Controller
         }
 
         return response()->json([
-            'message' => "Imported {$created} vendors (" . count($errors) . ' errors).',
+            'message' => "Imported {$created} vendors, skipped {$duplicates} duplicates (" . count($errors) . ' errors).',
             'created' => $created,
             'skipped' => $skipped,
+            'duplicates' => $duplicates,
             'errors' => array_slice($errors, 0, 50),
         ]);
     }

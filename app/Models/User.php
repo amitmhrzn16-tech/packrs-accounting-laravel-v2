@@ -132,8 +132,14 @@ class User extends Authenticatable
 
     /**
      * Does this user have a specific per-module action granted for a company?
-     * super_admin bypasses all checks; other users must have a matching row
-     * in company_user_modules.
+     * super_admin bypasses all checks; other users must (a) have a matching
+     * row in company_user_modules AND (b) the action must be allowed by their
+     * company role's cap (CompanyFeature::ROLE_ACTIONS).
+     *
+     * The role cap is the source of truth — a viewer never authorizes 'edit'
+     * even if a stale row from the 2026_04_28_000006 backfill migration says
+     * otherwise. Without this, route middleware (`feature:staff,edit` etc.)
+     * would let viewers through.
      *
      * Module keys line up with App\Support\CompanyFeature::GRANTABLE
      * ('income', 'expenses', 'staff', 'salary', ...). Actions are the values
@@ -144,6 +150,15 @@ class User extends Authenticatable
         if ($this->role === 'super_admin') {
             return true;
         }
+
+        $cu = $this->companyUsers()->where('company_id', $companyId)->first();
+        if (! $cu) {
+            return false;
+        }
+        if (! in_array($action, \App\Support\CompanyFeature::actionsForRole($cu->role), true)) {
+            return false;
+        }
+
         return CompanyUserModule::where('company_id', $companyId)
             ->where('user_id', $this->id)
             ->where('module_key', $moduleKey)

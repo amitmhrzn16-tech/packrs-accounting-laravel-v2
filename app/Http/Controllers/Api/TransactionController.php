@@ -104,7 +104,7 @@ class TransactionController extends Controller
         $transaction = Transaction::create($validated);
         $transaction->load('category', 'creator');
 
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, ucfirst($transaction->type) . ' transaction created', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_TRANSACTIONS, ucfirst($transaction->type) . ' transaction created', [
             'Type' => $transaction->type,
             'Amount' => number_format((float) $transaction->amount, 2),
             'Date' => $transaction->date,
@@ -190,7 +190,7 @@ class TransactionController extends Controller
             'approved_at' => now(),
         ]);
         $txn->writeEntryLog('approved');
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, ucfirst($txn->type) . ' approved', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_TRANSACTIONS, ucfirst($txn->type) . ' approved', [
             'Amount' => number_format((float) $txn->amount, 2),
             'Category' => optional($txn->category)->name,
             'Approved by' => $request->user()->name ?? $request->user()->email,
@@ -213,7 +213,7 @@ class TransactionController extends Controller
             'approved_at' => now(),
         ]);
         $txn->writeEntryLog('rejected');
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, ucfirst($txn->type) . ' rejected', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_TRANSACTIONS, ucfirst($txn->type) . ' rejected', [
             'Amount' => number_format((float) $txn->amount, 2),
             'Category' => optional($txn->category)->name,
             'Rejected by' => $request->user()->name ?? $request->user()->email,

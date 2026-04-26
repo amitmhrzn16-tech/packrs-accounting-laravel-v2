@@ -83,7 +83,7 @@ class ContraEntryController extends Controller
 
         $entry = ContraEntry::create($validated)->load('fromAccount', 'toAccount');
 
-        app(SlackNotifier::class)->notify(SlackNotifier::CHANNEL_GENERAL, 'Contra entry created', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_CONTRA, 'Contra entry created', [
             'From' => $entry->from_method . ($entry->fromAccount ? ' (' . ($entry->fromAccount->bank_name ?? $entry->fromAccount->account_name) . ')' : ''),
             'To' => $entry->to_method . ($entry->toAccount ? ' (' . ($entry->toAccount->bank_name ?? $entry->toAccount->account_name) . ')' : ''),
             'Amount' => number_format((float) $entry->amount, 2),

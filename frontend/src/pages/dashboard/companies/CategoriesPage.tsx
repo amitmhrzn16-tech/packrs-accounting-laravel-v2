@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Folder, FolderTree } from 'lucide-react';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -54,14 +54,12 @@ export default function CategoriesPage() {
   async function loadCategories() {
     try {
       setIsLoading(true);
-      const [incRes, expRes] = await Promise.all([
-        api.get(`/companies/${companyId}/categories?type=income`),
-        api.get(`/companies/${companyId}/categories?type=expense`),
+      const [incRows, expRows] = await Promise.all([
+        fetchAllPages<any>(`/companies/${companyId}/categories`, { type: 'income' }),
+        fetchAllPages<any>(`/companies/${companyId}/categories`, { type: 'expense' }),
       ]);
-      const inc = incRes.data?.data ?? incRes.data;
-      const exp = expRes.data?.data ?? expRes.data;
-      setIncomeCategories(Array.isArray(inc) ? inc : []);
-      setExpenseCategories(Array.isArray(exp) ? exp : []);
+      setIncomeCategories(incRows);
+      setExpenseCategories(expRows);
     } catch {
       toast.error('Failed to load categories');
     } finally {

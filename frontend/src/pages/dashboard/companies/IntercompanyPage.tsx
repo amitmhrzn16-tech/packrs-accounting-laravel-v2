@@ -12,7 +12,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -82,15 +82,12 @@ export default function IntercompanyPage() {
   async function load() {
     try {
       setIsLoading(true);
-      const [tRes, cRes] = await Promise.all([
-        api.get(`/companies/${companyId}/intercompany`),
-        api.get('/companies'),
+      const [transferRows, companyRows] = await Promise.all([
+        fetchAllPages<any>(`/companies/${companyId}/intercompany`),
+        fetchAllPages<Company>('/companies'),
       ]);
-      const tp = tRes.data?.data ?? tRes.data;
-      const cp = cRes.data?.data ?? cRes.data;
-      setTransfers(Array.isArray(tp) ? tp : []);
-      const list = Array.isArray(cp) ? cp : [];
-      setCompanies(list.filter((c: Company) => String(c.id) !== String(companyId)));
+      setTransfers(transferRows);
+      setCompanies(companyRows.filter((c: Company) => String(c.id) !== String(companyId)));
     } catch {
       toast.error('Failed to load intercompany transfers');
     } finally {

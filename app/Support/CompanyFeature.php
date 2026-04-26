@@ -55,8 +55,32 @@ class CompanyFeature
 
     public const ACTIONS = ['view', 'add', 'edit', 'delete', 'approve', 'comments'];
 
+    /**
+     * Maximum action set a role may be granted, regardless of the payload sent
+     * by the client. Used by CompanyUserController to clamp grants on store /
+     * update so a "viewer" can never end up with edit/delete/approve, even if
+     * the UI is buggy or the request is hand-crafted.
+     *
+     * Custom (non-system) roles fall back to ACTIONS — they are configured by
+     * super admins, so we don't gate them here.
+     */
+    public const ROLE_ACTIONS = [
+        'company_admin' => ['view', 'add', 'edit', 'delete', 'approve', 'comments'],
+        'accountant'    => ['view', 'add', 'edit', 'comments'],
+        'viewer'        => ['view'],
+    ];
+
     public static function all(): array
     {
         return array_values(array_unique(array_merge(self::ALWAYS_ON, self::GRANTABLE)));
+    }
+
+    /**
+     * Returns the allowed actions for a role key. Unknown roles (custom roles
+     * created by a super admin) get the full action set.
+     */
+    public static function actionsForRole(string $role): array
+    {
+        return self::ROLE_ACTIONS[$role] ?? self::ACTIONS;
     }
 }

@@ -58,6 +58,7 @@ interface CompanySettings {
   opening_balance: number;
   logo_url?: string;
   slack_webhook_url?: string;
+  slack_modules?: Record<string, boolean> | null;
   notification_email?: string;
   email?: string;
   phone?: string;
@@ -96,6 +97,7 @@ interface PermissionsData {
   available_modules: string[];
   core_modules: string[];
   available_actions: ModuleAction[];
+  role_actions?: Record<string, ModuleAction[]>;
 }
 
 const ACTION_LABELS: Record<ModuleAction, string> = {
@@ -118,6 +120,23 @@ function labelForRole(key: string, map?: Record<string, string>) {
 }
 
 const MODULE_LABELS = FEATURE_LABELS;
+
+const SLACK_MODULES: Array<{ key: string; label: string }> = [
+  { key: 'transactions', label: 'Transactions (income/expense)' },
+  { key: 'advances', label: 'Advance payments' },
+  { key: 'salaries', label: 'Salary payments' },
+  { key: 'contra', label: 'Contra entries' },
+  { key: 'intercompany', label: 'Intercompany transfers' },
+  { key: 'daily_cash', label: 'Daily cash' },
+  { key: 'cod_cashout', label: 'COD cashouts' },
+];
+
+function defaultSlackModules(): Record<string, boolean> {
+  return SLACK_MODULES.reduce<Record<string, boolean>>((acc, m) => {
+    acc[m.key] = true;
+    return acc;
+  }, {});
+}
 
 export default function SettingsPage() {
   const { companyId } = useParams<{ companyId: string }>();
@@ -144,7 +163,9 @@ export default function SettingsPage() {
     address: '',
     slack_webhook_url: '',
     notification_email: '',
+    slack_modules: defaultSlackModules(),
   });
+  const [testingSlack, setTestingSlack] = useState(false);
 
   const [deductions, setDeductions] = useState<LineItem[]>([]);
   const [bonuses, setBonuses] = useState<LineItem[]>([]);
@@ -175,6 +196,7 @@ export default function SettingsPage() {
         address: data.address || '',
         slack_webhook_url: data.slack_webhook_url || '',
         notification_email: data.notification_email || '',
+        slack_modules: { ...defaultSlackModules(), ...(data.slack_modules ?? {}) },
       });
       setDeductions(
         Array.isArray(data.payroll_default_deductions)
@@ -218,6 +240,7 @@ export default function SettingsPage() {
         phone: form.phone || null,
         address: form.address || null,
         slack_webhook_url: form.slack_webhook_url || null,
+        slack_modules: form.slack_modules,
         notification_email: form.notification_email || null,
         payroll_default_deductions: deductions
           .filter((d) => d.label.trim())
@@ -500,7 +523,82 @@ export default function SettingsPage() {
                   <p className="text-xs text-muted-foreground">
                     Posts approval/notification events to this channel
                   </p>
+                  <div className="pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={testingSlack || !form.slack_webhook_url}
+                      onClick={async () => {
+                        try {
+                          setTestingSlack(true);
+                          await api.post(`/companies/${companyId}/integrations/slack/test`);
+                          toast.success('Test message sent — check Slack');
+                        } catch (err: any) {
+                          toast.error(err?.response?.data?.message || 'Test failed');
+                        } finally {
+                          setTestingSlack(false);
+                        }
+                      }}
+                    >
+                      {testingSlack ? 'Sending…' : 'Send test message'}
+                    </Button>
+                  </div>
                 </div>
+
+                <div className="space-y-2 rounded-md border p-3">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-sm font-semibold">Notify Slack from</Label>
+                    <div className="flex gap-2 text-xs">
+                      <button
+                        type="button"
+                        className="text-primary underline"
+                        onClick={() => setForm({ ...form, slack_modules: defaultSlackModules() })}
+                      >
+                        Enable all
+                      </button>
+                      <span className="text-muted-foreground">·</span>
+                      <button
+                        type="button"
+                        className="text-primary underline"
+                        onClick={() => setForm({
+                          ...form,
+                          slack_modules: SLACK_MODULES.reduce<Record<string, boolean>>((acc, m) => {
+                            acc[m.key] = false;
+                            return acc;
+                          }, {}),
+                        })}
+                      >
+                        Disable all
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Pick which modules send messages to Slack. Disabled modules stay silent even when the webhook is set.
+                  </p>
+                  <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                    {SLACK_MODULES.map((m) => (
+                      <label
+                        key={m.key}
+                        className="flex cursor-pointer items-center gap-2 rounded border bg-background px-3 py-2 text-sm hover:bg-muted/50"
+                      >
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4"
+                          checked={Boolean(form.slack_modules[m.key])}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              slack_modules: { ...form.slack_modules, [m.key]: e.target.checked },
+                            })
+                          }
+                        />
+                        <span>{m.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="space-y-2">
                   <Label>Notification Email</Label>
                   <Input
@@ -565,6 +663,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
     'approve',
     'comments',
   ]);
+  const [roleActions, setRoleActions] = useState<Record<string, ModuleAction[]>>({});
   const [addOpen, setAddOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<CompanyUserRow | null>(null);
 
@@ -588,6 +687,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
       if (Array.isArray(res.data.available_actions)) {
         setAvailableActions(res.data.available_actions);
       }
+      setRoleActions(res.data.role_actions ?? {});
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to load permissions');
     } finally {
@@ -732,6 +832,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
         availableModules={availableModules}
         coreModules={coreModules}
         availableActions={availableActions}
+        roleActions={roleActions}
         onSaved={load}
       />
 
@@ -744,6 +845,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
         availableModules={availableModules}
         coreModules={coreModules}
         availableActions={availableActions}
+        roleActions={roleActions}
         onSaved={load}
       />
     </Card>
@@ -932,6 +1034,7 @@ function AddUserDialog({
   availableModules,
   coreModules,
   availableActions,
+  roleActions,
   onSaved,
 }: {
   open: boolean;
@@ -942,6 +1045,7 @@ function AddUserDialog({
   availableModules: string[];
   coreModules: string[];
   availableActions: ModuleAction[];
+  roleActions: Record<string, ModuleAction[]>;
   onSaved: () => void;
 }) {
   const [candidates, setCandidates] = useState<CandidateUser[]>([]);
@@ -1041,6 +1145,8 @@ function AddUserDialog({
             availableModules={availableModules}
             coreModules={coreModules}
             availableActions={availableActions}
+            roleActions={roleActions}
+            role={role}
             grants={grants}
             onChange={setGrants}
           />
@@ -1067,6 +1173,7 @@ function EditUserDialog({
   availableModules,
   coreModules,
   availableActions,
+  roleActions,
   onSaved,
 }: {
   user: CompanyUserRow | null;
@@ -1077,6 +1184,7 @@ function EditUserDialog({
   availableModules: string[];
   coreModules: string[];
   availableActions: ModuleAction[];
+  roleActions: Record<string, ModuleAction[]>;
   onSaved: () => void;
 }) {
   const [role, setRole] = useState('');
@@ -1142,6 +1250,8 @@ function EditUserDialog({
             availableModules={availableModules}
             coreModules={coreModules}
             availableActions={availableActions}
+            roleActions={roleActions}
+            role={role}
             grants={grants}
             onChange={setGrants}
           />
@@ -1163,15 +1273,36 @@ function ModulePicker({
   availableModules,
   coreModules,
   availableActions,
+  roleActions,
+  role,
   grants,
   onChange,
 }: {
   availableModules: string[];
   coreModules: string[];
   availableActions: ModuleAction[];
+  roleActions: Record<string, ModuleAction[]>;
+  role: string;
   grants: Record<string, ModuleAction[]>;
   onChange: (next: Record<string, ModuleAction[]>) => void;
 }) {
+  // Allowed actions for the currently-selected role. Custom (non-system) roles
+  // have no entry in roleActions and fall back to the full available set.
+  const allowedActions: ModuleAction[] = roleActions[role] ?? availableActions;
+
+  // Drop any grants that exceed the role's allowed actions when the role
+  // changes — keeps the UI honest with what the backend will persist.
+  useEffect(() => {
+    let dirty = false;
+    const next: Record<string, ModuleAction[]> = {};
+    for (const [mod, actions] of Object.entries(grants)) {
+      const filtered = actions.filter((a) => allowedActions.includes(a));
+      if (filtered.length !== actions.length) dirty = true;
+      if (filtered.length > 0) next[mod] = filtered;
+    }
+    if (dirty) onChange(next);
+  }, [role]);
+
   function setActions(module: string, actions: ModuleAction[]) {
     const next = { ...grants };
     if (actions.length === 0) {
@@ -1183,6 +1314,7 @@ function ModulePicker({
   }
 
   function toggleAction(module: string, action: ModuleAction) {
+    if (!allowedActions.includes(action)) return;
     const current = grants[module] ?? [];
     if (current.includes(action)) {
       setActions(module, current.filter((a) => a !== action));
@@ -1192,19 +1324,32 @@ function ModulePicker({
   }
 
   function toggleAll(module: string, allOn: boolean) {
-    setActions(module, allOn ? [] : [...availableActions]);
+    setActions(module, allOn ? [] : [...allowedActions]);
   }
+
+  const restricted = allowedActions.length < availableActions.length;
 
   return (
     <div className="space-y-2">
       <Label>Module Permissions</Label>
+      {restricted && (
+        <p className="text-[11px] text-muted-foreground">
+          The selected role only allows: {allowedActions.map((a) => ACTION_LABELS[a] ?? a).join(', ')}.
+          Other actions are disabled.
+        </p>
+      )}
       <div className="max-h-[55vh] overflow-auto rounded-md border">
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b bg-muted/60 text-left">
               <th className="py-2 px-3 font-semibold">Module</th>
               {availableActions.map((a) => (
-                <th key={a} className="px-2 py-2 text-center font-semibold capitalize">
+                <th
+                  key={a}
+                  className={`px-2 py-2 text-center font-semibold capitalize ${
+                    allowedActions.includes(a) ? '' : 'text-muted-foreground/60'
+                  }`}
+                >
                   {ACTION_LABELS[a] ?? a}
                 </th>
               ))}
@@ -1215,7 +1360,9 @@ function ModulePicker({
             {availableModules.map((key) => {
               const isCore = coreModules.includes(key);
               const current = grants[key] ?? [];
-              const allOn = availableActions.every((a) => current.includes(a));
+              const allOn =
+                allowedActions.length > 0 &&
+                allowedActions.every((a) => current.includes(a));
               return (
                 <tr key={key} className="border-b last:border-0 hover:bg-muted/30">
                   <td className="py-2 px-3">
@@ -1228,22 +1375,27 @@ function ModulePicker({
                       )}
                     </div>
                   </td>
-                  {availableActions.map((a) => (
-                    <td key={a} className="px-2 py-2 text-center">
-                      <input
-                        type="checkbox"
-                        checked={current.includes(a)}
-                        onChange={() => toggleAction(key, a)}
-                        className="h-4 w-4 rounded border-input"
-                      />
-                    </td>
-                  ))}
+                  {availableActions.map((a) => {
+                    const allowed = allowedActions.includes(a);
+                    return (
+                      <td key={a} className="px-2 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          checked={allowed && current.includes(a)}
+                          disabled={!allowed}
+                          onChange={() => toggleAction(key, a)}
+                          className="h-4 w-4 rounded border-input disabled:opacity-40"
+                        />
+                      </td>
+                    );
+                  })}
                   <td className="px-2 py-2 text-center">
                     <input
                       type="checkbox"
                       checked={allOn}
+                      disabled={allowedActions.length === 0}
                       onChange={() => toggleAll(key, allOn)}
-                      className="h-4 w-4 rounded border-input"
+                      className="h-4 w-4 rounded border-input disabled:opacity-40"
                     />
                   </td>
                 </tr>
@@ -1259,9 +1411,14 @@ function ModulePicker({
 interface CategoryRow {
   id: string;
   name: string;
-  type: 'income' | 'expense';
+  type: string;
   parent_id?: string | null;
   transactions_count: number;
+}
+
+interface CategoryTypeMeta {
+  key: string;
+  label: string;
 }
 
 function CategoriesTab({ companyId }: { companyId: string }) {
@@ -1269,8 +1426,12 @@ function CategoriesTab({ companyId }: { companyId: string }) {
   const isSuperAdmin = user?.role === 'super_admin';
   const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState<CategoryRow[]>([]);
+  const [types, setTypes] = useState<CategoryTypeMeta[]>([
+    { key: 'income', label: 'Income' },
+    { key: 'expense', label: 'Expense' },
+  ]);
   const [name, setName] = useState('');
-  const [type, setType] = useState<'income' | 'expense'>('expense');
+  const [type, setType] = useState<string>('expense');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -1280,14 +1441,20 @@ function CategoriesTab({ companyId }: { companyId: string }) {
   async function load() {
     try {
       setLoading(true);
-      const [incRes, expRes] = await Promise.all([
-        api.get(`/companies/${companyId}/categories?type=income`),
-        api.get(`/companies/${companyId}/categories?type=expense`),
+      const [metaRes, listRes] = await Promise.all([
+        api.get<{ types: CategoryTypeMeta[] }>(`/companies/${companyId}/categories/meta`),
+        api.get(`/companies/${companyId}/categories`),
       ]);
-      const inc = incRes.data?.data ?? incRes.data;
-      const exp = expRes.data?.data ?? expRes.data;
+      const metaTypes = Array.isArray(metaRes.data?.types) ? metaRes.data.types : [];
+      if (metaTypes.length > 0) {
+        setTypes(metaTypes);
+        if (!metaTypes.some((t) => t.key === type)) {
+          setType(metaTypes[0].key);
+        }
+      }
+      const list = listRes.data?.data ?? listRes.data;
       const flat: CategoryRow[] = [];
-      const pushWithChildren = (nodes: any[], t: 'income' | 'expense') => {
+      const pushWithChildren = (nodes: any[], t: string) => {
         for (const n of Array.isArray(nodes) ? nodes : []) {
           flat.push({
             id: String(n.id),
@@ -1299,8 +1466,11 @@ function CategoriesTab({ companyId }: { companyId: string }) {
           if (Array.isArray(n.children)) pushWithChildren(n.children, t);
         }
       };
-      pushWithChildren(inc, 'income');
-      pushWithChildren(exp, 'expense');
+      // The list endpoint returns parents only with children embedded, and
+      // each row carries its own type — preserve that on the flatten.
+      for (const node of Array.isArray(list) ? list : []) {
+        pushWithChildren([node], String(node.type));
+      }
       setCategories(flat);
     } catch {
       toast.error('Failed to load categories');
@@ -1336,9 +1506,6 @@ function CategoriesTab({ companyId }: { companyId: string }) {
     }
   }
 
-  const income = categories.filter((c) => c.type === 'income');
-  const expense = categories.filter((c) => c.type === 'expense');
-
   return (
     <Card>
       <CardHeader>
@@ -1347,19 +1514,22 @@ function CategoriesTab({ companyId }: { companyId: string }) {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <form onSubmit={handleAdd} className="grid grid-cols-[1fr_180px_auto] gap-2">
+        <form onSubmit={handleAdd} className="grid grid-cols-[1fr_220px_auto] gap-2">
           <Input
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Category name"
           />
-          <Select value={type} onValueChange={(v) => setType(v as 'income' | 'expense')}>
+          <Select value={type} onValueChange={setType}>
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="income">Income</SelectItem>
-              <SelectItem value="expense">Expense</SelectItem>
+              {types.map((t) => (
+                <SelectItem key={t.key} value={t.key}>
+                  {t.label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
           <Button type="submit" disabled={saving || !name.trim()}>
@@ -1375,18 +1545,23 @@ function CategoriesTab({ companyId }: { companyId: string }) {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <CategoryList
-              title="Income"
-              rows={income}
-              onDelete={handleDelete}
-              isSuperAdmin={isSuperAdmin}
-            />
-            <CategoryList
-              title="Expense"
-              rows={expense}
-              onDelete={handleDelete}
-              isSuperAdmin={isSuperAdmin}
-            />
+            {types.map((t) => {
+              const rows = categories.filter((c) => c.type === t.key);
+              if (rows.length === 0 && !['income', 'expense'].includes(t.key)) {
+                // Hide empty module sections to keep the page tight; income
+                // and expense always render so the legacy UX is preserved.
+                return null;
+              }
+              return (
+                <CategoryList
+                  key={t.key}
+                  title={t.label}
+                  rows={rows}
+                  onDelete={handleDelete}
+                  isSuperAdmin={isSuperAdmin}
+                />
+              );
+            })}
           </div>
         )}
       </CardContent>
