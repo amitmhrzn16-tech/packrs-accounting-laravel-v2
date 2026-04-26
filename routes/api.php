@@ -357,6 +357,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::middleware('throttle:api-write')->group(function () {
                 Route::post('/vendors/import', [VendorController::class, 'import'])->middleware('feature:vendors,add');
                 Route::post('/vendors', [VendorController::class, 'store'])->middleware('feature:vendors,add');
+                Route::delete('/vendors/duplicates', [VendorController::class, 'removeDuplicates'])->middleware('feature:vendors,delete');
                 Route::put('/vendors/{id}', [VendorController::class, 'update'])->middleware('feature:vendors,edit');
                 Route::delete('/vendors/{id}', [VendorController::class, 'destroy'])->middleware('feature:vendors,delete');
             });
