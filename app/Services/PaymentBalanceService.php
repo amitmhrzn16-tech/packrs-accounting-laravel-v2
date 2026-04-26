@@ -33,10 +33,16 @@ class PaymentBalanceService
             ->where('type', 'income')
             ->sum('amount');
 
+        // Skip transactions sourced from cod_cashouts to avoid double-
+        // counting them — the cashout is already debited via the
+        // cod_cashouts table sum below.
         $expense = (float) DB::table('transactions')
             ->where('company_id', $companyId)
             ->where('payment_method', $methodKey)
             ->where('type', 'expense')
+            ->where(function ($q) {
+                $q->whereNull('source')->orWhere('source', '!=', 'cod_cashout');
+            })
             ->sum('amount');
 
         $cod = (float) DB::table('cod_cashouts')

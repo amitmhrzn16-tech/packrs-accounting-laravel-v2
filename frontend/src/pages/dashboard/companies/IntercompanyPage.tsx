@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
+import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -455,20 +456,11 @@ export default function IntercompanyPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label>Payment Method</Label>
-                <Select
+                <PaymentMethodSelect
+                  companyId={companyId}
                   value={form.payment_method}
-                  onValueChange={(v) => setForm({ ...form, payment_method: v })}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="bank">Bank Transfer</SelectItem>
-                    <SelectItem value="cash">Cash</SelectItem>
-                    <SelectItem value="esewa">Esewa</SelectItem>
-                    <SelectItem value="fonepay">Fonepay</SelectItem>
-                  </SelectContent>
-                </Select>
+                  onChange={(v) => setForm({ ...form, payment_method: v })}
+                />
               </div>
               <div className="space-y-2">
                 <Label>Reference No</Label>

@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
+import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -699,18 +700,11 @@ export default function SalaryPage() {
               </div>
               <div className="space-y-2">
                 <Label>Payment Method</Label>
-                <Select
+                <PaymentMethodSelect
+                  companyId={companyId}
                   value={form.payment_method}
-                  onValueChange={(v) => setForm({ ...form, payment_method: v })}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="cash">Cash</SelectItem>
-                    <SelectItem value="bank">Bank</SelectItem>
-                  </SelectContent>
-                </Select>
+                  onChange={(v) => setForm({ ...form, payment_method: v })}
+                />
               </div>
             </div>
 
