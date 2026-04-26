@@ -177,6 +177,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::middleware('throttle:api-read')->group(function () {
                 Route::get('/transactions', [TransactionController::class, 'index']);
                 Route::get('/categories', [CategoryController::class, 'index']);
+                Route::get('/categories/meta', [CategoryController::class, 'meta']);
                 Route::get('/dms-sync/config', [DmsSyncController::class, 'config'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/logs', [DmsSyncController::class, 'logs'])->middleware('feature:dms_sync,view');
                 Route::get('/intercompany', [IntercompanyController::class, 'index'])->middleware('feature:intercompany,view');

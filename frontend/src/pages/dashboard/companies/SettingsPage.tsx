@@ -1314,9 +1314,14 @@ function ModulePicker({
 interface CategoryRow {
   id: string;
   name: string;
-  type: 'income' | 'expense';
+  type: string;
   parent_id?: string | null;
   transactions_count: number;
+}
+
+interface CategoryTypeMeta {
+  key: string;
+  label: string;
 }
 
 function CategoriesTab({ companyId }: { companyId: string }) {
@@ -1324,8 +1329,12 @@ function CategoriesTab({ companyId }: { companyId: string }) {
   const isSuperAdmin = user?.role === 'super_admin';
   const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState<CategoryRow[]>([]);
+  const [types, setTypes] = useState<CategoryTypeMeta[]>([
+    { key: 'income', label: 'Income' },
+    { key: 'expense', label: 'Expense' },
+  ]);
   const [name, setName] = useState('');
-  const [type, setType] = useState<'income' | 'expense'>('expense');
+  const [type, setType] = useState<string>('expense');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -1335,14 +1344,20 @@ function CategoriesTab({ companyId }: { companyId: string }) {
   async function load() {
     try {
       setLoading(true);
-      const [incRes, expRes] = await Promise.all([
-        api.get(`/companies/${companyId}/categories?type=income`),
-        api.get(`/companies/${companyId}/categories?type=expense`),
+      const [metaRes, listRes] = await Promise.all([
+        api.get<{ types: CategoryTypeMeta[] }>(`/companies/${companyId}/categories/meta`),
+        api.get(`/companies/${companyId}/categories`),
       ]);
-      const inc = incRes.data?.data ?? incRes.data;
-      const exp = expRes.data?.data ?? expRes.data;
+      const metaTypes = Array.isArray(metaRes.data?.types) ? metaRes.data.types : [];
+      if (metaTypes.length > 0) {
+        setTypes(metaTypes);
+        if (!metaTypes.some((t) => t.key === type)) {
+          setType(metaTypes[0].key);
+        }
+      }
+      const list = listRes.data?.data ?? listRes.data;
       const flat: CategoryRow[] = [];
-      const pushWithChildren = (nodes: any[], t: 'income' | 'expense') => {
+      const pushWithChildren = (nodes: any[], t: string) => {
         for (const n of Array.isArray(nodes) ? nodes : []) {
           flat.push({
             id: String(n.id),
@@ -1354,8 +1369,11 @@ function CategoriesTab({ companyId }: { companyId: string }) {
           if (Array.isArray(n.children)) pushWithChildren(n.children, t);
         }
       };
-      pushWithChildren(inc, 'income');
-      pushWithChildren(exp, 'expense');
+      // The list endpoint returns parents only with children embedded, and
+      // each row carries its own type — preserve that on the flatten.
+      for (const node of Array.isArray(list) ? list : []) {
+        pushWithChildren([node], String(node.type));
+      }
       setCategories(flat);
     } catch {
       toast.error('Failed to load categories');
@@ -1391,9 +1409,6 @@ function CategoriesTab({ companyId }: { companyId: string }) {
     }
   }
 
-  const income = categories.filter((c) => c.type === 'income');
-  const expense = categories.filter((c) => c.type === 'expense');
-
   return (
     <Card>
       <CardHeader>
@@ -1402,19 +1417,22 @@ function CategoriesTab({ companyId }: { companyId: string }) {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <form onSubmit={handleAdd} className="grid grid-cols-[1fr_180px_auto] gap-2">
+        <form onSubmit={handleAdd} className="grid grid-cols-[1fr_220px_auto] gap-2">
           <Input
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Category name"
           />
-          <Select value={type} onValueChange={(v) => setType(v as 'income' | 'expense')}>
+          <Select value={type} onValueChange={setType}>
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="income">Income</SelectItem>
-              <SelectItem value="expense">Expense</SelectItem>
+              {types.map((t) => (
+                <SelectItem key={t.key} value={t.key}>
+                  {t.label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
           <Button type="submit" disabled={saving || !name.trim()}>
@@ -1430,18 +1448,23 @@ function CategoriesTab({ companyId }: { companyId: string }) {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <CategoryList
-              title="Income"
-              rows={income}
-              onDelete={handleDelete}
-              isSuperAdmin={isSuperAdmin}
-            />
-            <CategoryList
-              title="Expense"
-              rows={expense}
-              onDelete={handleDelete}
-              isSuperAdmin={isSuperAdmin}
-            />
+            {types.map((t) => {
+              const rows = categories.filter((c) => c.type === t.key);
+              if (rows.length === 0 && !['income', 'expense'].includes(t.key)) {
+                // Hide empty module sections to keep the page tight; income
+                // and expense always render so the legacy UX is preserved.
+                return null;
+              }
+              return (
+                <CategoryList
+                  key={t.key}
+                  title={t.label}
+                  rows={rows}
+                  onDelete={handleDelete}
+                  isSuperAdmin={isSuperAdmin}
+                />
+              );
+            })}
           </div>
         )}
       </CardContent>
