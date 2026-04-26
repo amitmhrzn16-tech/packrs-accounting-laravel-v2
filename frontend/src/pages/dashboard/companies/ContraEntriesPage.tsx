@@ -95,10 +95,31 @@ export default function ContraEntriesPage() {
   const [form, setForm] = useState(emptyForm);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
+  const [balances, setBalances] = useState<Record<string, { label: string; balance: number }>>({});
 
   useEffect(() => {
     loadData();
   }, [companyId]);
+
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.get(`/companies/${companyId}/payment-methods/balances`);
+        const rows: any[] = res.data?.data ?? res.data ?? [];
+        if (cancelled) return;
+        const map: Record<string, { label: string; balance: number }> = {};
+        for (const r of rows) map[String(r.key)] = { label: String(r.label ?? r.key), balance: Number(r.balance ?? 0) };
+        setBalances(map);
+      } catch {
+        if (!cancelled) setBalances({});
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, modalOpen, entries.length]);
 
   useEffect(() => {
     setPage(1);
@@ -258,6 +279,33 @@ export default function ContraEntriesPage() {
           <Plus className="mr-2 h-4 w-4" /> New Entry
         </Button>
       </div>
+
+      {Object.keys(balances).length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Available to Transfer</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+              {Object.entries(balances).map(([key, b]) => (
+                <div key={key} className="rounded-lg border p-3">
+                  <p className="text-sm font-medium truncate">{b.label}</p>
+                  <p
+                    className={`mt-1 text-lg font-bold tabular-nums ${
+                      b.balance < 0 ? 'text-red-600' : 'text-emerald-600'
+                    }`}
+                  >
+                    {formatCurrency(b.balance)}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">
+              Balance = opening + income − expenses − COD cashouts − advances − salaries (per method).
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       {(() => {
         const movement = new Map<string, { label: string; inflow: number; outflow: number }>();
@@ -490,7 +538,21 @@ export default function ContraEntriesPage() {
               )}
             </div>
             <div className="space-y-2">
-              <Label>Amount</Label>
+              <div className="flex items-center justify-between">
+                <Label>Amount</Label>
+                {balances[form.from_method] && (
+                  <span className="text-xs text-muted-foreground">
+                    Available in {balances[form.from_method].label}:{' '}
+                    <span
+                      className={`font-semibold ${
+                        balances[form.from_method].balance < 0 ? 'text-red-600' : 'text-emerald-600'
+                      }`}
+                    >
+                      {formatCurrency(balances[form.from_method].balance)}
+                    </span>
+                  </span>
+                )}
+              </div>
               <Input
                 type="number"
                 step="0.01"
@@ -499,6 +561,14 @@ export default function ContraEntriesPage() {
                 onChange={(e) => setForm({ ...form, amount: e.target.value })}
                 required
               />
+              {balances[form.from_method] &&
+                Number(form.amount) > balances[form.from_method].balance && (
+                  <p className="text-xs text-red-600">
+                    Exceeds available balance — only{' '}
+                    {formatCurrency(balances[form.from_method].balance)} can be transferred from{' '}
+                    {balances[form.from_method].label}.
+                  </p>
+                )}
             </div>
             <div className="space-y-2">
               <Label>Notes (optional)</Label>

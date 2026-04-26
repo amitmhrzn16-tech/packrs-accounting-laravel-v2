@@ -207,6 +207,7 @@ Route::middleware('auth:sanctum')->group(function () {
             });
             // Payment methods (admin CRUD) — listing open to anyone with company access
             Route::get('/payment-methods', [PaymentMethodController::class, 'index'])->middleware('throttle:api-read');
+            Route::get('/payment-methods/balances', [PaymentMethodController::class, 'balances'])->middleware('throttle:api-read');
             Route::post('/payment-methods', [PaymentMethodController::class, 'store'])->middleware('throttle:api-write');
             Route::put('/payment-methods/{id}', [PaymentMethodController::class, 'update'])->middleware('throttle:api-write');
             Route::delete('/payment-methods/{id}', [PaymentMethodController::class, 'destroy'])->middleware('throttle:api-write');
