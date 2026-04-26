@@ -67,6 +67,7 @@ class CompanyUserController extends Controller
             'core_modules' => CompanyFeature::ALWAYS_ON,
             'module_labels' => CompanyFeature::LABELS,
             'available_actions' => CompanyFeature::ACTIONS,
+            'role_actions' => CompanyFeature::ROLE_ACTIONS,
         ]);
     }
 
@@ -88,6 +89,20 @@ class CompanyUserController extends Controller
             ->get();
 
         $modules = $this->collapseGrants($grants);
+
+        // Clamp to the role's allowed actions. A historic seed migration granted
+        // all 6 actions to every existing member, so without this clamp a viewer
+        // would still see edit/delete in their effective permissions.
+        $cu = CompanyUser::where('company_id', $companyId)
+            ->where('user_id', $user->id)
+            ->first();
+        if ($cu) {
+            $allowed = CompanyFeature::actionsForRole($cu->role);
+            foreach ($modules as $key => $actions) {
+                $modules[$key] = array_values(array_intersect($actions, $allowed));
+                if (empty($modules[$key])) unset($modules[$key]);
+            }
+        }
 
         foreach (CompanyFeature::ALWAYS_ON as $m) {
             $modules[$m] = CompanyFeature::ACTIONS;
@@ -111,7 +126,7 @@ class CompanyUserController extends Controller
             return response()->json(['message' => 'User already belongs to this company.'], 422);
         }
 
-        $modules = $this->sanitizeGrants($data['modules'] ?? []);
+        $modules = $this->sanitizeGrants($data['modules'] ?? [], $data['role']);
 
         DB::transaction(function () use ($companyId, $data, $modules, $request) {
             CompanyUser::create([
@@ -140,7 +155,7 @@ class CompanyUserController extends Controller
             ->where('user_id', $userId)
             ->firstOrFail();
 
-        $modules = $this->sanitizeGrants($data['modules'] ?? []);
+        $modules = $this->sanitizeGrants($data['modules'] ?? [], $data['role']);
 
         DB::transaction(function () use ($companyId, $userId, $data, $modules, $cu, $request) {
             $cu->update(['role' => $data['role']]);
@@ -199,9 +214,16 @@ class CompanyUserController extends Controller
         return $out;
     }
 
-    /** Returns [moduleKey => [action, ...]] filtered to known keys/actions. */
-    private function sanitizeGrants(array $requested): array
+    /**
+     * Returns [moduleKey => [action, ...]] filtered to known keys/actions and
+     * clamped to the actions the role is allowed to hold. Anything outside the
+     * role's permitted set is dropped silently — the contract is "the role
+     * caps the grants", not "the request fails on overreach".
+     */
+    private function sanitizeGrants(array $requested, string $role): array
     {
+        $allowedForRole = CompanyFeature::actionsForRole($role);
+
         $out = [];
         foreach ($requested as $module => $actions) {
             if (! is_string($module) || ! in_array($module, CompanyFeature::GRANTABLE, true)) continue;
@@ -209,7 +231,9 @@ class CompanyUserController extends Controller
 
             $clean = array_values(array_unique(array_filter(
                 $actions,
-                fn ($a) => is_string($a) && in_array($a, CompanyFeature::ACTIONS, true)
+                fn ($a) => is_string($a)
+                    && in_array($a, CompanyFeature::ACTIONS, true)
+                    && in_array($a, $allowedForRole, true)
             )));
 
             if (! empty($clean)) {

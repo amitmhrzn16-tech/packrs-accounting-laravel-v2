@@ -96,6 +96,7 @@ interface PermissionsData {
   available_modules: string[];
   core_modules: string[];
   available_actions: ModuleAction[];
+  role_actions?: Record<string, ModuleAction[]>;
 }
 
 const ACTION_LABELS: Record<ModuleAction, string> = {
@@ -565,6 +566,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
     'approve',
     'comments',
   ]);
+  const [roleActions, setRoleActions] = useState<Record<string, ModuleAction[]>>({});
   const [addOpen, setAddOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<CompanyUserRow | null>(null);
 
@@ -588,6 +590,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
       if (Array.isArray(res.data.available_actions)) {
         setAvailableActions(res.data.available_actions);
       }
+      setRoleActions(res.data.role_actions ?? {});
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to load permissions');
     } finally {
@@ -732,6 +735,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
         availableModules={availableModules}
         coreModules={coreModules}
         availableActions={availableActions}
+        roleActions={roleActions}
         onSaved={load}
       />
 
@@ -744,6 +748,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
         availableModules={availableModules}
         coreModules={coreModules}
         availableActions={availableActions}
+        roleActions={roleActions}
         onSaved={load}
       />
     </Card>
@@ -932,6 +937,7 @@ function AddUserDialog({
   availableModules,
   coreModules,
   availableActions,
+  roleActions,
   onSaved,
 }: {
   open: boolean;
@@ -942,6 +948,7 @@ function AddUserDialog({
   availableModules: string[];
   coreModules: string[];
   availableActions: ModuleAction[];
+  roleActions: Record<string, ModuleAction[]>;
   onSaved: () => void;
 }) {
   const [candidates, setCandidates] = useState<CandidateUser[]>([]);
@@ -1041,6 +1048,8 @@ function AddUserDialog({
             availableModules={availableModules}
             coreModules={coreModules}
             availableActions={availableActions}
+            roleActions={roleActions}
+            role={role}
             grants={grants}
             onChange={setGrants}
           />
@@ -1067,6 +1076,7 @@ function EditUserDialog({
   availableModules,
   coreModules,
   availableActions,
+  roleActions,
   onSaved,
 }: {
   user: CompanyUserRow | null;
@@ -1077,6 +1087,7 @@ function EditUserDialog({
   availableModules: string[];
   coreModules: string[];
   availableActions: ModuleAction[];
+  roleActions: Record<string, ModuleAction[]>;
   onSaved: () => void;
 }) {
   const [role, setRole] = useState('');
@@ -1142,6 +1153,8 @@ function EditUserDialog({
             availableModules={availableModules}
             coreModules={coreModules}
             availableActions={availableActions}
+            roleActions={roleActions}
+            role={role}
             grants={grants}
             onChange={setGrants}
           />
@@ -1163,15 +1176,36 @@ function ModulePicker({
   availableModules,
   coreModules,
   availableActions,
+  roleActions,
+  role,
   grants,
   onChange,
 }: {
   availableModules: string[];
   coreModules: string[];
   availableActions: ModuleAction[];
+  roleActions: Record<string, ModuleAction[]>;
+  role: string;
   grants: Record<string, ModuleAction[]>;
   onChange: (next: Record<string, ModuleAction[]>) => void;
 }) {
+  // Allowed actions for the currently-selected role. Custom (non-system) roles
+  // have no entry in roleActions and fall back to the full available set.
+  const allowedActions: ModuleAction[] = roleActions[role] ?? availableActions;
+
+  // Drop any grants that exceed the role's allowed actions when the role
+  // changes — keeps the UI honest with what the backend will persist.
+  useEffect(() => {
+    let dirty = false;
+    const next: Record<string, ModuleAction[]> = {};
+    for (const [mod, actions] of Object.entries(grants)) {
+      const filtered = actions.filter((a) => allowedActions.includes(a));
+      if (filtered.length !== actions.length) dirty = true;
+      if (filtered.length > 0) next[mod] = filtered;
+    }
+    if (dirty) onChange(next);
+  }, [role]);
+
   function setActions(module: string, actions: ModuleAction[]) {
     const next = { ...grants };
     if (actions.length === 0) {
@@ -1183,6 +1217,7 @@ function ModulePicker({
   }
 
   function toggleAction(module: string, action: ModuleAction) {
+    if (!allowedActions.includes(action)) return;
     const current = grants[module] ?? [];
     if (current.includes(action)) {
       setActions(module, current.filter((a) => a !== action));
@@ -1192,19 +1227,32 @@ function ModulePicker({
   }
 
   function toggleAll(module: string, allOn: boolean) {
-    setActions(module, allOn ? [] : [...availableActions]);
+    setActions(module, allOn ? [] : [...allowedActions]);
   }
+
+  const restricted = allowedActions.length < availableActions.length;
 
   return (
     <div className="space-y-2">
       <Label>Module Permissions</Label>
+      {restricted && (
+        <p className="text-[11px] text-muted-foreground">
+          The selected role only allows: {allowedActions.map((a) => ACTION_LABELS[a] ?? a).join(', ')}.
+          Other actions are disabled.
+        </p>
+      )}
       <div className="max-h-[55vh] overflow-auto rounded-md border">
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b bg-muted/60 text-left">
               <th className="py-2 px-3 font-semibold">Module</th>
               {availableActions.map((a) => (
-                <th key={a} className="px-2 py-2 text-center font-semibold capitalize">
+                <th
+                  key={a}
+                  className={`px-2 py-2 text-center font-semibold capitalize ${
+                    allowedActions.includes(a) ? '' : 'text-muted-foreground/60'
+                  }`}
+                >
                   {ACTION_LABELS[a] ?? a}
                 </th>
               ))}
@@ -1215,7 +1263,9 @@ function ModulePicker({
             {availableModules.map((key) => {
               const isCore = coreModules.includes(key);
               const current = grants[key] ?? [];
-              const allOn = availableActions.every((a) => current.includes(a));
+              const allOn =
+                allowedActions.length > 0 &&
+                allowedActions.every((a) => current.includes(a));
               return (
                 <tr key={key} className="border-b last:border-0 hover:bg-muted/30">
                   <td className="py-2 px-3">
@@ -1228,22 +1278,27 @@ function ModulePicker({
                       )}
                     </div>
                   </td>
-                  {availableActions.map((a) => (
-                    <td key={a} className="px-2 py-2 text-center">
-                      <input
-                        type="checkbox"
-                        checked={current.includes(a)}
-                        onChange={() => toggleAction(key, a)}
-                        className="h-4 w-4 rounded border-input"
-                      />
-                    </td>
-                  ))}
+                  {availableActions.map((a) => {
+                    const allowed = allowedActions.includes(a);
+                    return (
+                      <td key={a} className="px-2 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          checked={allowed && current.includes(a)}
+                          disabled={!allowed}
+                          onChange={() => toggleAction(key, a)}
+                          className="h-4 w-4 rounded border-input disabled:opacity-40"
+                        />
+                      </td>
+                    );
+                  })}
                   <td className="px-2 py-2 text-center">
                     <input
                       type="checkbox"
                       checked={allOn}
+                      disabled={allowedActions.length === 0}
                       onChange={() => toggleAll(key, allOn)}
-                      className="h-4 w-4 rounded border-input"
+                      className="h-4 w-4 rounded border-input disabled:opacity-40"
                     />
                   </td>
                 </tr>
