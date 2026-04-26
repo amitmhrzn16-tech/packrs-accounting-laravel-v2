@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye, Copy } from 'lucide-react';
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
 import { Pagination } from '@/components/dashboard/Pagination';
+import { Combobox } from '@/components/ui/combobox';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { toast } from 'sonner';
@@ -469,45 +470,51 @@ export default function VendorsPage() {
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
-            <Select value={typeFilter} onValueChange={setTypeFilter}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Types</SelectItem>
-                <SelectItem value="vendor">Vendor</SelectItem>
-                <SelectItem value="client">Client</SelectItem>
-                <SelectItem value="both">Both</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
-                <SelectItem value="active">Active</SelectItem>
-                <SelectItem value="inactive">Inactive</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select value={frequencyFilter} onValueChange={setFrequencyFilter}>
-              <SelectTrigger><SelectValue placeholder="Frequency" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Frequencies</SelectItem>
-                <SelectItem value="none">No schedule</SelectItem>
-                <SelectItem value="one_time">One-time</SelectItem>
-                <SelectItem value="daily">Daily</SelectItem>
-                <SelectItem value="weekly">Weekly</SelectItem>
-                <SelectItem value="monthly">Monthly</SelectItem>
-                <SelectItem value="quarterly">Quarterly</SelectItem>
-                <SelectItem value="yearly">Yearly</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select value={dayFilter} onValueChange={setDayFilter}>
-              <SelectTrigger><SelectValue placeholder="Day" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Any Day</SelectItem>
-                {WEEKDAYS.map((d) => (
-                  <SelectItem key={d} value={d}>{d}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Combobox
+              value={typeFilter}
+              onChange={setTypeFilter}
+              placeholder="Type..."
+              options={[
+                { value: 'all', label: 'All Types' },
+                { value: 'vendor', label: 'Vendor' },
+                { value: 'client', label: 'Client' },
+                { value: 'both', label: 'Both' },
+              ]}
+            />
+            <Combobox
+              value={statusFilter}
+              onChange={setStatusFilter}
+              placeholder="Status..."
+              options={[
+                { value: 'all', label: 'All Status' },
+                { value: 'active', label: 'Active' },
+                { value: 'inactive', label: 'Inactive' },
+              ]}
+            />
+            <Combobox
+              value={frequencyFilter}
+              onChange={setFrequencyFilter}
+              placeholder="Frequency..."
+              options={[
+                { value: 'all', label: 'All Frequencies' },
+                { value: 'none', label: 'No schedule' },
+                { value: 'one_time', label: 'One-time' },
+                { value: 'daily', label: 'Daily' },
+                { value: 'weekly', label: 'Weekly' },
+                { value: 'monthly', label: 'Monthly' },
+                { value: 'quarterly', label: 'Quarterly' },
+                { value: 'yearly', label: 'Yearly' },
+              ]}
+            />
+            <Combobox
+              value={dayFilter}
+              onChange={setDayFilter}
+              placeholder="Day..."
+              options={[
+                { value: 'all', label: 'Any Day' },
+                ...WEEKDAYS.map((d) => ({ value: d, label: d })),
+              ]}
+            />
           </div>
         </CardContent>
       </Card>

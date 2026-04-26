@@ -13,6 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
+import { Combobox } from '@/components/ui/combobox';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { toast } from 'sonner';
@@ -312,17 +313,19 @@ export default function StaffPage() {
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
-            <Select value={roleFilter} onValueChange={setRoleFilter}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Roles</SelectItem>
-                <SelectItem value="Rider">Rider</SelectItem>
-                <SelectItem value="Driver">Driver</SelectItem>
-                <SelectItem value="Office">Office Staff</SelectItem>
-                <SelectItem value="Manager">Manager</SelectItem>
-                <SelectItem value="Accountant">Accountant</SelectItem>
-              </SelectContent>
-            </Select>
+            <Combobox
+              value={roleFilter}
+              onChange={setRoleFilter}
+              placeholder="Role..."
+              options={[
+                { value: 'all', label: 'All Roles' },
+                { value: 'Rider', label: 'Rider' },
+                { value: 'Driver', label: 'Driver' },
+                { value: 'Office', label: 'Office Staff' },
+                { value: 'Manager', label: 'Manager' },
+                { value: 'Accountant', label: 'Accountant' },
+              ]}
+            />
             <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
