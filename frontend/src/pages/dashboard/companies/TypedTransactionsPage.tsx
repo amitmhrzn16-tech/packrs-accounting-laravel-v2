@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -79,12 +80,23 @@ export default function TypedTransactionsPage({ type }: Props) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
 
   useEffect(() => {
     setSelectedIds(new Set());
   }, [companyId, type]);
 
-  const visibleIds = useMemo(() => transactions.map((t) => t.id), [transactions]);
+  useEffect(() => {
+    setPage(1);
+  }, [companyId, type, search, perPage]);
+
+  const pageRows = useMemo(
+    () => transactions.slice((page - 1) * perPage, page * perPage),
+    [transactions, page, perPage],
+  );
+
+  const visibleIds = useMemo(() => pageRows.map((t) => t.id), [pageRows]);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
   const someVisibleSelected = visibleIds.some((id) => selectedIds.has(id));
 
@@ -392,7 +404,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                   </tr>
                 </thead>
                 <tbody>
-                  {transactions.map((t) => (
+                  {pageRows.map((t) => (
                     <tr
                       key={t.id}
                       className={`border-b last:border-0 hover:bg-muted/40 ${
@@ -485,6 +497,13 @@ export default function TypedTransactionsPage({ type }: Props) {
                   </tr>
                 </tfoot>
               </table>
+              <Pagination
+                page={page}
+                perPage={perPage}
+                total={transactions.length}
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+              />
             </div>
           )}
         </CardContent>

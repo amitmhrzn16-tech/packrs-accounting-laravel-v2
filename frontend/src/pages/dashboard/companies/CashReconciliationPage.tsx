@@ -16,6 +16,7 @@ import {
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -87,10 +88,31 @@ export default function CashReconciliationPage() {
 
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [reconPage, setReconPage] = useState(1);
+  const [reconPerPage, setReconPerPage] = useState(20);
+  const [txPage, setTxPage] = useState(1);
+  const [txPerPage, setTxPerPage] = useState(20);
 
   useEffect(() => {
     load();
   }, [companyId, range.start, range.end]);
+
+  useEffect(() => {
+    setReconPage(1);
+  }, [reconPerPage]);
+
+  useEffect(() => {
+    setTxPage(1);
+  }, [range.start, range.end, txPerPage]);
+
+  const reconPageRows = useMemo(
+    () => recons.slice((reconPage - 1) * reconPerPage, reconPage * reconPerPage),
+    [recons, reconPage, reconPerPage],
+  );
+  const txPageRows = useMemo(
+    () => cashTransactions.slice((txPage - 1) * txPerPage, txPage * txPerPage),
+    [cashTransactions, txPage, txPerPage],
+  );
 
   async function load() {
     try {
@@ -458,7 +480,7 @@ export default function CashReconciliationPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {recons.map((r) => {
+                      {reconPageRows.map((r) => {
                         const d = Number(r.difference);
                         return (
                           <tr key={r.id} className="border-b last:border-0 hover:bg-muted/40">
@@ -501,6 +523,13 @@ export default function CashReconciliationPage() {
                       })}
                     </tbody>
                   </table>
+                  <Pagination
+                    page={reconPage}
+                    perPage={reconPerPage}
+                    total={recons.length}
+                    onPageChange={setReconPage}
+                    onPerPageChange={setReconPerPage}
+                  />
                 </div>
               )}
             </CardContent>
@@ -529,7 +558,7 @@ export default function CashReconciliationPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {cashTransactions.map((t) => (
+                      {txPageRows.map((t) => (
                         <tr key={t.id} className="border-b last:border-0 hover:bg-muted/40">
                           <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
                           <td className="py-3 px-3 font-medium">{t.particulars}</td>
@@ -548,6 +577,13 @@ export default function CashReconciliationPage() {
                       ))}
                     </tbody>
                   </table>
+                  <Pagination
+                    page={txPage}
+                    perPage={txPerPage}
+                    total={cashTransactions.length}
+                    onPageChange={setTxPage}
+                    onPerPageChange={setTxPerPage}
+                  />
                 </div>
               )}
             </CardContent>

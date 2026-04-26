@@ -16,6 +16,7 @@ import AttachmentsInput, { uploadPendingAttachments } from '@/components/Attachm
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { Pagination } from '@/components/dashboard/Pagination';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -153,10 +154,21 @@ export default function SalaryPage() {
   const [bonuses, setBonusesState] = useState<LineItem[]>([...DEFAULT_BONUSES]);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [filters, setFilters] = useState({ month: currentMonth(), staff_id: 'all' });
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
 
   useEffect(() => {
     loadData();
   }, [companyId, filters]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filters, perPage]);
+
+  const pageRows = useMemo(
+    () => salaries.slice((page - 1) * perPage, page * perPage),
+    [salaries, page, perPage],
+  );
 
   async function loadData() {
     try {
@@ -486,7 +498,7 @@ export default function SalaryPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {salaries.map((s) => (
+                  {pageRows.map((s) => (
                     <tr key={s.id} className="border-b last:border-0 hover:bg-muted/40">
                       <td className="py-3 px-3 font-medium">{s.staff_name}</td>
                       <td className="py-3 px-3 text-muted-foreground">{s.month}</td>
@@ -562,6 +574,13 @@ export default function SalaryPage() {
                   </tr>
                 </tfoot>
               </table>
+              <Pagination
+                page={page}
+                perPage={perPage}
+                total={salaries.length}
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+              />
             </div>
           )}
         </CardContent>

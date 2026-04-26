@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Repeat, ArrowRight, TrendingDown, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -92,10 +93,21 @@ export default function ContraEntriesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
 
   useEffect(() => {
     loadData();
   }, [companyId]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [perPage]);
+
+  const pageRows = useMemo(
+    () => entries.slice((page - 1) * perPage, page * perPage),
+    [entries, page, perPage],
+  );
 
   async function loadData() {
     try {
@@ -309,7 +321,7 @@ export default function ContraEntriesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {entries.map((entry) => (
+                  {pageRows.map((entry) => (
                     <tr key={entry.id} className="border-b last:border-0 hover:bg-muted/40">
                       <td className="py-3 px-3 text-muted-foreground">{formatDate(entry.date)}</td>
                       <td className="py-3 px-3 font-medium">{entry.reference || '—'}</td>
@@ -345,6 +357,13 @@ export default function ContraEntriesPage() {
                   ))}
                 </tbody>
               </table>
+              <Pagination
+                page={page}
+                perPage={perPage}
+                total={entries.length}
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+              />
             </div>
           )}
         </CardContent>

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Building2, Pencil, Plus, ShieldAlert, Trash2, Users as UsersIcon, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatDate } from '@/lib/utils';
+import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -94,10 +95,21 @@ export default function UsersPage() {
   const [assignCompanyId, setAssignCompanyId] = useState<string>('');
   const [assignRole, setAssignRole] = useState<string>('');
   const [assignRoleOptions, setAssignRoleOptions] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
 
   useEffect(() => {
     loadUsers();
   }, []);
+
+  useEffect(() => {
+    setPage(1);
+  }, [perPage]);
+
+  const pageRows = useMemo(
+    () => users.slice((page - 1) * perPage, page * perPage),
+    [users, page, perPage],
+  );
 
   async function loadUsers() {
     try {
@@ -593,7 +605,7 @@ export default function UsersPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {users.map((u) => (
+                  {pageRows.map((u) => (
                     <tr key={u.id} className="border-b last:border-0 hover:bg-muted/40">
                       <td className="py-3 px-3 font-medium">{u.name}</td>
                       <td className="py-3 px-3 text-muted-foreground">{u.email}</td>
@@ -650,6 +662,13 @@ export default function UsersPage() {
                   ))}
                 </tbody>
               </table>
+              <Pagination
+                page={page}
+                perPage={perPage}
+                total={users.length}
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+              />
             </div>
           )}
         </CardContent>

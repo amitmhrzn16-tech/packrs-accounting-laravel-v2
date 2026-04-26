@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, HandCoins, RefreshCcw, TrendingDown, TrendingUp, FileText } from 'lucide-react';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -261,6 +262,18 @@ export default function AdvancesPage() {
     return true;
   });
 
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filterStaff, filterStatus, perPage]);
+
+  const pageRows = useMemo(
+    () => filteredAdvances.slice((page - 1) * perPage, page * perPage),
+    [filteredAdvances, page, perPage],
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
@@ -351,7 +364,7 @@ export default function AdvancesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredAdvances.map((a) => (
+                  {pageRows.map((a) => (
                     <tr key={a.id} className="border-b last:border-0 hover:bg-muted/40">
                       <td className="py-3 px-3">
                         <div className="font-medium">{a.staff_name}</div>
@@ -446,6 +459,13 @@ export default function AdvancesPage() {
                   </tr>
                 </tfoot>
               </table>
+              <Pagination
+                page={page}
+                perPage={perPage}
+                total={filteredAdvances.length}
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+              />
             </div>
           )}
         </CardContent>

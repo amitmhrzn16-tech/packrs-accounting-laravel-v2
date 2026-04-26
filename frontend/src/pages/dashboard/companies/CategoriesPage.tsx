@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Folder, FolderTree } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
+import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -46,10 +47,16 @@ export default function CategoriesPage() {
     type: 'income' as CategoryType,
     parent_id: '',
   });
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
 
   useEffect(() => {
     loadCategories();
   }, [companyId]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [activeTab, perPage]);
 
   async function loadCategories() {
     try {
@@ -125,6 +132,10 @@ export default function CategoriesPage() {
   }
 
   const activeList = activeTab === 'income' ? incomeCategories : expenseCategories;
+  const pageRows = useMemo(
+    () => activeList.slice((page - 1) * perPage, page * perPage),
+    [activeList, page, perPage],
+  );
 
   return (
     <div className="space-y-6">
@@ -181,12 +192,21 @@ export default function CategoriesPage() {
               No {activeTab} categories yet
             </p>
           ) : (
-            <CategoryTree
-              items={activeList}
-              depth={0}
-              onEdit={openEdit}
-              onDelete={handleDelete}
-            />
+            <>
+              <CategoryTree
+                items={pageRows}
+                depth={0}
+                onEdit={openEdit}
+                onDelete={handleDelete}
+              />
+              <Pagination
+                page={page}
+                perPage={perPage}
+                total={activeList.length}
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+              />
+            </>
           )}
         </CardContent>
       </Card>
