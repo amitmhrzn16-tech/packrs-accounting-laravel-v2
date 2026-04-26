@@ -213,7 +213,7 @@ class DailyCollectionController extends Controller
                     'date' => $collection->date,
                     'payment_method' => $line['payment_method'],
                     'source' => 'daily_cash',
-                    'status' => 'completed',
+                    'status' => 'approved',
                     'created_by_id' => $user->id,
                 ]);
                 if ($primaryTransactionId === null) {
