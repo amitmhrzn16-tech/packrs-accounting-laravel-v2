@@ -79,6 +79,8 @@ function accountLabel(a?: BankAccount) {
 function endpointLabel(method: string | undefined, account?: BankAccount): string {
   if (!method) return '—';
   if (method === 'bank') return account ? `Bank · ${accountLabel(account)}` : 'Bank';
+  if (method === 'rider_collection') return 'Rider collection';
+  if (method === 'vendor_cashout') return 'Vendor (COD cashout)';
   const found = DEFAULT_METHODS.find((m) => m.key === method);
   return found?.label ?? method.charAt(0).toUpperCase() + method.slice(1);
 }
@@ -156,12 +158,12 @@ export default function ContraEntriesPage() {
             id: `dc:${dc.id}:${idx}`,
             date: dc.date,
             reference: '',
-            from_method: 'cod_collection',
+            from_method: 'rider_collection',
             to_method: l.payment_method ?? 'cash',
             from_account_id: null,
             to_account_id: null,
             amount: Number(l.amount ?? 0),
-            notes: 'COD collection' + (dc.staff_name ? ` — ${dc.staff_name}` : '') + (l.description ? ` (${l.description})` : ''),
+            notes: 'Rider collection' + (dc.staff_name ? ` — ${dc.staff_name}` : '') + (l.description ? ` (${l.description})` : ''),
           }));
       });
 
