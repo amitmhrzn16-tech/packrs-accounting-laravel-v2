@@ -94,40 +94,40 @@ class DailyCashController extends Controller
                 $dailyCash = DailyCash::create($validated);
 
                 // Create one Transaction per payment-method leg so each leg
-                // syncs into Cash Reconciliation and per-method balances.
-                if ($validated['status'] === 'approved') {
-                    $legs = !empty($validated['lines'])
-                        ? $validated['lines']
-                        : [[
-                            'payment_method' => $validated['payment_method'] ?? null,
-                            'description' => $validated['description'] ?? null,
-                            'amount' => $validated['amount'],
-                        ]];
+                // syncs into Cash Reconciliation and per-method balances —
+                // regardless of the daily-cash row's own approval status, so
+                // the cash movement is visible the moment it's recorded.
+                $legs = !empty($validated['lines'])
+                    ? $validated['lines']
+                    : [[
+                        'payment_method' => $validated['payment_method'] ?? null,
+                        'description' => $validated['description'] ?? null,
+                        'amount' => $validated['amount'],
+                    ]];
 
-                    $primaryTxId = null;
-                    foreach ($legs as $leg) {
-                        $tx = Transaction::create([
-                            'company_id' => $companyId,
-                            'type' => 'income',
-                            'amount' => (float) $leg['amount'],
-                            'category_id' => $validated['category_id'] ?? null,
-                            'particulars' => $leg['description']
-                                ?? $validated['description']
-                                ?? 'Daily cash entry',
-                            'date' => $validated['date'],
-                            'payment_method' => $leg['payment_method'] ?? $validated['payment_method'] ?? null,
-                            'reference_no' => $validated['reference_no'] ?? null,
-                            'source' => 'daily_cash',
-                            'created_by_id' => $request->user()->id,
-                            'status' => 'completed',
-                        ]);
-                        if ($primaryTxId === null) $primaryTxId = $tx->id;
-                    }
+                $primaryTxId = null;
+                foreach ($legs as $leg) {
+                    $tx = Transaction::create([
+                        'company_id' => $companyId,
+                        'type' => 'income',
+                        'amount' => (float) $leg['amount'],
+                        'category_id' => $validated['category_id'] ?? null,
+                        'particulars' => $leg['description']
+                            ?? $validated['description']
+                            ?? 'Daily cash entry',
+                        'date' => $validated['date'],
+                        'payment_method' => $leg['payment_method'] ?? $validated['payment_method'] ?? null,
+                        'reference_no' => $validated['reference_no'] ?? null,
+                        'source' => 'daily_cash',
+                        'created_by_id' => $request->user()->id,
+                        'status' => 'approved',
+                    ]);
+                    if ($primaryTxId === null) $primaryTxId = $tx->id;
+                }
 
-                    if ($primaryTxId !== null) {
-                        $dailyCash->transaction_id = $primaryTxId;
-                        $dailyCash->save();
-                    }
+                if ($primaryTxId !== null) {
+                    $dailyCash->transaction_id = $primaryTxId;
+                    $dailyCash->save();
                 }
 
                 $dailyCash->load('staff', 'createdByUser');
@@ -265,7 +265,7 @@ class DailyCashController extends Controller
                         'reference_no' => $validated['reference_no'] ?? $dailyCash->reference_no,
                         'source' => 'daily_cash',
                         'created_by_id' => $request->user()->id,
-                        'status' => 'completed',
+                        'status' => 'approved',
                     ]);
 
                     $validated['transaction_id'] = $transaction->id;

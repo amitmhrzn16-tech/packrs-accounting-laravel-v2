@@ -115,7 +115,7 @@ class CodCashoutController extends Controller
                 'reference_no' => $validated['reference_no'] ?? null,
                 'source' => 'cod_cashout',
                 'created_by_id' => $request->user()->id,
-                'status' => 'completed',
+                'status' => 'approved',
             ]);
 
             return $cashout;
