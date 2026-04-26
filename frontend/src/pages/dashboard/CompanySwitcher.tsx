@@ -31,7 +31,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { CompanyCard } from '@/components/dashboard/CompanyCard';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { toast } from 'sonner';
 import { formatCurrency } from '@/lib/utils';
 
@@ -118,9 +118,7 @@ export default function CompanySwitcher() {
   async function fetchAll() {
     try {
       setLoading(true);
-      const res = await api.get('/companies');
-      const payload = res.data?.data ?? res.data;
-      const list: Company[] = Array.isArray(payload) ? payload : [];
+      const list = await fetchAllPages<Company>('/companies');
       setCompanies(list);
 
       const stats: CompanyStats[] = [];

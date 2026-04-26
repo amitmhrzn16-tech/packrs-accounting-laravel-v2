@@ -183,6 +183,48 @@ class VendorController extends Controller
     }
 
     /**
+     * Find vendor groups that share the same (name, phone) within this
+     * company and delete all but the oldest in each group. Reports how many
+     * duplicate rows were removed. Used by the "Remove duplicates" button on
+     * the vendors page to clean up legacy data created before import dedup
+     * was added.
+     */
+    public function removeDuplicates(Request $request, $companyId)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $vendors = Vendor::where('company_id', $companyId)
+            ->orderBy('created_at', 'asc')
+            ->orderBy('id', 'asc')
+            ->get(['id', 'name', 'phone']);
+
+        $seen = [];
+        $duplicateIds = [];
+        foreach ($vendors as $v) {
+            $key = strtolower(trim((string) $v->name)) . '|' . strtolower(trim((string) $v->phone));
+            if (isset($seen[$key])) {
+                $duplicateIds[] = $v->id;
+            } else {
+                $seen[$key] = true;
+            }
+        }
+
+        $removed = 0;
+        if (!empty($duplicateIds)) {
+            $removed = Vendor::where('company_id', $companyId)
+                ->whereIn('id', $duplicateIds)
+                ->delete();
+        }
+
+        return response()->json([
+            'message' => "Removed {$removed} duplicate vendors.",
+            'removed' => $removed,
+        ]);
+    }
+
+    /**
      * Download a CSV template for bulk import.
      */
     public function importTemplate(Request $request, $companyId): StreamedResponse

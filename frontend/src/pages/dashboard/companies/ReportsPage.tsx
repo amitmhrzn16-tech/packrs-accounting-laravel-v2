@@ -24,7 +24,7 @@ import {
   Cell,
 } from 'recharts';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -178,34 +178,20 @@ export default function ReportsPage() {
         api.get(`/companies/${companyId}/reports`, {
           params: { start_date: startDate, end_date: endDate },
         }),
-        api.get(`/companies/${companyId}/transactions`, {
-          params: { start_date: startDate, end_date: endDate, per_page: 100 },
-        }),
-        api.get(`/companies/${companyId}/salary-payments`, { params: { per_page: 100 } }),
-        api.get(`/companies/${companyId}/advance-payments`, { params: { per_page: 100 } }),
-        api.get(`/companies/${companyId}/daily-cash`, { params: { per_page: 100 } }),
+        fetchAllPages<any>(`/companies/${companyId}/transactions`, { start_date: startDate, end_date: endDate }),
+        fetchAllPages<any>(`/companies/${companyId}/salary-payments`),
+        fetchAllPages<any>(`/companies/${companyId}/advance-payments`),
+        fetchAllPages<any>(`/companies/${companyId}/daily-cash`),
       ]);
 
       if (results[0].status === 'fulfilled') {
-        const r = results[0].value.data ?? {};
+        const r = (results[0].value as any).data ?? {};
         setData(r);
       }
-      if (results[1].status === 'fulfilled') {
-        const p = results[1].value.data?.data ?? results[1].value.data;
-        setTransactions(Array.isArray(p) ? p : []);
-      }
-      if (results[2].status === 'fulfilled') {
-        const p = results[2].value.data?.data ?? results[2].value.data;
-        setSalary(Array.isArray(p) ? p : []);
-      }
-      if (results[3].status === 'fulfilled') {
-        const p = results[3].value.data?.data ?? results[3].value.data;
-        setAdvances(Array.isArray(p) ? p : []);
-      }
-      if (results[4].status === 'fulfilled') {
-        const p = results[4].value.data?.data ?? results[4].value.data;
-        setDailyCash(Array.isArray(p) ? p : []);
-      }
+      if (results[1].status === 'fulfilled') setTransactions(results[1].value as any[]);
+      if (results[2].status === 'fulfilled') setSalary(results[2].value as any[]);
+      if (results[3].status === 'fulfilled') setAdvances(results[3].value as any[]);
+      if (results[4].status === 'fulfilled') setDailyCash(results[4].value as any[]);
     } finally {
       setIsLoading(false);
     }

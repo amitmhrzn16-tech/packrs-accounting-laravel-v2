@@ -14,7 +14,7 @@ import { useCompanyFeatures } from '@/hooks/use-company-features';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -165,21 +165,17 @@ export default function SalaryPage() {
       if (filters.month) params.month = filters.month;
       if (filters.staff_id !== 'all') params.staff_id = filters.staff_id;
 
-      const [salaryRes, staffRes, companyRes, advancesRes] = await Promise.all([
-        api.get(`/companies/${companyId}/salary-payments`, { params }),
-        api.get(`/companies/${companyId}/staff`),
+      const [salaryRows, staffRows, companyRes, advanceRows] = await Promise.all([
+        fetchAllPages<any>(`/companies/${companyId}/salary-payments`, params),
+        fetchAllPages<any>(`/companies/${companyId}/staff`),
         api.get(`/companies/${companyId}`).catch(() => null),
-        api.get(`/companies/${companyId}/advance-payments`, { params: { per_page: 100 } }).catch(() => null),
+        fetchAllPages<OutstandingAdvance>(`/companies/${companyId}/advance-payments`).catch(() => [] as OutstandingAdvance[]),
       ]);
-      setSalaries(Array.isArray(salaryRes.data?.data ?? salaryRes.data) ? (salaryRes.data?.data ?? salaryRes.data) : []);
-      setStaffList(Array.isArray(staffRes.data?.data ?? staffRes.data) ? (staffRes.data?.data ?? staffRes.data) : []);
-      if (advancesRes) {
-        const adv = advancesRes.data?.data ?? advancesRes.data;
-        const list: OutstandingAdvance[] = Array.isArray(adv) ? adv : [];
-        setOutstandingAdvances(
-          list.filter((a) => Number(a.remaining ?? 0) > 0 && a.status !== 'cancelled')
-        );
-      }
+      setSalaries(salaryRows);
+      setStaffList(staffRows);
+      setOutstandingAdvances(
+        advanceRows.filter((a) => Number(a.remaining ?? 0) > 0 && a.status !== 'cancelled')
+      );
       if (companyRes) {
         const cd = companyRes.data?.data ?? companyRes.data;
         setCompanyDefaults({

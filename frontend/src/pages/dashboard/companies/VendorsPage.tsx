@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye } from 'lucide-react';
+import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye, Copy } from 'lucide-react';
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
+import { Pagination } from '@/components/dashboard/Pagination';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { toast } from 'sonner';
@@ -131,6 +132,9 @@ export default function VendorsPage() {
 
   const [frequencyFilter, setFrequencyFilter] = useState('all');
   const [dayFilter, setDayFilter] = useState('all');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
+  const [removingDuplicates, setRemovingDuplicates] = useState(false);
 
   // Scheduled payment state
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -278,6 +282,30 @@ export default function VendorsPage() {
     }
   }
 
+  async function handleRemoveDuplicates() {
+    if (
+      !confirm(
+        'Find vendors that share the same name + phone in this company and delete all but the oldest in each group?',
+      )
+    )
+      return;
+    try {
+      setRemovingDuplicates(true);
+      const res = await api.delete(`/companies/${companyId}/vendors/duplicates`);
+      const removed = Number(res.data?.removed ?? 0);
+      toast.success(
+        removed > 0
+          ? `Removed ${removed} duplicate vendor${removed === 1 ? '' : 's'}`
+          : 'No duplicates found',
+      );
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to remove duplicates');
+    } finally {
+      setRemovingDuplicates(false);
+    }
+  }
+
   function openSchedule(v: Vendor) {
     setScheduleVendor(v);
     setScheduleForm({ ...emptyScheduleForm, start_date: new Date().toISOString().split('T')[0] });
@@ -329,6 +357,10 @@ export default function VendorsPage() {
     }
   }
 
+  useEffect(() => {
+    setPage(1);
+  }, [search, typeFilter, statusFilter, frequencyFilter, dayFilter, perPage]);
+
   const filtered = useMemo(() => {
     return vendors.filter((v) => {
       const active = (v.is_active ?? v.status === 'active') !== false;
@@ -366,6 +398,11 @@ export default function VendorsPage() {
 
   const activeCount = vendors.filter((v) => (v.is_active ?? v.status === 'active') !== false).length;
 
+  const pageRows = useMemo(
+    () => filtered.slice((page - 1) * perPage, page * perPage),
+    [filtered, page, perPage],
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
@@ -376,6 +413,16 @@ export default function VendorsPage() {
           </p>
         </div>
         <div className="flex gap-2">
+          {canDelete && (
+            <Button
+              variant="outline"
+              onClick={handleRemoveDuplicates}
+              disabled={removingDuplicates}
+            >
+              <Copy className="mr-2 h-4 w-4" />
+              {removingDuplicates ? 'Removing...' : 'Remove Duplicates'}
+            </Button>
+          )}
           {canAdd && (
             <Button variant="outline" onClick={() => setImportOpen(true)}>
               <Upload className="mr-2 h-4 w-4" /> Import
@@ -504,7 +551,7 @@ export default function VendorsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((v) => {
+                  {pageRows.map((v) => {
                     const active = (v.is_active ?? v.status === 'active') !== false;
                     return (
                       <tr key={v.id} className="border-b last:border-0 hover:bg-muted/40">
@@ -585,6 +632,13 @@ export default function VendorsPage() {
                   })}
                 </tbody>
               </table>
+              <Pagination
+                page={page}
+                perPage={perPage}
+                total={filtered.length}
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+              />
             </div>
           )}
         </CardContent>

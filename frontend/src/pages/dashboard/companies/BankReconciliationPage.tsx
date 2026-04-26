@@ -9,7 +9,7 @@ import {
   FileUp,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -71,9 +71,7 @@ export default function BankReconciliationPage() {
 
   async function loadAccounts() {
     try {
-      const res = await api.get(`/companies/${companyId}/bank-accounts`);
-      const payload = res.data?.data ?? res.data;
-      setAccounts(Array.isArray(payload) ? payload : []);
+      setAccounts(await fetchAllPages<any>(`/companies/${companyId}/bank-accounts`));
     } catch {
       // optional
     }
@@ -87,9 +85,7 @@ export default function BankReconciliationPage() {
       if (filters.is_matched !== 'all') params.is_matched = filters.is_matched;
       if (filters.start_date) params.start_date = filters.start_date;
       if (filters.end_date) params.end_date = filters.end_date;
-      const res = await api.get(`/companies/${companyId}/bank-reconciliation`, { params });
-      const payload = res.data?.data ?? res.data;
-      setTransactions(Array.isArray(payload) ? payload : []);
+      setTransactions(await fetchAllPages<any>(`/companies/${companyId}/bank-reconciliation`, params));
     } catch {
       toast.error('Failed to load bank transactions');
     } finally {

@@ -5,7 +5,7 @@ import CommentThread from '@/components/CommentThread';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -130,14 +130,12 @@ export default function TypedTransactionsPage({ type }: Props) {
       setIsLoading(true);
       const params: Record<string, string> = { type };
       if (search) params.search = search;
-      const [txRes, catRes] = await Promise.all([
-        api.get(`/companies/${companyId}/transactions`, { params }),
-        api.get(`/companies/${companyId}/categories?type=${type}`),
+      const [txRows, catRows] = await Promise.all([
+        fetchAllPages<any>(`/companies/${companyId}/transactions`, params),
+        fetchAllPages<any>(`/companies/${companyId}/categories`, { type }),
       ]);
-      const txPayload = txRes.data?.data ?? txRes.data;
-      const catPayload = catRes.data?.data ?? catRes.data;
-      setTransactions(Array.isArray(txPayload) ? txPayload : []);
-      setCategories(Array.isArray(catPayload) ? catPayload : []);
+      setTransactions(txRows);
+      setCategories(catRows);
     } catch {
       toast.error(`Failed to load ${type} transactions`);
     } finally {
