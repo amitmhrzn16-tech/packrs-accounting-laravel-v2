@@ -65,13 +65,11 @@ jobs:
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_SSH_PASSPHRASE: ${{ secrets.DEPLOY_SSH_PASSPHRASE }}
         run: |
           test -n "$DEPLOY_HOST" || (echo "DEPLOY_HOST secret is missing." && exit 1)
           test -n "$DEPLOY_USER" || (echo "DEPLOY_USER secret is missing." && exit 1)
           test -n "$DEPLOY_PATH" || (echo "DEPLOY_PATH secret is missing." && exit 1)
           test -n "$DEPLOY_SSH_KEY" || (echo "DEPLOY_SSH_KEY secret is missing." && exit 1)
-          test -n "$DEPLOY_SSH_PASSPHRASE" || (echo "DEPLOY_SSH_PASSPHRASE secret is missing." && exit 1)
 
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1
@@ -79,7 +77,6 @@ jobs:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
-          passphrase: ${{ secrets.DEPLOY_SSH_PASSPHRASE }}
           port: ${{ secrets.DEPLOY_PORT || 22 }}
           script: |
             set -eu
