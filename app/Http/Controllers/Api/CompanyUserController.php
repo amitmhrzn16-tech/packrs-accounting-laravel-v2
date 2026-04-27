@@ -187,6 +187,66 @@ class CompanyUserController extends Controller
         return response()->json(['message' => 'User removed from company.']);
     }
 
+    /**
+     * Grant the role's default module bundle to an existing company user.
+     * Additive — existing grants on other modules are preserved. For each
+     * default module, every action the role is allowed to hold is granted.
+     */
+    public function applyRoleDefaults(Request $request, string $companyId, string $userId): JsonResponse
+    {
+        $this->ensureSuperAdmin($request);
+
+        $cu = CompanyUser::where('company_id', $companyId)
+            ->where('user_id', $userId)
+            ->firstOrFail();
+
+        $defaults = CompanyFeature::ROLE_DEFAULT_MODULES[$cu->role] ?? null;
+        if (! $defaults) {
+            return response()->json([
+                'message' => "No default module bundle is configured for role '{$cu->role}'.",
+            ], 422);
+        }
+
+        $allowedActions = CompanyFeature::actionsForRole($cu->role);
+        $modules = [];
+        foreach ($defaults as $key) {
+            if (! in_array($key, CompanyFeature::GRANTABLE, true)) continue;
+            $modules[$key] = $allowedActions;
+        }
+
+        $granted = 0;
+        DB::transaction(function () use ($companyId, $userId, $modules, $request, &$granted) {
+            $now = now();
+            foreach ($modules as $key => $actions) {
+                foreach ($actions as $action) {
+                    $existed = CompanyUserModule::where('company_id', $companyId)
+                        ->where('user_id', $userId)
+                        ->where('module_key', $key)
+                        ->where('action', $action)
+                        ->exists();
+                    if ($existed) continue;
+
+                    CompanyUserModule::create([
+                        'company_id' => $companyId,
+                        'user_id' => $userId,
+                        'module_key' => $key,
+                        'action' => $action,
+                        'granted_by' => $request->user()?->id,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                    $granted++;
+                }
+            }
+        });
+
+        return response()->json([
+            'message' => "Granted {$granted} new permission(s) from the {$cu->role} default bundle.",
+            'granted' => $granted,
+            'modules' => array_keys($modules),
+        ]);
+    }
+
     public function candidates(Request $request, string $companyId): JsonResponse
     {
         $this->ensureSuperAdmin($request);
