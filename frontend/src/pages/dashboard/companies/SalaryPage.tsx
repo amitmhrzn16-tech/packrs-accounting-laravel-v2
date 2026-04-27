@@ -159,6 +159,48 @@ export default function SalaryPage() {
   const [filters, setFilters] = useState({ month: currentMonth(), staff_id: 'all' });
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
+  const [attendanceInfo, setAttendanceInfo] = useState<{
+    paid_days: number;
+    unpaid_days: number;
+    per_day_rate: number;
+    suggested_deduction: number;
+    counts: { present: number; absent: number; half_day: number; leave: number; holiday: number; weekend: number };
+  } | null>(null);
+
+  useEffect(() => {
+    setAttendanceInfo(null);
+    if (!companyId || !form.staff_id || !form.month) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.get(`/companies/${companyId}/salary-payments/attendance-payable`, {
+          params: { staff_id: form.staff_id, month: form.month },
+        });
+        if (!cancelled) setAttendanceInfo(res.data);
+      } catch {
+        // silent — attendance summary is optional
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, form.staff_id, form.month]);
+
+  function applyAttendanceDeduction() {
+    if (!attendanceInfo || attendanceInfo.suggested_deduction <= 0) return;
+    const label = `Attendance — ${attendanceInfo.unpaid_days} unpaid day(s)`;
+    const amount = String(attendanceInfo.suggested_deduction);
+    setDeductionsState((prev) => {
+      const idx = prev.findIndex((l) => l.label.startsWith('Attendance —'));
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { label, amount };
+        return next;
+      }
+      return [...prev, { label, amount }];
+    });
+    toast.success('Attendance deduction applied');
+  }
 
   useEffect(() => {
     loadData();
@@ -748,6 +790,38 @@ export default function SalaryPage() {
                 required
               />
             </div>
+
+            {form.staff_id && form.month && attendanceInfo && (
+              <div className="rounded-md border border-blue-200 bg-blue-50/40 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm">
+                    <div className="font-medium">Attendance summary — {form.month}</div>
+                    <div className="text-xs text-muted-foreground">
+                      Paid {attendanceInfo.paid_days} · Unpaid {attendanceInfo.unpaid_days} · Per-day{' '}
+                      {formatCurrency(attendanceInfo.per_day_rate)}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      P {attendanceInfo.counts.present} · ½ {attendanceInfo.counts.half_day} · L{' '}
+                      {attendanceInfo.counts.leave} · A {attendanceInfo.counts.absent} · H {attendanceInfo.counts.holiday}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xs uppercase text-muted-foreground">Suggested deduction</div>
+                    <div className="text-lg font-semibold">{formatCurrency(attendanceInfo.suggested_deduction)}</div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={applyAttendanceDeduction}
+                      disabled={attendanceInfo.suggested_deduction <= 0}
+                      className="mt-1"
+                    >
+                      Apply to deductions
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <LineItemBlock
               title="Deductions"

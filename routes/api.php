@@ -2,7 +2,9 @@
 
 use App\Http\Controllers\Api\AccountController;
 use App\Http\Controllers\Api\AdvancePaymentController;
+use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\HrReportController;
 use App\Http\Controllers\Api\FiscalPeriodController;
 use App\Http\Controllers\Api\GlReportController;
 use App\Http\Controllers\Api\JournalEntryController;
@@ -76,6 +78,7 @@ Route::middleware('auth:staff')->group(function () {
     Route::get('/rider/daily-cash', [RiderSelfController::class, 'dailyCash']);
     Route::get('/rider/salary-payments', [RiderSelfController::class, 'salaryPayments']);
     Route::get('/rider/advance-payments', [RiderSelfController::class, 'advances']);
+    Route::get('/rider/attendance', [AttendanceController::class, 'riderIndex']);
 });
 
 // ===== PROTECTED ROUTES =====
@@ -282,8 +285,24 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::get('/leave-requests', [LeaveRequestController::class, 'index'])->middleware('feature:staff,view');
                 });
                 Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/leave-requests', [LeaveRequestController::class, 'adminStore'])->middleware('feature:staff,add');
                     Route::post('/leave-requests/{id}/approve', [LeaveRequestController::class, 'approve'])->middleware('feature:staff,approve');
                     Route::post('/leave-requests/{id}/reject', [LeaveRequestController::class, 'reject'])->middleware('feature:staff,approve');
+                });
+
+                // === Attendance + HR reports (admin side) ===
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/attendance', [AttendanceController::class, 'index'])->middleware('feature:staff,view');
+                    Route::get('/attendance/summary', [AttendanceController::class, 'summary'])->middleware('feature:staff,view');
+                    Route::get('/hr/overview', [HrReportController::class, 'overview'])->middleware('feature:staff,view');
+                    Route::get('/hr/leave-summary', [HrReportController::class, 'leaveSummary'])->middleware('feature:staff,view');
+                    Route::get('/hr/payroll-vs-attendance', [HrReportController::class, 'payrollVsAttendance'])->middleware('feature:staff,view');
+                    Route::get('/salary-payments/attendance-payable', [SalaryPaymentController::class, 'attendancePayable'])->middleware('feature:salary,view');
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/attendance/bulk', [AttendanceController::class, 'bulkUpsert'])->middleware('feature:staff,edit');
+                    Route::put('/attendance/{id}', [AttendanceController::class, 'update'])->middleware('feature:staff,edit');
+                    Route::delete('/attendance/{id}', [AttendanceController::class, 'destroy'])->middleware('feature:staff,delete');
                 });
             });
 

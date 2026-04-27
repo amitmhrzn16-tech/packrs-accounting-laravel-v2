@@ -1,0 +1,309 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Attendance;
+use App\Models\LeaveRequest;
+use App\Models\Staff;
+use Carbon\CarbonPeriod;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+
+class AttendanceController extends Controller
+{
+    /**
+     * Admin — list attendance for a company.
+     * Filters: from, to, staff_id, status, per_page (or all=1 to bypass pagination).
+     */
+    public function index(Request $request, string $companyId): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! $user->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'staff_id' => ['nullable', 'string'],
+            'status' => ['nullable', 'in:present,absent,half_day,leave,holiday,weekend'],
+            'per_page' => ['nullable', 'integer', 'between:1,500'],
+            'all' => ['nullable', 'boolean'],
+        ]);
+
+        $query = Attendance::with(['staff:id,name,position'])
+            ->where('company_id', $companyId);
+
+        if (! empty($validated['from'])) {
+            $query->whereDate('date', '>=', $validated['from']);
+        }
+        if (! empty($validated['to'])) {
+            $query->whereDate('date', '<=', $validated['to']);
+        }
+        if (! empty($validated['staff_id'])) {
+            $query->where('staff_id', $validated['staff_id']);
+        }
+        if (! empty($validated['status'])) {
+            $query->where('status', $validated['status']);
+        }
+
+        $query->orderBy('date', 'desc')->orderBy('staff_id');
+
+        if (! empty($validated['all'])) {
+            return response()->json(['data' => $query->limit(5000)->get()]);
+        }
+
+        return response()->json($query->paginate((int) ($validated['per_page'] ?? 50)));
+    }
+
+    /**
+     * Admin — bulk upsert attendance for a single date.
+     * Payload: { date: "YYYY-MM-DD", entries: [ { staff_id, status, half_day_period?, check_in?, check_out?, hours?, notes? } ] }
+     */
+    public function bulkUpsert(Request $request, string $companyId): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! $user->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $data = $request->validate([
+            'date' => ['required', 'date_format:Y-m-d'],
+            'entries' => ['required', 'array', 'min:1'],
+            'entries.*.staff_id' => ['required', 'string', 'exists:staff,id'],
+            'entries.*.status' => ['required', 'in:present,absent,half_day,leave,holiday,weekend'],
+            'entries.*.half_day_period' => ['nullable', 'in:first_half,second_half'],
+            'entries.*.check_in' => ['nullable', 'date_format:H:i'],
+            'entries.*.check_out' => ['nullable', 'date_format:H:i'],
+            'entries.*.hours' => ['nullable', 'numeric', 'between:0,24'],
+            'entries.*.notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $saved = [];
+        DB::transaction(function () use ($data, $companyId, $user, &$saved) {
+            foreach ($data['entries'] as $entry) {
+                $paidFactor = self::paidFactorFor($entry['status'] ?? 'present');
+                $row = Attendance::updateOrCreate(
+                    [
+                        'company_id' => $companyId,
+                        'staff_id' => $entry['staff_id'],
+                        'date' => $data['date'],
+                    ],
+                    [
+                        'status' => $entry['status'],
+                        'half_day_period' => $entry['status'] === 'half_day' ? ($entry['half_day_period'] ?? 'first_half') : null,
+                        'check_in' => $entry['check_in'] ?? null,
+                        'check_out' => $entry['check_out'] ?? null,
+                        'hours' => $entry['hours'] ?? null,
+                        'paid_factor' => $paidFactor,
+                        'notes' => $entry['notes'] ?? null,
+                        'marked_by' => $user->id,
+                    ]
+                );
+                $saved[] = $row;
+            }
+        });
+
+        return response()->json(['saved' => count($saved), 'data' => $saved]);
+    }
+
+    /**
+     * Admin — single update.
+     */
+    public function update(Request $request, string $companyId, string $id): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! $user->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $row = Attendance::where('company_id', $companyId)->findOrFail($id);
+
+        $data = $request->validate([
+            'status' => ['nullable', 'in:present,absent,half_day,leave,holiday,weekend'],
+            'half_day_period' => ['nullable', 'in:first_half,second_half'],
+            'check_in' => ['nullable', 'date_format:H:i'],
+            'check_out' => ['nullable', 'date_format:H:i'],
+            'hours' => ['nullable', 'numeric', 'between:0,24'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        if (isset($data['status'])) {
+            $data['paid_factor'] = self::paidFactorFor($data['status']);
+            if ($data['status'] !== 'half_day') {
+                $data['half_day_period'] = null;
+            }
+        }
+        $row->update($data);
+
+        return response()->json($row->fresh(['staff:id,name']));
+    }
+
+    /**
+     * Admin — destroy a single attendance record.
+     */
+    public function destroy(Request $request, string $companyId, string $id): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! $user->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $row = Attendance::where('company_id', $companyId)->findOrFail($id);
+        $row->delete();
+        return response()->json(['deleted' => true]);
+    }
+
+    /**
+     * Admin — monthly summary per staff for a YYYY-MM.
+     * Returns: [{ staff_id, staff_name, present, absent, half_day, leave, holiday, paid_days }]
+     */
+    public function summary(Request $request, string $companyId): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! $user->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'month' => ['required', 'date_format:Y-m'],
+            'staff_id' => ['nullable', 'string'],
+        ]);
+
+        [$year, $month] = explode('-', $validated['month']);
+        $start = Carbon::createFromDate((int) $year, (int) $month, 1)->startOfMonth();
+        $end = (clone $start)->endOfMonth();
+
+        $query = Attendance::where('company_id', $companyId)
+            ->whereBetween('date', [$start->toDateString(), $end->toDateString()]);
+        if (! empty($validated['staff_id'])) {
+            $query->where('staff_id', $validated['staff_id']);
+        }
+
+        $rows = $query->get();
+        $byStaff = $rows->groupBy('staff_id');
+
+        $staffMap = Staff::where('company_id', $companyId)
+            ->when(! empty($validated['staff_id']), fn ($q) => $q->where('id', $validated['staff_id']))
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'position', 'salary'])
+            ->keyBy('id');
+
+        $result = [];
+        foreach ($staffMap as $staff) {
+            $records = $byStaff->get($staff->id, collect());
+            $counts = [
+                'present' => $records->where('status', 'present')->count(),
+                'absent' => $records->where('status', 'absent')->count(),
+                'half_day' => $records->where('status', 'half_day')->count(),
+                'leave' => $records->where('status', 'leave')->count(),
+                'holiday' => $records->where('status', 'holiday')->count(),
+                'weekend' => $records->where('status', 'weekend')->count(),
+            ];
+            $paidDays = (float) $records->sum('paid_factor');
+            $workingDays = $start->daysInMonth;
+            $perDayRate = $workingDays > 0 ? round(((float) $staff->salary) / $workingDays, 2) : 0;
+            $expectedPaid = round($paidDays * $perDayRate, 2);
+            $unpaidDays = round(max(0, $workingDays - $paidDays - $counts['weekend'] - $counts['holiday']), 2);
+            $result[] = [
+                'staff_id' => $staff->id,
+                'staff_name' => $staff->name,
+                'position' => $staff->position,
+                'base_salary' => (float) $staff->salary,
+                'working_days' => $workingDays,
+                'per_day_rate' => $perDayRate,
+                'paid_days' => $paidDays,
+                'unpaid_days' => $unpaidDays,
+                'attendance_payable' => $expectedPaid,
+                'counts' => $counts,
+            ];
+        }
+
+        return response()->json([
+            'month' => $validated['month'],
+            'days_in_month' => $start->daysInMonth,
+            'rows' => $result,
+        ]);
+    }
+
+    /**
+     * Rider — own attendance.
+     */
+    public function riderIndex(Request $request): JsonResponse
+    {
+        $staff = Auth::guard('staff')->user();
+        if (! $staff) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        $validated = $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'per_page' => ['nullable', 'integer', 'between:1,200'],
+        ]);
+
+        $query = Attendance::where('staff_id', $staff->id);
+        if (! empty($validated['from'])) {
+            $query->whereDate('date', '>=', $validated['from']);
+        }
+        if (! empty($validated['to'])) {
+            $query->whereDate('date', '<=', $validated['to']);
+        }
+
+        return response()->json($query->orderBy('date', 'desc')
+            ->paginate((int) ($validated['per_page'] ?? 50)));
+    }
+
+    /**
+     * Sync approved leave requests into attendance rows for the requested span.
+     * Idempotent — overwrites existing attendance rows for those dates.
+     */
+    public static function syncFromLeave(LeaveRequest $leave): void
+    {
+        if ($leave->status !== 'approved') {
+            return;
+        }
+
+        $period = CarbonPeriod::create($leave->start_date, $leave->end_date);
+        foreach ($period as $day) {
+            $isHalf = $leave->is_half_day && $leave->start_date->equalTo($leave->end_date);
+            $status = $isHalf ? 'half_day' : 'leave';
+            $paidFactor = $isHalf ? 0.5 : self::paidFactorFor('leave');
+
+            Attendance::updateOrCreate(
+                [
+                    'company_id' => $leave->company_id,
+                    'staff_id' => $leave->staff_id,
+                    'date' => $day->toDateString(),
+                ],
+                [
+                    'status' => $status,
+                    'half_day_period' => $isHalf ? $leave->half_day_period : null,
+                    'paid_factor' => $paidFactor,
+                    'leave_request_id' => $leave->id,
+                    'notes' => 'Auto-synced from leave request',
+                    'marked_by' => $leave->reviewed_by,
+                ]
+            );
+        }
+    }
+
+    /**
+     * Map status -> default paid_factor.
+     * Approved leaves are paid by default; half-day = 0.5; absent/weekend = 0; holiday = 1.
+     */
+    public static function paidFactorFor(string $status): float
+    {
+        return match ($status) {
+            'present', 'leave', 'holiday' => 1.0,
+            'half_day' => 0.5,
+            'absent', 'weekend' => 0.0,
+            default => 0.0,
+        };
+    }
+}

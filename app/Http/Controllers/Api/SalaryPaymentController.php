@@ -5,9 +5,12 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AdvancePayment;
 use App\Models\AdvanceRecovery;
+use App\Models\Attendance;
 use App\Models\SalaryPayment;
+use App\Models\Staff;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class SalaryPaymentController extends Controller
@@ -312,5 +315,72 @@ class SalaryPaymentController extends Controller
             ->get();
 
         return response()->json($summary);
+    }
+
+    /**
+     * Attendance-based payable for a single staff for a given month.
+     * Used by the Salary creation UI to pre-fill an attendance deduction line.
+     *
+     * Returns:
+     *   {
+     *     month, working_days, base_salary, per_day_rate,
+     *     paid_factor, paid_days, unpaid_days, attendance_payable,
+     *     suggested_deduction, counts: { present, absent, half_day, leave, holiday, weekend }
+     *   }
+     */
+    public function attendancePayable(Request $request, $companyId)
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'staff_id' => ['required', 'string', 'exists:staff,id'],
+            'month' => ['required', 'date_format:Y-m'],
+        ]);
+
+        $staff = Staff::where('company_id', $companyId)->findOrFail($validated['staff_id']);
+
+        [$year, $month] = explode('-', $validated['month']);
+        $start = Carbon::createFromDate((int) $year, (int) $month, 1)->startOfMonth();
+        $end = (clone $start)->endOfMonth();
+
+        $records = Attendance::where('company_id', $companyId)
+            ->where('staff_id', $staff->id)
+            ->whereBetween('date', [$start->toDateString(), $end->toDateString()])
+            ->get();
+
+        $workingDays = $start->daysInMonth;
+        $baseSalary = (float) $staff->salary;
+        $perDayRate = $workingDays > 0 ? round($baseSalary / $workingDays, 2) : 0;
+        $paidFactor = (float) $records->sum('paid_factor');
+        $payable = round($paidFactor * $perDayRate, 2);
+        $unpaidDays = max(0.0, $workingDays
+            - $paidFactor
+            - $records->where('status', 'weekend')->count()
+            - $records->where('status', 'holiday')->count());
+        $suggestedDeduction = round($unpaidDays * $perDayRate, 2);
+
+        return response()->json([
+            'month' => $validated['month'],
+            'staff_id' => $staff->id,
+            'staff_name' => $staff->name,
+            'working_days' => $workingDays,
+            'base_salary' => $baseSalary,
+            'per_day_rate' => $perDayRate,
+            'paid_factor' => $paidFactor,
+            'paid_days' => $paidFactor,
+            'unpaid_days' => $unpaidDays,
+            'attendance_payable' => $payable,
+            'suggested_deduction' => $suggestedDeduction,
+            'counts' => [
+                'present' => $records->where('status', 'present')->count(),
+                'absent' => $records->where('status', 'absent')->count(),
+                'half_day' => $records->where('status', 'half_day')->count(),
+                'leave' => $records->where('status', 'leave')->count(),
+                'holiday' => $records->where('status', 'holiday')->count(),
+                'weekend' => $records->where('status', 'weekend')->count(),
+            ],
+        ]);
     }
 }

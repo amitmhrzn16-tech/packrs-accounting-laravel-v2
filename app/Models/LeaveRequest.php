@@ -15,6 +15,7 @@ class LeaveRequest extends Model
     protected $fillable = [
         'company_id', 'staff_id',
         'start_date', 'end_date',
+        'is_half_day', 'half_day_period', 'days_count',
         'leave_type', 'reason',
         'status', 'review_comment',
         'reviewed_by', 'reviewed_at',
@@ -23,6 +24,8 @@ class LeaveRequest extends Model
     protected $casts = [
         'start_date' => 'date',
         'end_date' => 'date',
+        'is_half_day' => 'boolean',
+        'days_count' => 'decimal:2',
         'reviewed_at' => 'datetime',
     ];
 

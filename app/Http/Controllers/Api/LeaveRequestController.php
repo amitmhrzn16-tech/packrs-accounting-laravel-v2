@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\LeaveRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 
 class LeaveRequestController extends Controller
@@ -37,21 +38,68 @@ class LeaveRequestController extends Controller
             return response()->json(['message' => 'Unauthenticated.'], 401);
         }
 
-        $data = $request->validate([
-            'start_date' => ['required', 'date_format:Y-m-d'],
-            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
-            'leave_type' => ['nullable', 'string', 'in:personal,sick,emergency,other'],
-            'reason' => ['nullable', 'string', 'max:2000'],
-        ]);
+        $data = $this->validateLeavePayload($request);
 
         $leave = LeaveRequest::create(array_merge($data, [
             'company_id' => $staff->company_id,
             'staff_id' => $staff->id,
             'leave_type' => $data['leave_type'] ?? 'personal',
             'status' => 'pending',
+            'days_count' => self::computeDaysCount($data),
         ]));
 
         return response()->json($leave, 201);
+    }
+
+    /**
+     * Admin — create a leave request on behalf of a staff (e.g. retroactive).
+     */
+    public function adminStore(Request $request, string $companyId): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! $user->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $data = $request->validate([
+            'staff_id' => ['required', 'string', 'exists:staff,id'],
+            'start_date' => ['required', 'date_format:Y-m-d'],
+            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+            'is_half_day' => ['nullable', 'boolean'],
+            'half_day_period' => ['nullable', 'in:first_half,second_half'],
+            'leave_type' => ['nullable', 'string', 'in:personal,sick,emergency,other'],
+            'reason' => ['nullable', 'string', 'max:2000'],
+            'status' => ['nullable', 'in:pending,approved,rejected'],
+        ]);
+
+        if (! empty($data['is_half_day']) && $data['start_date'] !== $data['end_date']) {
+            return response()->json(['message' => 'Half-day leaves must be a single date.'], 422);
+        }
+
+        $payload = [
+            'company_id' => $companyId,
+            'staff_id' => $data['staff_id'],
+            'start_date' => $data['start_date'],
+            'end_date' => $data['end_date'],
+            'is_half_day' => (bool) ($data['is_half_day'] ?? false),
+            'half_day_period' => $data['is_half_day'] ?? false ? ($data['half_day_period'] ?? 'first_half') : null,
+            'leave_type' => $data['leave_type'] ?? 'personal',
+            'reason' => $data['reason'] ?? null,
+            'status' => $data['status'] ?? 'pending',
+            'days_count' => self::computeDaysCount($data),
+        ];
+        if ($payload['status'] !== 'pending') {
+            $payload['reviewed_by'] = $user->id;
+            $payload['reviewed_at'] = now();
+        }
+
+        $leave = LeaveRequest::create($payload);
+
+        if ($leave->status === 'approved') {
+            AttendanceController::syncFromLeave($leave->fresh());
+        }
+
+        return response()->json($leave->fresh(['staff:id,name', 'reviewer:id,name']), 201);
     }
 
     /**
@@ -115,6 +163,43 @@ class LeaveRequestController extends Controller
             'reviewed_at' => now(),
         ]);
 
+        if ($status === 'approved') {
+            AttendanceController::syncFromLeave($leave->fresh());
+        }
+
         return response()->json($leave->fresh(['staff:id,name', 'reviewer:id,name']));
+    }
+
+    private function validateLeavePayload(Request $request): array
+    {
+        $data = $request->validate([
+            'start_date' => ['required', 'date_format:Y-m-d'],
+            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+            'is_half_day' => ['nullable', 'boolean'],
+            'half_day_period' => ['nullable', 'in:first_half,second_half'],
+            'leave_type' => ['nullable', 'string', 'in:personal,sick,emergency,other'],
+            'reason' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        if (! empty($data['is_half_day']) && $data['start_date'] !== $data['end_date']) {
+            abort(422, 'Half-day leaves must be a single date.');
+        }
+
+        $data['is_half_day'] = (bool) ($data['is_half_day'] ?? false);
+        $data['half_day_period'] = $data['is_half_day']
+            ? ($data['half_day_period'] ?? 'first_half')
+            : null;
+
+        return $data;
+    }
+
+    private static function computeDaysCount(array $data): float
+    {
+        if (! empty($data['is_half_day'])) {
+            return 0.5;
+        }
+        $start = Carbon::parse($data['start_date']);
+        $end = Carbon::parse($data['end_date']);
+        return (float) ($start->diffInDays($end) + 1);
     }
 }
