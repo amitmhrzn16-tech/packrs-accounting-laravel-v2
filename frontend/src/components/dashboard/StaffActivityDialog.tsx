@@ -1,0 +1,196 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Coins, TrendingDown, Banknote, HandCoins } from 'lucide-react';
+import api, { fetchAllPages } from '@/lib/api';
+import { formatCurrency, formatDate } from '@/lib/utils';
+import { StatCard } from '@/components/dashboard/StatCard';
+import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+
+interface Staff {
+  id: number | string;
+  name: string;
+}
+
+interface Props {
+  companyId: string | undefined;
+  staff: Staff | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Props) {
+  const [loading, setLoading] = useState(false);
+  const [dailyCash, setDailyCash] = useState<any[]>([]);
+  const [expenses, setExpenses] = useState<any[]>([]);
+  const [salaries, setSalaries] = useState<any[]>([]);
+  const [advances, setAdvances] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (!open || !companyId || !staff) return;
+    let cancelled = false;
+    setLoading(true);
+    (async () => {
+      try {
+        const [dc, ex, sal, adv] = await Promise.all([
+          fetchAllPages<any>(`/companies/${companyId}/daily-cash`, { staff_id: String(staff.id) }).catch(() => [] as any[]),
+          fetchAllPages<any>(`/companies/${companyId}/transactions`, { type: 'expense', staff_id: String(staff.id) }).catch(() => [] as any[]),
+          fetchAllPages<any>(`/companies/${companyId}/salary-payments`, { staff_id: String(staff.id) }).catch(() => [] as any[]),
+          fetchAllPages<any>(`/companies/${companyId}/advance-payments`, { staff_id: String(staff.id) }).catch(() => [] as any[]),
+        ]);
+        if (cancelled) return;
+        setDailyCash(dc);
+        setExpenses(ex);
+        setSalaries(sal);
+        setAdvances(adv);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, companyId, staff]);
+
+  const totals = useMemo(() => {
+    const dailyCashTotal = dailyCash.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    const expenseTotal = expenses.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    const salaryTotal = salaries.reduce((s, r) => s + Number(r.net_amount ?? r.net_salary ?? 0), 0);
+    const advanceGiven = advances.reduce((s, r) => s + Number(r.amount ?? 0), 0);
+    const advanceOutstanding = advances.reduce((s, r) => s + Number(r.remaining ?? 0), 0);
+    return { dailyCashTotal, expenseTotal, salaryTotal, advanceGiven, advanceOutstanding };
+  }, [dailyCash, expenses, salaries, advances]);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Activity — {staff?.name ?? ''}</DialogTitle>
+        </DialogHeader>
+
+        {loading ? (
+          <div className="space-y-2">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-10 rounded bg-muted animate-pulse" />
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-6">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <StatCard
+                title="Daily Cash"
+                value={formatCurrency(totals.dailyCashTotal)}
+                subtitle={`${dailyCash.length} entries`}
+                icon={<Coins className="h-4 w-4 text-blue-500" />}
+              />
+              <StatCard
+                title="Expenses"
+                value={formatCurrency(totals.expenseTotal)}
+                subtitle={`${expenses.length} entries`}
+                icon={<TrendingDown className="h-4 w-4 text-red-500" />}
+              />
+              <StatCard
+                title="Salary Paid"
+                value={formatCurrency(totals.salaryTotal)}
+                subtitle={`${salaries.length} payouts`}
+                icon={<Banknote className="h-4 w-4 text-emerald-500" />}
+              />
+              <StatCard
+                title="Advances"
+                value={formatCurrency(totals.advanceGiven)}
+                subtitle={`${formatCurrency(totals.advanceOutstanding)} outstanding`}
+                icon={<HandCoins className={`h-4 w-4 ${totals.advanceOutstanding > 0 ? 'text-amber-500' : 'text-muted-foreground'}`} />}
+              />
+            </div>
+
+            <Section title="Daily Cash" rows={dailyCash} cols={[
+              { label: 'Date', render: (r) => formatDate(r.date) },
+              { label: 'Category', render: (r) => r.category ?? '—' },
+              { label: 'Amount', align: 'right', render: (r) => formatCurrency(Number(r.amount ?? 0)) },
+              { label: 'Status', render: (r) => <Badge variant={r.status === 'approved' ? 'default' : r.status === 'rejected' ? 'destructive' : 'secondary'}>{r.status}</Badge> },
+            ]} />
+
+            <Section title="Expenses" rows={expenses} cols={[
+              { label: 'Date', render: (r) => formatDate(r.date) },
+              { label: 'Particulars', render: (r) => r.particulars ?? '—' },
+              { label: 'Method', render: (r) => r.payment_method ?? '—' },
+              { label: 'Amount', align: 'right', render: (r) => formatCurrency(Number(r.amount ?? 0)) },
+            ]} />
+
+            <Section title="Salary Payments" rows={salaries} cols={[
+              { label: 'Month', render: (r) => r.month ?? '—' },
+              { label: 'Net', align: 'right', render: (r) => formatCurrency(Number(r.net_amount ?? r.net_salary ?? 0)) },
+              { label: 'Status', render: (r) => <Badge variant={r.status === 'paid' ? 'default' : 'secondary'}>{r.status}</Badge> },
+              { label: 'Paid', render: (r) => r.paid_date ? formatDate(r.paid_date) : '—' },
+            ]} />
+
+            <Section title="Advances" rows={advances} cols={[
+              { label: 'Date', render: (r) => formatDate(r.date) },
+              { label: 'Amount', align: 'right', render: (r) => formatCurrency(Number(r.amount ?? 0)) },
+              { label: 'Recovered', align: 'right', render: (r) => formatCurrency(Number(r.recovered ?? 0)) },
+              { label: 'Outstanding', align: 'right', render: (r) => formatCurrency(Number(r.remaining ?? 0)) },
+              { label: 'Status', render: (r) => <Badge variant={r.status === 'recovered' ? 'default' : r.status === 'partial' ? 'secondary' : 'destructive'}>{r.status}</Badge> },
+            ]} />
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface Col {
+  label: string;
+  align?: 'left' | 'right';
+  render: (r: any) => React.ReactNode;
+}
+
+function Section({ title, rows, cols }: { title: string; rows: any[]; cols: Col[] }) {
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-semibold">
+        {title} <span className="text-muted-foreground font-normal">({rows.length})</span>
+      </h3>
+      {rows.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No {title.toLowerCase()} entries.</p>
+      ) : (
+        <div className="overflow-x-auto rounded-md border">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b bg-muted/40">
+                {cols.map((c) => (
+                  <th
+                    key={c.label}
+                    className={`py-1.5 px-2 font-semibold text-muted-foreground ${c.align === 'right' ? 'text-right' : 'text-left'}`}
+                  >
+                    {c.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.slice(0, 10).map((r, i) => (
+                <tr key={r.id ?? i} className="border-b last:border-0">
+                  {cols.map((c) => (
+                    <td
+                      key={c.label}
+                      className={`py-1.5 px-2 ${c.align === 'right' ? 'text-right tabular-nums' : ''}`}
+                    >
+                      {c.render(r)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {rows.length > 10 && (
+        <p className="text-xs text-muted-foreground">Showing 10 of {rows.length}.</p>
+      )}
+    </div>
+  );
+}

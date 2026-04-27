@@ -22,6 +22,7 @@ class TransactionController extends Controller
             'type' => 'nullable|in:income,expense',
             'category_id' => 'nullable|string',
             'payment_method' => 'nullable|string',
+            'staff_id' => 'nullable|string',
             'search' => 'nullable|string|max:255',
             'start_date' => 'nullable|date_format:Y-m-d',
             'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
@@ -29,7 +30,11 @@ class TransactionController extends Controller
         ]);
 
         $query = Transaction::where('company_id', $companyId)
-            ->with('category', 'creator');
+            ->with('category', 'creator', 'staff:id,name');
+
+        if (! empty($validated['staff_id'])) {
+            $query->where('staff_id', $validated['staff_id']);
+        }
 
         // Filter by type
         if (!empty($validated['type'])) {
@@ -91,6 +96,7 @@ class TransactionController extends Controller
             'attachment_url' => 'nullable|url',
             'bank_account_id' => 'nullable|string',
             'status' => 'nullable|string',
+            'staff_id' => 'nullable|string|exists:staff,id',
         ]);
 
         $validated['company_id'] = $companyId;
@@ -140,10 +146,11 @@ class TransactionController extends Controller
             'attachment_url' => 'sometimes|nullable|url',
             'bank_account_id' => 'sometimes|nullable|string',
             'status' => 'sometimes|string',
+            'staff_id' => 'sometimes|nullable|string|exists:staff,id',
         ]);
 
         $transaction->update($validated);
-        $transaction->load('category', 'creator');
+        $transaction->load('category', 'creator', 'staff:id,name');
 
         return response()->json($transaction);
     }
