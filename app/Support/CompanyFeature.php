@@ -67,7 +67,16 @@ class CompanyFeature
     public const ROLE_ACTIONS = [
         'company_admin' => ['view', 'add', 'edit', 'delete', 'approve', 'comments'],
         'accountant'    => ['view', 'add', 'edit', 'comments'],
+        'hr_manager'    => ['view', 'add', 'edit', 'approve', 'comments'],
         'viewer'        => ['view'],
+    ];
+
+    /**
+     * Module bundles seeded by default for system roles. Used by the API to
+     * pre-fill HR-related grants when an HR Manager is assigned to a company.
+     */
+    public const ROLE_DEFAULT_MODULES = [
+        'hr_manager' => ['staff', 'salary', 'advances', 'daily_cash', 'reports'],
     ];
 
     public static function all(): array
