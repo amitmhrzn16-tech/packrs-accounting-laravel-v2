@@ -18,6 +18,8 @@ class CompanyFeature
         'expenses',
         'transactions',
         'staff',
+        'hr',
+        'attendance',
         'salary',
         'advances',
         'daily_cash',
@@ -38,6 +40,8 @@ class CompanyFeature
         'expenses' => 'Expenses',
         'transactions' => 'Transactions',
         'staff' => 'Staff & Riders',
+        'hr' => 'HR Dashboard',
+        'attendance' => 'Attendance & Leaves',
         'salary' => 'Salary Payments',
         'advances' => 'Advances',
         'daily_cash' => 'Daily Cash',
@@ -76,7 +80,7 @@ class CompanyFeature
      * pre-fill HR-related grants when an HR Manager is assigned to a company.
      */
     public const ROLE_DEFAULT_MODULES = [
-        'hr_manager' => ['staff', 'salary', 'advances', 'daily_cash', 'reports'],
+        'hr_manager' => ['staff', 'hr', 'attendance', 'salary', 'advances', 'daily_cash', 'reports'],
     ];
 
     public static function all(): array
