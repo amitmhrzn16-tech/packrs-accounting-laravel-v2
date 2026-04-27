@@ -65,4 +65,9 @@ class Staff extends Authenticatable
     {
         return $this->hasMany(LeaveRequest::class);
     }
+
+    public function attendances()
+    {
+        return $this->hasMany(Attendance::class);
+    }
 }

@@ -28,6 +28,9 @@ interface Leave {
   status: 'pending' | 'approved' | 'rejected';
   review_comment?: string | null;
   reviewed_at?: string | null;
+  is_half_day?: boolean;
+  half_day_period?: 'first_half' | 'second_half' | null;
+  days_count?: number | string;
 }
 
 const today = () => new Date().toISOString().split('T')[0];
@@ -37,6 +40,8 @@ const emptyForm = {
   end_date: today(),
   leave_type: 'personal',
   reason: '',
+  is_half_day: false,
+  half_day_period: 'first_half' as 'first_half' | 'second_half',
 };
 
 function statusBadge(status: string) {
@@ -83,6 +88,10 @@ export default function RiderLeavesPage() {
       toast.error('End date must be on or after start date');
       return;
     }
+    if (form.is_half_day && form.start_date !== form.end_date) {
+      toast.error('Half-day leave must be a single date');
+      return;
+    }
     try {
       setSaving(true);
       const payload = {
@@ -90,6 +99,8 @@ export default function RiderLeavesPage() {
         end_date: form.end_date,
         leave_type: form.leave_type,
         reason: form.reason || null,
+        is_half_day: form.is_half_day,
+        half_day_period: form.is_half_day ? form.half_day_period : null,
       };
       const res = await api.post('/rider/leave-requests', payload);
       const savedId = res.data?.id;
@@ -150,6 +161,7 @@ export default function RiderLeavesPage() {
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">From</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">To</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Days</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Reason</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Comment</th>
@@ -160,7 +172,15 @@ export default function RiderLeavesPage() {
                     <tr key={l.id} className="border-b last:border-0">
                       <td className="py-2 px-3 text-muted-foreground">{formatDate(l.start_date)}</td>
                       <td className="py-2 px-3 text-muted-foreground">{formatDate(l.end_date)}</td>
-                      <td className="py-2 px-3 capitalize">{l.leave_type}</td>
+                      <td className="py-2 px-3 capitalize">
+                        {l.leave_type}
+                        {l.is_half_day && (
+                          <Badge variant="outline" className="ml-2">
+                            ½ {l.half_day_period === 'second_half' ? 'PM' : 'AM'}
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-muted-foreground">{l.days_count ?? '—'}</td>
                       <td className="py-2 px-3 text-xs text-muted-foreground">{l.reason || '—'}</td>
                       <td className="py-2 px-3">{statusBadge(l.status)}</td>
                       <td className="py-2 px-3 text-xs text-muted-foreground">{l.review_comment || '—'}</td>
@@ -218,6 +238,44 @@ export default function RiderLeavesPage() {
                   { value: 'other', label: 'Other' },
                 ]}
               />
+            </div>
+            <div className="rounded-md border p-3">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.is_half_day}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      is_half_day: e.target.checked,
+                      end_date: e.target.checked ? form.start_date : form.end_date,
+                    })
+                  }
+                />
+                Half day only
+              </label>
+              {form.is_half_day && (
+                <div className="mt-2 flex items-center gap-3 text-xs">
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="radio"
+                      name="half_period"
+                      checked={form.half_day_period === 'first_half'}
+                      onChange={() => setForm({ ...form, half_day_period: 'first_half' })}
+                    />
+                    First half (AM)
+                  </label>
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="radio"
+                      name="half_period"
+                      checked={form.half_day_period === 'second_half'}
+                      onChange={() => setForm({ ...form, half_day_period: 'second_half' })}
+                    />
+                    Second half (PM)
+                  </label>
+                </div>
+              )}
             </div>
             <div className="space-y-2">
               <Label>Reason</Label>

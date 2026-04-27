@@ -35,6 +35,9 @@ import ContraEntriesPage from '@/pages/dashboard/companies/ContraEntriesPage';
 import CashReconciliationPage from '@/pages/dashboard/companies/CashReconciliationPage';
 import LeaveRequestsPage from '@/pages/dashboard/companies/LeaveRequestsPage';
 import StaffReportPage from '@/pages/dashboard/companies/StaffReportPage';
+import HrDashboardPage from '@/pages/dashboard/companies/HrDashboardPage';
+import AttendancePage from '@/pages/dashboard/companies/AttendancePage';
+import HrReportsPage from '@/pages/dashboard/companies/HrReportsPage';
 
 // Rider portal
 import RiderLayout from '@/components/rider/RiderLayout';
@@ -103,6 +106,9 @@ export default function App() {
           <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
           <Route path="companies/:companyId/leave-requests" element={<LeaveRequestsPage />} />
           <Route path="companies/:companyId/staff-report" element={<StaffReportPage />} />
+          <Route path="companies/:companyId/hr" element={<HrDashboardPage />} />
+          <Route path="companies/:companyId/attendance" element={<AttendancePage />} />
+          <Route path="companies/:companyId/hr-reports" element={<HrReportsPage />} />
         </Route>
 
         {/* Rider portal */}

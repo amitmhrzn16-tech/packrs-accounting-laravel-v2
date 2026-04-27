@@ -31,6 +31,9 @@ interface Leave {
   review_comment?: string | null;
   reviewed_at?: string | null;
   reviewer?: { id: string; name: string } | null;
+  is_half_day?: boolean;
+  half_day_period?: 'first_half' | 'second_half' | null;
+  days_count?: number | string;
 }
 
 function statusBadge(status: string) {
@@ -163,6 +166,7 @@ export default function LeaveRequestsPage() {
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">From</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">To</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Days</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Reason</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Reviewer</th>
@@ -175,7 +179,15 @@ export default function LeaveRequestsPage() {
                       <td className="py-2 px-3 font-medium">{l.staff?.name ?? '—'}</td>
                       <td className="py-2 px-3 text-muted-foreground">{formatDate(l.start_date)}</td>
                       <td className="py-2 px-3 text-muted-foreground">{formatDate(l.end_date)}</td>
-                      <td className="py-2 px-3 capitalize">{l.leave_type}</td>
+                      <td className="py-2 px-3 capitalize">
+                        {l.leave_type}
+                        {l.is_half_day && (
+                          <Badge variant="outline" className="ml-2">
+                            ½ {l.half_day_period === 'second_half' ? 'PM' : 'AM'}
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 tabular-nums">{l.days_count ?? '—'}</td>
                       <td className="py-2 px-3 text-xs text-muted-foreground">{l.reason || '—'}</td>
                       <td className="py-2 px-3">{statusBadge(l.status)}</td>
                       <td className="py-2 px-3 text-xs text-muted-foreground">
