@@ -89,6 +89,12 @@ class SalaryPaymentController extends Controller
             'reference_no' => 'nullable|string|max:100',
             'status' => 'required|in:pending,paid,rejected,partial',
             'paid_date' => 'nullable|date_format:Y-m-d',
+            'bonus_lines' => 'nullable|array',
+            'bonus_lines.*.label' => 'required_with:bonus_lines|string|max:100',
+            'bonus_lines.*.amount' => 'required_with:bonus_lines|numeric|min:0',
+            'deduction_lines' => 'nullable|array',
+            'deduction_lines.*.label' => 'required_with:deduction_lines|string|max:100',
+            'deduction_lines.*.amount' => 'required_with:deduction_lines|numeric|min:0',
         ]);
 
         $recoveries = $validated['advance_recoveries'] ?? [];
@@ -203,6 +209,12 @@ class SalaryPaymentController extends Controller
             'reference_no' => 'sometimes|nullable|string|max:100',
             'status' => 'sometimes|required|in:pending,paid,rejected,partial',
             'paid_date' => 'sometimes|nullable|date_format:Y-m-d',
+            'bonus_lines' => 'sometimes|nullable|array',
+            'bonus_lines.*.label' => 'required_with:bonus_lines|string|max:100',
+            'bonus_lines.*.amount' => 'required_with:bonus_lines|numeric|min:0',
+            'deduction_lines' => 'sometimes|nullable|array',
+            'deduction_lines.*.label' => 'required_with:deduction_lines|string|max:100',
+            'deduction_lines.*.amount' => 'required_with:deduction_lines|numeric|min:0',
         ]);
 
         if (isset($validated['base_salary']) || isset($validated['bonus']) ||
