@@ -193,6 +193,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('/my-features', [CompanyUserController::class, 'myFeatures'])->middleware('throttle:api-read');
             Route::post('/company-users', [CompanyUserController::class, 'store'])->middleware('throttle:api-write');
             Route::put('/company-users/{userId}', [CompanyUserController::class, 'update'])->middleware('throttle:api-write');
+            Route::post('/company-users/{userId}/apply-role-defaults', [CompanyUserController::class, 'applyRoleDefaults'])->middleware('throttle:api-write');
             Route::delete('/company-users/{userId}', [CompanyUserController::class, 'destroy'])->middleware('throttle:api-write');
 
             Route::get('/company-roles', [CompanyRoleController::class, 'index'])->middleware('throttle:api-read');

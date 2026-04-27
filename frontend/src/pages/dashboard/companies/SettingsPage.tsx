@@ -16,6 +16,7 @@ import {
   Pencil,
   FolderTree,
   Wallet,
+  Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
@@ -115,6 +116,10 @@ const ROLE_LABELS: Record<string, string> = {
   hr_manager: 'HR Manager',
   viewer: 'Viewer',
 };
+
+// Roles for which the backend ROLE_DEFAULT_MODULES bundle is configured.
+// Keep in sync with App\Support\CompanyFeature::ROLE_DEFAULT_MODULES.
+const ROLES_WITH_DEFAULT_BUNDLE = new Set(['hr_manager']);
 
 function labelForRole(key: string, map?: Record<string, string>) {
   return map?.[key] ?? ROLE_LABELS[key] ?? key;
@@ -707,6 +712,17 @@ function PermissionsTab({ companyId }: { companyId: string }) {
     }
   }
 
+  async function handleApplyDefaults(userId: string, role: string) {
+    if (!confirm(`Grant the standard module bundle for the "${labelForRole(role, roleLabelMap)}" role? This is additive — existing grants are preserved.`)) return;
+    try {
+      const res = await api.post(`/companies/${companyId}/company-users/${userId}/apply-role-defaults`);
+      toast.success(res.data?.message || 'Defaults applied');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to apply defaults');
+    }
+  }
+
   return (
     <div className="space-y-6">
     <RolesManager companyId={companyId} onRolesChanged={load} />
@@ -800,6 +816,16 @@ function PermissionsTab({ companyId }: { companyId: string }) {
                       )}
                     </td>
                     <td className="py-3 px-3 text-right">
+                      {ROLES_WITH_DEFAULT_BUNDLE.has(r.role) && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title={`Apply ${labelForRole(r.role, roleLabelMap)} default modules`}
+                          onClick={() => handleApplyDefaults(r.user_id, r.role)}
+                        >
+                          <Zap className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
