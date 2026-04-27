@@ -34,6 +34,7 @@ import BankReconciliationPage from '@/pages/dashboard/companies/BankReconciliati
 import ContraEntriesPage from '@/pages/dashboard/companies/ContraEntriesPage';
 import CashReconciliationPage from '@/pages/dashboard/companies/CashReconciliationPage';
 import LeaveRequestsPage from '@/pages/dashboard/companies/LeaveRequestsPage';
+import StaffReportPage from '@/pages/dashboard/companies/StaffReportPage';
 
 // Rider portal
 import RiderLayout from '@/components/rider/RiderLayout';
@@ -101,6 +102,7 @@ export default function App() {
           <Route path="companies/:companyId/cash-reconciliation" element={<CashReconciliationPage />} />
           <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
           <Route path="companies/:companyId/leave-requests" element={<LeaveRequestsPage />} />
+          <Route path="companies/:companyId/staff-report" element={<StaffReportPage />} />
         </Route>
 
         {/* Rider portal */}

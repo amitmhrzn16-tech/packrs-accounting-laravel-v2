@@ -17,6 +17,7 @@ class Transaction extends Model
         'created_by_id', 'source', 'status',
         'approved_by',
         'approved_at',
+        'staff_id',
     ];
 
     protected $casts = [
@@ -48,5 +49,10 @@ class Transaction extends Model
     public function attachments()
     {
         return $this->morphMany(Attachment::class, 'entity');
+    }
+
+    public function staff()
+    {
+        return $this->belongsTo(Staff::class);
     }
 }

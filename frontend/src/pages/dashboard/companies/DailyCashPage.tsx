@@ -124,6 +124,42 @@ export default function DailyCashPage() {
     [entries, page, perPage],
   );
 
+  // Per-row breakdown by payment method (derived from line items, falling
+  // back to the row's top-level payment_method when no lines are stored).
+  function rowMethodTotals(d: DailyCash): Record<string, number> {
+    const totals: Record<string, number> = {};
+    if (Array.isArray(d.lines) && d.lines.length > 0) {
+      for (const l of d.lines) {
+        const m = String(l.payment_method ?? 'other');
+        totals[m] = (totals[m] ?? 0) + Number(l.amount ?? 0);
+      }
+    } else {
+      const m = String(d.payment_method ?? 'other');
+      totals[m] = Number(d.amount ?? 0);
+    }
+    return totals;
+  }
+
+  // Columns shown follow the methods that actually appear in the data.
+  const methodColumns = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of entries) Object.keys(rowMethodTotals(d)).forEach((m) => set.add(m));
+    return Array.from(set).sort();
+  }, [entries]);
+
+  const totalsByMethod = useMemo(() => {
+    const totals: Record<string, number> = {};
+    for (const d of entries) {
+      const t = rowMethodTotals(d);
+      for (const [m, v] of Object.entries(t)) totals[m] = (totals[m] ?? 0) + v;
+    }
+    return totals;
+  }, [entries]);
+
+  function methodLabel(key: string): string {
+    return key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ');
+  }
+
   async function loadData() {
     try {
       setIsLoading(true);
@@ -373,20 +409,34 @@ export default function DailyCashPage() {
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Description</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                    {methodColumns.map((m) => (
+                      <th
+                        key={m}
+                        className="py-2 px-3 text-right font-semibold text-muted-foreground"
+                      >
+                        {methodLabel(m)}
+                      </th>
+                    ))}
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Total</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {pageRows.map((d) => (
+                  {pageRows.map((d) => {
+                    const row = rowMethodTotals(d);
+                    const rowTotal = Object.values(row).reduce((s, v) => s + v, 0);
+                    return (
                     <tr key={d.id} className="border-b last:border-0 hover:bg-muted/40">
                       <td className="py-3 px-3 text-muted-foreground">{formatDate(d.date)}</td>
                       <td className="py-3 px-3 font-medium">{d.staff_name}</td>
                       <td className="py-3 px-3 capitalize text-muted-foreground">{d.category}</td>
-                      <td className="py-3 px-3 text-muted-foreground">{d.description}</td>
-                      <td className="py-3 px-3 text-right font-semibold">{formatCurrency(Number(d.amount))}</td>
+                      {methodColumns.map((m) => (
+                        <td key={m} className="py-3 px-3 text-right tabular-nums text-muted-foreground">
+                          {row[m] ? formatCurrency(row[m]) : '—'}
+                        </td>
+                      ))}
+                      <td className="py-3 px-3 text-right font-semibold">{formatCurrency(rowTotal)}</td>
                       <td className="py-3 px-3">
                         <Badge
                           variant={
@@ -422,13 +472,19 @@ export default function DailyCashPage() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 bg-muted/40 font-semibold">
-                    <td className="py-3 px-3" colSpan={4}>
+                    <td className="py-3 px-3" colSpan={3}>
                       Total — {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
                     </td>
+                    {methodColumns.map((m) => (
+                      <td key={m} className="py-3 px-3 text-right tabular-nums">
+                        {totalsByMethod[m] ? formatCurrency(totalsByMethod[m]) : '—'}
+                      </td>
+                    ))}
                     <td className="py-3 px-3 text-right">
                       {formatCurrency(entries.reduce((s, d) => s + Number(d.amount ?? 0), 0))}
                     </td>

@@ -10,6 +10,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
+import { Combobox } from '@/components/ui/combobox';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -43,6 +44,13 @@ interface Transaction {
   payment_method: string;
   reference?: string;
   status?: 'pending' | 'approved' | 'rejected';
+  staff_id?: string | number | null;
+  staff?: { id: string | number; name: string } | null;
+}
+
+interface StaffOption {
+  id: string | number;
+  name: string;
 }
 
 function categoryName(c: Transaction['category']): string {
@@ -74,6 +82,8 @@ export default function TypedTransactionsPage({ type }: Props) {
   const isSuperAdmin = user?.role === 'super_admin';
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [staffList, setStaffList] = useState<StaffOption[]>([]);
+  const [staffFilter, setStaffFilter] = useState<string>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
@@ -130,25 +140,29 @@ export default function TypedTransactionsPage({ type }: Props) {
     particulars: '',
     payment_method: 'cash',
     reference: '',
+    staff_id: '',
   };
   const [form, setForm] = useState(emptyForm);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
 
   useEffect(() => {
     loadData();
-  }, [companyId, type, search]);
+  }, [companyId, type, search, staffFilter]);
 
   async function loadData() {
     try {
       setIsLoading(true);
       const params: Record<string, string> = { type };
       if (search) params.search = search;
-      const [txRows, catRows] = await Promise.all([
+      if (staffFilter !== 'all') params.staff_id = staffFilter;
+      const [txRows, catRows, staffRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, params),
         fetchAllPages<any>(`/companies/${companyId}/categories`, { type }),
+        fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[]),
       ]);
       setTransactions(txRows);
       setCategories(catRows);
+      setStaffList(staffRows.map((s: any) => ({ id: s.id, name: s.name })));
     } catch {
       toast.error(`Failed to load ${type} transactions`);
     } finally {
@@ -172,6 +186,7 @@ export default function TypedTransactionsPage({ type }: Props) {
       particulars: t.particulars,
       payment_method: t.payment_method,
       reference: t.reference || '',
+      staff_id: t.staff_id ? String(t.staff_id) : '',
     });
     setPendingFiles([]);
     setModalOpen(true);
@@ -185,7 +200,12 @@ export default function TypedTransactionsPage({ type }: Props) {
     }
     try {
       setSaving(true);
-      const payload = { ...form, type, amount: parseFloat(form.amount) };
+      const payload: Record<string, unknown> = {
+        ...form,
+        type,
+        amount: parseFloat(form.amount),
+        staff_id: form.staff_id || null,
+      };
       let savedId: number | string;
       if (editingId) {
         await api.put(`/companies/${companyId}/transactions/${editingId}`, payload);
@@ -344,13 +364,24 @@ export default function TypedTransactionsPage({ type }: Props) {
 
       <Card>
         <CardContent className="pt-6">
-          <div className="relative max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              className="pl-9"
-              placeholder="Search particulars..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="relative md:col-span-2">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                className="pl-9"
+                placeholder="Search particulars..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <Combobox
+              value={staffFilter}
+              onChange={setStaffFilter}
+              placeholder="Staff..."
+              options={[
+                { value: 'all', label: 'All Staff / Riders' },
+                ...staffList.map((s) => ({ value: String(s.id), label: s.name })),
+              ]}
             />
           </div>
         </CardContent>
@@ -398,6 +429,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Particulars</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Method</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
@@ -430,6 +462,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                       <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
                       <td className="py-3 px-3 font-medium">{t.particulars}</td>
                       <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
+                      <td className="py-3 px-3 text-muted-foreground">{t.staff?.name ?? '—'}</td>
                       <td className="py-3 px-3 capitalize text-muted-foreground">
                         <Badge variant="outline" className="capitalize">{t.payment_method}</Badge>
                       </td>
@@ -487,7 +520,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 bg-muted/40 font-semibold">
-                    <td className="py-3 px-3" colSpan={isSuperAdmin ? 4 : 3}>
+                    <td className="py-3 px-3" colSpan={isSuperAdmin ? 5 : 4}>
                       Total — {transactions.length} {transactions.length === 1 ? 'entry' : 'entries'}
                     </td>
                     <td className="py-3 px-3" />
@@ -581,6 +614,21 @@ export default function TypedTransactionsPage({ type }: Props) {
                 value={form.reference}
                 onChange={(e) => setForm({ ...form, reference: e.target.value })}
               />
+            </div>
+            <div className="space-y-2">
+              <Label>Staff / Rider (optional)</Label>
+              <Combobox
+                value={form.staff_id || 'none'}
+                onChange={(v) => setForm({ ...form, staff_id: v === 'none' ? '' : v })}
+                placeholder="None"
+                options={[
+                  { value: 'none', label: '— Not tied to a staff member —' },
+                  ...staffList.map((s) => ({ value: String(s.id), label: s.name })),
+                ]}
+              />
+              <p className="text-xs text-muted-foreground">
+                Tag this entry to a rider so it shows up on their activity in Staff &amp; Riders.
+              </p>
             </div>
             <AttachmentsInput
               entityType="transactions"

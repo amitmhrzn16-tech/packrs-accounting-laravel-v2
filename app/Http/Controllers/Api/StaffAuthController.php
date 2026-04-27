@@ -33,11 +33,15 @@ class StaffAuthController extends Controller
             ]);
         }
 
-        Auth::guard('staff')->login($staff, remember: false);
-
+        // Regenerating before login causes Sanctum's stateful flow to
+        // reset the session before the staff guard writes its login key,
+        // so the auth marker never makes it onto the new session and
+        // subsequent requests come back as 401.
         if ($request->hasSession()) {
             $request->session()->regenerate();
         }
+
+        Auth::guard('staff')->login($staff, remember: false);
 
         $staff->forceFill(['last_login_at' => now()])->save();
 

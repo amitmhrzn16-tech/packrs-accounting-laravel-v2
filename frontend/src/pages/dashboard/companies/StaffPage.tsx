@@ -11,7 +11,9 @@ import {
   HandCoins,
   Search,
   Upload,
+  Activity,
 } from 'lucide-react';
+import { StaffActivityDialog } from '@/components/dashboard/StaffActivityDialog';
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
 import { Combobox } from '@/components/ui/combobox';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
@@ -97,6 +99,7 @@ export default function StaffPage() {
   const [showInactive, setShowInactive] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [activityStaff, setActivityStaff] = useState<Staff | null>(null);
 
   useEffect(() => {
     loadStaff();
@@ -412,6 +415,14 @@ export default function StaffPage() {
                         </td>
                         <td className="py-3 px-3 text-right">
                           <div className="flex justify-end gap-1">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setActivityStaff(s)}
+                              title="View activity"
+                            >
+                              <Activity className="h-3.5 w-3.5" />
+                            </Button>
                             {canEdit && (
                               <Button size="sm" variant="ghost" onClick={() => handleToggleStatus(s)} title="Toggle status">
                                 <Power className="h-3.5 w-3.5" />
@@ -610,6 +621,13 @@ export default function StaffPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <StaffActivityDialog
+        companyId={companyId}
+        staff={activityStaff}
+        open={activityStaff !== null}
+        onOpenChange={(v) => !v && setActivityStaff(null)}
+      />
     </div>
   );
 }
