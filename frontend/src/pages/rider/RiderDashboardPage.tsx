@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Coins, CalendarOff, CheckCircle2, Clock, XCircle } from 'lucide-react';
+import { Coins, CalendarOff, CheckCircle2, Clock, XCircle, Banknote, HandCoins } from 'lucide-react';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
@@ -31,6 +31,38 @@ interface Leave {
   status: 'pending' | 'approved' | 'rejected';
 }
 
+interface DailyCashRow {
+  id: string;
+  date: string;
+  category?: string;
+  amount: number;
+  payment_method?: string;
+  status: string;
+}
+
+interface SalaryRow {
+  id: string;
+  month: string;
+  base_salary: number;
+  bonus: number;
+  deductions: number;
+  advance_deduction?: number;
+  net_amount?: number;
+  status: string;
+  paid_date?: string | null;
+  bonus_lines?: Array<{ label: string; amount: number }> | null;
+  deduction_lines?: Array<{ label: string; amount: number }> | null;
+}
+
+interface AdvanceRow {
+  id: string;
+  date: string;
+  amount: number;
+  recovered: number;
+  remaining: number;
+  status: string;
+}
+
 function statusBadge(status: string) {
   if (status === 'approved') return <Badge>approved</Badge>;
   if (status === 'rejected') return <Badge variant="destructive">rejected</Badge>;
@@ -41,19 +73,28 @@ export default function RiderDashboardPage() {
   const { user } = useAuth();
   const [collections, setCollections] = useState<Collection[]>([]);
   const [leaves, setLeaves] = useState<Leave[]>([]);
+  const [dailyCash, setDailyCash] = useState<DailyCashRow[]>([]);
+  const [salaries, setSalaries] = useState<SalaryRow[]>([]);
+  const [advances, setAdvances] = useState<AdvanceRow[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [c, l] = await Promise.all([
+        const [c, l, dc, sal, adv] = await Promise.all([
           api.get('/rider/daily-collections', { params: { per_page: 10 } }),
           api.get('/rider/leave-requests', { params: { per_page: 10 } }),
+          api.get('/rider/daily-cash', { params: { per_page: 50 } }).catch(() => null),
+          api.get('/rider/salary-payments', { params: { per_page: 50 } }).catch(() => null),
+          api.get('/rider/advance-payments', { params: { per_page: 50 } }).catch(() => null),
         ]);
         if (cancelled) return;
         setCollections(c.data?.data ?? []);
         setLeaves(l.data?.data ?? []);
+        setDailyCash(dc?.data?.data ?? []);
+        setSalaries(sal?.data?.data ?? []);
+        setAdvances(adv?.data?.data ?? []);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -69,6 +110,12 @@ export default function RiderDashboardPage() {
   const lifetimeIn = collections
     .filter((c) => c.status === 'approved')
     .reduce((s, c) => s + Number(c.cash_in ?? 0) + Number(c.fonepay_in ?? 0), 0);
+
+  const advancesOutstanding = advances.reduce((s, a) => s + Number(a.remaining ?? 0), 0);
+  const advancesGivenTotal = advances.reduce((s, a) => s + Number(a.amount ?? 0), 0);
+  const salaryPaidTotal = salaries
+    .filter((s) => s.status === 'paid')
+    .reduce((s, x) => s + Number(x.net_amount ?? 0), 0);
 
   return (
     <div className="space-y-6">
@@ -168,6 +215,180 @@ export default function RiderDashboardPage() {
                       <td className="py-2 px-3 text-muted-foreground">{formatDate(l.end_date)}</td>
                       <td className="py-2 px-3 capitalize">{l.leave_type}</td>
                       <td className="py-2 px-3">{statusBadge(l.status)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <StatCard
+          title="Salary paid"
+          value={formatCurrency(salaryPaidTotal)}
+          subtitle={`${salaries.length} payouts`}
+          icon={<Banknote className="h-4 w-4 text-emerald-500" />}
+        />
+        <StatCard
+          title="Advances outstanding"
+          value={formatCurrency(advancesOutstanding)}
+          subtitle={`${formatCurrency(advancesGivenTotal)} ever given`}
+          icon={<HandCoins className={`h-4 w-4 ${advancesOutstanding > 0 ? 'text-amber-500' : 'text-muted-foreground'}`} />}
+        />
+        <StatCard
+          title="Admin daily cash"
+          value={formatCurrency(dailyCash.reduce((s, d) => s + Number(d.amount ?? 0), 0))}
+          subtitle={`${dailyCash.length} entries`}
+          icon={<Coins className="h-4 w-4 text-blue-500" />}
+        />
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Daily Cash logged by admin</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {dailyCash.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              No daily cash entries yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Method</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dailyCash.slice(0, 10).map((d) => (
+                    <tr key={d.id} className="border-b last:border-0">
+                      <td className="py-2 px-3 text-muted-foreground">{formatDate(d.date)}</td>
+                      <td className="py-2 px-3 capitalize">{d.category ?? '—'}</td>
+                      <td className="py-2 px-3 capitalize text-muted-foreground">
+                        {d.payment_method ?? '—'}
+                      </td>
+                      <td className="py-2 px-3 text-right tabular-nums font-semibold">
+                        {formatCurrency(Number(d.amount ?? 0))}
+                      </td>
+                      <td className="py-2 px-3">{statusBadge(d.status)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Salary Payments</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {salaries.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              No salary payments recorded yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Month</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Gross</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Bonus</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Deductions</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Paid</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {salaries.slice(0, 10).map((s) => {
+                    const net = Number(s.net_amount ?? (Number(s.base_salary) + Number(s.bonus) - Number(s.deductions) - Number(s.advance_deduction ?? 0)));
+                    return (
+                      <tr key={s.id} className="border-b last:border-0">
+                        <td className="py-2 px-3 font-medium">{s.month}</td>
+                        <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(Number(s.base_salary ?? 0))}</td>
+                        <td className="py-2 px-3 text-right tabular-nums">
+                          <div className="text-emerald-700">{formatCurrency(Number(s.bonus ?? 0))}</div>
+                          {Array.isArray(s.bonus_lines) && s.bonus_lines.length > 0 && (
+                            <div className="text-[10px] text-muted-foreground">
+                              {s.bonus_lines.map((l) => `${l.label} ${formatCurrency(Number(l.amount))}`).join(' · ')}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-right tabular-nums">
+                          <div className="text-red-700">{formatCurrency(Number(s.deductions ?? 0))}</div>
+                          {Array.isArray(s.deduction_lines) && s.deduction_lines.length > 0 && (
+                            <div className="text-[10px] text-muted-foreground">
+                              {s.deduction_lines.map((l) => `${l.label} ${formatCurrency(Number(l.amount))}`).join(' · ')}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-right tabular-nums font-semibold">
+                          {formatCurrency(net)}
+                        </td>
+                        <td className="py-2 px-3 text-muted-foreground">
+                          {s.paid_date ? formatDate(s.paid_date) : '—'}
+                        </td>
+                        <td className="py-2 px-3">
+                          <Badge variant={s.status === 'paid' ? 'default' : 'secondary'}>{s.status}</Badge>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Advances</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {advances.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              No advances on your account.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Recovered</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Outstanding</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {advances.slice(0, 10).map((a) => (
+                    <tr key={a.id} className="border-b last:border-0">
+                      <td className="py-2 px-3 text-muted-foreground">{formatDate(a.date)}</td>
+                      <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(Number(a.amount ?? 0))}</td>
+                      <td className="py-2 px-3 text-right tabular-nums text-emerald-700">
+                        {formatCurrency(Number(a.recovered ?? 0))}
+                      </td>
+                      <td className={`py-2 px-3 text-right tabular-nums ${Number(a.remaining ?? 0) > 0 ? 'text-amber-700 font-semibold' : 'text-muted-foreground'}`}>
+                        {formatCurrency(Number(a.remaining ?? 0))}
+                      </td>
+                      <td className="py-2 px-3">
+                        <Badge variant={a.status === 'recovered' ? 'default' : a.status === 'partial' ? 'secondary' : 'destructive'}>
+                          {a.status}
+                        </Badge>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

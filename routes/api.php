@@ -24,6 +24,7 @@ use App\Http\Controllers\Api\CustomerPaymentController;
 use App\Http\Controllers\Api\DailyCashController;
 use App\Http\Controllers\Api\DailyCollectionController;
 use App\Http\Controllers\Api\LeaveRequestController;
+use App\Http\Controllers\Api\RiderSelfController;
 use App\Http\Controllers\Api\StaffAuthController;
 use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\ItemController;
@@ -70,6 +71,11 @@ Route::middleware('auth:staff')->group(function () {
     Route::post('/rider/daily-collections', [DailyCollectionController::class, 'riderStore']);
     Route::get('/rider/leave-requests', [LeaveRequestController::class, 'riderIndex']);
     Route::post('/rider/leave-requests', [LeaveRequestController::class, 'riderStore']);
+
+    // Rider-self read-only views of admin-recorded entries.
+    Route::get('/rider/daily-cash', [RiderSelfController::class, 'dailyCash']);
+    Route::get('/rider/salary-payments', [RiderSelfController::class, 'salaryPayments']);
+    Route::get('/rider/advance-payments', [RiderSelfController::class, 'advances']);
 });
 
 // ===== PROTECTED ROUTES =====

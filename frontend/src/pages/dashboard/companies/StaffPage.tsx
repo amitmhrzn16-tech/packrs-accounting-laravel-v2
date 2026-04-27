@@ -12,6 +12,8 @@ import {
   Search,
   Upload,
   Activity,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { StaffActivityDialog } from '@/components/dashboard/StaffActivityDialog';
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
@@ -100,6 +102,7 @@ export default function StaffPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [activityStaff, setActivityStaff] = useState<Staff | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     loadStaff();
@@ -589,15 +592,28 @@ export default function StaffPage() {
               </label>
               <div className="space-y-2">
                 <Label>{editingId ? 'Reset Password' : 'Password'}</Label>
-                <Input
-                  type="password"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  placeholder={editingId ? 'Leave blank to keep current password' : 'At least 6 characters'}
-                  autoComplete="new-password"
-                />
+                <div className="relative">
+                  <Input
+                    type={showPassword ? 'text' : 'password'}
+                    value={form.password}
+                    onChange={(e) => setForm({ ...form, password: e.target.value })}
+                    placeholder={editingId ? 'Leave blank to keep current password' : 'At least 6 characters'}
+                    autoComplete="new-password"
+                    className="pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    tabIndex={-1}
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
                 <p className="text-xs text-muted-foreground">
-                  Email + this password are used to sign in at <code>/login</code>.
+                  Email + this password are used to sign in at <code>/login</code>. Stored hashed —
+                  the existing password can't be retrieved; only set a new one here.
                 </p>
               </div>
             </div>

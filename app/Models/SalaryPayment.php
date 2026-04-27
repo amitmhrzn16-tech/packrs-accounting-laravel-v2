@@ -25,6 +25,8 @@ class SalaryPayment extends Model
         'status',
         'paid_date',
         'created_by',
+        'bonus_lines',
+        'deduction_lines',
     ];
 
     protected $casts = [
@@ -36,6 +38,8 @@ class SalaryPayment extends Model
         'paid_date' => 'date',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
+        'bonus_lines' => 'array',
+        'deduction_lines' => 'array',
     ];
 
     public function company(): BelongsTo

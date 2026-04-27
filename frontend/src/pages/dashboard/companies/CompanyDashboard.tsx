@@ -157,7 +157,7 @@ export default function CompanyDashboard() {
         api.get(`/companies/${companyId}/chart-data`),
         api.get(`/companies/${companyId}/payroll-summary?start_month=${thisMonth}&end_month=${thisMonth}`),
         api.get(`/companies/${companyId}/staff`),
-        api.get(`/companies/${companyId}/advance-payments?per_page=5`),
+        api.get(`/companies/${companyId}/advance-payments?per_page=100`),
         api.get(`/companies/${companyId}/daily-cash?per_page=5`),
         api.get(`/companies/${companyId}/reports`, {
           params: { start_date: yearStart(), end_date: today() },
@@ -552,7 +552,8 @@ export default function CompanyDashboard() {
           <CardHeader>
             <CardTitle className="flex items-center justify-between text-base">
               <span className="flex items-center gap-2">
-                <HandCoins className="h-4 w-4" /> Recent Advances
+                <HandCoins className={`h-4 w-4 ${outstandingAdvances > 0 ? 'text-amber-500' : ''}`} />
+                Advances Outstanding
               </span>
               <Link
                 to={`/dashboard/companies/${companyId}/advances`}
@@ -567,21 +568,54 @@ export default function CompanyDashboard() {
               <p className="py-6 text-center text-sm text-muted-foreground">
                 No advance payments yet
               </p>
-            ) : (
-              <div className="divide-y">
-                {advances.slice(0, 5).map((a) => (
-                  <div key={a.id} className="flex items-center justify-between py-2.5">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium truncate">{a.staff_name ?? 'Unknown'}</p>
-                      <p className="text-xs text-muted-foreground">{formatDate(a.date)}</p>
+            ) : (() => {
+              const byStaff = new Map<string, { name: string; given: number; recovered: number; remaining: number; count: number }>();
+              for (const a of advances) {
+                const key = String((a as any).staff_id ?? a.staff_name ?? '?');
+                const slot = byStaff.get(key) ?? {
+                  name: a.staff_name ?? 'Unknown',
+                  given: 0,
+                  recovered: 0,
+                  remaining: 0,
+                  count: 0,
+                };
+                slot.given += Number(a.amount ?? 0);
+                slot.recovered += Number((a as any).recovered ?? 0);
+                slot.remaining += Number((a as any).remaining ?? 0);
+                slot.count += 1;
+                byStaff.set(key, slot);
+              }
+              const rows = Array.from(byStaff.values())
+                .filter((r) => r.remaining > 0)
+                .sort((a, b) => b.remaining - a.remaining)
+                .slice(0, 6);
+              if (rows.length === 0) {
+                return (
+                  <p className="py-6 text-center text-sm text-emerald-700">
+                    All advances fully recovered ✓
+                  </p>
+                );
+              }
+              return (
+                <div className="divide-y">
+                  {rows.map((r) => (
+                    <div key={r.name} className="py-2.5">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm font-medium truncate">{r.name}</p>
+                        <span className="text-sm font-semibold text-amber-700">
+                          {formatCurrency(r.remaining, currency)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {r.count} advance{r.count === 1 ? '' : 's'} · given{' '}
+                        {formatCurrency(r.given, currency)} · recovered{' '}
+                        {formatCurrency(r.recovered, currency)}
+                      </p>
                     </div>
-                    <span className="text-sm font-semibold">
-                      {formatCurrency(Number(a.amount), currency)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              );
+            })()}
           </CardContent>
         </Card>
 

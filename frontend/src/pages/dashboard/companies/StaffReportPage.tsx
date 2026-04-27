@@ -266,14 +266,19 @@ export default function StaffReportPage() {
   }, [activeStaff, dailyCash, transactions, advances, range]);
 
   // ─── Missed submissions on a date ─────────────────────────────────
+  // A rider counts as having submitted if either path produced an entry
+  // for that day: their own portal submission (daily_collections) OR an
+  // admin-recorded DailyCash row tagged to them.
   const missedRiders = useMemo(() => {
-    const submitted = new Set(
-      collections
-        .filter((c) => dayOf(c.date) === missedDate)
-        .map((c) => String(c.staff_id)),
-    );
+    const submitted = new Set<string>();
+    for (const c of collections) {
+      if (dayOf(c.date) === missedDate) submitted.add(String(c.staff_id));
+    }
+    for (const d of dailyCash) {
+      if (dayOf(d.date) === missedDate) submitted.add(String(d.staff_id));
+    }
     return riders.filter((r) => !submitted.has(r.id));
-  }, [collections, riders, missedDate]);
+  }, [collections, dailyCash, riders, missedDate]);
 
   // ─── Daily cash by category — with method breakdown ──────────────
   const dailyCashByCategory = useMemo(() => {

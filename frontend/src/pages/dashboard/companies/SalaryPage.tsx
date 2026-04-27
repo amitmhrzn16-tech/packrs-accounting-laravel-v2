@@ -55,6 +55,8 @@ interface Salary {
   paid_date?: string | null;
   status: 'pending' | 'paid' | 'rejected' | 'partial' | 'cancelled';
   notes?: string | null;
+  bonus_lines?: Array<{ label: string; amount: number }> | null;
+  deduction_lines?: Array<{ label: string; amount: number }> | null;
 }
 
 interface Staff {
@@ -262,8 +264,21 @@ export default function SalaryPage() {
       notes: (s as any).notes ?? '',
       status: s.status,
     });
-    setDeductionsState([{ label: 'Deductions', amount: String(s.deductions ?? 0) }]);
-    setBonusesState([{ label: 'Bonus', amount: String(s.bonus ?? 0) }]);
+    // Prefer the saved per-row breakdown so SSF / TDS / Leave each show
+    // up individually; fall back to a single combined line for older rows
+    // that pre-date the bonus_lines / deduction_lines columns.
+    const savedDeductions = Array.isArray(s.deduction_lines) ? s.deduction_lines : [];
+    const savedBonuses = Array.isArray(s.bonus_lines) ? s.bonus_lines : [];
+    setDeductionsState(
+      savedDeductions.length > 0
+        ? savedDeductions.map((l) => ({ label: l.label, amount: String(l.amount) }))
+        : [{ label: 'Deductions', amount: String(s.deductions ?? 0) }],
+    );
+    setBonusesState(
+      savedBonuses.length > 0
+        ? savedBonuses.map((l) => ({ label: l.label, amount: String(l.amount) }))
+        : [{ label: 'Bonus', amount: String(s.bonus ?? 0) }],
+    );
     setAdvanceRecoveryPlan({});
     setPendingFiles([]);
     setModalOpen(true);
@@ -292,12 +307,19 @@ export default function SalaryPage() {
       const recoveries = Object.entries(advanceRecoveryPlan)
         .map(([advance_id, amount]) => ({ advance_id, amount: Number(amount) || 0 }))
         .filter((r) => r.amount > 0);
+      const cleanLines = (rows: LineItem[]) =>
+        rows
+          .map((r) => ({ label: r.label.trim(), amount: parseFloat(r.amount) || 0 }))
+          .filter((r) => r.label !== '' && r.amount > 0);
+
       const payload: Record<string, unknown> = {
         staff_id: form.staff_id,
         month: form.month,
         base_salary: parseFloat(form.base_salary),
         bonus: computedBonus,
         deductions: computedDeductions,
+        bonus_lines: cleanLines(bonuses),
+        deduction_lines: cleanLines(deductions),
         payment_method: form.payment_method || null,
         reference_no: form.reference_no || null,
         paid_date: form.paid_date || null,
@@ -465,6 +487,67 @@ export default function SalaryPage() {
         </CardContent>
       </Card>
 
+      {(() => {
+        const paidIds = new Set(salaries.map((s) => String(s.staff_id)));
+        const pending = staffList.filter((s) => !paidIds.has(String(s.id)));
+        if (pending.length === 0) return null;
+        return (
+          <Card className="border-amber-300 bg-amber-50/40">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base text-amber-900">
+                <CalendarDays className="h-4 w-4" /> Pending payroll for {filters.month}
+                <Badge variant="secondary" className="ml-2">
+                  {pending.length} staff
+                </Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto rounded-md border bg-background">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Expected gross</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pending.map((s) => (
+                      <tr key={s.id} className="border-b last:border-0">
+                        <td className="py-2 px-3 font-medium">{s.name}</td>
+                        <td className="py-2 px-3 text-right tabular-nums">
+                          {formatCurrency(Number(s.salary ?? 0))}
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          {canAdd && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                openCreate();
+                                setForm((f) => ({
+                                  ...f,
+                                  staff_id: String(s.id),
+                                  base_salary: String(s.salary ?? ''),
+                                  month: filters.month,
+                                }));
+                                setAdvanceRecoveryPlan(buildRecoveryPlan(String(s.id)));
+                              }}
+                            >
+                              Pay salary
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })()}
+
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
@@ -504,8 +587,32 @@ export default function SalaryPage() {
                       <td className="py-3 px-3 font-medium">{s.staff_name}</td>
                       <td className="py-3 px-3 text-muted-foreground">{s.month}</td>
                       <td className="py-3 px-3 text-right">{formatCurrency(Number(s.base_salary))}</td>
-                      <td className="py-3 px-3 text-right text-emerald-600">{formatCurrency(Number(s.bonus))}</td>
-                      <td className="py-3 px-3 text-right text-red-600">{formatCurrency(Number(s.deductions))}</td>
+                      <td className="py-3 px-3 text-right">
+                        <div className="text-emerald-600">{formatCurrency(Number(s.bonus))}</div>
+                        {Array.isArray(s.bonus_lines) && s.bonus_lines.length > 0 && (
+                          <div className="mt-1 text-[10px] text-muted-foreground space-y-0.5">
+                            {s.bonus_lines.map((l, i) => (
+                              <div key={i} className="flex justify-end gap-2">
+                                <span>{l.label}</span>
+                                <span className="tabular-nums">{formatCurrency(Number(l.amount))}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-right">
+                        <div className="text-red-600">{formatCurrency(Number(s.deductions))}</div>
+                        {Array.isArray(s.deduction_lines) && s.deduction_lines.length > 0 && (
+                          <div className="mt-1 text-[10px] text-muted-foreground space-y-0.5">
+                            {s.deduction_lines.map((l, i) => (
+                              <div key={i} className="flex justify-end gap-2">
+                                <span>{l.label}</span>
+                                <span className="tabular-nums">{formatCurrency(Number(l.amount))}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-3 px-3 text-right font-semibold">{formatCurrency(netAmount(s))}</td>
                       <td className="py-3 px-3 capitalize text-muted-foreground">{s.payment_method ?? '—'}</td>
                       <td className="py-3 px-3 text-muted-foreground">{s.paid_date ? formatDate(s.paid_date) : '—'}</td>
