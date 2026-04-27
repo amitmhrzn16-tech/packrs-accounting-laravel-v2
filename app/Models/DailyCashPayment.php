@@ -38,6 +38,23 @@ class DailyCashPayment extends Model
         'updated_at' => 'datetime',
     ];
 
+    /**
+     * Surface the staff member's name as a top-level field so the API
+     * carries `staff_name` (the shape the frontend tables expect)
+     * without each consumer having to drill into the eager-loaded
+     * relation.
+     */
+    protected $appends = ['staff_name'];
+
+    public function getStaffNameAttribute(): ?string
+    {
+        $rel = $this->getRelationValue('staff');
+        if ($rel) {
+            return $rel->name;
+        }
+        return optional($this->staff()->first())->name;
+    }
+
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
