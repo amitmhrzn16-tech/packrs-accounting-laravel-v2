@@ -112,6 +112,7 @@ const ACTION_LABELS: Record<ModuleAction, string> = {
 const ROLE_LABELS: Record<string, string> = {
   company_admin: 'Company Admin',
   accountant: 'Accountant',
+  hr_manager: 'HR Manager',
   viewer: 'Viewer',
 };
 

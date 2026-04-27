@@ -64,6 +64,23 @@ class CompanyController extends Controller
                 'role' => 'company_admin',
             ]);
 
+            // Seed system roles so a fresh company has Company Admin / Accountant
+            // / HR Manager / Viewer available as assignment options. Idempotent.
+            $now = now();
+            foreach (
+                [
+                    ['key' => 'company_admin', 'label' => 'Company Admin'],
+                    ['key' => 'accountant', 'label' => 'Accountant'],
+                    ['key' => 'hr_manager', 'label' => 'HR Manager'],
+                    ['key' => 'viewer', 'label' => 'Viewer'],
+                ] as $r
+            ) {
+                DB::table('company_roles')->updateOrInsert(
+                    ['company_id' => $company->id, 'key' => $r['key']],
+                    ['label' => $r['label'], 'is_system' => true, 'created_at' => $now, 'updated_at' => $now],
+                );
+            }
+
             // Provisioning needs the company bound so role scopes & global
             // scopes resolve correctly.
             app()->instance('currentCompany', $company);
