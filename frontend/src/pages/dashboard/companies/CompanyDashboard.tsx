@@ -31,6 +31,7 @@ import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import api from '@/lib/api';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { formatCurrency, formatDate } from '@/lib/utils';
 
 interface Stats {
@@ -131,6 +132,7 @@ function today() {
 
 export default function CompanyDashboard() {
   const { companyId } = useParams<{ companyId: string }>();
+  const { can } = useCompanyFeatures(companyId);
   const [stats, setStats] = useState<Stats | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [chartData, setChartData] = useState<ChartEntry[]>([]);
@@ -151,17 +153,20 @@ export default function CompanyDashboard() {
     setIsLoading(true);
     try {
       const thisMonth = currentMonth();
+      // Skip endpoints the current user has no permission to view — keeps the
+      // array indices stable for the handlers below and avoids noisy 403s.
+      const skip = Promise.resolve({ data: null });
       const results = await Promise.allSettled([
         api.get(`/companies/${companyId}/stats`),
-        api.get(`/companies/${companyId}/transactions?per_page=8`),
+        can('transactions', 'view') ? api.get(`/companies/${companyId}/transactions?per_page=8`) : skip,
         api.get(`/companies/${companyId}/chart-data`),
-        api.get(`/companies/${companyId}/payroll-summary?start_month=${thisMonth}&end_month=${thisMonth}`),
-        api.get(`/companies/${companyId}/staff`),
-        api.get(`/companies/${companyId}/advance-payments?per_page=100`),
-        api.get(`/companies/${companyId}/daily-cash?per_page=5`),
-        api.get(`/companies/${companyId}/reports`, {
+        can('salary', 'view') ? api.get(`/companies/${companyId}/payroll-summary?start_month=${thisMonth}&end_month=${thisMonth}`) : skip,
+        can('staff', 'view') ? api.get(`/companies/${companyId}/staff`) : skip,
+        can('advances', 'view') ? api.get(`/companies/${companyId}/advance-payments?per_page=100`) : skip,
+        can('daily_cash', 'view') ? api.get(`/companies/${companyId}/daily-cash?per_page=5`) : skip,
+        can('reports', 'view') ? api.get(`/companies/${companyId}/reports`, {
           params: { start_date: yearStart(), end_date: today() },
-        }),
+        }) : skip,
       ]);
 
       if (results[0].status === 'fulfilled') {
