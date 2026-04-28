@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AccountController;
 use App\Http\Controllers\Api\AdvancePaymentController;
+use App\Http\Controllers\Api\AttendanceChangeRequestController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\HrReportController;
@@ -304,6 +305,16 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::post('/attendance/bulk', [AttendanceController::class, 'bulkUpsert'])->middleware('feature:attendance,add');
                     Route::put('/attendance/{id}', [AttendanceController::class, 'update'])->middleware('feature:attendance,edit');
                     Route::delete('/attendance/{id}', [AttendanceController::class, 'destroy'])->middleware('feature:attendance,delete');
+                });
+
+                // === Attendance change requests (lock-override workflow) ===
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/attendance/change-requests', [AttendanceChangeRequestController::class, 'index'])->middleware('feature:attendance,view');
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/attendance/change-requests', [AttendanceChangeRequestController::class, 'store'])->middleware('feature:attendance,view');
+                    Route::post('/attendance/change-requests/{id}/approve', [AttendanceChangeRequestController::class, 'approve'])->middleware('feature:attendance,approve');
+                    Route::post('/attendance/change-requests/{id}/reject', [AttendanceChangeRequestController::class, 'reject'])->middleware('feature:attendance,approve');
                 });
             });
 

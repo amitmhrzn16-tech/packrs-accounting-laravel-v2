@@ -29,6 +29,7 @@ import {
   Briefcase,
   CalendarCheck,
   ClipboardList,
+  ClipboardEdit,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -61,6 +62,7 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
         { to: `/dashboard/companies/${companyId}/hr`, label: 'HR Dashboard', icon: Briefcase, feature: 'hr' },
         { to: `/dashboard/companies/${companyId}/staff`, label: 'Staff & Riders', icon: UserCheck, feature: 'staff' },
         { to: `/dashboard/companies/${companyId}/attendance`, label: 'Attendance', icon: CalendarCheck, feature: 'attendance' },
+        { to: `/dashboard/companies/${companyId}/attendance/change-requests`, label: 'Attendance Changes', icon: ClipboardEdit, feature: 'attendance' },
         { to: `/dashboard/companies/${companyId}/leave-requests`, label: 'Leave Requests', icon: UserCheck, feature: 'attendance' },
         { to: `/dashboard/companies/${companyId}/hr-reports`, label: 'HR Reports', icon: ClipboardList, feature: 'attendance' },
         { to: `/dashboard/companies/${companyId}/staff-report`, label: 'Staff Report', icon: UserCheck, feature: 'staff' },

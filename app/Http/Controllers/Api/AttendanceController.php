@@ -112,6 +112,27 @@ class AttendanceController extends Controller
             'entries.*.notes' => ['nullable', 'string', 'max:500'],
         ]);
 
+        $canOverrideLock = $user->hasFeatureAccess($companyId, 'attendance', 'approve');
+
+        // Once an attendance row is saved for a (staff, date), only an approver
+        // (super_admin / company_admin / hr_manager) may overwrite it. Anyone
+        // else must go through the change-request flow.
+        if (! $canOverrideLock) {
+            $staffIds = array_column($data['entries'], 'staff_id');
+            $lockedStaffIds = Attendance::where('company_id', $companyId)
+                ->where('date', $data['date'])
+                ->whereIn('staff_id', $staffIds)
+                ->pluck('staff_id')
+                ->all();
+
+            if (! empty($lockedStaffIds)) {
+                return response()->json([
+                    'message' => 'Attendance for one or more staff on '.$data['date'].' is already saved and locked. Submit a change request for admin approval.',
+                    'locked_staff_ids' => $lockedStaffIds,
+                ], 423);
+            }
+        }
+
         $saved = [];
         DB::transaction(function () use ($data, $companyId, $user, &$saved) {
             foreach ($data['entries'] as $entry) {
@@ -151,6 +172,14 @@ class AttendanceController extends Controller
         }
 
         $row = Attendance::where('company_id', $companyId)->findOrFail($id);
+
+        // Saved attendance is locked for non-approvers — they must submit a
+        // change request that an admin reviews.
+        if (! $user->hasFeatureAccess($companyId, 'attendance', 'approve')) {
+            return response()->json([
+                'message' => 'Attendance is locked once saved. Submit a change request for admin approval.',
+            ], 423);
+        }
 
         $payload = $request->all();
         foreach (['check_in', 'check_out'] as $tf) {
