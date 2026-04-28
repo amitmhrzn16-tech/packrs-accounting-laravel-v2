@@ -71,6 +71,35 @@ class AttendanceController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
+        // Some browsers serialise <input type="time"> as "HH:mm:ss" and the
+        // empty input as "" — both used to fail date_format:H:i. Normalise
+        // every time + free-text field before validation.
+        $entries = $request->input('entries', []);
+        if (is_array($entries)) {
+            foreach ($entries as $i => $entry) {
+                if (! is_array($entry)) continue;
+                foreach (['check_in', 'check_out'] as $tf) {
+                    $val = $entry[$tf] ?? null;
+                    if ($val === '' || $val === null) {
+                        $entries[$i][$tf] = null;
+                        continue;
+                    }
+                    if (is_string($val) && preg_match('/^(\d{1,2}):(\d{2})(?::\d{2})?$/', $val, $m)) {
+                        $entries[$i][$tf] = sprintf('%02d:%02d', (int) $m[1], (int) $m[2]);
+                    }
+                }
+                foreach (['notes', 'half_day_period'] as $sf) {
+                    if (isset($entry[$sf]) && $entry[$sf] === '') {
+                        $entries[$i][$sf] = null;
+                    }
+                }
+                if (isset($entry['hours']) && $entry['hours'] === '') {
+                    $entries[$i]['hours'] = null;
+                }
+            }
+            $request->merge(['entries' => $entries]);
+        }
+
         $data = $request->validate([
             'date' => ['required', 'date_format:Y-m-d'],
             'entries' => ['required', 'array', 'min:1'],
@@ -122,6 +151,20 @@ class AttendanceController extends Controller
         }
 
         $row = Attendance::where('company_id', $companyId)->findOrFail($id);
+
+        $payload = $request->all();
+        foreach (['check_in', 'check_out'] as $tf) {
+            if (! array_key_exists($tf, $payload)) continue;
+            $val = $payload[$tf];
+            if ($val === '' || $val === null) {
+                $payload[$tf] = null;
+            } elseif (is_string($val) && preg_match('/^(\d{1,2}):(\d{2})(?::\d{2})?$/', $val, $m)) {
+                $payload[$tf] = sprintf('%02d:%02d', (int) $m[1], (int) $m[2]);
+            }
+        }
+        if (isset($payload['hours']) && $payload['hours'] === '') $payload['hours'] = null;
+        if (isset($payload['notes']) && $payload['notes'] === '') $payload['notes'] = null;
+        $request->merge($payload);
 
         $data = $request->validate([
             'status' => ['nullable', 'in:present,absent,half_day,leave,holiday,weekend'],
