@@ -52,7 +52,7 @@ function todayStr() {
 export default function AttendancePage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can } = useCompanyFeatures(companyId);
-  const canEdit = can('staff', 'edit');
+  const canEdit = can('attendance', 'edit') || can('attendance', 'add');
 
   const [date, setDate] = useState<string>(todayStr());
   const [staff, setStaff] = useState<Staff[]>([]);
