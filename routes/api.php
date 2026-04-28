@@ -301,7 +301,7 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::get('/salary-payments/attendance-payable', [SalaryPaymentController::class, 'attendancePayable'])->middleware('feature:salary,view');
                 });
                 Route::middleware('throttle:api-write')->group(function () {
-                    Route::post('/attendance/bulk', [AttendanceController::class, 'bulkUpsert'])->middleware('feature:attendance,edit');
+                    Route::post('/attendance/bulk', [AttendanceController::class, 'bulkUpsert'])->middleware('feature:attendance,add');
                     Route::put('/attendance/{id}', [AttendanceController::class, 'update'])->middleware('feature:attendance,edit');
                     Route::delete('/attendance/{id}', [AttendanceController::class, 'destroy'])->middleware('feature:attendance,delete');
                 });

@@ -45,7 +45,7 @@ function statusBadge(status: string) {
 export default function LeaveRequestsPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can } = useCompanyFeatures(companyId);
-  const canApprove = can('staff', 'approve');
+  const canApprove = can('attendance', 'approve');
 
   const [rows, setRows] = useState<Leave[]>([]);
   const [loading, setLoading] = useState(true);
