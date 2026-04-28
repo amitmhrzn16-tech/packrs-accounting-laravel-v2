@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { CheckCircle2, XCircle, CalendarDays, Save, Users } from 'lucide-react';
+import { CheckCircle2, XCircle, CalendarDays, Save, Users, Lock, MailQuestion } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { Card } from '@/components/ui/card';
@@ -9,6 +9,13 @@ import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 
 type Status = 'present' | 'absent' | 'half_day' | 'leave' | 'holiday' | 'weekend';
@@ -33,6 +40,19 @@ interface AttendanceRow {
   paid_factor?: number;
 }
 
+interface RequestDraft {
+  staff: Staff;
+  attendance_id: string;
+  current: AttendanceRow;
+  status: Status;
+  half_day_period: HalfPeriod;
+  check_in: string;
+  check_out: string;
+  hours: string;
+  notes: string;
+  reason: string;
+}
+
 const STATUS_OPTIONS: { value: Status; label: string; tone: string }[] = [
   { value: 'present', label: 'Present', tone: 'bg-emerald-100 text-emerald-800' },
   { value: 'absent', label: 'Absent', tone: 'bg-red-100 text-red-800' },
@@ -52,13 +72,19 @@ function todayStr() {
 export default function AttendancePage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can } = useCompanyFeatures(companyId);
-  const canEdit = can('attendance', 'edit') || can('attendance', 'add');
+  const canMark = can('attendance', 'add') || can('attendance', 'edit');
+  const canApprove = can('attendance', 'approve');
+  // Approvers can edit anything; non-approvers can only fill in unmarked rows.
+  const canEdit = canMark;
 
   const [date, setDate] = useState<string>(todayStr());
   const [staff, setStaff] = useState<Staff[]>([]);
   const [rowsByStaff, setRowsByStaff] = useState<Record<string, AttendanceRow>>({});
+  const [savedStaffIds, setSavedStaffIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState<RequestDraft | null>(null);
+  const [submittingDraft, setSubmittingDraft] = useState(false);
 
   useEffect(() => {
     if (!companyId) return;
@@ -92,8 +118,13 @@ export default function AttendancePage() {
         if (cancelled) return;
         const list: AttendanceRow[] = res.data?.data ?? [];
         const map: Record<string, AttendanceRow> = {};
-        for (const r of list) map[r.staff_id] = r;
+        const saved = new Set<string>();
+        for (const r of list) {
+          map[r.staff_id] = r;
+          if (r.id) saved.add(r.staff_id);
+        }
         setRowsByStaff(map);
+        setSavedStaffIds(saved);
       } catch {
         if (!cancelled) toast.error('Failed to load attendance');
       }
@@ -102,6 +133,10 @@ export default function AttendancePage() {
       cancelled = true;
     };
   }, [companyId, date]);
+
+  function isLockedFor(staffId: string): boolean {
+    return !canApprove && savedStaffIds.has(staffId);
+  }
 
   const counts = useMemo(() => {
     const init = { present: 0, absent: 0, half_day: 0, leave: 0, holiday: 0, weekend: 0, unmarked: 0 };
@@ -128,6 +163,7 @@ export default function AttendancePage() {
     setRowsByStaff((prev) => {
       const next: Record<string, AttendanceRow> = { ...prev };
       for (const s of staff) {
+        if (isLockedFor(s.id)) continue;
         next[s.id] = {
           ...(next[s.id] ?? { staff_id: s.id, status }),
           staff_id: s.id,
@@ -142,6 +178,7 @@ export default function AttendancePage() {
   async function save() {
     if (!companyId || !canEdit) return;
     const entries = staff
+      .filter((s) => !isLockedFor(s.id))
       .map((s) => rowsByStaff[s.id])
       .filter(Boolean)
       .map((r) => ({
@@ -155,18 +192,89 @@ export default function AttendancePage() {
       }));
 
     if (entries.length === 0) {
-      toast.error('Mark at least one staff before saving.');
+      toast.error('Nothing to save — locked rows need a change request.');
       return;
     }
 
     setSaving(true);
     try {
-      await api.post(`/companies/${companyId}/attendance/bulk`, { date, entries });
+      const res = await api.post(`/companies/${companyId}/attendance/bulk`, { date, entries });
       toast.success(`Saved attendance for ${entries.length} staff`);
+      // Re-mark these rows as saved/locked for non-approvers.
+      const saved = res.data?.data ?? [];
+      setSavedStaffIds((prev) => {
+        const next = new Set(prev);
+        for (const r of saved) if (r?.staff_id) next.add(r.staff_id);
+        return next;
+      });
+      setRowsByStaff((prev) => {
+        const next = { ...prev };
+        for (const r of saved) if (r?.staff_id) next[r.staff_id] = r;
+        return next;
+      });
     } catch (e: any) {
       toast.error(e?.response?.data?.message || 'Failed to save attendance');
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openRequestDialog(s: Staff) {
+    const row = rowsByStaff[s.id];
+    if (!row?.id) return;
+    setDraft({
+      staff: s,
+      attendance_id: row.id,
+      current: row,
+      status: row.status,
+      half_day_period: row.half_day_period ?? 'first_half',
+      check_in: row.check_in ?? '',
+      check_out: row.check_out ?? '',
+      hours: row.hours == null ? '' : String(row.hours),
+      notes: row.notes ?? '',
+      reason: '',
+    });
+  }
+
+  async function submitChangeRequest() {
+    if (!companyId || !draft) return;
+    const changes: Record<string, unknown> = {};
+    if (draft.status !== draft.current.status) changes.status = draft.status;
+    if (draft.status === 'half_day' && draft.half_day_period !== (draft.current.half_day_period ?? 'first_half')) {
+      changes.half_day_period = draft.half_day_period;
+    }
+    if ((draft.check_in || '') !== (draft.current.check_in ?? '')) {
+      changes.check_in = draft.check_in || null;
+    }
+    if ((draft.check_out || '') !== (draft.current.check_out ?? '')) {
+      changes.check_out = draft.check_out || null;
+    }
+    const currentHours = draft.current.hours == null ? '' : String(draft.current.hours);
+    if (draft.hours !== currentHours) {
+      changes.hours = draft.hours === '' ? null : Number(draft.hours);
+    }
+    if ((draft.notes || '') !== (draft.current.notes ?? '')) {
+      changes.notes = draft.notes || null;
+    }
+
+    if (Object.keys(changes).length === 0) {
+      toast.error('Change at least one field before requesting.');
+      return;
+    }
+
+    setSubmittingDraft(true);
+    try {
+      await api.post(`/companies/${companyId}/attendance/change-requests`, {
+        attendance_id: draft.attendance_id,
+        reason: draft.reason || null,
+        requested_changes: changes,
+      });
+      toast.success('Change request sent to admin');
+      setDraft(null);
+    } catch (e: any) {
+      toast.error(e?.response?.data?.message || 'Failed to send change request');
+    } finally {
+      setSubmittingDraft(false);
     }
   }
 
@@ -233,18 +341,19 @@ export default function AttendancePage() {
                 <th className="px-3 py-2">Out</th>
                 <th className="px-3 py-2">Hours</th>
                 <th className="px-3 py-2">Notes</th>
+                <th className="px-3 py-2 text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="p-6 text-center text-gray-500">
+                  <td colSpan={9} className="p-6 text-center text-gray-500">
                     Loading...
                   </td>
                 </tr>
               ) : staff.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-6 text-center text-gray-500">
+                  <td colSpan={9} className="p-6 text-center text-gray-500">
                     No active staff.
                   </td>
                 </tr>
@@ -253,12 +362,19 @@ export default function AttendancePage() {
                   const row = rowsByStaff[s.id];
                   const status = row?.status ?? 'present';
                   const tone = STATUS_OPTIONS.find((o) => o.value === status)?.tone ?? '';
+                  const locked = isLockedFor(s.id);
+                  const inputsDisabled = !canEdit || locked;
                   return (
-                    <tr key={s.id} className="border-t hover:bg-gray-50/40">
-                      <td className="px-3 py-2 font-medium">{s.name}</td>
+                    <tr key={s.id} className={`border-t hover:bg-gray-50/40 ${locked ? 'bg-amber-50/40' : ''}`}>
+                      <td className="px-3 py-2 font-medium">
+                        <div className="flex items-center gap-2">
+                          {s.name}
+                          {locked && <Lock className="h-3 w-3 text-amber-600" aria-label="Locked — saved" />}
+                        </div>
+                      </td>
                       <td className="px-3 py-2 capitalize text-gray-500">{s.position ?? '—'}</td>
                       <td className="px-3 py-2">
-                        {canEdit ? (
+                        {canEdit && !locked ? (
                           <Select
                             value={status}
                             onValueChange={(v) =>
@@ -285,18 +401,24 @@ export default function AttendancePage() {
                       </td>
                       <td className="px-3 py-2">
                         {status === 'half_day' ? (
-                          <Select
-                            value={row?.half_day_period ?? 'first_half'}
-                            onValueChange={(v) => setRow(s.id, { half_day_period: v as HalfPeriod })}
-                          >
-                            <SelectTrigger className="h-8 w-24">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="first_half">AM</SelectItem>
-                              <SelectItem value="second_half">PM</SelectItem>
-                            </SelectContent>
-                          </Select>
+                          canEdit && !locked ? (
+                            <Select
+                              value={row?.half_day_period ?? 'first_half'}
+                              onValueChange={(v) => setRow(s.id, { half_day_period: v as HalfPeriod })}
+                            >
+                              <SelectTrigger className="h-8 w-24">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="first_half">AM</SelectItem>
+                                <SelectItem value="second_half">PM</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          ) : (
+                            <span className="text-xs text-gray-600">
+                              {row?.half_day_period === 'second_half' ? 'PM' : 'AM'}
+                            </span>
+                          )
                         ) : (
                           <span className="text-gray-300">—</span>
                         )}
@@ -306,7 +428,7 @@ export default function AttendancePage() {
                           type="time"
                           value={row?.check_in ?? ''}
                           onChange={(e) => setRow(s.id, { check_in: e.target.value })}
-                          disabled={!canEdit}
+                          disabled={inputsDisabled}
                           className="h-8 w-28"
                         />
                       </td>
@@ -315,7 +437,7 @@ export default function AttendancePage() {
                           type="time"
                           value={row?.check_out ?? ''}
                           onChange={(e) => setRow(s.id, { check_out: e.target.value })}
-                          disabled={!canEdit}
+                          disabled={inputsDisabled}
                           className="h-8 w-28"
                         />
                       </td>
@@ -329,7 +451,7 @@ export default function AttendancePage() {
                           onChange={(e) =>
                             setRow(s.id, { hours: e.target.value === '' ? null : Number(e.target.value) })
                           }
-                          disabled={!canEdit}
+                          disabled={inputsDisabled}
                           className="h-8 w-20"
                         />
                       </td>
@@ -337,10 +459,25 @@ export default function AttendancePage() {
                         <Input
                           value={row?.notes ?? ''}
                           onChange={(e) => setRow(s.id, { notes: e.target.value })}
-                          disabled={!canEdit}
+                          disabled={inputsDisabled}
                           placeholder=""
                           className="h-8"
                         />
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        {locked ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openRequestDialog(s)}
+                            title="Request change from admin"
+                          >
+                            <MailQuestion className="mr-1 h-3.5 w-3.5" />
+                            Request change
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-gray-300">—</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -350,6 +487,114 @@ export default function AttendancePage() {
           </table>
         </div>
       </Card>
+
+      <Dialog open={draft !== null} onOpenChange={(v) => !v && setDraft(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Request attendance change{draft ? ` — ${draft.staff.name}` : ''}
+            </DialogTitle>
+          </DialogHeader>
+          {draft && (
+            <div className="space-y-4">
+              <p className="text-xs text-gray-500">
+                Saved attendance is locked. Submit your proposed changes — an admin will review.
+              </p>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="text-xs">Status</Label>
+                  <Select
+                    value={draft.status}
+                    onValueChange={(v) => setDraft({ ...draft, status: v as Status })}
+                  >
+                    <SelectTrigger className="h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {STATUS_OPTIONS.map((o) => (
+                        <SelectItem key={o.value} value={o.value}>
+                          {o.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {draft.status === 'half_day' && (
+                  <div>
+                    <Label className="text-xs">Half day</Label>
+                    <Select
+                      value={draft.half_day_period}
+                      onValueChange={(v) => setDraft({ ...draft, half_day_period: v as HalfPeriod })}
+                    >
+                      <SelectTrigger className="h-9">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="first_half">AM</SelectItem>
+                        <SelectItem value="second_half">PM</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                <div>
+                  <Label className="text-xs">Check in</Label>
+                  <Input
+                    type="time"
+                    value={draft.check_in}
+                    onChange={(e) => setDraft({ ...draft, check_in: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Check out</Label>
+                  <Input
+                    type="time"
+                    value={draft.check_out}
+                    onChange={(e) => setDraft({ ...draft, check_out: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Hours</Label>
+                  <Input
+                    type="number"
+                    step="0.25"
+                    min="0"
+                    max="24"
+                    value={draft.hours}
+                    onChange={(e) => setDraft({ ...draft, hours: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs">Notes</Label>
+                  <Input
+                    value={draft.notes}
+                    onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <Label className="text-xs">Reason for change</Label>
+                <Textarea
+                  rows={3}
+                  value={draft.reason}
+                  onChange={(e) => setDraft({ ...draft, reason: e.target.value })}
+                  placeholder="Explain why this change is needed"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setDraft(null)} disabled={submittingDraft}>
+                  Cancel
+                </Button>
+                <Button onClick={submitChangeRequest} disabled={submittingDraft}>
+                  {submittingDraft ? 'Sending...' : 'Send to admin'}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

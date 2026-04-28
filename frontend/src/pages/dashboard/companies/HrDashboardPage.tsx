@@ -1,12 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Users, UserCheck, CalendarCheck, CalendarX, Clock, Banknote, AlertCircle, ArrowRight } from 'lucide-react';
+import {
+  AlertCircle,
+  Bike,
+  CalendarDays,
+  CheckCircle2,
+  Clock,
+  Plane,
+  UserCheck,
+  UserX,
+  Users,
+  XCircle,
+  Banknote,
+} from 'lucide-react';
 import api from '@/lib/api';
-import { formatCurrency } from '@/lib/utils';
-import { StatCard } from '@/components/dashboard/StatCard';
-import { Card } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { formatCurrency, formatDate } from '@/lib/utils';
 
 interface Overview {
   headcount: number;
@@ -24,6 +32,16 @@ interface Overview {
   payroll: { month: string; count: number; total: number; paid: number };
 }
 
+interface AttendanceRow {
+  id: string;
+  staff_id: string;
+  staff?: { id: string; name: string; position?: string };
+  status: 'present' | 'absent' | 'half_day' | 'leave' | 'holiday' | 'weekend';
+  half_day_period?: 'first_half' | 'second_half' | null;
+  check_in?: string | null;
+  check_out?: string | null;
+}
+
 interface PendingLeave {
   id: string;
   staff?: { id: string; name: string };
@@ -33,12 +51,30 @@ interface PendingLeave {
   half_day_period?: string | null;
   leave_type: string;
   reason?: string | null;
-  days_count?: number;
+  days_count?: number | string;
+  status: 'pending' | 'approved' | 'rejected';
+}
+
+const STATUS_BADGE: Record<string, string> = {
+  present: 'bg-emerald-100 text-emerald-700',
+  absent: 'bg-rose-100 text-rose-700',
+  half_day: 'bg-amber-100 text-amber-700',
+  leave: 'bg-sky-100 text-sky-700',
+  holiday: 'bg-purple-100 text-purple-700',
+  weekend: 'bg-gray-100 text-gray-600',
+  pending: 'bg-amber-100 text-amber-700',
+  approved: 'bg-emerald-100 text-emerald-700',
+  rejected: 'bg-rose-100 text-rose-700',
+};
+
+function isRider(s?: { position?: string }): boolean {
+  return (s?.position ?? '').toLowerCase() === 'rider';
 }
 
 export default function HrDashboardPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [todayAttendance, setTodayAttendance] = useState<AttendanceRow[]>([]);
   const [pending, setPending] = useState<PendingLeave[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -48,12 +84,19 @@ export default function HrDashboardPage() {
     (async () => {
       setLoading(true);
       try {
-        const [ov, pl] = await Promise.all([
+        const today = new Date().toISOString().slice(0, 10);
+        const [ov, att, pl] = await Promise.all([
           api.get(`/companies/${companyId}/hr/overview`),
-          api.get(`/companies/${companyId}/leave-requests`, { params: { status: 'pending', per_page: 10 } }),
+          api.get(`/companies/${companyId}/attendance`, {
+            params: { from: today, to: today, per_page: 20 },
+          }),
+          api.get(`/companies/${companyId}/leave-requests`, {
+            params: { status: 'pending', per_page: 6 },
+          }),
         ]);
         if (cancelled) return;
         setOverview(ov.data);
+        setTodayAttendance(att.data?.data ?? []);
         setPending(pl.data?.data ?? []);
       } finally {
         if (!cancelled) setLoading(false);
@@ -64,137 +107,331 @@ export default function HrDashboardPage() {
     };
   }, [companyId]);
 
+  const stats = useMemo(() => {
+    if (!overview) return null;
+    const presentTotal = overview.today.present + overview.today.half_day;
+    const absentTotal = overview.today.absent + overview.today.on_leave;
+    return [
+      {
+        title: 'Total Headcount',
+        value: overview.headcount,
+        icon: Users,
+        gradient: 'from-indigo-500 to-purple-600',
+        sub: `${overview.active} active · ${overview.riders} riders`,
+      },
+      {
+        title: 'Present Today',
+        value: presentTotal,
+        icon: UserCheck,
+        gradient: 'from-emerald-500 to-teal-600',
+        sub: `${overview.today.present} present · ${overview.today.half_day} half day`,
+      },
+      {
+        title: 'Absent / Off',
+        value: absentTotal,
+        icon: UserX,
+        gradient: 'from-rose-500 to-red-600',
+        sub: `${overview.today.absent} absent · ${overview.today.on_leave} on leave`,
+      },
+      {
+        title: 'Pending Leave Requests',
+        value: overview.pending_leaves,
+        icon: Plane,
+        gradient: 'from-amber-500 to-orange-600',
+        sub: overview.pending_leaves > 0 ? 'Awaiting your review' : 'All clear',
+      },
+    ];
+  }, [overview]);
+
+  const presentRiderCount = todayAttendance.filter(
+    (a) => isRider(a.staff) && (a.status === 'present' || a.status === 'half_day'),
+  ).length;
+  const presentStaffCount = todayAttendance.filter(
+    (a) => !isRider(a.staff) && (a.status === 'present' || a.status === 'half_day'),
+  ).length;
+  const totalRiders = overview?.riders ?? 0;
+  const totalStaff = (overview?.active ?? 0) - totalRiders;
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">HR Dashboard</h1>
-        <p className="text-sm text-gray-500">Headcount, attendance, leaves, and payroll at a glance.</p>
+      {/* Hero */}
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 p-8 text-white shadow-xl shadow-indigo-500/30">
+        <div className="absolute right-0 top-0 h-64 w-64 rounded-full bg-white/10 blur-3xl" />
+        <div className="absolute bottom-0 left-0 h-48 w-48 rounded-full bg-pink-500/20 blur-3xl" />
+        <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-purple-100">
+              {new Date().toLocaleDateString(undefined, {
+                weekday: 'long',
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+              })}
+            </p>
+            <h2 className="mt-1 text-3xl font-bold">HR Management Center</h2>
+            <p className="mt-1 text-lg text-purple-100">
+              Track attendance, review leave requests, and manage your staff & riders.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Link
+              to={`/dashboard/companies/${companyId}/attendance`}
+              className="flex items-center gap-2 rounded-xl bg-white/15 px-4 py-2.5 font-medium backdrop-blur transition hover:bg-white/25"
+            >
+              <CalendarDays className="h-5 w-5" /> Mark Attendance
+            </Link>
+            <Link
+              to={`/dashboard/companies/${companyId}/leave-requests`}
+              className="flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 font-medium text-indigo-700 shadow-lg transition hover:bg-purple-50"
+            >
+              <Plane className="h-5 w-5" /> Review Leaves
+            </Link>
+          </div>
+        </div>
       </div>
 
-      {loading && <div className="text-sm text-gray-500">Loading...</div>}
+      {/* Stats */}
+      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+        {(stats ?? []).map((s) => {
+          const Icon = s.icon;
+          return (
+            <div
+              key={s.title}
+              className="rounded-xl border border-gray-100 bg-white p-6 shadow-lg transition-all duration-300 hover:-translate-y-0.5 hover:shadow-2xl"
+            >
+              <div
+                className={`flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br ${s.gradient} shadow-md`}
+              >
+                <Icon className="h-6 w-6 text-white" />
+              </div>
+              <p className="mt-4 text-sm text-gray-600">{s.title}</p>
+              <p className="mt-1 text-3xl font-bold text-gray-900">{loading ? '—' : s.value}</p>
+              <p className="mt-1 text-xs text-gray-500">{s.sub}</p>
+            </div>
+          );
+        })}
+      </div>
 
-      {overview && (
-        <>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <StatCard
-              title="Total Staff"
-              value={String(overview.headcount)}
-              icon={<Users className="h-5 w-5" />}
-              breakdown={[
-                { label: 'Active', value: String(overview.active), tone: 'positive' },
-                { label: 'Riders', value: String(overview.riders) },
-                { label: 'Inactive', value: String(overview.headcount - overview.active), tone: 'neutral' },
-              ]}
-            />
-            <StatCard
-              title={`Attendance — ${overview.today.date}`}
-              value={`${overview.today.present + overview.today.half_day} / ${overview.active}`}
-              icon={<CalendarCheck className="h-5 w-5" />}
-              subtitle="Marked today"
-              breakdown={[
-                { label: 'Present', value: String(overview.today.present), tone: 'positive' },
-                { label: 'Half day', value: String(overview.today.half_day), tone: 'neutral' },
-                { label: 'On leave', value: String(overview.today.on_leave), tone: 'neutral' },
-                { label: 'Absent', value: String(overview.today.absent), tone: 'negative' },
-                { label: 'Unmarked', value: String(overview.today.unmarked), tone: 'neutral' },
-              ]}
-            />
-            <StatCard
-              title="Pending Leave Requests"
-              value={String(overview.pending_leaves)}
-              icon={<AlertCircle className="h-5 w-5" />}
-              subtitle={overview.pending_leaves > 0 ? 'Action needed' : 'All clear'}
-            />
-            <StatCard
-              title={`Payroll — ${overview.payroll.month}`}
-              value={formatCurrency(overview.payroll.total)}
-              icon={<Banknote className="h-5 w-5" />}
-              breakdown={[
-                { label: 'Records', value: String(overview.payroll.count) },
-                { label: 'Paid', value: formatCurrency(overview.payroll.paid), tone: 'positive' },
-                {
-                  label: 'Unpaid',
-                  value: formatCurrency(Math.max(0, overview.payroll.total - overview.payroll.paid)),
-                  tone: 'negative',
-                },
-              ]}
-            />
+      {/* Today's attendance + leave queue */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-lg lg:col-span-2">
+          <div className="flex items-center justify-between border-b border-gray-200 bg-gradient-to-r from-indigo-50/50 to-purple-50/50 p-6">
+            <div>
+              <h3 className="text-lg font-semibold text-gray-900">Today's Attendance</h3>
+              <p className="text-xs text-gray-500">Snapshot for {overview?.today.date ?? ''}</p>
+            </div>
+            <Link
+              to={`/dashboard/companies/${companyId}/attendance`}
+              className="text-sm font-medium text-indigo-600 hover:text-indigo-700"
+            >
+              Open attendance →
+            </Link>
           </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <Card className="p-5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold">Quick links</h2>
-              </div>
-              <div className="mt-3 space-y-2">
-                <QuickLink to={`/dashboard/companies/${companyId}/staff`} icon={<UserCheck className="h-4 w-4" />} label="Staff & Riders" />
-                <QuickLink to={`/dashboard/companies/${companyId}/attendance`} icon={<CalendarCheck className="h-4 w-4" />} label="Mark attendance" />
-                <QuickLink to={`/dashboard/companies/${companyId}/leave-requests`} icon={<Clock className="h-4 w-4" />} label="Leave requests" />
-                <QuickLink to={`/dashboard/companies/${companyId}/salary`} icon={<Banknote className="h-4 w-4" />} label="Salary payments" />
-                <QuickLink to={`/dashboard/companies/${companyId}/hr-reports`} icon={<CalendarX className="h-4 w-4" />} label="HR reports" />
-              </div>
-            </Card>
-
-            <Card className="p-5 lg:col-span-2">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold">Pending leave requests</h2>
-                <Link to={`/dashboard/companies/${companyId}/leave-requests`} className="text-sm text-blue-600 hover:underline">
-                  View all
-                </Link>
-              </div>
-              {pending.length === 0 ? (
-                <p className="mt-3 text-sm text-gray-500">No pending leave requests.</p>
-              ) : (
-                <div className="mt-3 overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="text-left text-xs uppercase text-gray-500">
-                      <tr>
-                        <th className="py-2">Staff</th>
-                        <th className="py-2">From</th>
-                        <th className="py-2">To</th>
-                        <th className="py-2">Type</th>
-                        <th className="py-2">Days</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pending.map((l) => (
-                        <tr key={l.id} className="border-t">
-                          <td className="py-2 font-medium">{l.staff?.name ?? '—'}</td>
-                          <td className="py-2">{l.start_date}</td>
-                          <td className="py-2">{l.end_date}</td>
-                          <td className="py-2 capitalize">
-                            {l.leave_type}
-                            {l.is_half_day && (
-                              <Badge variant="outline" className="ml-2">
-                                ½ {l.half_day_period === 'second_half' ? 'PM' : 'AM'}
-                              </Badge>
-                            )}
-                          </td>
-                          <td className="py-2">{l.days_count ?? '—'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+          <div className="divide-y divide-gray-200">
+            {loading ? (
+              <div className="p-6 text-sm text-gray-500">Loading…</div>
+            ) : todayAttendance.length === 0 ? (
+              <div className="p-6 text-sm text-gray-500">No attendance recorded yet today.</div>
+            ) : (
+              todayAttendance.map((a) => (
+                <div key={a.id} className="flex items-center gap-4 p-4">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 font-semibold text-white">
+                    {(a.staff?.name ?? '?').charAt(0)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate font-medium text-gray-900">{a.staff?.name ?? '—'}</p>
+                      {isRider(a.staff) && (
+                        <Bike className="h-4 w-4 text-orange-500" aria-label="Rider" />
+                      )}
+                    </div>
+                    <p className="truncate text-xs capitalize text-gray-500">
+                      {a.staff?.position ?? '—'}
+                    </p>
+                  </div>
+                  <div className="hidden min-w-[110px] text-right text-xs text-gray-500 sm:block">
+                    {a.check_in ? `In ${a.check_in.slice(0, 5)}` : '—'}
+                    {a.check_out ? ` · Out ${a.check_out.slice(0, 5)}` : ''}
+                  </div>
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${STATUS_BADGE[a.status] ?? ''}`}
+                  >
+                    {a.status.replace('_', ' ')}
+                  </span>
                 </div>
-              )}
-            </Card>
+              ))
+            )}
           </div>
-        </>
+        </div>
+
+        <div className="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-lg">
+          <div className="flex items-center justify-between border-b border-gray-200 bg-gradient-to-r from-amber-50 to-orange-50 p-6">
+            <h3 className="text-lg font-semibold text-gray-900">Pending Leave Requests</h3>
+            <Link
+              to={`/dashboard/companies/${companyId}/leave-requests`}
+              className="text-sm font-medium text-indigo-600 hover:text-indigo-700"
+            >
+              All →
+            </Link>
+          </div>
+          <div className="divide-y divide-gray-200">
+            {loading ? (
+              <div className="p-6 text-sm text-gray-500">Loading…</div>
+            ) : pending.length === 0 ? (
+              <div className="p-6 text-sm text-gray-500">No pending leave requests.</div>
+            ) : (
+              pending.map((l) => (
+                <div key={l.id} className="p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-gray-900">{l.staff?.name ?? '—'}</p>
+                      <p className="text-xs capitalize text-gray-500">
+                        {l.leave_type} · {l.days_count ?? '—'} day
+                        {String(l.days_count) === '1' ? '' : 's'}
+                        {l.is_half_day ? ' (half)' : ''}
+                      </p>
+                      <p className="mt-1 text-xs text-gray-500">
+                        {formatDate(l.start_date)}
+                        {l.end_date !== l.start_date ? ` → ${formatDate(l.end_date)}` : ''}
+                      </p>
+                    </div>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${STATUS_BADGE[l.status] ?? ''}`}
+                    >
+                      {l.status === 'approved' ? (
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="h-3 w-3" /> {l.status}
+                        </span>
+                      ) : l.status === 'rejected' ? (
+                        <span className="inline-flex items-center gap-1">
+                          <XCircle className="h-3 w-3" /> {l.status}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1">
+                          <AlertCircle className="h-3 w-3" /> {l.status}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Quick role breakdown */}
+      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+        <RoleBreakdown
+          title="Staff"
+          icon={Users}
+          count={totalStaff}
+          present={presentStaffCount}
+          gradient="from-indigo-500 to-purple-600"
+        />
+        <RoleBreakdown
+          title="Riders"
+          icon={Bike}
+          count={totalRiders}
+          present={presentRiderCount}
+          gradient="from-orange-500 to-rose-600"
+        />
+      </div>
+
+      {/* Payroll summary */}
+      {overview && (
+        <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-lg">
+          <div className="flex items-center justify-between">
+            <h3 className="flex items-center gap-2 text-lg font-semibold text-gray-900">
+              <Banknote className="h-5 w-5 text-emerald-600" />
+              Payroll — {overview.payroll.month}
+            </h3>
+            <Link
+              to={`/dashboard/companies/${companyId}/salary`}
+              className="text-sm font-medium text-indigo-600 hover:text-indigo-700"
+            >
+              Open payroll →
+            </Link>
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <PayrollStat label="Records" value={String(overview.payroll.count)} />
+            <PayrollStat label="Total" value={formatCurrency(overview.payroll.total)} />
+            <PayrollStat
+              label="Paid"
+              value={formatCurrency(overview.payroll.paid)}
+              tone="text-emerald-600"
+            />
+            <PayrollStat
+              label="Unpaid"
+              value={formatCurrency(Math.max(0, overview.payroll.total - overview.payroll.paid))}
+              tone="text-rose-600"
+            />
+          </div>
+        </div>
       )}
     </div>
   );
 }
 
-function QuickLink({ to, icon, label }: { to: string; icon: React.ReactNode; label: string }) {
+function RoleBreakdown({
+  title,
+  icon: Icon,
+  count,
+  present,
+  gradient,
+}: {
+  title: string;
+  icon: typeof Users;
+  count: number;
+  present: number;
+  gradient: string;
+}) {
+  const pct = count === 0 ? 0 : Math.round((present / count) * 100);
   return (
-    <Link to={to}>
-      <Button variant="outline" className="w-full justify-between">
-        <span className="flex items-center gap-2 text-sm">
-          {icon}
-          {label}
-        </span>
-        <ArrowRight className="h-4 w-4 opacity-50" />
-      </Button>
-    </Link>
+    <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-lg">
+      <div className="flex items-center gap-3">
+        <div
+          className={`flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br ${gradient} shadow`}
+        >
+          <Icon className="h-5 w-5 text-white" />
+        </div>
+        <div className="flex-1">
+          <p className="text-sm text-gray-500">{title}</p>
+          <p className="text-xl font-bold text-gray-900">{count}</p>
+        </div>
+        <div className="text-right">
+          <p className="text-xs text-gray-500">Today</p>
+          <p className="text-lg font-semibold text-emerald-600">{pct}%</p>
+        </div>
+      </div>
+      <div className="mt-4 h-2.5 w-full rounded-full bg-gray-200">
+        <div
+          className={`h-2.5 rounded-full bg-gradient-to-r ${gradient} transition-all duration-500`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <div className="mt-3 flex items-center gap-1 text-xs text-gray-500">
+        <Clock className="h-3.5 w-3.5" /> {present} present right now
+      </div>
+    </div>
+  );
+}
+
+function PayrollStat({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: string;
+  tone?: string;
+}) {
+  return (
+    <div>
+      <div className="text-xs uppercase tracking-wider text-gray-500">{label}</div>
+      <div className={`mt-1 text-lg font-semibold tabular-nums ${tone ?? 'text-gray-900'}`}>
+        {value}
+      </div>
+    </div>
   );
 }

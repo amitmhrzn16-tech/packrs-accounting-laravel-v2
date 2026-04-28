@@ -37,6 +37,7 @@ import LeaveRequestsPage from '@/pages/dashboard/companies/LeaveRequestsPage';
 import StaffReportPage from '@/pages/dashboard/companies/StaffReportPage';
 import HrDashboardPage from '@/pages/dashboard/companies/HrDashboardPage';
 import AttendancePage from '@/pages/dashboard/companies/AttendancePage';
+import AttendanceChangeRequestsPage from '@/pages/dashboard/companies/AttendanceChangeRequestsPage';
 import HrReportsPage from '@/pages/dashboard/companies/HrReportsPage';
 
 // Rider portal
@@ -108,6 +109,7 @@ export default function App() {
           <Route path="companies/:companyId/staff-report" element={<StaffReportPage />} />
           <Route path="companies/:companyId/hr" element={<HrDashboardPage />} />
           <Route path="companies/:companyId/attendance" element={<AttendancePage />} />
+          <Route path="companies/:companyId/attendance/change-requests" element={<AttendanceChangeRequestsPage />} />
           <Route path="companies/:companyId/hr-reports" element={<HrReportsPage />} />
         </Route>
 

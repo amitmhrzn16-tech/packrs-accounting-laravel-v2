@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { Bike, Download, TrendingUp } from 'lucide-react';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 interface AttendanceRow {
@@ -60,6 +62,7 @@ function currentMonth() {
 export default function HrReportsPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [month, setMonth] = useState<string>(currentMonth());
+  const [filter, setFilter] = useState<'all' | 'staff' | 'rider'>('all');
   const [attendance, setAttendance] = useState<AttendanceSummary | null>(null);
   const [leaves, setLeaves] = useState<LeaveSummary | null>(null);
   const [pva, setPva] = useState<PayrollVsAttendance | null>(null);
@@ -89,10 +92,40 @@ export default function HrReportsPage() {
     };
   }, [companyId, month]);
 
+  const filteredRows = useMemo(() => {
+    if (!attendance) return [];
+    const isRider = (r: AttendanceRow) => (r.position ?? '').toLowerCase() === 'rider';
+    return attendance.rows
+      .filter((r) => (filter === 'all' ? true : filter === 'rider' ? isRider(r) : !isRider(r)))
+      .map((r) => {
+        const total =
+          r.counts.present +
+          r.counts.absent +
+          r.counts.half_day +
+          r.counts.leave +
+          r.counts.holiday;
+        const attended = r.counts.present + r.counts.half_day * 0.5;
+        const denominator = total - r.counts.holiday;
+        const rate = denominator <= 0 ? 0 : Math.round((attended / denominator) * 100);
+        return { ...r, total, rate };
+      })
+      .sort((a, b) => b.rate - a.rate);
+  }, [attendance, filter]);
+
   const totals = useMemo(() => {
     if (!attendance) return null;
-    const init = { present: 0, absent: 0, half_day: 0, leave: 0, holiday: 0, weekend: 0, payable: 0 };
-    for (const r of attendance.rows) {
+    const init = {
+      present: 0,
+      absent: 0,
+      half_day: 0,
+      leave: 0,
+      holiday: 0,
+      weekend: 0,
+      payable: 0,
+      attended: 0,
+      denominator: 0,
+    };
+    for (const r of filteredRows) {
       init.present += r.counts.present;
       init.absent += r.counts.absent;
       init.half_day += r.counts.half_day;
@@ -100,22 +133,95 @@ export default function HrReportsPage() {
       init.holiday += r.counts.holiday;
       init.weekend += r.counts.weekend;
       init.payable += r.attendance_payable;
+      init.attended += r.counts.present + r.counts.half_day * 0.5;
+      init.denominator += r.total - r.counts.holiday;
     }
-    return init;
-  }, [attendance]);
+    const rate = init.denominator <= 0 ? 0 : Math.round((init.attended / init.denominator) * 100);
+    return { ...init, rate };
+  }, [attendance, filteredRows]);
+
+  function exportCSV() {
+    const header = ['Name', 'Position', 'Present', 'HalfDay', 'Leave', 'Absent', 'Holiday', 'Days', 'Rate%', 'Payable'];
+    const lines = filteredRows.map((r) =>
+      [
+        r.staff_name,
+        r.position ?? '',
+        r.counts.present,
+        r.counts.half_day,
+        r.counts.leave,
+        r.counts.absent,
+        r.counts.holiday,
+        r.total,
+        r.rate,
+        r.attendance_payable,
+      ]
+        .map((v) => `"${String(v).replace(/"/g, '""')}"`)
+        .join(','),
+    );
+    const csv = [header.join(','), ...lines].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `attendance-${month}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">HR Reports</h1>
-          <p className="text-sm text-gray-500">Attendance, leaves, and payroll vs. attendance for the month.</p>
+      {/* Hero */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 p-6 text-white shadow-xl shadow-indigo-500/30">
+        <div className="flex items-center gap-4">
+          <div className="rounded-xl bg-white/15 p-3 backdrop-blur">
+            <TrendingUp className="h-7 w-7" />
+          </div>
+          <div>
+            <h2 className="text-2xl font-bold">HR Reports</h2>
+            <p className="text-sm text-purple-100">
+              Attendance, leaves, and payroll-vs-attendance for the selected month.
+            </p>
+          </div>
         </div>
+        <Button
+          variant="secondary"
+          onClick={exportCSV}
+          className="bg-white text-indigo-700 hover:bg-purple-50"
+        >
+          <Download className="mr-2 h-4 w-4" /> Export CSV
+        </Button>
+      </div>
+
+      {/* Controls */}
+      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-100 bg-white p-4 shadow">
         <div>
           <Label htmlFor="month" className="text-xs">
             Month
           </Label>
-          <Input id="month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-40" />
+          <Input
+            id="month"
+            type="month"
+            value={month}
+            onChange={(e) => setMonth(e.target.value)}
+            className="mt-1 w-40"
+          />
+        </div>
+
+        <div className="ml-auto flex overflow-hidden rounded-lg border border-gray-300 text-sm">
+          {(['all', 'staff', 'rider'] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setFilter(k)}
+              className={`px-3 py-2 capitalize transition ${
+                filter === k
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-white text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              {k === 'all' ? 'All' : k + 's'}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -129,61 +235,109 @@ export default function HrReportsPage() {
         </TabsList>
 
         <TabsContent value="attendance">
-          <Card className="overflow-hidden p-0">
-            {totals && (
-              <div className="grid grid-cols-2 gap-2 border-b bg-gray-50 p-3 text-xs md:grid-cols-7">
-                <Stat label="Present" value={totals.present} />
-                <Stat label="Half day" value={totals.half_day} />
-                <Stat label="Leave" value={totals.leave} />
-                <Stat label="Absent" value={totals.absent} />
-                <Stat label="Holiday" value={totals.holiday} />
-                <Stat label="Weekend" value={totals.weekend} />
-                <Stat label="Total payable" value={formatCurrency(totals.payable)} />
-              </div>
-            )}
+          {/* Overall stats */}
+          {totals && (
+            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              <OverallCard label="Attendance Rate" value={`${totals.rate}%`} highlight />
+              <OverallCard label="Present" value={totals.present} />
+              <OverallCard label="Half Day" value={totals.half_day} />
+              <OverallCard label="Leave" value={totals.leave} />
+              <OverallCard label="Absent" value={totals.absent} />
+              <OverallCard label="Payable" value={formatCurrency(totals.payable)} />
+            </div>
+          )}
+
+          {/* Per-staff table */}
+          <Card className="overflow-hidden p-0 shadow-lg">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="bg-gray-50 text-left text-xs uppercase text-gray-600">
+                <thead className="bg-gray-50 text-left text-xs uppercase tracking-wider text-gray-500">
                   <tr>
-                    <th className="px-3 py-2">Staff</th>
-                    <th className="px-3 py-2">Position</th>
-                    <th className="px-3 py-2 text-right">Base salary</th>
-                    <th className="px-3 py-2 text-right">Per-day</th>
-                    <th className="px-3 py-2 text-right">Paid days</th>
-                    <th className="px-3 py-2 text-right">Unpaid days</th>
-                    <th className="px-3 py-2 text-right">Payable</th>
-                    <th className="px-3 py-2">Breakdown</th>
+                    <th className="px-4 py-3">Staff</th>
+                    <th className="px-4 py-3">Position</th>
+                    <th className="px-4 py-3 text-right">Present</th>
+                    <th className="px-4 py-3 text-right">Half</th>
+                    <th className="px-4 py-3 text-right">Leave</th>
+                    <th className="px-4 py-3 text-right">Absent</th>
+                    <th className="px-4 py-3 text-right">Days</th>
+                    <th className="px-4 py-3 text-right">Payable</th>
+                    <th className="px-4 py-3 text-right">Rate</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {(attendance?.rows ?? []).map((r) => (
-                    <tr key={r.staff_id} className="border-t">
-                      <td className="px-3 py-2 font-medium">{r.staff_name}</td>
-                      <td className="px-3 py-2 capitalize text-gray-500">{r.position ?? '—'}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(r.base_salary)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(r.per_day_rate)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{r.paid_days}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{r.unpaid_days}</td>
-                      <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                        {formatCurrency(r.attendance_payable)}
-                      </td>
-                      <td className="px-3 py-2 text-xs text-gray-500">
-                        P {r.counts.present} · ½ {r.counts.half_day} · L {r.counts.leave} · A {r.counts.absent} · H{' '}
-                        {r.counts.holiday}
-                      </td>
-                    </tr>
-                  ))}
-                  {(!attendance || attendance.rows.length === 0) && (
+                <tbody className="divide-y divide-gray-200">
+                  {filteredRows.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="p-6 text-center text-gray-500">
+                      <td colSpan={9} className="p-6 text-center text-gray-500">
                         No attendance data for {month}.
                       </td>
                     </tr>
+                  ) : (
+                    filteredRows.map((r) => {
+                      const isRider = (r.position ?? '').toLowerCase() === 'rider';
+                      const rateColor =
+                        r.rate >= 90
+                          ? 'bg-emerald-500'
+                          : r.rate >= 70
+                          ? 'bg-amber-500'
+                          : 'bg-rose-500';
+                      return (
+                        <tr key={r.staff_id} className="hover:bg-gray-50">
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-3">
+                              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 text-xs font-semibold text-white">
+                                {r.staff_name.charAt(0)}
+                              </div>
+                              <div>
+                                <p className="flex items-center gap-1.5 font-medium text-gray-900">
+                                  {r.staff_name}
+                                  {isRider && <Bike className="h-3.5 w-3.5 text-orange-500" />}
+                                </p>
+                                <p className="text-xs text-gray-500">
+                                  {formatCurrency(r.base_salary)} · {r.paid_days} paid days
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 capitalize text-gray-600">
+                            {r.position ?? '—'}
+                          </td>
+                          <td className="px-4 py-3 text-right font-medium text-emerald-600">
+                            {r.counts.present}
+                          </td>
+                          <td className="px-4 py-3 text-right text-amber-600">
+                            {r.counts.half_day}
+                          </td>
+                          <td className="px-4 py-3 text-right text-sky-600">{r.counts.leave}</td>
+                          <td className="px-4 py-3 text-right text-rose-600">
+                            {r.counts.absent}
+                          </td>
+                          <td className="px-4 py-3 text-right text-gray-700">{r.total}</td>
+                          <td className="px-4 py-3 text-right font-semibold tabular-nums">
+                            {formatCurrency(r.attendance_payable)}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="ml-auto inline-flex min-w-[100px] flex-col items-end gap-1">
+                              <span className="text-sm font-bold text-gray-900">{r.rate}%</span>
+                              <div className="h-1.5 w-24 overflow-hidden rounded-full bg-gray-200">
+                                <div
+                                  className={`h-1.5 rounded-full ${rateColor}`}
+                                  style={{ width: `${r.rate}%` }}
+                                />
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
           </Card>
+
+          <p className="mt-2 text-xs text-gray-500">
+            Rate counts present as full attendance and half-day as 0.5; holidays are excluded from the denominator.
+          </p>
         </TabsContent>
 
         <TabsContent value="leaves">
@@ -324,6 +478,35 @@ function Stat({ label, value }: { label: string; value: number | string }) {
     <div>
       <div className="text-[11px] uppercase text-gray-500">{label}</div>
       <div className="text-sm font-semibold tabular-nums">{value}</div>
+    </div>
+  );
+}
+
+function OverallCard({
+  label,
+  value,
+  highlight,
+}: {
+  label: string;
+  value: number | string;
+  highlight?: boolean;
+}) {
+  return (
+    <div
+      className={`rounded-xl border p-4 shadow ${
+        highlight
+          ? 'border-transparent bg-gradient-to-br from-indigo-600 to-purple-600 text-white'
+          : 'border-gray-100 bg-white text-gray-900'
+      }`}
+    >
+      <p
+        className={`text-xs uppercase tracking-wider ${
+          highlight ? 'opacity-90' : 'text-gray-500'
+        }`}
+      >
+        {label}
+      </p>
+      <p className="mt-1 text-2xl font-bold">{value}</p>
     </div>
   );
 }
