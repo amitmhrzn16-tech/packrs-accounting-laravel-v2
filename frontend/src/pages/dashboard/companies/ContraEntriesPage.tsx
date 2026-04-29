@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Repeat, ArrowRight, TrendingDown, TrendingUp } from 'lucide-react';
+import { Plus, Pencil, Trash2, Repeat, ArrowRight, TrendingDown, TrendingUp, Landmark } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -71,6 +71,15 @@ const emptyForm = {
   notes: '',
 };
 
+const emptyBankForm = {
+  account_name: '',
+  bank_name: '',
+  account_number: '',
+  branch: '',
+  account_type: 'savings',
+  opening_balance: '0',
+};
+
 function accountLabel(a?: BankAccount) {
   if (!a) return '—';
   return a.bank_name || a.account_name || a.account_number || `Account ${a.id}`;
@@ -98,6 +107,10 @@ export default function ContraEntriesPage() {
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
   const [balances, setBalances] = useState<Record<string, { label: string; balance: number }>>({});
+  const [bankModalOpen, setBankModalOpen] = useState(false);
+  const [bankSaving, setBankSaving] = useState(false);
+  const [bankForm, setBankForm] = useState(emptyBankForm);
+  const [bankSide, setBankSide] = useState<'from' | 'to' | null>(null);
 
   useEffect(() => {
     loadData();
@@ -273,6 +286,45 @@ export default function ContraEntriesPage() {
       toast.error(err?.response?.data?.message || 'Failed to save entry');
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openCreateBank(side: 'from' | 'to') {
+    setBankSide(side);
+    setBankForm(emptyBankForm);
+    setBankModalOpen(true);
+  }
+
+  async function handleCreateBank(e: React.FormEvent) {
+    e.preventDefault();
+    if (!bankForm.account_name || !bankForm.bank_name || !bankForm.account_number || !bankForm.account_type) {
+      toast.error('Account name, bank name, account number, and account type are required');
+      return;
+    }
+    try {
+      setBankSaving(true);
+      const payload = {
+        account_name: bankForm.account_name,
+        bank_name: bankForm.bank_name,
+        account_number: bankForm.account_number,
+        branch: bankForm.branch || null,
+        account_type: bankForm.account_type,
+        opening_balance: parseFloat(bankForm.opening_balance) || 0,
+      };
+      const res = await api.post(`/companies/${companyId}/bank-accounts`, payload);
+      const created: BankAccount = res.data?.data ?? res.data;
+      setAccounts((prev) => [created, ...prev]);
+      if (bankSide === 'from') {
+        setForm((f) => ({ ...f, from_method: 'bank', from_account_id: String(created.id) }));
+      } else if (bankSide === 'to') {
+        setForm((f) => ({ ...f, to_method: 'bank', to_account_id: String(created.id) }));
+      }
+      toast.success('Bank account created');
+      setBankModalOpen(false);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to create bank account');
+    } finally {
+      setBankSaving(false);
     }
   }
 
@@ -507,18 +559,38 @@ export default function ContraEntriesPage() {
               </div>
               {form.from_method === 'bank' && (
                 <div className="space-y-2">
-                  <Label>From Bank Account</Label>
-                  <Select
-                    value={form.from_account_id}
-                    onValueChange={(v) => setForm({ ...form, from_account_id: v })}
-                  >
-                    <SelectTrigger><SelectValue placeholder="Select account" /></SelectTrigger>
-                    <SelectContent>
-                      {accounts.map((a) => (
-                        <SelectItem key={a.id} value={a.id}>{accountLabel(a)}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <div className="flex items-center justify-between">
+                    <Label>From Bank Account</Label>
+                    <button
+                      type="button"
+                      onClick={() => openCreateBank('from')}
+                      className="text-xs font-medium text-primary hover:underline"
+                    >
+                      + New
+                    </button>
+                  </div>
+                  {accounts.length === 0 ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full justify-start"
+                      onClick={() => openCreateBank('from')}
+                    >
+                      <Landmark className="mr-2 h-4 w-4" /> Add a bank account
+                    </Button>
+                  ) : (
+                    <Select
+                      value={form.from_account_id}
+                      onValueChange={(v) => setForm({ ...form, from_account_id: v })}
+                    >
+                      <SelectTrigger><SelectValue placeholder="Select account" /></SelectTrigger>
+                      <SelectContent>
+                        {accounts.map((a) => (
+                          <SelectItem key={a.id} value={a.id}>{accountLabel(a)}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                 </div>
               )}
             </div>
@@ -541,20 +613,40 @@ export default function ContraEntriesPage() {
               </div>
               {form.to_method === 'bank' && (
                 <div className="space-y-2">
-                  <Label>To Bank Account</Label>
-                  <Select
-                    value={form.to_account_id}
-                    onValueChange={(v) => setForm({ ...form, to_account_id: v })}
-                  >
-                    <SelectTrigger><SelectValue placeholder="Select account" /></SelectTrigger>
-                    <SelectContent>
-                      {accounts
-                        .filter((a) => !(form.from_method === 'bank' && a.id === form.from_account_id))
-                        .map((a) => (
-                          <SelectItem key={a.id} value={a.id}>{accountLabel(a)}</SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
+                  <div className="flex items-center justify-between">
+                    <Label>To Bank Account</Label>
+                    <button
+                      type="button"
+                      onClick={() => openCreateBank('to')}
+                      className="text-xs font-medium text-primary hover:underline"
+                    >
+                      + New
+                    </button>
+                  </div>
+                  {accounts.length === 0 ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full justify-start"
+                      onClick={() => openCreateBank('to')}
+                    >
+                      <Landmark className="mr-2 h-4 w-4" /> Add a bank account
+                    </Button>
+                  ) : (
+                    <Select
+                      value={form.to_account_id}
+                      onValueChange={(v) => setForm({ ...form, to_account_id: v })}
+                    >
+                      <SelectTrigger><SelectValue placeholder="Select account" /></SelectTrigger>
+                      <SelectContent>
+                        {accounts
+                          .filter((a) => !(form.from_method === 'bank' && a.id === form.from_account_id))
+                          .map((a) => (
+                            <SelectItem key={a.id} value={a.id}>{accountLabel(a)}</SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                 </div>
               )}
             </div>
@@ -604,6 +696,87 @@ export default function ContraEntriesPage() {
               </Button>
               <Button type="submit" disabled={saving}>
                 {saving ? 'Saving...' : editingId ? 'Update' : 'Create'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={bankModalOpen} onOpenChange={setBankModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New Bank Account</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreateBank} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Bank Name</Label>
+                <Input
+                  value={bankForm.bank_name}
+                  onChange={(e) => setBankForm({ ...bankForm, bank_name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Account Name</Label>
+                <Input
+                  value={bankForm.account_name}
+                  onChange={(e) => setBankForm({ ...bankForm, account_name: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Account Number</Label>
+                <Input
+                  value={bankForm.account_number}
+                  onChange={(e) => setBankForm({ ...bankForm, account_number: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Branch (optional)</Label>
+                <Input
+                  value={bankForm.branch}
+                  onChange={(e) => setBankForm({ ...bankForm, branch: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Account Type</Label>
+                <Select
+                  value={bankForm.account_type}
+                  onValueChange={(v) => setBankForm({ ...bankForm, account_type: v })}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="savings">Savings</SelectItem>
+                    <SelectItem value="current">Current</SelectItem>
+                    <SelectItem value="fixed">Fixed deposit</SelectItem>
+                    <SelectItem value="other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Opening Balance</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={bankForm.opening_balance}
+                  onChange={(e) => setBankForm({ ...bankForm, opening_balance: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setBankModalOpen(false)} disabled={bankSaving}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={bankSaving}>
+                {bankSaving ? 'Saving...' : 'Create'}
               </Button>
             </div>
           </form>
