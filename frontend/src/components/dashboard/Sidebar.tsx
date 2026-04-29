@@ -30,6 +30,7 @@ import {
   CalendarCheck,
   ClipboardList,
   ClipboardEdit,
+  MessageSquareWarning,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -84,6 +85,17 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
     : [];
 
   const companyLinks = allCompanyLinks.filter((l) => hasFeature(l.feature));
+
+  // Admin-only links bypass the per-module feature gate.
+  const isAdmin = user?.role === 'super_admin' || user?.role === 'company_admin';
+  if (companyId && isAdmin) {
+    companyLinks.push({
+      to: `/dashboard/companies/${companyId}/complaints`,
+      label: 'Complaints',
+      icon: MessageSquareWarning,
+      feature: 'admin_only',
+    });
+  }
 
   return (
     <aside

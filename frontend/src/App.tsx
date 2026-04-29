@@ -34,6 +34,7 @@ import BankReconciliationPage from '@/pages/dashboard/companies/BankReconciliati
 import ContraEntriesPage from '@/pages/dashboard/companies/ContraEntriesPage';
 import CashReconciliationPage from '@/pages/dashboard/companies/CashReconciliationPage';
 import LeaveRequestsPage from '@/pages/dashboard/companies/LeaveRequestsPage';
+import ComplaintsPage from '@/pages/dashboard/companies/ComplaintsPage';
 import StaffReportPage from '@/pages/dashboard/companies/StaffReportPage';
 import HrDashboardPage from '@/pages/dashboard/companies/HrDashboardPage';
 import AttendancePage from '@/pages/dashboard/companies/AttendancePage';
@@ -45,6 +46,7 @@ import RiderLayout from '@/components/rider/RiderLayout';
 import RiderDashboardPage from '@/pages/rider/RiderDashboardPage';
 import RiderCollectionsPage from '@/pages/rider/RiderCollectionsPage';
 import RiderLeavesPage from '@/pages/rider/RiderLeavesPage';
+import RiderComplaintsPage from '@/pages/rider/RiderComplaintsPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -106,6 +108,7 @@ export default function App() {
           <Route path="companies/:companyId/cash-reconciliation" element={<CashReconciliationPage />} />
           <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
           <Route path="companies/:companyId/leave-requests" element={<LeaveRequestsPage />} />
+          <Route path="companies/:companyId/complaints" element={<ComplaintsPage />} />
           <Route path="companies/:companyId/staff-report" element={<StaffReportPage />} />
           <Route path="companies/:companyId/hr" element={<HrDashboardPage />} />
           <Route path="companies/:companyId/attendance" element={<AttendancePage />} />
@@ -118,6 +121,7 @@ export default function App() {
           <Route index element={<RiderDashboardPage />} />
           <Route path="collections" element={<RiderCollectionsPage />} />
           <Route path="leaves" element={<RiderLeavesPage />} />
+          <Route path="complaints" element={<RiderComplaintsPage />} />
         </Route>
 
         <Route path="/" element={<Navigate to="/dashboard" replace />} />

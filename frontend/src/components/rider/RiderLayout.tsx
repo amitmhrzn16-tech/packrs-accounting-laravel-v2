@@ -1,5 +1,5 @@
 import { NavLink, Outlet, Navigate } from 'react-router-dom';
-import { LayoutDashboard, Coins, CalendarOff, LogOut, Bike } from 'lucide-react';
+import { LayoutDashboard, Coins, CalendarOff, LogOut, Bike, MessageSquareWarning } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -8,6 +8,7 @@ const NAV = [
   { to: '/r', end: true, label: 'Dashboard', icon: LayoutDashboard },
   { to: '/r/collections', label: 'Daily Collection', icon: Coins },
   { to: '/r/leaves', label: 'Leave Requests', icon: CalendarOff },
+  { to: '/r/complaints', label: 'Complaints', icon: MessageSquareWarning },
 ];
 
 export default function RiderLayout() {
