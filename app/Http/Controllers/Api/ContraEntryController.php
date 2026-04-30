@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\ContraEntry;
 use App\Models\PaymentMethod;
+use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -77,6 +78,9 @@ class ContraEntryController extends Controller
 
         if ($validated['from_method'] !== 'bank') $validated['from_account_id'] = null;
         if ($validated['to_method'] !== 'bank') $validated['to_account_id'] = null;
+
+        app(PaymentBalanceService::class)
+            ->assertSufficient($companyId, $validated['from_method'], (float) $validated['amount']);
 
         $validated['company_id'] = $companyId;
         $validated['created_by'] = $request->user()->id;
