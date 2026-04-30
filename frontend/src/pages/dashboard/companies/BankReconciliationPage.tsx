@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CircleDashed,
   FileUp,
+  Plus,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
@@ -27,6 +28,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 
 interface BankAccount {
   id: string | number;
@@ -64,6 +71,17 @@ export default function BankReconciliationPage() {
   const [dragOver, setDragOver] = useState(false);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
+
+  const [bankModalOpen, setBankModalOpen] = useState(false);
+  const [bankSaving, setBankSaving] = useState(false);
+  const [bankForm, setBankForm] = useState({
+    account_name: '',
+    bank_name: '',
+    account_number: '',
+    branch: '',
+    account_type: 'savings',
+    opening_balance: '0',
+  });
 
   useEffect(() => {
     loadAccounts();
@@ -137,6 +155,47 @@ export default function BankReconciliationPage() {
     }
   }
 
+  function openCreateBank() {
+    setBankForm({
+      account_name: '',
+      bank_name: '',
+      account_number: '',
+      branch: '',
+      account_type: 'savings',
+      opening_balance: '0',
+    });
+    setBankModalOpen(true);
+  }
+
+  async function handleCreateBank(e: React.FormEvent) {
+    e.preventDefault();
+    if (!bankForm.account_name || !bankForm.bank_name || !bankForm.account_number) {
+      toast.error('Account name, bank name, and account number are required');
+      return;
+    }
+    try {
+      setBankSaving(true);
+      const payload = {
+        account_name: bankForm.account_name,
+        bank_name: bankForm.bank_name,
+        account_number: bankForm.account_number,
+        branch: bankForm.branch || null,
+        account_type: bankForm.account_type,
+        opening_balance: parseFloat(bankForm.opening_balance) || 0,
+      };
+      const res = await api.post(`/companies/${companyId}/bank-accounts`, payload);
+      const created: BankAccount = res.data?.data ?? res.data;
+      setAccounts((prev) => [created, ...prev]);
+      setUploadAccountId(String(created.id));
+      toast.success('Bank account created');
+      setBankModalOpen(false);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to create bank account');
+    } finally {
+      setBankSaving(false);
+    }
+  }
+
   function onDrop(e: React.DragEvent<HTMLDivElement>) {
     e.preventDefault();
     setDragOver(false);
@@ -205,23 +264,38 @@ export default function BankReconciliationPage() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-2">
-                  <Label>Bank Account</Label>
-                  <Select value={uploadAccountId} onValueChange={setUploadAccountId}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select bank account" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {accounts.map((a) => (
-                        <SelectItem key={String(a.id)} value={String(a.id)}>
-                          {a.bank_name || a.account_name || a.account_number || `Account ${a.id}`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {accounts.length === 0 && (
-                    <p className="text-xs text-orange-600">
-                      No bank accounts found. Add one via Banking settings first.
-                    </p>
+                  <div className="flex items-center justify-between">
+                    <Label>Bank Account</Label>
+                    <button
+                      type="button"
+                      onClick={openCreateBank}
+                      className="text-xs font-medium text-primary hover:underline"
+                    >
+                      + New
+                    </button>
+                  </div>
+                  {accounts.length === 0 ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full justify-start"
+                      onClick={openCreateBank}
+                    >
+                      <Plus className="mr-2 h-4 w-4" /> Add a bank account to import to
+                    </Button>
+                  ) : (
+                    <Select value={uploadAccountId} onValueChange={setUploadAccountId}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select bank account" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {accounts.map((a) => (
+                          <SelectItem key={String(a.id)} value={String(a.id)}>
+                            {a.bank_name || a.account_name || a.account_number || `Account ${a.id}`}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   )}
                 </div>
                 <div className="flex items-end">
@@ -371,6 +445,87 @@ export default function BankReconciliationPage() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      <Dialog open={bankModalOpen} onOpenChange={setBankModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New Bank Account</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreateBank} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Bank Name</Label>
+                <Input
+                  value={bankForm.bank_name}
+                  onChange={(e) => setBankForm({ ...bankForm, bank_name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Account Name</Label>
+                <Input
+                  value={bankForm.account_name}
+                  onChange={(e) => setBankForm({ ...bankForm, account_name: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Account Number</Label>
+                <Input
+                  value={bankForm.account_number}
+                  onChange={(e) => setBankForm({ ...bankForm, account_number: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Branch (optional)</Label>
+                <Input
+                  value={bankForm.branch}
+                  onChange={(e) => setBankForm({ ...bankForm, branch: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Account Type</Label>
+                <Select
+                  value={bankForm.account_type}
+                  onValueChange={(v) => setBankForm({ ...bankForm, account_type: v })}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="savings">Savings</SelectItem>
+                    <SelectItem value="current">Current</SelectItem>
+                    <SelectItem value="fixed">Fixed deposit</SelectItem>
+                    <SelectItem value="other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Opening Balance</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={bankForm.opening_balance}
+                  onChange={(e) => setBankForm({ ...bankForm, opening_balance: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setBankModalOpen(false)} disabled={bankSaving}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={bankSaving}>
+                {bankSaving ? 'Saving...' : 'Create'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
