@@ -44,6 +44,8 @@ import {
 } from '@/components/ui/select';
 import { SUPPORTED_CURRENCIES } from '@/lib/utils';
 import { FEATURE_LABELS } from '@/lib/company-features';
+import { BankAccountsManager } from '@/components/dashboard/BankAccountsManager';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 
 interface CompanySettings {
   id: number;
@@ -148,6 +150,8 @@ export default function SettingsPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { user: currentUser } = useAuth();
   const isSuperAdmin = currentUser?.role === 'super_admin';
+  const { has: hasFeature } = useCompanyFeatures(companyId);
+  const bankReconAvailable = hasFeature('bank_recon');
   const [company, setCompany] = useState<CompanySettings | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -309,6 +313,7 @@ export default function SettingsPage() {
           <TabsTrigger value="payroll">Payroll &amp; Cash</TabsTrigger>
           <TabsTrigger value="categories">Categories</TabsTrigger>
           <TabsTrigger value="payment-methods">Payment Methods</TabsTrigger>
+          {bankReconAvailable && <TabsTrigger value="banking">Banking</TabsTrigger>}
           {isSuperAdmin && <TabsTrigger value="integrations">Integrations</TabsTrigger>}
           {isSuperAdmin && <TabsTrigger value="permissions">Permissions</TabsTrigger>}
         </TabsList>
@@ -507,6 +512,13 @@ export default function SettingsPage() {
         <TabsContent value="payment-methods">
           <PaymentMethodsTab companyId={companyId!} />
         </TabsContent>
+
+        {/* Banking — bank account CRUD, gated on the bank_recon module */}
+        {bankReconAvailable && (
+          <TabsContent value="banking">
+            <BankAccountsManager companyId={companyId} />
+          </TabsContent>
+        )}
 
         {/* Integrations (super_admin only) */}
         {isSuperAdmin && (
