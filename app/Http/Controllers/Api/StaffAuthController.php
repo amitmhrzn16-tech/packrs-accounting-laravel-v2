@@ -19,7 +19,8 @@ class StaffAuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        $staff = Staff::where('email', $data['email'])->first();
+        $email = strtolower(trim($data['email']));
+        $staff = Staff::whereRaw('LOWER(email) = ?', [$email])->first();
 
         if (! $staff || ! $staff->can_login || ! $staff->password || ! Hash::check($data['password'], $staff->password)) {
             throw ValidationException::withMessages([
