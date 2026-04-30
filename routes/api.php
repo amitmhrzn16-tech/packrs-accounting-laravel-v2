@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\ChatController;
 use App\Http\Controllers\Api\CodCashoutController;
 use App\Http\Controllers\Api\CommentController;
+use App\Http\Controllers\Api\ComplaintController;
 use App\Http\Controllers\Api\CompanyController;
 use App\Http\Controllers\Api\CompanyModuleController;
 use App\Http\Controllers\Api\CompanyRoleController;
@@ -74,6 +75,8 @@ Route::middleware('auth:staff')->group(function () {
     Route::post('/rider/daily-collections', [DailyCollectionController::class, 'riderStore']);
     Route::get('/rider/leave-requests', [LeaveRequestController::class, 'riderIndex']);
     Route::post('/rider/leave-requests', [LeaveRequestController::class, 'riderStore']);
+    Route::get('/rider/complaints', [ComplaintController::class, 'riderIndex']);
+    Route::post('/rider/complaints', [ComplaintController::class, 'riderStore']);
 
     // Rider-self read-only views of admin-recorded entries.
     Route::get('/rider/daily-cash', [RiderSelfController::class, 'dailyCash']);
@@ -305,6 +308,15 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::post('/attendance/bulk', [AttendanceController::class, 'bulkUpsert'])->middleware('feature:attendance,add');
                     Route::put('/attendance/{id}', [AttendanceController::class, 'update'])->middleware('feature:attendance,edit');
                     Route::delete('/attendance/{id}', [AttendanceController::class, 'destroy'])->middleware('feature:attendance,delete');
+                });
+
+                // === Complaints (staff/rider lodge → admin only sees) ===
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/complaints', [ComplaintController::class, 'index']);
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/complaints/{id}/review', [ComplaintController::class, 'review']);
+                    Route::delete('/complaints/{id}', [ComplaintController::class, 'destroy']);
                 });
 
                 // === Attendance change requests (lock-override workflow) ===
