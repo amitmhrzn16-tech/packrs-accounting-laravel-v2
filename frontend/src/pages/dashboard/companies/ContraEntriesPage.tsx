@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Repeat, ArrowRight, TrendingDown, TrendingUp, Landmark } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -96,6 +97,9 @@ function endpointLabel(method: string | undefined, account?: BankAccount): strin
 
 export default function ContraEntriesPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
+  const canViewBankRecon = can('bank_recon', 'view');
+  const canViewCodCashout = can('cod_cashout', 'view');
   const [entries, setEntries] = useState<ContraEntry[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [methods, setMethods] = useState<PaymentMethodOption[]>(DEFAULT_METHODS);
@@ -113,8 +117,9 @@ export default function ContraEntriesPage() {
   const [bankSide, setBankSide] = useState<'from' | 'to' | null>(null);
 
   useEffect(() => {
+    if (featuresLoading) return;
     loadData();
-  }, [companyId]);
+  }, [companyId, featuresLoading, canViewBankRecon, canViewCodCashout]);
 
   useEffect(() => {
     if (!companyId) return;
@@ -148,9 +153,12 @@ export default function ContraEntriesPage() {
   async function loadData() {
     try {
       setIsLoading(true);
+      const skipArr = Promise.resolve([] as any[]);
       const [entryRows, accRows, methodsRes, dailyCashRows, codRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/contra-entries`),
-        fetchAllPages<any>(`/companies/${companyId}/bank-accounts`),
+        canViewBankRecon
+          ? fetchAllPages<any>(`/companies/${companyId}/bank-accounts`)
+          : skipArr,
         api.get(`/companies/${companyId}/payment-methods`).catch(() => null),
         // Daily cash entries are COD collection — surfaced here as
         // synthetic transfers from "cod_collection" → the bucket the
@@ -158,7 +166,9 @@ export default function ContraEntriesPage() {
         fetchAllPages<any>(`/companies/${companyId}/daily-cash`).catch(() => [] as any[]),
         // COD cashouts pay vendors back from a method bucket — also a
         // movement for this view.
-        fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`).catch(() => [] as any[]),
+        canViewCodCashout
+          ? fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`).catch(() => [] as any[])
+          : skipArr,
       ]);
 
       const dcAsContra: ContraEntry[] = (dailyCashRows ?? []).flatMap((dc: any) => {

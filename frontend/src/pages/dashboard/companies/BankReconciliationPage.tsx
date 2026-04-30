@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
@@ -54,6 +55,8 @@ interface BankTransaction {
 
 export default function BankReconciliationPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
+  const canView = can('bank_recon', 'view');
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [transactions, setTransactions] = useState<BankTransaction[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -84,8 +87,13 @@ export default function BankReconciliationPage() {
   });
 
   useEffect(() => {
+    if (featuresLoading) return;
+    if (!canView) {
+      setIsLoading(false);
+      return;
+    }
     loadAccounts();
-  }, [companyId]);
+  }, [companyId, featuresLoading, canView]);
 
   useEffect(() => {
     setPage(1);
@@ -97,8 +105,10 @@ export default function BankReconciliationPage() {
   );
 
   useEffect(() => {
+    if (featuresLoading) return;
+    if (!canView) return;
     loadTransactions();
-  }, [companyId, filters]);
+  }, [companyId, filters, featuresLoading, canView]);
 
   async function loadAccounts() {
     try {

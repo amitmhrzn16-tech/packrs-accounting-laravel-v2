@@ -54,7 +54,8 @@ const emptyForm = {
 };
 
 export function BankAccountsManager({ companyId, onChange }: Props) {
-  const { can } = useCompanyFeatures(companyId);
+  const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
+  const canView = can('bank_recon', 'view');
   const canAdd = can('bank_recon', 'add');
   const canEdit = can('bank_recon', 'edit');
   const canDelete = can('bank_recon', 'delete');
@@ -67,8 +68,13 @@ export function BankAccountsManager({ companyId, onChange }: Props) {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (companyId) load();
-  }, [companyId]);
+    if (!companyId || featuresLoading) return;
+    if (!canView) {
+      setLoading(false);
+      return;
+    }
+    load();
+  }, [companyId, featuresLoading, canView]);
 
   async function load() {
     try {
