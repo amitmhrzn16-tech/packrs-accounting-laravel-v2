@@ -87,7 +87,21 @@ class PaymentBalanceService
             ->where('payment_method', $methodKey)
             ->sum('net_amount');
 
-        return (float) $pm->opening_balance + $income + $dailyCash - $expense - $cod - $advances - $salary;
+        // Contra entries move money between method buckets — outflow on the
+        // `from_method` side, inflow on the `to_method` side. Skipping these
+        // makes the Contra Entries page show stale balances and falsely flag
+        // valid transfers as "exceeds available balance".
+        $contraIn = (float) DB::table('contra_entries')
+            ->where('company_id', $companyId)
+            ->where('to_method', $methodKey)
+            ->sum('amount');
+
+        $contraOut = (float) DB::table('contra_entries')
+            ->where('company_id', $companyId)
+            ->where('from_method', $methodKey)
+            ->sum('amount');
+
+        return (float) $pm->opening_balance + $income + $dailyCash + $contraIn - $expense - $cod - $advances - $salary - $contraOut;
     }
 
     public function assertSufficient(string $companyId, ?string $methodKey, float $amount): void

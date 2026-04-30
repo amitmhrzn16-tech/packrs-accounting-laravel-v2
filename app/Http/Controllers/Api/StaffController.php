@@ -99,9 +99,19 @@ class StaffController extends Controller
         $validated['is_active'] = true;
         $validated['created_by'] = $request->user()->id;
 
+        if (!empty($validated['email'])) {
+            $validated['email'] = strtolower(trim($validated['email']));
+        }
+
         if (empty($validated['password'])) {
             unset($validated['password']);
             $validated['can_login'] = false;
+        } else {
+            // Setting a password implies the admin wants this person to be
+            // able to log in — silently saving a hashed password while
+            // can_login stays false makes the rider portal reject the
+            // credentials with "Invalid email or password".
+            $validated['can_login'] = true;
         }
 
         $staff = Staff::create($validated);
@@ -155,8 +165,19 @@ class StaffController extends Controller
             'password' => 'sometimes|nullable|string|min:6',
         ]);
 
-        if (array_key_exists('password', $validated) && empty($validated['password'])) {
-            unset($validated['password']);
+        if (array_key_exists('email', $validated) && !empty($validated['email'])) {
+            $validated['email'] = strtolower(trim($validated['email']));
+        }
+
+        if (array_key_exists('password', $validated)) {
+            if (empty($validated['password'])) {
+                unset($validated['password']);
+            } else {
+                // Match the create flow: a fresh password set by the admin
+                // turns on rider-portal access, otherwise the staff guard
+                // refuses the login at the can_login short-circuit.
+                $validated['can_login'] = true;
+            }
         }
 
         $staff->update($validated);
