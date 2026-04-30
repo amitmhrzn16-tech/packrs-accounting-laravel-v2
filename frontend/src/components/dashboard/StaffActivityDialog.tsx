@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Coins, TrendingDown, Banknote, HandCoins } from 'lucide-react';
+import { Coins, TrendingDown, Banknote, HandCoins, MessageSquareWarning } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
@@ -24,11 +25,14 @@ interface Props {
 }
 
 export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Props) {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'super_admin' || user?.role === 'company_admin';
   const [loading, setLoading] = useState(false);
   const [dailyCash, setDailyCash] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any[]>([]);
   const [salaries, setSalaries] = useState<any[]>([]);
   const [advances, setAdvances] = useState<any[]>([]);
+  const [complaints, setComplaints] = useState<any[]>([]);
 
   useEffect(() => {
     if (!open || !companyId || !staff) return;
@@ -36,17 +40,21 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
     setLoading(true);
     (async () => {
       try {
-        const [dc, ex, sal, adv] = await Promise.all([
+        const [dc, ex, sal, adv, comp] = await Promise.all([
           fetchAllPages<any>(`/companies/${companyId}/daily-cash`, { staff_id: String(staff.id) }).catch(() => [] as any[]),
           fetchAllPages<any>(`/companies/${companyId}/transactions`, { type: 'expense', staff_id: String(staff.id) }).catch(() => [] as any[]),
           fetchAllPages<any>(`/companies/${companyId}/salary-payments`, { staff_id: String(staff.id) }).catch(() => [] as any[]),
           fetchAllPages<any>(`/companies/${companyId}/advance-payments`, { staff_id: String(staff.id) }).catch(() => [] as any[]),
+          isAdmin
+            ? fetchAllPages<any>(`/companies/${companyId}/complaints`, { staff_id: String(staff.id) }).catch(() => [] as any[])
+            : Promise.resolve([] as any[]),
         ]);
         if (cancelled) return;
         setDailyCash(dc);
         setExpenses(ex);
         setSalaries(sal);
         setAdvances(adv);
+        setComplaints(comp);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -54,7 +62,7 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
     return () => {
       cancelled = true;
     };
-  }, [open, companyId, staff]);
+  }, [open, companyId, staff, isAdmin]);
 
   const totals = useMemo(() => {
     const dailyCashTotal = dailyCash.reduce((s, r) => s + Number(r.amount ?? 0), 0);
@@ -62,8 +70,9 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
     const salaryTotal = salaries.reduce((s, r) => s + Number(r.net_amount ?? r.net_salary ?? 0), 0);
     const advanceGiven = advances.reduce((s, r) => s + Number(r.amount ?? 0), 0);
     const advanceOutstanding = advances.reduce((s, r) => s + Number(r.remaining ?? 0), 0);
-    return { dailyCashTotal, expenseTotal, salaryTotal, advanceGiven, advanceOutstanding };
-  }, [dailyCash, expenses, salaries, advances]);
+    const openComplaints = complaints.filter((c) => c.status === 'open').length;
+    return { dailyCashTotal, expenseTotal, salaryTotal, advanceGiven, advanceOutstanding, openComplaints };
+  }, [dailyCash, expenses, salaries, advances, complaints]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -105,6 +114,14 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
                 subtitle={`${formatCurrency(totals.advanceOutstanding)} outstanding`}
                 icon={<HandCoins className={`h-4 w-4 ${totals.advanceOutstanding > 0 ? 'text-amber-500' : 'text-muted-foreground'}`} />}
               />
+              {isAdmin && (
+                <StatCard
+                  title="Complaints"
+                  value={String(complaints.length)}
+                  subtitle={totals.openComplaints > 0 ? `${totals.openComplaints} open` : 'all addressed'}
+                  icon={<MessageSquareWarning className={`h-4 w-4 ${totals.openComplaints > 0 ? 'text-red-500' : 'text-muted-foreground'}`} />}
+                />
+              )}
             </div>
 
             <Section title="Daily Cash" rows={dailyCash} cols={[
@@ -135,6 +152,24 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
               { label: 'Outstanding', align: 'right', render: (r) => formatCurrency(Number(r.remaining ?? 0)) },
               { label: 'Status', render: (r) => <Badge variant={r.status === 'recovered' ? 'default' : r.status === 'partial' ? 'secondary' : 'destructive'}>{r.status}</Badge> },
             ]} />
+
+            {isAdmin && (
+              <Section title="Complaints" rows={complaints} cols={[
+                { label: 'Date', render: (r) => formatDate(r.created_at) },
+                { label: 'Subject', render: (r) => r.subject ?? '—' },
+                { label: 'Category', render: (r) => <span className="capitalize">{r.category ?? '—'}</span> },
+                { label: 'Priority', render: (r) => (
+                  <Badge variant={r.priority === 'high' ? 'destructive' : r.priority === 'low' ? 'outline' : 'secondary'}>
+                    {r.priority}
+                  </Badge>
+                ) },
+                { label: 'Status', render: (r) => (
+                  <Badge variant={r.status === 'resolved' ? 'default' : r.status === 'dismissed' ? 'destructive' : r.status === 'acknowledged' ? 'secondary' : 'outline'}>
+                    {r.status}
+                  </Badge>
+                ) },
+              ]} />
+            )}
           </div>
         )}
       </DialogContent>
