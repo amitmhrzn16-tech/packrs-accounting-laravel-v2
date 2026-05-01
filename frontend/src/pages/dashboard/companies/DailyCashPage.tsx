@@ -48,6 +48,7 @@ interface DailyCash {
   description: string;
   lines?: Array<{ payment_method?: string; category?: string; description?: string; amount: number }>;
   status: 'pending' | 'approved' | 'rejected';
+  daily_collection_id?: string | null;
 }
 
 interface Staff {
@@ -465,6 +466,18 @@ export default function DailyCashPage() {
                               { label: 'Amount', value: formatCurrency(Number(d.amount)) },
                               { label: 'Description', value: d.description || '—' },
                             ]}
+                            extraAttachments={
+                              d.daily_collection_id
+                                ? [
+                                    {
+                                      label: "Rider's submission attachments",
+                                      entityType: 'daily_collections',
+                                      entityId: d.daily_collection_id,
+                                      emptyText: 'Rider submitted no attachments.',
+                                    },
+                                  ]
+                                : undefined
+                            }
                           />
                           <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={() => handleDelete(d.id)}>
                             <Trash2 className="h-3.5 w-3.5" />

@@ -83,6 +83,12 @@ Route::middleware('auth:staff')->group(function () {
     Route::get('/rider/salary-payments', [RiderSelfController::class, 'salaryPayments']);
     Route::get('/rider/advance-payments', [RiderSelfController::class, 'advances']);
     Route::get('/rider/attendance', [AttendanceController::class, 'riderIndex']);
+
+    // Riders need to attach proof (cash count photos, deposit slips) when
+    // submitting daily collections + leave requests, so we expose the same
+    // upload/list endpoints scoped to the staff guard.
+    Route::post('/upload', [UploadController::class, 'upload'])->middleware('throttle:api-write');
+    Route::get('/attachments', [UploadController::class, 'attachments'])->middleware('throttle:api-read');
 });
 
 // ===== PROTECTED ROUTES =====

@@ -199,11 +199,12 @@ export default function RiderCollectionsPage() {
       </Card>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[90svh] max-w-lg flex-col gap-0 p-0">
+          <DialogHeader className="border-b px-6 py-4">
             <DialogTitle>New Daily Collection</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="flex flex-1 min-h-0 flex-col">
+            <div className="flex-1 overflow-y-auto space-y-4 px-6 py-4">
             <div className="space-y-2">
               <Label>Date</Label>
               <Input
@@ -299,7 +300,8 @@ export default function RiderCollectionsPage() {
                 onPendingChange={setPendingFiles}
               />
             </div>
-            <div className="flex justify-end gap-2">
+            </div>
+            <div className="sticky bottom-0 flex justify-end gap-2 border-t bg-background px-6 py-3">
               <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={saving}>
                 Cancel
               </Button>

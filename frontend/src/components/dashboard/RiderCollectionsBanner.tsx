@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import AttachmentsList from '@/components/AttachmentsList';
 
 interface Collection {
   id: string;
@@ -191,7 +192,20 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                   <div>Parcels: <strong>{reviewing.row.total_parcels}</strong></div>
                   <div>Delivered / Returned: <strong>{reviewing.row.delivery_count} / {reviewing.row.return_count}</strong></div>
                 </div>
+                {reviewing.row.notes && (
+                  <div className="mt-2 border-t pt-2 text-xs">
+                    <span className="font-medium text-muted-foreground">Notes: </span>
+                    <span>{reviewing.row.notes}</span>
+                  </div>
+                )}
               </div>
+            )}
+            {reviewing && (
+              <AttachmentsList
+                entityType="daily_collections"
+                entityId={reviewing.row.id}
+                emptyText="No attachments uploaded with this submission."
+              />
             )}
             <div className="space-y-2">
               <Label>Comment (optional)</Label>
