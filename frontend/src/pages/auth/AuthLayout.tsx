@@ -8,7 +8,7 @@ interface AuthLayoutProps {
 
 export default function AuthLayout({ title, subtitle, children }: AuthLayoutProps) {
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-[100svh] flex-col lg:flex-row">
       {/* Left panel — Branding (hidden on small screens) */}
       <div className="auth-left-panel relative hidden w-1/2 overflow-hidden bg-gradient-to-br from-indigo-600 via-indigo-500 to-violet-700 lg:flex">
         <div className="absolute left-10 top-20 h-72 w-72 rounded-full bg-white/10 blur-3xl" />
@@ -43,17 +43,17 @@ export default function AuthLayout({ title, subtitle, children }: AuthLayoutProp
       </div>
 
       {/* Right panel — Form */}
-      <div className="flex w-full items-center justify-center bg-slate-50 px-6 py-12 lg:w-1/2">
-        <div className="w-full max-w-md space-y-6">
+      <div className="flex w-full flex-1 items-center justify-center bg-slate-50 px-4 py-8 sm:px-6 sm:py-12 lg:w-1/2">
+        <div className="w-full max-w-md space-y-5 sm:space-y-6">
           <div className="auth-mobile-brand text-center lg:hidden">
             <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-700 text-white">
               <span className="text-lg font-bold">P</span>
             </div>
-            <h2 className="text-xl font-bold">Packrs Accounting</h2>
+            <h2 className="text-lg font-bold sm:text-xl">Packrs Accounting</h2>
           </div>
 
           <div>
-            <h1 className="text-2xl font-bold">{title}</h1>
+            <h1 className="text-xl font-bold sm:text-2xl">{title}</h1>
             {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
           </div>
 

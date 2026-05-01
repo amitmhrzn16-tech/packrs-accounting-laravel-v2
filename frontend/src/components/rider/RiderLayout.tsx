@@ -33,7 +33,10 @@ function useMonthlyAttendance(): AttendanceSummary | null {
         const now = new Date();
         const from = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
         const to = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
-        const res = await api.get('/rider/attendance', { params: { from, to, per_page: 200 } });
+        const res = await api.get('/rider/attendance', {
+          params: { from, to, per_page: 200 },
+          _skipAuthRedirect: true,
+        } as any);
         if (cancelled) return;
         const rows: any[] = res.data?.data ?? [];
         const present = rows.filter((r) => r.status === 'present').length;

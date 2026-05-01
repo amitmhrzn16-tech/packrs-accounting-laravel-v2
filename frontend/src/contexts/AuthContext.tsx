@@ -31,16 +31,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
 
   // Boot: ask the server who we are. Try user session first, fall back to staff
-  // (rider) session. A 401 from both is expected when fully logged out.
+  // (rider) session. A 401 from both is expected when fully logged out, so
+  // these probes opt out of the global redirect.
   useEffect(() => {
     (async () => {
       try {
-        const res = await api.get('/auth/me');
+        const res = await api.get('/auth/me', { _skipAuthRedirect: true } as any);
         setUser(res.data);
         localStorage.setItem('user', JSON.stringify(res.data));
       } catch {
         try {
-          const staffRes = await api.get('/auth/staff/me');
+          const staffRes = await api.get('/auth/staff/me', { _skipAuthRedirect: true } as any);
           setUser(staffRes.data);
           localStorage.setItem('user', JSON.stringify(staffRes.data));
         } catch {
@@ -55,9 +56,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = async (email: string, password: string, totp_code?: string) => {
     await ensureCsrf();
     // Try the regular user login first; if creds don't match a User row,
-    // fall back to the Staff (rider) login endpoint.
+    // fall back to the Staff (rider) login endpoint. The first attempt
+    // skips the global 401 redirect (we expect it to fail for staff) and
+    // surfaces 429 messages with their actual retry hint.
     try {
-      const res = await api.post('/auth/login', { email, password, totp_code });
+      const res = await api.post(
+        '/auth/login',
+        { email, password, totp_code },
+        { _skipAuthRedirect: true } as any,
+      );
       if (res.status === 202 && res.data?.two_factor_required) {
         const err: any = new Error('two_factor_required');
         err.two_factor_required = true;
@@ -69,11 +76,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err: any) {
       if (err?.two_factor_required) throw err;
       const status = err?.response?.status;
+      // 429: surface the throttle message; do not fire the staff-login fall
+      // through because that would burn another token from the same bucket.
+      if (status === 429) throw err;
       // Only fall through on auth/validation errors — surface 5xx etc.
       if (status !== 401 && status !== 403 && status !== 422) throw err;
     }
 
-    const res = await api.post('/auth/staff/login', { email, password });
+    const res = await api.post(
+      '/auth/staff/login',
+      { email, password },
+      { _skipAuthRedirect: true } as any,
+    );
     setUser(res.data);
     localStorage.setItem('user', JSON.stringify(res.data));
   };

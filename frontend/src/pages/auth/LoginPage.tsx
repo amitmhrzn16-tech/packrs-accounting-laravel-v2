@@ -23,8 +23,33 @@ export default function LoginPage() {
     try {
       await login(email, password);
       navigate('/dashboard');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Invalid email or password');
+    } catch (err: any) {
+      // Surface the server-provided message — 429 throttle, 422 validation,
+      // 503 maintenance, etc. — instead of always saying "invalid credentials".
+      const status = err?.response?.status;
+      const userMessage = err?.userMessage as string | undefined;
+      const serverMessage =
+        err?.response?.data?.errors?.email?.[0] ??
+        err?.response?.data?.message;
+      let msg: string;
+      if (userMessage) {
+        msg = userMessage;
+      } else if (status === 429) {
+        const retryAfter = Number(err?.response?.headers?.['retry-after'] ?? 0);
+        const wait = retryAfter > 0 ? `${retryAfter} second${retryAfter === 1 ? '' : 's'}` : 'a minute';
+        msg = `Too many login attempts. Please wait ${wait} and try again.`;
+      } else if (serverMessage) {
+        msg = serverMessage;
+      } else if (status === 401 || status === 422) {
+        msg = 'Invalid email or password.';
+      } else if (status >= 500) {
+        msg = 'The server is having trouble right now. Please try again in a moment.';
+      } else if (err instanceof Error && err.message) {
+        msg = err.message;
+      } else {
+        msg = 'Could not sign in. Please try again.';
+      }
+      toast.error(msg);
     } finally {
       setIsLoading(false);
     }
@@ -32,18 +57,23 @@ export default function LoginPage() {
 
   return (
     <AuthLayout title="Welcome back" subtitle="Sign in to your account to continue">
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <div className="space-y-2">
           <Label htmlFor="email">Email</Label>
           <Input
             id="email"
             type="email"
+            inputMode="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="you@example.com"
             autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             disabled={isLoading}
             required
+            className="h-11 text-base sm:h-10 sm:text-sm"
           />
         </div>
         <div className="space-y-2">
@@ -63,20 +93,25 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               autoComplete="current-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               disabled={isLoading}
               required
+              className="h-11 pr-12 text-base sm:h-10 sm:text-sm"
             />
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
               tabIndex={-1}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
         </div>
-        <Button type="submit" className="w-full" disabled={isLoading}>
+        <Button type="submit" className="h-11 w-full text-base sm:h-10 sm:text-sm" disabled={isLoading}>
           {isLoading ? (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           ) : (
