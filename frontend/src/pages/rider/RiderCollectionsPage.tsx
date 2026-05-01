@@ -162,7 +162,7 @@ export default function RiderCollectionsPage() {
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Delivered</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Returned</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay QR</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Total</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Comment</th>
@@ -266,7 +266,7 @@ export default function RiderCollectionsPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label>Fonepay In</Label>
+                <Label>Fonepay QR In</Label>
                 <Input
                   type="number"
                   step="0.01"
