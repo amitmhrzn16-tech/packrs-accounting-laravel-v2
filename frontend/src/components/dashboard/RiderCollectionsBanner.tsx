@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, XCircle, Coins, Bike } from 'lucide-react';
+import { CheckCircle2, XCircle, Coins, Bike, Eye, Pencil } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import {
@@ -15,6 +16,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import AttachmentsList from '@/components/AttachmentsList';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { useCanApprove } from '@/contexts/AuthContext';
 
 interface Collection {
   id: string;
@@ -37,18 +40,53 @@ interface Props {
   onChanged?: () => void | Promise<void>;
 }
 
+type EditForm = {
+  date: string;
+  total_parcels: string;
+  parcel_amount: string;
+  delivery_count: string;
+  return_count: string;
+  cash_in: string;
+  fonepay_in: string;
+  notes: string;
+};
+
+function toEditForm(c: Collection): EditForm {
+  return {
+    date: (c.date ?? '').slice(0, 10),
+    total_parcels: String(c.total_parcels ?? ''),
+    parcel_amount: String(c.parcel_amount ?? ''),
+    delivery_count: String(c.delivery_count ?? ''),
+    return_count: String(c.return_count ?? ''),
+    cash_in: String(c.cash_in ?? ''),
+    fonepay_in: String(c.fonepay_in ?? ''),
+    notes: c.notes ?? '',
+  };
+}
+
 export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
+  const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
+  const roleCanApprove = useCanApprove();
+  const canView = can('daily_cash', 'view');
+  const canEdit = can('daily_cash', 'edit');
+  const canApprove = roleCanApprove && can('daily_cash', 'approve');
+
   const [rows, setRows] = useState<Collection[]>([]);
   const [loading, setLoading] = useState(false);
   const [reviewing, setReviewing] = useState<{ row: Collection; status: 'approved' | 'rejected' } | null>(null);
   const [reviewComment, setReviewComment] = useState('');
+  const [viewing, setViewing] = useState<Collection | null>(null);
+  const [editing, setEditing] = useState<Collection | null>(null);
+  const [editForm, setEditForm] = useState<EditForm | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!companyId) return;
+    if (featuresLoading) return;
+    if (!canView) return;
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId]);
+  }, [companyId, featuresLoading, canView]);
 
   async function load() {
     if (!companyId) return;
@@ -68,6 +106,15 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
   function openReview(row: Collection, status: 'approved' | 'rejected') {
     setReviewing({ row, status });
     setReviewComment('');
+  }
+
+  function openView(row: Collection) {
+    setViewing(row);
+  }
+
+  function openEdit(row: Collection) {
+    setEditing(row);
+    setEditForm(toEditForm(row));
   }
 
   async function submitReview() {
@@ -94,6 +141,37 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
     }
   }
 
+  async function submitEdit() {
+    if (!editing || !editForm || !companyId) return;
+    try {
+      setSaving(true);
+      const payload = {
+        date: editForm.date,
+        total_parcels: Number(editForm.total_parcels) || 0,
+        parcel_amount: parseFloat(editForm.parcel_amount) || 0,
+        delivery_count: Number(editForm.delivery_count) || 0,
+        return_count: Number(editForm.return_count) || 0,
+        cash_in: parseFloat(editForm.cash_in) || 0,
+        fonepay_in: parseFloat(editForm.fonepay_in) || 0,
+        notes: editForm.notes || null,
+      };
+      await api.put(
+        `/companies/${companyId}/daily-collections/${editing.id}`,
+        payload,
+      );
+      toast.success('Submission updated');
+      setEditing(null);
+      setEditForm(null);
+      await load();
+      if (onChanged) await onChanged();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to update');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!canView) return null;
   if (loading && rows.length === 0) return null;
   if (!loading && rows.length === 0) return null;
 
@@ -127,7 +205,7 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
               </thead>
               <tbody>
                 {rows.map((r) => (
-                  <tr key={r.id} className="border-b last:border-0 hover:bg-muted/40">
+                  <tr key={r.id} className="border-b last:border-0 align-top hover:bg-muted/40">
                     <td className="py-2 px-3 font-medium">{r.staff?.name ?? '—'}</td>
                     <td className="py-2 px-3 text-muted-foreground">{formatDate(r.date)}</td>
                     <td className="py-2 px-3 text-right">{r.total_parcels}</td>
@@ -139,7 +217,7 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                       <Coins className="mr-1 inline h-3 w-3 text-amber-600" />
                       {formatCurrency(Number(r.cash_in ?? 0) + Number(r.fonepay_in ?? 0))}
                     </td>
-                    <td className="py-2 px-3 text-xs text-muted-foreground max-w-[180px] truncate">
+                    <td className="py-2 px-3 text-xs text-muted-foreground whitespace-pre-wrap break-words min-w-[160px] max-w-[280px]">
                       {r.notes || '—'}
                     </td>
                     <td className="py-2 px-3 text-right">
@@ -147,21 +225,43 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                         <Button
                           size="sm"
                           variant="ghost"
-                          className="text-emerald-600"
-                          onClick={() => openReview(r, 'approved')}
-                          title="Approve & post to Daily Cash"
+                          onClick={() => openView(r)}
+                          title="View full details"
                         >
-                          <CheckCircle2 className="h-4 w-4" />
+                          <Eye className="h-4 w-4" />
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-red-600"
-                          onClick={() => openReview(r, 'rejected')}
-                          title="Reject"
-                        >
-                          <XCircle className="h-4 w-4" />
-                        </Button>
+                        {canEdit && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => openEdit(r)}
+                            title="Edit submission"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                        )}
+                        {canApprove && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-emerald-600"
+                              onClick={() => openReview(r, 'approved')}
+                              title="Approve & post to Daily Cash"
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-red-600"
+                              onClick={() => openReview(r, 'rejected')}
+                              title="Reject"
+                            >
+                              <XCircle className="h-4 w-4" />
+                            </Button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -172,6 +272,182 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
         </CardContent>
       </Card>
 
+      {/* View dialog — read-only full details + attachments */}
+      <Dialog open={viewing !== null} onOpenChange={(v) => !v && setViewing(null)}>
+        <DialogContent className="max-w-lg max-h-[90svh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Rider submission</DialogTitle>
+          </DialogHeader>
+          {viewing && (
+            <div className="space-y-4">
+              <div className="rounded-md border bg-muted/40 p-3 text-sm">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium">{viewing.staff?.name ?? 'Rider'}</span>
+                  <span className="text-muted-foreground">{formatDate(viewing.date)}</span>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
+                  <div>Cash: <strong>{formatCurrency(Number(viewing.cash_in ?? 0))}</strong></div>
+                  <div>Fonepay QR: <strong>{formatCurrency(Number(viewing.fonepay_in ?? 0))}</strong></div>
+                  <div>Parcels: <strong>{viewing.total_parcels}</strong></div>
+                  <div>Parcel amount: <strong>{formatCurrency(Number(viewing.parcel_amount ?? 0))}</strong></div>
+                  <div>Delivered: <strong>{viewing.delivery_count}</strong></div>
+                  <div>Returned: <strong>{viewing.return_count}</strong></div>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs text-muted-foreground">Notes</Label>
+                <div className="rounded-md border bg-muted/20 p-3 text-sm whitespace-pre-wrap break-words min-h-[60px]">
+                  {viewing.notes || <span className="text-muted-foreground">No notes provided.</span>}
+                </div>
+              </div>
+              <AttachmentsList
+                entityType="daily_collections"
+                entityId={viewing.id}
+                emptyText="No attachments uploaded with this submission."
+              />
+              <div className="flex justify-end">
+                <Button variant="outline" onClick={() => setViewing(null)}>
+                  Close
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit dialog */}
+      <Dialog
+        open={editing !== null}
+        onOpenChange={(v) => {
+          if (!v) {
+            setEditing(null);
+            setEditForm(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[90svh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Edit rider submission</DialogTitle>
+          </DialogHeader>
+          {editing && editForm && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitEdit();
+              }}
+              className="space-y-3"
+            >
+              <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                Editing submission from <strong>{editing.staff?.name ?? 'Rider'}</strong>. Saving here
+                does not approve — use the approve button afterwards.
+              </div>
+              <div className="space-y-2">
+                <Label>Date</Label>
+                <Input
+                  type="date"
+                  value={editForm.date}
+                  onChange={(e) => setEditForm({ ...editForm, date: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Total Parcels</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={editForm.total_parcels}
+                    onChange={(e) => setEditForm({ ...editForm, total_parcels: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Parcel Amount</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editForm.parcel_amount}
+                    onChange={(e) => setEditForm({ ...editForm, parcel_amount: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Delivered</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={editForm.delivery_count}
+                    onChange={(e) => setEditForm({ ...editForm, delivery_count: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Returned</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={editForm.return_count}
+                    onChange={(e) => setEditForm({ ...editForm, return_count: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Cash In</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editForm.cash_in}
+                    onChange={(e) => setEditForm({ ...editForm, cash_in: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Fonepay QR In</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editForm.fonepay_in}
+                    onChange={(e) => setEditForm({ ...editForm, fonepay_in: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label>Notes</Label>
+                <Textarea
+                  rows={4}
+                  value={editForm.notes}
+                  onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                />
+              </div>
+              <AttachmentsList
+                entityType="daily_collections"
+                entityId={editing.id}
+                emptyText="No attachments uploaded with this submission."
+              />
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setEditing(null);
+                    setEditForm(null);
+                  }}
+                  disabled={saving}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={saving}>
+                  {saving ? 'Saving…' : 'Save changes'}
+                </Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Approve / Reject dialog */}
       <Dialog open={reviewing !== null} onOpenChange={(v) => !v && setReviewing(null)}>
         <DialogContent>
           <DialogHeader>
@@ -194,8 +470,10 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                 </div>
                 {reviewing.row.notes && (
                   <div className="mt-2 border-t pt-2 text-xs">
-                    <span className="font-medium text-muted-foreground">Notes: </span>
-                    <span>{reviewing.row.notes}</span>
+                    <div className="font-medium text-muted-foreground">Notes</div>
+                    <div className="mt-1 whitespace-pre-wrap break-words">
+                      {reviewing.row.notes}
+                    </div>
                   </div>
                 )}
               </div>
