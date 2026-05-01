@@ -17,6 +17,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import AttachmentManager from '@/components/AttachmentManager';
+import AttachmentsList from '@/components/AttachmentsList';
 import EntryLogDialog from '@/components/EntryLogDialog';
 import { useCanApprove } from '@/contexts/AuthContext';
 
@@ -40,6 +41,17 @@ interface Props {
   onEdit?: () => void;
   /** Optional extra action node rendered in the footer (e.g. Mark Paid, Record Recovery). */
   extraActions?: ReactNode;
+  /**
+   * Read-only attachment groups to render alongside the editable manager.
+   * Used e.g. on an approved daily-cash entry to surface the rider's
+   * original daily-collection submission attachments.
+   */
+  extraAttachments?: Array<{
+    label: string;
+    entityType: string;
+    entityId: string | number | null | undefined;
+    emptyText?: string;
+  }>;
 }
 
 export default function EntryActionsSheet({
@@ -54,6 +66,7 @@ export default function EntryActionsSheet({
   onChanged,
   onEdit,
   extraActions,
+  extraAttachments,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -146,6 +159,25 @@ export default function EntryActionsSheet({
           <div className="space-y-2">
             <AttachmentManager entityType={module} entityId={entryId} />
           </div>
+
+          {extraAttachments && extraAttachments.length > 0 && (
+            <div className="space-y-3">
+              {extraAttachments.map((att, i) => (
+                att.entityId == null || att.entityId === '' ? null : (
+                  <div key={i} className="space-y-1.5">
+                    <p className="text-xs font-semibold uppercase text-muted-foreground">
+                      {att.label}
+                    </p>
+                    <AttachmentsList
+                      entityType={att.entityType}
+                      entityId={att.entityId}
+                      emptyText={att.emptyText}
+                    />
+                  </div>
+                )
+              ))}
+            </div>
+          )}
 
           {/* History trigger */}
           <div className="flex items-center gap-2">

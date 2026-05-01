@@ -18,6 +18,7 @@ class Attachment extends Model
         'file_size',
         'file_type',
         'created_by_id',
+        'created_by_staff_id',
     ];
 
     protected $casts = [

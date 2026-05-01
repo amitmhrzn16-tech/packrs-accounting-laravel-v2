@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Attachment;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 
 class UploadController extends Controller
@@ -25,6 +26,12 @@ class UploadController extends Controller
         $fileName = time() . '_' . $file->getClientOriginalName();
         $path = $file->storeAs('uploads', $fileName, 'public');
 
+        // Riders authenticate via the staff guard, which doesn't satisfy
+        // `auth:sanctum` and whose IDs aren't in the users table — so route
+        // the FK accordingly.
+        $user = Auth::guard('web')->user() ?? Auth::user();
+        $staff = Auth::guard('staff')->user();
+
         $attachment = Attachment::create([
             'entity_type' => $validated['entity_type'] ?? null,
             'entity_id' => $validated['entity_id'] ?? null,
@@ -32,7 +39,8 @@ class UploadController extends Controller
             'file_name' => $file->getClientOriginalName(),
             'file_size' => $file->getSize(),
             'file_type' => $file->getMimeType(),
-            'created_by_id' => $request->user()->id,
+            'created_by_id' => $user?->id,
+            'created_by_staff_id' => $user ? null : ($staff?->id),
         ]);
 
         return response()->json([
