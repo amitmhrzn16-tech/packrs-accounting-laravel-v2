@@ -27,22 +27,35 @@ api.interceptors.request.use(async (config) => {
   return config;
 });
 
-// Global 401 handler — kick user back to login (unless already there).
+// Global 401 handler — kick user back to login when their session is gone,
+// but skip the redirect for callers that explicitly opt out (boot probes,
+// the login fall-through, sidebar widgets) so a single 401 from a
+// best-effort fetch doesn't bounce the whole app.
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
-      localStorage.removeItem('user');
+      const skipRedirect = (error.config as any)?._skipAuthRedirect === true;
       csrfPrimed = false;
-      const path = window.location.pathname;
-      if (
-        !path.startsWith('/login') &&
-        !path.startsWith('/register') &&
-        !path.startsWith('/forgot') &&
-        !path.startsWith('/reset')
-      ) {
-        window.location.href = '/login';
+      if (!skipRedirect) {
+        localStorage.removeItem('user');
+        const path = window.location.pathname;
+        if (
+          !path.startsWith('/login') &&
+          !path.startsWith('/register') &&
+          !path.startsWith('/forgot') &&
+          !path.startsWith('/reset')
+        ) {
+          window.location.href = '/login';
+        }
       }
+    }
+    if (error.response?.status === 429) {
+      const retryAfter = Number(error.response.headers?.['retry-after'] ?? 0);
+      const wait = retryAfter > 0 ? `${retryAfter} second${retryAfter === 1 ? '' : 's'}` : 'a minute';
+      const message = error.response.data?.message
+        ?? `Too many requests. Please wait ${wait} before trying again.`;
+      (error as any).userMessage = message;
     }
     return Promise.reject(error);
   }

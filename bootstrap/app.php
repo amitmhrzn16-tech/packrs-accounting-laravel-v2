@@ -54,9 +54,13 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->booted(function (): void {
         RateLimiter::for('auth', function (Request $request) {
+            // Frontend login flow may fire two requests per click (user
+            // login then staff login fall-through), so a 5/min cap trips
+            // after just 2-3 honest attempts. Per-email cap stays tighter
+            // than per-IP so brute force still gets the brakes.
             return [
-                Limit::perMinute(5)->by($request->ip()),
-                Limit::perMinute(5)->by(strtolower((string) $request->input('email'))),
+                Limit::perMinute(20)->by($request->ip()),
+                Limit::perMinute(8)->by(strtolower((string) $request->input('email'))),
             ];
         });
 
