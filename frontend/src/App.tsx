@@ -47,6 +47,7 @@ import RiderDashboardPage from '@/pages/rider/RiderDashboardPage';
 import RiderCollectionsPage from '@/pages/rider/RiderCollectionsPage';
 import RiderLeavesPage from '@/pages/rider/RiderLeavesPage';
 import RiderComplaintsPage from '@/pages/rider/RiderComplaintsPage';
+import RiderAttendancePage from '@/pages/rider/RiderAttendancePage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -121,6 +122,7 @@ export default function App() {
           <Route index element={<RiderDashboardPage />} />
           <Route path="collections" element={<RiderCollectionsPage />} />
           <Route path="leaves" element={<RiderLeavesPage />} />
+          <Route path="attendance" element={<RiderAttendancePage />} />
           <Route path="complaints" element={<RiderComplaintsPage />} />
         </Route>
 

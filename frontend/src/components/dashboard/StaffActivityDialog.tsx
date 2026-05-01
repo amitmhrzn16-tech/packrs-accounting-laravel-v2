@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Coins, TrendingDown, Banknote, HandCoins, MessageSquareWarning } from 'lucide-react';
+import { Coins, TrendingDown, Banknote, HandCoins, MessageSquareWarning, CalendarCheck } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -33,6 +33,7 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
   const [salaries, setSalaries] = useState<any[]>([]);
   const [advances, setAdvances] = useState<any[]>([]);
   const [complaints, setComplaints] = useState<any[]>([]);
+  const [attendance, setAttendance] = useState<any[]>([]);
 
   useEffect(() => {
     if (!open || !companyId || !staff) return;
@@ -40,7 +41,7 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
     setLoading(true);
     (async () => {
       try {
-        const [dc, ex, sal, adv, comp] = await Promise.all([
+        const [dc, ex, sal, adv, comp, att] = await Promise.all([
           fetchAllPages<any>(`/companies/${companyId}/daily-cash`, { staff_id: String(staff.id) }).catch(() => [] as any[]),
           fetchAllPages<any>(`/companies/${companyId}/transactions`, { type: 'expense', staff_id: String(staff.id) }).catch(() => [] as any[]),
           fetchAllPages<any>(`/companies/${companyId}/salary-payments`, { staff_id: String(staff.id) }).catch(() => [] as any[]),
@@ -48,6 +49,7 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
           isAdmin
             ? fetchAllPages<any>(`/companies/${companyId}/complaints`, { staff_id: String(staff.id) }).catch(() => [] as any[])
             : Promise.resolve([] as any[]),
+          fetchAllPages<any>(`/companies/${companyId}/attendance`, { staff_id: String(staff.id) }).catch(() => [] as any[]),
         ]);
         if (cancelled) return;
         setDailyCash(dc);
@@ -55,6 +57,7 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
         setSalaries(sal);
         setAdvances(adv);
         setComplaints(comp);
+        setAttendance(att);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -71,8 +74,16 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
     const advanceGiven = advances.reduce((s, r) => s + Number(r.amount ?? 0), 0);
     const advanceOutstanding = advances.reduce((s, r) => s + Number(r.remaining ?? 0), 0);
     const openComplaints = complaints.filter((c) => c.status === 'open').length;
-    return { dailyCashTotal, expenseTotal, salaryTotal, advanceGiven, advanceOutstanding, openComplaints };
-  }, [dailyCash, expenses, salaries, advances, complaints]);
+    const monthKey = new Date().toISOString().slice(0, 7);
+    const attMonth = attendance.filter((a) => (a.date ?? '').startsWith(monthKey));
+    const present = attMonth.filter((a) => a.status === 'present').length;
+    const absent = attMonth.filter((a) => a.status === 'absent').length;
+    const paidDays = attMonth.reduce((s, a) => s + Number(a.paid_factor ?? 0), 0);
+    return {
+      dailyCashTotal, expenseTotal, salaryTotal, advanceGiven, advanceOutstanding, openComplaints,
+      attendancePresent: present, attendanceAbsent: absent, attendancePaidDays: paidDays,
+    };
+  }, [dailyCash, expenses, salaries, advances, complaints, attendance]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -122,11 +133,35 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
                   icon={<MessageSquareWarning className={`h-4 w-4 ${totals.openComplaints > 0 ? 'text-red-500' : 'text-muted-foreground'}`} />}
                 />
               )}
+              <StatCard
+                title="Attendance (month)"
+                value={`${totals.attendancePresent}P / ${totals.attendanceAbsent}A`}
+                subtitle={`${totals.attendancePaidDays.toFixed(2)} paid days`}
+                icon={<CalendarCheck className="h-4 w-4 text-blue-500" />}
+              />
             </div>
 
             <Section title="Daily Cash" rows={dailyCash} cols={[
               { label: 'Date', render: (r) => formatDate(r.date) },
               { label: 'Category', render: (r) => r.category ?? '—' },
+              { label: 'Method', render: (r) => {
+                const lines = Array.isArray(r.lines) ? r.lines : [];
+                if (lines.length > 1 || r.payment_method === 'mixed') {
+                  return (
+                    <div className="space-y-0.5">
+                      {lines.map((l: any, i: number) => (
+                        <div key={i} className="text-[11px]">
+                          <span className="capitalize">{String(l.payment_method ?? '—').replace(/_/g, ' ')}</span>
+                          <span className="ml-1.5 tabular-nums text-muted-foreground">
+                            {formatCurrency(Number(l.amount ?? 0))}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                }
+                return <span className="capitalize">{String(r.payment_method ?? '—').replace(/_/g, ' ')}</span>;
+              } },
               { label: 'Amount', align: 'right', render: (r) => formatCurrency(Number(r.amount ?? 0)) },
               { label: 'Status', render: (r) => <Badge variant={r.status === 'approved' ? 'default' : r.status === 'rejected' ? 'destructive' : 'secondary'}>{r.status}</Badge> },
             ]} />
@@ -143,6 +178,14 @@ export function StaffActivityDialog({ companyId, staff, open, onOpenChange }: Pr
               { label: 'Net', align: 'right', render: (r) => formatCurrency(Number(r.net_amount ?? r.net_salary ?? 0)) },
               { label: 'Status', render: (r) => <Badge variant={r.status === 'paid' ? 'default' : 'secondary'}>{r.status}</Badge> },
               { label: 'Paid', render: (r) => r.paid_date ? formatDate(r.paid_date) : '—' },
+            ]} />
+
+            <Section title="Attendance" rows={attendance} cols={[
+              { label: 'Date', render: (r) => formatDate(r.date) },
+              { label: 'Status', render: (r) => <Badge variant={r.status === 'present' ? 'default' : r.status === 'absent' ? 'destructive' : 'secondary'} className="capitalize">{String(r.status ?? '').replace(/_/g, ' ')}</Badge> },
+              { label: 'Hours', align: 'right', render: (r) => r.hours != null ? Number(r.hours).toFixed(2) : '—' },
+              { label: 'Paid', align: 'right', render: (r) => r.paid_factor != null ? Number(r.paid_factor).toFixed(2) : '—' },
+              { label: 'Notes', render: (r) => r.notes ?? '—' },
             ]} />
 
             <Section title="Advances" rows={advances} cols={[

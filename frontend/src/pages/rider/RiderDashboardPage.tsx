@@ -31,12 +31,19 @@ interface Leave {
   status: 'pending' | 'approved' | 'rejected';
 }
 
+interface DailyCashLine {
+  payment_method?: string;
+  amount?: number | string;
+  description?: string | null;
+}
+
 interface DailyCashRow {
   id: string;
   date: string;
   category?: string;
   amount: number;
   payment_method?: string;
+  lines?: DailyCashLine[] | null;
   status: string;
 }
 
@@ -165,7 +172,7 @@ export default function RiderDashboardPage() {
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Parcels</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay QR</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Comment</th>
                   </tr>
@@ -267,19 +274,38 @@ export default function RiderDashboardPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {dailyCash.slice(0, 10).map((d) => (
-                    <tr key={d.id} className="border-b last:border-0">
-                      <td className="py-2 px-3 text-muted-foreground">{formatDate(d.date)}</td>
-                      <td className="py-2 px-3 capitalize">{d.category ?? '—'}</td>
-                      <td className="py-2 px-3 capitalize text-muted-foreground">
-                        {d.payment_method ?? '—'}
-                      </td>
-                      <td className="py-2 px-3 text-right tabular-nums font-semibold">
-                        {formatCurrency(Number(d.amount ?? 0))}
-                      </td>
-                      <td className="py-2 px-3">{statusBadge(d.status)}</td>
-                    </tr>
-                  ))}
+                  {dailyCash.slice(0, 10).map((d) => {
+                    const lines = Array.isArray(d.lines) ? d.lines : [];
+                    const showBreakdown = lines.length > 1 || d.payment_method === 'mixed';
+                    return (
+                      <tr key={d.id} className="border-b last:border-0">
+                        <td className="py-2 px-3 text-muted-foreground">{formatDate(d.date)}</td>
+                        <td className="py-2 px-3 capitalize">{d.category ?? '—'}</td>
+                        <td className="py-2 px-3 text-muted-foreground">
+                          {showBreakdown ? (
+                            <div className="space-y-0.5">
+                              {lines.map((l, i) => (
+                                <div key={i} className="text-xs">
+                                  <span className="capitalize">{(l.payment_method ?? '—').replace(/_/g, ' ')}</span>
+                                  <span className="ml-2 tabular-nums">
+                                    {formatCurrency(Number(l.amount ?? 0))}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="capitalize">
+                              {(d.payment_method ?? '—').replace(/_/g, ' ')}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-right tabular-nums font-semibold">
+                          {formatCurrency(Number(d.amount ?? 0))}
+                        </td>
+                        <td className="py-2 px-3">{statusBadge(d.status)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -21,7 +21,7 @@ class PaymentMethodController extends Controller
         ['key' => 'cash',    'label' => 'Cash'],
         ['key' => 'bank',    'label' => 'Bank'],
         ['key' => 'esewa',   'label' => 'Esewa'],
-        ['key' => 'fonepay', 'label' => 'Fonepay'],
+        ['key' => 'fonepay', 'label' => 'Fonepay QR'],
         ['key' => 'cheque',  'label' => 'Cheque'],
     ];
 

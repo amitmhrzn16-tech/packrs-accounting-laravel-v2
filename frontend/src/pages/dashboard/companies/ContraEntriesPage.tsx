@@ -57,7 +57,7 @@ const DEFAULT_METHODS: PaymentMethodOption[] = [
   { key: 'cash', label: 'Cash' },
   { key: 'bank', label: 'Bank' },
   { key: 'esewa', label: 'Esewa' },
-  { key: 'fonepay', label: 'Fonepay' },
+  { key: 'fonepay', label: 'Fonepay QR' },
   { key: 'cheque', label: 'Cheque' },
 ];
 
@@ -86,12 +86,17 @@ function accountLabel(a?: BankAccount) {
   return a.bank_name || a.account_name || a.account_number || `Account ${a.id}`;
 }
 
-function endpointLabel(method: string | undefined, account?: BankAccount): string {
+function endpointLabel(
+  method: string | undefined,
+  account: BankAccount | undefined,
+  methods: PaymentMethodOption[],
+): string {
   if (!method) return '—';
   if (method === 'bank') return account ? `Bank · ${accountLabel(account)}` : 'Bank';
   if (method === 'rider_collection') return 'Rider collection';
   if (method === 'vendor_cashout') return 'Vendor (COD cashout)';
-  const found = DEFAULT_METHODS.find((m) => m.key === method);
+  const found =
+    methods.find((m) => m.key === method) ?? DEFAULT_METHODS.find((m) => m.key === method);
   return found?.label ?? method.charAt(0).toUpperCase() + method.slice(1);
 }
 
@@ -355,7 +360,7 @@ export default function ContraEntriesPage() {
         <div>
           <h1 className="text-2xl font-bold">Contra Entries</h1>
           <p className="text-sm text-muted-foreground">
-            Transfers between payment methods (cash, bank, esewa, fonepay, cheque)
+            Transfers between payment methods (cash, bank, esewa, fonepay QR, cheque)
           </p>
         </div>
         <Button onClick={openCreate} disabled={methods.length < 2}>
@@ -393,8 +398,8 @@ export default function ContraEntriesPage() {
       {(() => {
         const movement = new Map<string, { label: string; inflow: number; outflow: number }>();
         for (const e of entries) {
-          const from = endpointLabel(e.from_method, e.from_account);
-          const to = endpointLabel(e.to_method, e.to_account);
+          const from = endpointLabel(e.from_method, e.from_account, methods);
+          const to = endpointLabel(e.to_method, e.to_account, methods);
           if (from && from !== '—') {
             const cur = movement.get(from) ?? { label: from, inflow: 0, outflow: 0 };
             cur.outflow += Number(e.amount);
@@ -485,11 +490,11 @@ export default function ContraEntriesPage() {
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-2 text-xs">
                           <span className="rounded bg-red-50 px-2 py-1 text-red-700">
-                            {endpointLabel(entry.from_method, entry.from_account)}
+                            {endpointLabel(entry.from_method, entry.from_account, methods)}
                           </span>
                           <ArrowRight className="h-3 w-3 text-muted-foreground" />
                           <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-700">
-                            {endpointLabel(entry.to_method, entry.to_account)}
+                            {endpointLabel(entry.to_method, entry.to_account, methods)}
                           </span>
                         </div>
                       </td>

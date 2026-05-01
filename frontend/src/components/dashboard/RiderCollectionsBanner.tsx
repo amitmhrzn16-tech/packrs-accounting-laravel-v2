@@ -118,7 +118,7 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                   <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Delivered</th>
                   <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Returned</th>
                   <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash</th>
-                  <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay</th>
+                  <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay QR</th>
                   <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Total</th>
                   <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Notes</th>
                   <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
@@ -187,7 +187,7 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                 </div>
                 <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
                   <div>Cash: <strong>{formatCurrency(Number(reviewing.row.cash_in ?? 0))}</strong></div>
-                  <div>Fonepay: <strong>{formatCurrency(Number(reviewing.row.fonepay_in ?? 0))}</strong></div>
+                  <div>Fonepay QR: <strong>{formatCurrency(Number(reviewing.row.fonepay_in ?? 0))}</strong></div>
                   <div>Parcels: <strong>{reviewing.row.total_parcels}</strong></div>
                   <div>Delivered / Returned: <strong>{reviewing.row.delivery_count} / {reviewing.row.return_count}</strong></div>
                 </div>

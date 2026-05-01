@@ -435,9 +435,9 @@ export default function StaffReportPage() {
           icon={<Users className="h-4 w-4 text-emerald-500" />}
         />
         <StatCard
-          title="Cash + Fonepay"
+          title="Cash + Fonepay QR"
           value={formatCurrency(totals.totalCashIn + totals.totalFonepayIn)}
-          subtitle={`${formatCurrency(totals.totalCashIn)} cash, ${formatCurrency(totals.totalFonepayIn)} fonepay`}
+          subtitle={`${formatCurrency(totals.totalCashIn)} cash, ${formatCurrency(totals.totalFonepayIn)} fonepay QR`}
           icon={<Coins className="h-4 w-4 text-amber-500" />}
         />
         <StatCard
@@ -476,7 +476,7 @@ export default function StaffReportPage() {
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Delivered</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Returned</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay QR</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Total In</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status mix</th>
                   </tr>
