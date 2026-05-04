@@ -12,6 +12,56 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class StaffController extends Controller
 {
     /**
+     * A staff/rider is treated as a duplicate when an existing record in the
+     * same company shares the same role/position AND matches on either phone
+     * or email (whichever the caller supplied as non-empty). Empty phone /
+     * email don't collide — we only block real overlaps.
+     *
+     * Returns the offending row enriched with `matchedOn` ('phone' or 'email')
+     * so the controller can surface a precise message, or null when nothing
+     * collides. `$ignoreId` lets update() skip the row being edited.
+     */
+    private function findDuplicate(string $companyId, ?string $phone, ?string $email, ?string $position, ?string $ignoreId = null)
+    {
+        $position = $position !== null ? trim((string) $position) : '';
+        $phone = $phone !== null ? trim((string) $phone) : '';
+        $email = $email !== null ? strtolower(trim((string) $email)) : '';
+
+        if ($phone === '' && $email === '') {
+            return null;
+        }
+
+        $query = Staff::where('company_id', $companyId);
+        if ($position !== '') {
+            $query->where('position', $position);
+        } else {
+            $query->where(function ($q) {
+                $q->whereNull('position')->orWhere('position', '');
+            });
+        }
+        if ($ignoreId) {
+            $query->where('id', '!=', $ignoreId);
+        }
+
+        if ($phone !== '') {
+            $hit = (clone $query)->where('phone', $phone)->first();
+            if ($hit) {
+                $hit->matchedOn = 'phone number';
+                return $hit;
+            }
+        }
+        if ($email !== '') {
+            $hit = (clone $query)->whereRaw('LOWER(email) = ?', [$email])->first();
+            if ($hit) {
+                $hit->matchedOn = 'email';
+                return $hit;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * List staff with optional filters for active status and search.
      */
     public function index(Request $request, $companyId)
@@ -103,6 +153,12 @@ class StaffController extends Controller
             $validated['email'] = strtolower(trim($validated['email']));
         }
 
+        if ($duplicate = $this->findDuplicate($companyId, $validated['phone'] ?? null, $validated['email'] ?? null, $validated['position'] ?? null)) {
+            return response()->json([
+                'message' => "A {$duplicate->position} with the same {$duplicate->matchedOn} already exists ({$duplicate->name}).",
+            ], 422);
+        }
+
         if (empty($validated['password'])) {
             unset($validated['password']);
             $validated['can_login'] = false;
@@ -167,6 +223,16 @@ class StaffController extends Controller
 
         if (array_key_exists('email', $validated) && !empty($validated['email'])) {
             $validated['email'] = strtolower(trim($validated['email']));
+        }
+
+        $effectivePhone = array_key_exists('phone', $validated) ? $validated['phone'] : $staff->phone;
+        $effectiveEmail = array_key_exists('email', $validated) ? $validated['email'] : $staff->email;
+        $effectivePosition = array_key_exists('position', $validated) ? $validated['position'] : $staff->position;
+
+        if ($duplicate = $this->findDuplicate($companyId, $effectivePhone, $effectiveEmail, $effectivePosition, $id)) {
+            return response()->json([
+                'message' => "A {$duplicate->position} with the same {$duplicate->matchedOn} already exists ({$duplicate->name}).",
+            ], 422);
         }
 
         if (array_key_exists('password', $validated)) {
@@ -259,11 +325,26 @@ class StaffController extends Controller
         $duplicates = 0;
         $errors = [];
 
-        $existingKeys = Staff::where('company_id', $companyId)
-            ->get(['name', 'phone'])
-            ->map(fn ($s) => strtolower(trim((string) $s->name)) . '|' . strtolower(trim((string) $s->phone)))
-            ->flip();
-        $seenInThisFile = [];
+        // Build phone+position and email+position lookup keys so the import
+        // matches the create/update flow (duplicate = same role + same phone
+        // or same email).
+        $existingByPhone = [];
+        $existingByEmail = [];
+        Staff::where('company_id', $companyId)
+            ->get(['name', 'phone', 'email', 'position'])
+            ->each(function ($s) use (&$existingByPhone, &$existingByEmail) {
+                $position = strtolower(trim((string) $s->position));
+                $phone = trim((string) $s->phone);
+                $email = strtolower(trim((string) $s->email));
+                if ($phone !== '') {
+                    $existingByPhone["{$position}|{$phone}"] = true;
+                }
+                if ($email !== '') {
+                    $existingByEmail["{$position}|{$email}"] = true;
+                }
+            });
+        $seenPhonesInFile = [];
+        $seenEmailsInFile = [];
 
         foreach ($parsed['rows'] as $idx => $row) {
             $lineNo = $idx + 2;
@@ -313,12 +394,25 @@ class StaffController extends Controller
                 continue;
             }
 
-            $key = strtolower(trim($payload['name'])) . '|' . strtolower(trim($payload['phone']));
-            if ($existingKeys->has($key) || isset($seenInThisFile[$key])) {
+            $position = strtolower(trim((string) $payload['position']));
+            $phone = trim((string) $payload['phone']);
+            $email = strtolower(trim((string) ($payload['email'] ?? '')));
+            $phoneKey = $phone !== '' ? "{$position}|{$phone}" : null;
+            $emailKey = $email !== '' ? "{$position}|{$email}" : null;
+
+            $isDup = ($phoneKey !== null && (isset($existingByPhone[$phoneKey]) || isset($seenPhonesInFile[$phoneKey])))
+                || ($emailKey !== null && (isset($existingByEmail[$emailKey]) || isset($seenEmailsInFile[$emailKey])));
+
+            if ($isDup) {
                 $duplicates++;
                 continue;
             }
-            $seenInThisFile[$key] = true;
+            if ($phoneKey !== null) {
+                $seenPhonesInFile[$phoneKey] = true;
+            }
+            if ($emailKey !== null) {
+                $seenEmailsInFile[$emailKey] = true;
+            }
 
             Staff::create(array_merge($payload, [
                 'company_id' => $companyId,
