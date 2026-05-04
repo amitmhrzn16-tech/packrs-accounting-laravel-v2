@@ -31,6 +31,7 @@ import {
   ClipboardList,
   ClipboardEdit,
   MessageSquareWarning,
+  Box,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -75,6 +76,7 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
         { to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight, feature: 'intercompany' },
         { to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat, feature: 'contra' },
         { to: `/dashboard/companies/${companyId}/bank-recon`, label: 'Bank Reconciliation', icon: Landmark, feature: 'bank_recon' },
+        { to: `/dashboard/companies/${companyId}/assets`, label: 'Assets', icon: Box, feature: 'fixed_assets' },
         { to: `/dashboard/companies/${companyId}/reconciliation`, label: 'Legacy Reconciliation', icon: FileSpreadsheet, feature: 'reconciliation' },
         { to: `/dashboard/companies/${companyId}/cash-reconciliation`, label: 'Cash Reconciliation', icon: Wallet, feature: 'cash_reconciliation' },
         { to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText, feature: 'reports' },

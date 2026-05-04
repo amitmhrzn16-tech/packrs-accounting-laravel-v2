@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Repeat, ArrowRight, TrendingDown, TrendingUp, Landmark } from 'lucide-react';
+import { Plus, Pencil, Trash2, Repeat, ArrowRight, TrendingDown, TrendingUp, Landmark, X } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
@@ -120,11 +120,13 @@ export default function ContraEntriesPage() {
   const [bankSaving, setBankSaving] = useState(false);
   const [bankForm, setBankForm] = useState(emptyBankForm);
   const [bankSide, setBankSide] = useState<'from' | 'to' | null>(null);
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
 
   useEffect(() => {
     if (featuresLoading) return;
     loadData();
-  }, [companyId, featuresLoading, canViewBankRecon, canViewCodCashout]);
+  }, [companyId, featuresLoading, canViewBankRecon, canViewCodCashout, startDate, endDate]);
 
   useEffect(() => {
     if (!companyId) return;
@@ -159,8 +161,11 @@ export default function ContraEntriesPage() {
     try {
       setIsLoading(true);
       const skipArr = Promise.resolve([] as any[]);
+      const dateParams: Record<string, string> = {};
+      if (startDate) dateParams.start_date = startDate;
+      if (endDate) dateParams.end_date = endDate;
       const [entryRows, accRows, methodsRes, dailyCashRows, codRows] = await Promise.all([
-        fetchAllPages<any>(`/companies/${companyId}/contra-entries`),
+        fetchAllPages<any>(`/companies/${companyId}/contra-entries`, dateParams),
         canViewBankRecon
           ? fetchAllPages<any>(`/companies/${companyId}/bank-accounts`)
           : skipArr,
@@ -168,15 +173,30 @@ export default function ContraEntriesPage() {
         // Daily cash entries are COD collection — surfaced here as
         // synthetic transfers from "cod_collection" → the bucket the
         // cash landed in, so the contra view shows the held cash.
-        fetchAllPages<any>(`/companies/${companyId}/daily-cash`).catch(() => [] as any[]),
+        // The endpoint only filters by single `date`, so for ranges we
+        // fetch unfiltered and trim client-side below.
+        fetchAllPages<any>(
+          `/companies/${companyId}/daily-cash`,
+          startDate && endDate && startDate === endDate ? { date: startDate } : {},
+        ).catch(() => [] as any[]),
         // COD cashouts pay vendors back from a method bucket — also a
         // movement for this view.
         canViewCodCashout
-          ? fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`).catch(() => [] as any[])
+          ? fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, dateParams).catch(
+              () => [] as any[],
+            )
           : skipArr,
       ]);
 
-      const dcAsContra: ContraEntry[] = (dailyCashRows ?? []).flatMap((dc: any) => {
+      const dcInRange = (dailyCashRows ?? []).filter((dc: any) => {
+        const d = (dc.date ?? '').split('T')[0];
+        if (!d) return true;
+        if (startDate && d < startDate) return false;
+        if (endDate && d > endDate) return false;
+        return true;
+      });
+
+      const dcAsContra: ContraEntry[] = dcInRange.flatMap((dc: any) => {
         const lines: any[] = Array.isArray(dc.lines) && dc.lines.length > 0
           ? dc.lines
           : [{ payment_method: dc.payment_method, amount: dc.amount, description: dc.description }];
@@ -356,7 +376,7 @@ export default function ContraEntriesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between">
+      <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">Contra Entries</h1>
           <p className="text-sm text-muted-foreground">
@@ -367,6 +387,89 @@ export default function ContraEntriesPage() {
           <Plus className="mr-2 h-4 w-4" /> New Entry
         </Button>
       </div>
+
+      <Card>
+        <CardContent className="flex flex-wrap items-end gap-3 py-4">
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">From date</Label>
+            <Input
+              type="date"
+              value={startDate}
+              max={endDate || undefined}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-44"
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">To date</Label>
+            <Input
+              type="date"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-44"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const t = today();
+                setStartDate(t);
+                setEndDate(t);
+              }}
+            >
+              Today
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const now = new Date();
+                const start = new Date(now);
+                start.setDate(now.getDate() - 6);
+                setStartDate(start.toISOString().split('T')[0]);
+                setEndDate(now.toISOString().split('T')[0]);
+              }}
+            >
+              Last 7 days
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const now = new Date();
+                setStartDate(new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]);
+                setEndDate(now.toISOString().split('T')[0]);
+              }}
+            >
+              This month
+            </Button>
+            {(startDate || endDate) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setStartDate('');
+                  setEndDate('');
+                }}
+              >
+                <X className="mr-1 h-3.5 w-3.5" /> Clear
+              </Button>
+            )}
+          </div>
+          <div className="ml-auto text-xs text-muted-foreground">
+            {startDate || endDate
+              ? `Showing ${startDate || '…'} → ${endDate || '…'}`
+              : 'Showing all dates'}
+          </div>
+        </CardContent>
+      </Card>
 
       {Object.keys(balances).length > 0 && (
         <Card>

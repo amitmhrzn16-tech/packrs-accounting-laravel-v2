@@ -88,6 +88,8 @@ export default function CompanySwitcher() {
     template: 'logistics',
   };
   const [newCompany, setNewCompany] = useState(emptyNewCompany);
+  const DEFAULT_MODULES = ['banking', 'payroll'];
+  const [selectedModules, setSelectedModules] = useState<string[]>([...DEFAULT_MODULES]);
 
   useEffect(() => {
     fetchAll();
@@ -223,10 +225,12 @@ export default function CompanySwitcher() {
         vat_number: newCompany.vat_number.trim() || null,
         base_currency_id: Number(newCompany.base_currency_id),
         template: newCompany.template,
+        modules: selectedModules,
       });
       toast.success('Company created successfully');
       setDialogOpen(false);
       setNewCompany((f) => ({ ...emptyNewCompany, base_currency_id: f.base_currency_id }));
+      setSelectedModules([...DEFAULT_MODULES]);
       fetchAll();
     } catch (err: any) {
       const resp = err?.response?.data;
@@ -364,6 +368,51 @@ export default function CompanySwitcher() {
                 <p className="text-xs text-muted-foreground">
                   Seeds the company's default ledger accounts. Pick the closest fit — you
                   can add or rename accounts later.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label>Modules to enable</Label>
+                <div className="grid grid-cols-2 gap-2 rounded-md border p-3">
+                  {[
+                    { key: 'banking', label: 'Banking', hint: 'Bank accounts & reconciliation' },
+                    { key: 'payroll', label: 'Payroll', hint: 'Staff, salary & daily cash' },
+                    { key: 'ar', label: 'Accounts Receivable', hint: 'Customers & invoices' },
+                    { key: 'ap', label: 'Accounts Payable', hint: 'Vendors & bills' },
+                    { key: 'inventory', label: 'Inventory', hint: 'Items, warehouses, stock' },
+                    { key: 'fixed_assets', label: 'Assets', hint: 'Fixed assets & depreciation' },
+                    { key: 'rbac', label: 'RBAC', hint: 'Custom roles & permissions' },
+                  ].map((m) => {
+                    const checked = selectedModules.includes(m.key);
+                    return (
+                      <label
+                        key={m.key}
+                        className={`flex cursor-pointer items-start gap-2 rounded-md border p-2 text-sm transition-colors ${
+                          checked ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 h-4 w-4 cursor-pointer accent-primary"
+                          checked={checked}
+                          onChange={(e) => {
+                            setSelectedModules((prev) =>
+                              e.target.checked
+                                ? [...prev, m.key]
+                                : prev.filter((k) => k !== m.key),
+                            );
+                          }}
+                        />
+                        <span>
+                          <span className="block font-medium">{m.label}</span>
+                          <span className="block text-xs text-muted-foreground">{m.hint}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Core modules (GL, Tax, Financial Statements) are always on. You can toggle
+                  any of these later in company Settings.
                 </p>
               </div>
               <Button type="submit" className="w-full" disabled={creating}>
