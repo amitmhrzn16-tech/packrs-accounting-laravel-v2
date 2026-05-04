@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsChangesToEntryLog;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,6 +11,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class SalaryPayment extends Model
 {
     use HasUuids, LogsChangesToEntryLog;
+
+    protected $appends = ['staff_name'];
 
     protected $fillable = [
         'company_id',
@@ -55,5 +58,12 @@ class SalaryPayment extends Model
     public function createdByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by', 'id');
+    }
+
+    protected function staffName(): Attribute
+    {
+        return Attribute::make(
+            get: fn () => $this->relationLoaded('staff') ? ($this->staff?->name) : null,
+        );
     }
 }

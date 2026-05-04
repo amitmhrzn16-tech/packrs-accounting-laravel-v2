@@ -22,6 +22,7 @@ export const GRANTABLE_FEATURES = [
   'cash_reconciliation',
   'reports',
   'dms_sync',
+  'fixed_assets',
 ] as const;
 
 export const FEATURE_LABELS: Record<string, string> = {
@@ -44,5 +45,6 @@ export const FEATURE_LABELS: Record<string, string> = {
   cash_reconciliation: 'Cash Reconciliation',
   reports: 'Reports',
   dms_sync: 'DMS Sync',
+  fixed_assets: 'Assets',
   settings: 'Settings',
 };

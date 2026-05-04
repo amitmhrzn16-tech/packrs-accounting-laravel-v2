@@ -161,8 +161,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/companies/{id}', [CompanyController::class, 'update'])->middleware('throttle:api-write');
         Route::post('/companies/{id}/integrations/slack/test', [CompanyController::class, 'testSlack'])->middleware('throttle:api-write');
 
-        // Company-scoped routes — all protected by company.access middleware
-        Route::prefix('companies/{companyId}')->middleware(['company.access'])->group(function () {
+        // Company-scoped routes — all protected by company.access middleware.
+        // role.cap is the safety net that enforces the company role's action
+        // cap (CompanyFeature::ROLE_ACTIONS) on every write, so a viewer can
+        // never POST/PUT/DELETE even on routes that don't declare feature:X,Y.
+        Route::prefix('companies/{companyId}')->middleware(['company.access', 'role.cap'])->group(function () {
 
             // === Accounting / General Ledger ===
             Route::middleware('throttle:api-read')->group(function () {
@@ -426,14 +429,20 @@ Route::middleware('auth:sanctum')->group(function () {
             // === fixed_assets module ===
             Route::middleware('module:fixed_assets')->group(function () {
                 Route::middleware('throttle:api-read')->group(function () {
-                    Route::get('/fixed-assets', [\App\Http\Controllers\Api\FixedAssetController::class, 'index']);
-                    Route::get('/fixed-assets/{assetId}', [\App\Http\Controllers\Api\FixedAssetController::class, 'show']);
-                    Route::get('/reports/asset-register', [\App\Http\Controllers\Api\FixedAssetController::class, 'register']);
+                    Route::get('/fixed-assets', [\App\Http\Controllers\Api\FixedAssetController::class, 'index'])->middleware('feature:fixed_assets,view');
+                    Route::get('/fixed-assets/{assetId}', [\App\Http\Controllers\Api\FixedAssetController::class, 'show'])->middleware('feature:fixed_assets,view');
+                    Route::get('/reports/asset-register', [\App\Http\Controllers\Api\FixedAssetController::class, 'register'])->middleware('feature:fixed_assets,view');
+                    Route::get('/fixed-asset-categories', [\App\Http\Controllers\Api\FixedAssetCategoryController::class, 'index'])->middleware('feature:fixed_assets,view');
                 });
                 Route::middleware('throttle:api-write')->group(function () {
-                    Route::post('/fixed-assets', [\App\Http\Controllers\Api\FixedAssetController::class, 'store']);
-                    Route::post('/fixed-assets/{assetId}/run-depreciation', [\App\Http\Controllers\Api\FixedAssetController::class, 'runDepreciation']);
-                    Route::post('/fixed-assets/{assetId}/dispose', [\App\Http\Controllers\Api\FixedAssetController::class, 'dispose']);
+                    Route::post('/fixed-assets', [\App\Http\Controllers\Api\FixedAssetController::class, 'store'])->middleware('feature:fixed_assets,add');
+                    Route::put('/fixed-assets/{assetId}', [\App\Http\Controllers\Api\FixedAssetController::class, 'update'])->middleware('feature:fixed_assets,edit');
+                    Route::delete('/fixed-assets/{assetId}', [\App\Http\Controllers\Api\FixedAssetController::class, 'destroy'])->middleware('feature:fixed_assets,delete');
+                    Route::post('/fixed-assets/{assetId}/run-depreciation', [\App\Http\Controllers\Api\FixedAssetController::class, 'runDepreciation'])->middleware('feature:fixed_assets,edit');
+                    Route::post('/fixed-assets/{assetId}/dispose', [\App\Http\Controllers\Api\FixedAssetController::class, 'dispose'])->middleware('feature:fixed_assets,edit');
+                    Route::post('/fixed-asset-categories', [\App\Http\Controllers\Api\FixedAssetCategoryController::class, 'store'])->middleware('feature:fixed_assets,add');
+                    Route::put('/fixed-asset-categories/{categoryId}', [\App\Http\Controllers\Api\FixedAssetCategoryController::class, 'update'])->middleware('feature:fixed_assets,edit');
+                    Route::delete('/fixed-asset-categories/{categoryId}', [\App\Http\Controllers\Api\FixedAssetCategoryController::class, 'destroy'])->middleware('feature:fixed_assets,delete');
                 });
             });
 

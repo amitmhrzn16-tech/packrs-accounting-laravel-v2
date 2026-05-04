@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\FixedAsset;
-use App\Models\FixedAssetCategory;
 use App\Services\Accounting\DepreciationService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -15,30 +14,29 @@ class FixedAssetController extends Controller
 {
     public function __construct(private readonly DepreciationService $depreciation) {}
 
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, string $companyId): JsonResponse
     {
-        if (! $request->user()?->can('fixed_assets.asset.view')) {
-            abort(403);
-        }
         return response()->json(
-            FixedAsset::query()->with('category')->orderBy('code')->paginate((int) $request->query('per_page', 50))
+            FixedAsset::query()
+                ->where('company_id', $companyId)
+                ->with('category')
+                ->orderBy('code')
+                ->paginate((int) $request->query('per_page', 50))
         );
     }
 
     public function show(Request $request, string $companyId, int $assetId): JsonResponse
     {
-        if (! $request->user()?->can('fixed_assets.asset.view')) {
-            abort(403);
-        }
-        return response()->json(FixedAsset::query()->with('category', 'schedules')->findOrFail($assetId));
+        return response()->json(
+            FixedAsset::query()
+                ->where('company_id', $companyId)
+                ->with('category', 'schedules')
+                ->findOrFail($assetId)
+        );
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, string $companyId): JsonResponse
     {
-        if (! $request->user()?->can('fixed_assets.asset.create')) {
-            abort(403);
-        }
-        $companyId = app('currentCompany')->id;
         $data = $request->validate([
             'code' => ['required', 'string', 'max:40', Rule::unique('fixed_assets', 'code')->where('company_id', $companyId)],
             'name' => ['required', 'string', 'max:255'],
@@ -52,6 +50,7 @@ class FixedAssetController extends Controller
         ]);
 
         $asset = FixedAsset::create($data + [
+            'company_id' => $companyId,
             'current_book_value' => $data['acquisition_cost'],
             'accumulated_depreciation' => '0',
             'method' => $data['method'] ?? 'straight_line',
@@ -61,30 +60,52 @@ class FixedAssetController extends Controller
 
         $this->depreciation->generateSchedule($asset);
 
-        return response()->json($asset->load('schedules'), 201);
+        return response()->json($asset->load('category', 'schedules'), 201);
+    }
+
+    public function update(Request $request, string $companyId, int $assetId): JsonResponse
+    {
+        $asset = FixedAsset::query()->where('company_id', $companyId)->findOrFail($assetId);
+
+        $data = $request->validate([
+            'code' => ['sometimes', 'required', 'string', 'max:40', Rule::unique('fixed_assets', 'code')->where('company_id', $companyId)->ignore($asset->id)],
+            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'category_id' => ['nullable', 'integer', Rule::exists('fixed_asset_categories', 'id')->where('company_id', $companyId)],
+            'acquisition_date' => ['sometimes', 'required', 'date'],
+            'acquisition_cost' => ['sometimes', 'required', 'numeric', 'min:0'],
+            'salvage_value' => ['nullable', 'numeric', 'min:0'],
+            'useful_life_months' => ['sometimes', 'required', 'integer', 'min:1', 'max:1200'],
+            'method' => ['nullable', Rule::in(['straight_line', 'declining_balance'])],
+            'in_service_date' => ['nullable', 'date'],
+        ]);
+
+        $asset->update($data);
+
+        return response()->json($asset->fresh(['category', 'schedules']));
+    }
+
+    public function destroy(Request $request, string $companyId, int $assetId): JsonResponse
+    {
+        $asset = FixedAsset::query()->where('company_id', $companyId)->findOrFail($assetId);
+        $asset->delete();
+        return response()->json(['message' => 'Deleted']);
     }
 
     public function runDepreciation(Request $request, string $companyId, int $assetId): JsonResponse
     {
-        if (! $request->user()?->can('fixed_assets.depreciation.post')) {
-            abort(403);
-        }
         $data = $request->validate(['as_of' => ['required', 'date']]);
-        $asset = FixedAsset::query()->findOrFail($assetId);
+        $asset = FixedAsset::query()->where('company_id', $companyId)->findOrFail($assetId);
         $count = $this->depreciation->postDue($asset, CarbonImmutable::parse($data['as_of']), $request->user());
         return response()->json(['posted' => $count, 'asset' => $asset->fresh()]);
     }
 
     public function dispose(Request $request, string $companyId, int $assetId): JsonResponse
     {
-        if (! $request->user()?->can('fixed_assets.asset.dispose')) {
-            abort(403);
-        }
         $data = $request->validate([
             'disposal_date' => ['required', 'date'],
             'proceeds' => ['required', 'numeric', 'min:0'],
         ]);
-        $asset = FixedAsset::query()->findOrFail($assetId);
+        $asset = FixedAsset::query()->where('company_id', $companyId)->findOrFail($assetId);
         try {
             $asset = $this->depreciation->dispose($asset, CarbonImmutable::parse($data['disposal_date']), (string) $data['proceeds'], $request->user());
         } catch (\RuntimeException $e) {
@@ -93,15 +114,10 @@ class FixedAssetController extends Controller
         return response()->json($asset->fresh());
     }
 
-    public function register(Request $request): JsonResponse
+    public function register(Request $request, string $companyId): JsonResponse
     {
-        if (! $request->user()?->can('fixed_assets.asset.view')) {
-            abort(403);
-        }
-
-        $companyId = app('currentCompany')->id;
-
         $assets = FixedAsset::query()
+            ->where('company_id', $companyId)
             ->with('category:id,name')
             ->whereNull('disposed_at')
             ->orderBy('code')

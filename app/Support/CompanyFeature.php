@@ -32,6 +32,7 @@ class CompanyFeature
         'cash_reconciliation',
         'reports',
         'dms_sync',
+        'fixed_assets',
     ];
 
     public const LABELS = [
@@ -54,6 +55,7 @@ class CompanyFeature
         'cash_reconciliation' => 'Cash Reconciliation',
         'reports' => 'Reports',
         'dms_sync' => 'DMS Sync',
+        'fixed_assets' => 'Assets',
         'settings' => 'Settings',
     ];
 
