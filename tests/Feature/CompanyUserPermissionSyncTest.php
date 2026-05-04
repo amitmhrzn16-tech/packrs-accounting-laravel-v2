@@ -326,4 +326,40 @@ class CompanyUserPermissionSyncTest extends TestCase
         $this->assertSame(['view'], $staff,
             'viewer must only see view, even when DB has stale over-grants');
     }
+
+    public function test_viewer_blocked_from_routes_without_feature_middleware(): void
+    {
+        // Transactions, comments, accounts, etc. don't declare `feature:X,Y`
+        // middleware on every write — the role.cap safety net is what blocks
+        // viewers there. Use the transaction store endpoint to prove it.
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $this->member->id,
+            'role' => 'viewer',
+        ]);
+
+        $this->actingAs($this->member);
+
+        $this->postJson(
+            "/api/companies/{$this->company->id}/transactions",
+            ['amount' => 100, 'type' => 'expense']
+        )->assertStatus(403);
+    }
+
+    public function test_viewer_blocked_from_posting_comments(): void
+    {
+        // Comments POST has no feature: gate either; role.cap must block.
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $this->member->id,
+            'role' => 'viewer',
+        ]);
+
+        $this->actingAs($this->member);
+
+        $this->postJson(
+            "/api/companies/{$this->company->id}/transactions/00000000-0000-0000-0000-000000000000/comments",
+            ['comment' => 'nope']
+        )->assertStatus(403);
+    }
 }
