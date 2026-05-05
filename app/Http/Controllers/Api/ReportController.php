@@ -53,6 +53,7 @@ class ReportController extends Controller
 
         $codRow = CodCashout::where('company_id', $companyId)
             ->whereBetween('date', [$start, $end])
+            ->whereNotIn('status', ['cancelled'])
             ->selectRaw('
                 COALESCE(SUM(commission), 0) as commission,
                 COALESCE(SUM(inside_valley_charges), 0) as inside_valley,
@@ -134,6 +135,7 @@ class ReportController extends Controller
 
         $codRows = CodCashout::where('company_id', $companyId)
             ->whereBetween('date', [$start, $end])
+            ->whereNotIn('status', ['cancelled'])
             ->selectRaw("$dateExpr as bucket,
                 COALESCE(SUM(commission), 0) + COALESCE(SUM(inside_valley_charges), 0) +
                 COALESCE(SUM(outside_valley_charges), 0) + COALESCE(SUM(banking_charges), 0) +
