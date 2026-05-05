@@ -14,7 +14,7 @@ class Transaction extends Model
         'company_id', 'type', 'amount', 'category_id', 'particulars',
         'date', 'payment_method', 'reference_no', 'attachment_url',
         'is_reconciled', 'bank_account_id', 'bank_txn_id',
-        'created_by_id', 'source', 'status',
+        'created_by_id', 'source', 'source_id', 'status',
         'approved_by',
         'approved_at',
         'staff_id',

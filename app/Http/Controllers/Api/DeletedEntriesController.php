@@ -97,6 +97,35 @@ class DeletedEntriesController extends Controller
     }
 
     /**
+     * Update (or backfill) the reason text on an existing audit-log row.
+     *
+     * Entry logs are otherwise immutable (the model throws on `updating`),
+     * but the reason — stored in `notes` — is metadata about the admin's
+     * action rather than a record of what changed in the data, so we
+     * allow it to be edited via raw query. The bypass is deliberately
+     * scoped to a single column.
+     */
+    public function updateReason(Request $request, string $companyId, string $logId): JsonResponse
+    {
+        $this->ensureAdmin($request, $companyId);
+
+        $data = $request->validate([
+            'reason' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $log = EntryLog::query()
+            ->where('company_id', $companyId)
+            ->whereIn('action', self::REMOVAL_ACTIONS)
+            ->findOrFail($logId);
+
+        DB::table('entry_logs')
+            ->where('id', $log->id)
+            ->update(['notes' => $data['reason'] ?: null]);
+
+        return response()->json(['message' => 'Reason updated', 'reason' => $data['reason'] ?: null]);
+    }
+
+    /**
      * Best-effort restore.
      *
      * For status=cancelled/rejected rows, we look up the source row (it's

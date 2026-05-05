@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Trash2, Truck, AlertCircle } from 'lucide-react';
+import { Plus, Trash2, Truck, AlertCircle, X } from 'lucide-react';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
+import { Pagination } from '@/components/dashboard/Pagination';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -79,41 +80,41 @@ export default function CodCashoutPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [vendorFilter, setVendorFilter] = useState<string>('all');
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
 
   useEffect(() => {
     loadData();
-  }, [companyId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId, vendorFilter, startDate, endDate, statusFilter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [vendorFilter, startDate, endDate, statusFilter, perPage]);
 
   async function loadData() {
     try {
       setIsLoading(true);
-      // Walk every vendor page so the dropdown isn't capped at 20 (the
-      // backend's default per_page). Without this, importing >20 vendors
-      // leaves later ones unselectable in the cashout form.
-      const allVendors: any[] = [];
-      let vendorPage = 1;
-      while (true) {
-        const res = await api
-          .get(`/companies/${companyId}/vendors`, {
-            params: { per_page: 100, page: vendorPage },
-          })
-          .catch(() => null);
-        if (!res) break;
-        const body = res.data;
-        const rows: any[] = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
-        allVendors.push(...rows);
-        const lastPage = Number(body?.last_page ?? 1);
-        if (!Number.isFinite(lastPage) || vendorPage >= lastPage || rows.length === 0) break;
-        vendorPage += 1;
-      }
-      const coRes = await api.get(`/companies/${companyId}/cod-cashouts`);
-      const payload = coRes.data?.data ?? coRes.data;
-      setCashouts(Array.isArray(payload) ? payload : []);
+      const params: Record<string, string> = {};
+      if (vendorFilter !== 'all') params.vendor_name = vendorFilter;
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
+      if (statusFilter !== 'all') params.status = statusFilter;
+
+      // Vendor list still loads unfiltered for the form dropdown + filter dropdown.
+      const [allVendors, allCashouts] = await Promise.all([
+        fetchAllPages<any>(`/companies/${companyId}/vendors`).catch(() => [] as any[]),
+        fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, params).catch(
+          () => [] as any[],
+        ),
+      ]);
+      setCashouts(allCashouts);
       setVendors(
-        allVendors.map((v: any) => ({
-          id: String(v.id),
-          name: v.name,
-        })),
+        allVendors.map((v: any) => ({ id: String(v.id), name: v.name })),
       );
     } catch {
       toast.error('Failed to load COD cashouts');
@@ -121,6 +122,14 @@ export default function CodCashoutPage() {
       setIsLoading(false);
     }
   }
+
+  const pageRows = useMemo(
+    () => cashouts.slice((page - 1) * perPage, page * perPage),
+    [cashouts, page, perPage],
+  );
+
+  const filtersActive =
+    vendorFilter !== 'all' || statusFilter !== 'all' || !!startDate || !!endDate;
 
   function openCreate() {
     setEditingId(null);
@@ -307,6 +316,101 @@ export default function CodCashoutPage() {
       </Card>
 
       <Card>
+        <CardContent className="flex flex-wrap items-end gap-3 py-4">
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Vendor</Label>
+            <Select value={vendorFilter} onValueChange={setVendorFilter}>
+              <SelectTrigger className="w-56"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All vendors</SelectItem>
+                {vendors.map((v) => (
+                  <SelectItem key={v.id} value={v.name}>{v.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Status</Label>
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All</SelectItem>
+                <SelectItem value="pending">Pending</SelectItem>
+                <SelectItem value="completed">Completed</SelectItem>
+                <SelectItem value="rejected">Rejected</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">From date</Label>
+            <Input
+              type="date"
+              value={startDate}
+              max={endDate || undefined}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-40"
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">To date</Label>
+            <Input
+              type="date"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-40"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const t = today();
+                setStartDate(t);
+                setEndDate(t);
+              }}
+            >
+              Today
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const now = new Date();
+                setStartDate(new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]);
+                setEndDate(now.toISOString().split('T')[0]);
+              }}
+            >
+              This month
+            </Button>
+            {filtersActive && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setVendorFilter('all');
+                  setStatusFilter('all');
+                  setStartDate('');
+                  setEndDate('');
+                }}
+              >
+                <X className="mr-1 h-3.5 w-3.5" /> Clear
+              </Button>
+            )}
+          </div>
+          <div className="ml-auto text-xs text-muted-foreground">
+            {filtersActive
+              ? `${cashouts.length} match${cashouts.length === 1 ? '' : 'es'}`
+              : `${cashouts.length} total`}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <Truck className="h-4 w-4" /> COD Cashout Entries
@@ -340,7 +444,7 @@ export default function CodCashoutPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {cashouts.map((c) => {
+                  {pageRows.map((c) => {
                     const charges =
                       Number(c.inside_valley_charges ?? 0) +
                       Number(c.outside_valley_charges ?? 0) +
@@ -427,6 +531,13 @@ export default function CodCashoutPage() {
                   </tr>
                 </tfoot>
               </table>
+              <Pagination
+                page={page}
+                perPage={perPage}
+                total={cashouts.length}
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+              />
             </div>
           )}
         </CardContent>

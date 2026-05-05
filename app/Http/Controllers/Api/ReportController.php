@@ -41,9 +41,20 @@ class ReportController extends Controller
         $end = $validated['end_date'];
         $period = $validated['period'] ?? null;
 
+        // Exclude income rows that were auto-created by COD cashout
+        // settlement (`source = 'cod_cashout'`) — those represent the
+        // service-charges revenue and are already counted on the
+        // dedicated `income.cod_charges` line below. Without this
+        // exclusion every COD charge gets summed twice (once as a
+        // transaction, once as a COD charge), making "Income from
+        // transactions" and "Income from COD charges" identical for
+        // companies whose only income source is COD cashout.
         $incomeTxn = (float) Transaction::where('company_id', $companyId)
             ->whereBetween('date', [$start, $end])
             ->where('type', 'income')
+            ->where(function ($q) {
+                $q->where('source', '!=', 'cod_cashout')->orWhereNull('source');
+            })
             ->sum('amount');
 
         $expenseTxn = (float) Transaction::where('company_id', $companyId)
@@ -126,8 +137,17 @@ class ReportController extends Controller
             'monthly' => $driver === 'pgsql' ? "to_char(date, 'YYYY-MM')" : "DATE_FORMAT(date, '%Y-%m')",
         };
 
+        // Same dedup as profitLoss(): exclude cod_cashout-sourced income
+        // rows from the transaction series; they're already represented
+        // by the COD bars below.
         $txnRows = Transaction::where('company_id', $companyId)
             ->whereBetween('date', [$start, $end])
+            ->where(function ($q) {
+                $q->where('type', '!=', 'income')
+                    ->orWhere(function ($q2) {
+                        $q2->where('source', '!=', 'cod_cashout')->orWhereNull('source');
+                    });
+            })
             ->selectRaw("$dateExpr as bucket, type, SUM(amount) as total")
             ->groupBy('bucket', 'type')
             ->orderBy('bucket')

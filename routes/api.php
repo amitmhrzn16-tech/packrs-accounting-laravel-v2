@@ -230,6 +230,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 // Deleted Entries — admin-only audit view + best-effort restore.
                 Route::get('/deleted-entries', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'index']);
                 Route::get('/deleted-entries/modules', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'modules']);
+                Route::patch('/deleted-entries/{logId}/reason', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'updateReason']);
                 Route::post('/deleted-entries/{logId}/restore', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'restore']);
             });
             // Payment methods (admin CRUD) — listing open to anyone with company access
