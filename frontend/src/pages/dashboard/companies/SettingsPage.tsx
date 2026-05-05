@@ -1399,9 +1399,13 @@ function ModulePicker({
             {availableModules.map((key) => {
               const isCore = coreModules.includes(key);
               const current = grants[key] ?? [];
+              // "All" means every column is granted, not just the role-allowed
+              // ones. Otherwise viewer (allowed: ['view']) would light up the
+              // All checkbox the moment View was ticked, which reads as the
+              // UI auto-selecting everything.
               const allOn =
-                allowedActions.length > 0 &&
-                allowedActions.every((a) => current.includes(a));
+                availableActions.length > 0 &&
+                availableActions.every((a) => current.includes(a));
               return (
                 <tr key={key} className="border-b last:border-0 hover:bg-muted/30">
                   <td className="py-2 px-3">
@@ -1432,7 +1436,18 @@ function ModulePicker({
                     <input
                       type="checkbox"
                       checked={allOn}
+                      // The All toggle is only meaningful for roles that can
+                      // grant every action. For restricted roles (e.g. viewer)
+                      // we still let it act as "select every allowed action",
+                      // but mark it visually muted via the title — and it
+                      // will never read as `checked` because allOn is now
+                      // computed against the full action set.
                       disabled={allowedActions.length === 0}
+                      title={
+                        restricted
+                          ? `Selects all actions allowed for this role (${allowedActions.length} of ${availableActions.length})`
+                          : 'Toggle every action'
+                      }
                       onChange={() => toggleAll(key, allOn)}
                       className="h-4 w-4 rounded border-input disabled:opacity-40"
                     />
