@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Combobox } from '@/components/ui/combobox';
+import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import {
   Dialog,
   DialogContent,
@@ -122,16 +123,15 @@ export default function ComplaintsPage() {
     }
   }
 
-  async function handleDelete(complaint: Complaint) {
-    if (!confirm(`Delete complaint "${complaint.subject}"? This cannot be undone.`)) return;
+  const { confirmDelete, dialog: deleteDialog } = useDeleteWithReason(async (id, reason) => {
     try {
-      await api.delete(`/companies/${companyId}/complaints/${complaint.id}`);
+      await api.delete(`/companies/${companyId}/complaints/${id}`, { data: { reason } });
       toast.success('Deleted');
       await load();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to delete');
     }
-  }
+  });
 
   const filtered = useMemo(() => {
     return rows.filter((r) => {
@@ -316,7 +316,7 @@ export default function ComplaintsPage() {
                             size="sm"
                             variant="ghost"
                             className="text-red-600"
-                            onClick={() => handleDelete(c)}
+                            onClick={() => confirmDelete({ id: c.id, label: c.subject })}
                             title="Delete"
                           >
                             <Trash2 className="h-4 w-4" />
@@ -406,6 +406,7 @@ export default function ComplaintsPage() {
           </div>
         </DialogContent>
       </Dialog>
+      {deleteDialog}
     </div>
   );
 }

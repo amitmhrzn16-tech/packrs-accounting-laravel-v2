@@ -87,6 +87,7 @@ class FixedAssetController extends Controller
     public function destroy(Request $request, string $companyId, int $assetId): JsonResponse
     {
         $asset = FixedAsset::query()->where('company_id', $companyId)->findOrFail($assetId);
+        $asset->deletionReason = $request->input('reason');
         $asset->delete();
         return response()->json(['message' => 'Deleted']);
     }

@@ -231,6 +231,7 @@ class DailyCollectionController extends Controller
 
         $data = $request->validate([
             'review_comment' => ['nullable', 'string', 'max:2000'],
+            'reason' => ['nullable', 'string', 'max:2000'],
         ]);
 
         $collection = DailyCollection::where('company_id', $companyId)->findOrFail($id);
@@ -240,6 +241,7 @@ class DailyCollectionController extends Controller
             'reviewed_by' => $user->id,
             'reviewed_at' => now(),
         ]);
+        $collection->writeEntryLog('rejected', [], $data['reason'] ?? $data['review_comment'] ?? null);
 
         return response()->json($collection->fresh(['staff:id,name', 'reviewer:id,name']));
     }

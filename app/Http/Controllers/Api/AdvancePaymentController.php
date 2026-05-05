@@ -254,7 +254,7 @@ class AdvancePaymentController extends Controller
             'approved_at' => null,
             'status' => 'cancelled',
         ]);
-        $advance->writeEntryLog('rejected');
+        $advance->writeEntryLog('rejected', [], $request->input('reason'));
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_ADVANCES, 'Advance rejected', [
             'Staff' => optional($advance->staff)->name,
             'Amount' => number_format((float) $advance->amount, 2),
@@ -306,6 +306,7 @@ class AdvancePaymentController extends Controller
         $advance = AdvancePayment::where('company_id', $companyId)
             ->findOrFail($id);
 
+        $advance->deletionReason = $request->input('reason');
         $advance->delete();
 
         return response()->json(['message' => 'Advance payment deleted successfully']);

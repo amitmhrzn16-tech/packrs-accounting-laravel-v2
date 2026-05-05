@@ -19,6 +19,7 @@ import {
 import AttachmentManager from '@/components/AttachmentManager';
 import AttachmentsList from '@/components/AttachmentsList';
 import EntryLogDialog from '@/components/EntryLogDialog';
+import { DeleteWithReasonDialog } from '@/components/DeleteWithReasonDialog';
 import { useCanApprove } from '@/contexts/AuthContext';
 
 interface Props {
@@ -70,6 +71,7 @@ export default function EntryActionsSheet({
 }: Props) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [rejectOpen, setRejectOpen] = useState(false);
   const canApprove = useCanApprove();
 
   async function approve() {
@@ -87,12 +89,13 @@ export default function EntryActionsSheet({
     }
   }
 
-  async function reject() {
+  async function reject(reason: string) {
     if (!rejectUrl) return;
     try {
       setBusy(true);
-      await api.post(rejectUrl);
+      await api.post(rejectUrl, { reason: reason || null });
       toast.success('Rejected');
+      setRejectOpen(false);
       setOpen(false);
       onChanged?.();
     } catch (err: any) {
@@ -219,7 +222,7 @@ export default function EntryActionsSheet({
                 type="button"
                 variant="outline"
                 className="w-full text-red-600 hover:text-red-700"
-                onClick={reject}
+                onClick={() => setRejectOpen(true)}
                 disabled={busy}
               >
                 <XCircle className="mr-2 h-4 w-4" /> Reject
@@ -234,6 +237,16 @@ export default function EntryActionsSheet({
           </div>
         </SheetContent>
       </Sheet>
+
+      <DeleteWithReasonDialog
+        open={rejectOpen}
+        onOpenChange={setRejectOpen}
+        onConfirm={reject}
+        title={`Reject "${title}"?`}
+        description="The entry stays in the audit log. Provide a brief reason so the submitter knows what to fix."
+        confirmLabel="Reject"
+        destructive={false}
+      />
     </>
   );
 }

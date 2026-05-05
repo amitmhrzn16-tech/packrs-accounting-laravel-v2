@@ -159,6 +159,7 @@ class ContraEntryController extends Controller
         }
 
         $entry = ContraEntry::where('company_id', $companyId)->findOrFail($id);
+        $entry->deletionReason = $request->input('reason');
         $entry->delete();
 
         return response()->json(['message' => 'Deleted']);

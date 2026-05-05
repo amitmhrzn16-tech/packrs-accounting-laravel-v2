@@ -238,7 +238,7 @@ class CodCashoutController extends Controller
         }
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
         $entry->updateQuietly(['status' => 'cancelled']);
-        $entry->writeEntryLog('rejected');
+        $entry->writeEntryLog('rejected', [], $request->input('reason'));
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_COD_CASHOUT, 'COD cashout rejected', [
             'Vendor' => $entry->vendor_name,
             'Cashout amount' => number_format((float) $entry->cashout_amount, 2),
@@ -259,6 +259,7 @@ class CodCashoutController extends Controller
         $codCashout = CodCashout::where('company_id', $companyId)
             ->findOrFail($id);
 
+        $codCashout->deletionReason = $request->input('reason');
         $codCashout->delete();
 
         return response()->json(['message' => 'COD cashout entry deleted successfully']);

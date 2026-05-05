@@ -177,6 +177,7 @@ class VendorController extends Controller
         $vendor = Vendor::where('company_id', $companyId)
             ->findOrFail($id);
 
+        $vendor->deletionReason = $request->input('reason');
         $vendor->delete();
 
         return response()->json(['message' => 'Vendor deleted successfully']);

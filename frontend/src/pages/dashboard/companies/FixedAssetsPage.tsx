@@ -4,6 +4,7 @@ import { Plus, Pencil, Trash2, Box, Tag, ArrowDownToLine } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -210,16 +211,17 @@ export default function FixedAssetsPage() {
     }
   }
 
-  async function handleDeleteAsset(id: number) {
-    if (!confirm('Delete this asset? This will also remove its depreciation schedule.')) return;
-    try {
-      await api.delete(`/companies/${companyId}/fixed-assets/${id}`);
-      toast.success('Deleted');
-      await loadData();
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Failed to delete');
-    }
-  }
+  const { confirmDelete: confirmDeleteAsset, dialog: deleteAssetDialog } = useDeleteWithReason(
+    async (id, reason) => {
+      try {
+        await api.delete(`/companies/${companyId}/fixed-assets/${id}`, { data: { reason } });
+        toast.success('Deleted');
+        await loadData();
+      } catch (err: any) {
+        toast.error(err?.response?.data?.message || 'Failed to delete');
+      }
+    },
+  );
 
   function openCreateCategory() {
     setEditingCategoryId(null);
@@ -282,16 +284,17 @@ export default function FixedAssetsPage() {
     }
   }
 
-  async function handleDeleteCategory(id: number) {
-    if (!confirm('Delete this category?')) return;
-    try {
-      await api.delete(`/companies/${companyId}/fixed-asset-categories/${id}`);
-      toast.success('Deleted');
-      setCategories((prev) => prev.filter((c) => c.id !== id));
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Failed to delete category');
-    }
-  }
+  const { confirmDelete: confirmDeleteCategory, dialog: deleteCategoryDialog } = useDeleteWithReason(
+    async (id, reason) => {
+      try {
+        await api.delete(`/companies/${companyId}/fixed-asset-categories/${id}`, { data: { reason } });
+        toast.success('Deleted');
+        setCategories((prev) => prev.filter((c) => c.id !== Number(id)));
+      } catch (err: any) {
+        toast.error(err?.response?.data?.message || 'Failed to delete category');
+      }
+    },
+  );
 
   function openDispose(a: Asset) {
     setDisposingAssetId(a.id);
@@ -424,7 +427,7 @@ export default function FixedAssetsPage() {
                                 size="sm"
                                 variant="ghost"
                                 className="text-red-600 hover:text-red-700"
-                                onClick={() => handleDeleteCategory(c.id)}
+                                onClick={() => confirmDeleteCategory({ id: c.id, label: c.name })}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </Button>
@@ -523,7 +526,7 @@ export default function FixedAssetsPage() {
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
-                              onClick={() => handleDeleteAsset(a.id)}
+                              onClick={() => confirmDeleteAsset({ id: a.id, label: `${a.code} — ${a.name}` })}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
@@ -816,6 +819,8 @@ export default function FixedAssetsPage() {
           </form>
         </DialogContent>
       </Dialog>
+      {deleteAssetDialog}
+      {deleteCategoryDialog}
     </div>
   );
 }

@@ -173,7 +173,7 @@ class DailyCashController extends Controller
             'approved_by' => $request->user()->id,
             'approved_at' => now(),
         ]);
-        $entry->writeEntryLog('rejected');
+        $entry->writeEntryLog('rejected', [], $request->input('reason'));
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_DAILY_CASH, 'Daily cash rejected', [
             'Amount' => number_format((float) $entry->amount, 2),
             'Date' => $entry->date,
@@ -246,12 +246,19 @@ class DailyCashController extends Controller
             ->findOrFail($id);
 
         try {
-            DB::transaction(function () use ($dailyCash) {
-                // Delete linked transaction if exists
+            $reason = $request->input('reason');
+            DB::transaction(function () use ($dailyCash, $reason) {
+                // Delete linked transaction if exists — propagate the reason
+                // so the audit log shows why the side-effect row was removed.
                 if ($dailyCash->transaction_id) {
-                    Transaction::find($dailyCash->transaction_id)?->delete();
+                    $linked = Transaction::find($dailyCash->transaction_id);
+                    if ($linked) {
+                        $linked->deletionReason = $reason;
+                        $linked->delete();
+                    }
                 }
 
+                $dailyCash->deletionReason = $reason;
                 $dailyCash->delete();
             });
 

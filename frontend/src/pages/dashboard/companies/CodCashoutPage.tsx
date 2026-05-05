@@ -8,6 +8,7 @@ import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
+import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -208,16 +209,15 @@ export default function CodCashoutPage() {
     }
   }
 
-  async function handleDelete(id: string) {
-    if (!confirm('Delete this cashout?')) return;
+  const { confirmDelete, dialog: deleteDialog } = useDeleteWithReason(async (id, reason) => {
     try {
-      await api.delete(`/companies/${companyId}/cod-cashouts/${id}`);
+      await api.delete(`/companies/${companyId}/cod-cashouts/${id}`, { data: { reason } });
       toast.success('Deleted');
       await loadData();
     } catch {
       toast.error('Failed to delete');
     }
-  }
+  });
 
   const totals = cashouts.reduce(
     (acc, c) => ({
@@ -388,7 +388,7 @@ export default function CodCashoutPage() {
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
-                              onClick={() => handleDelete(c.id)}
+                              onClick={() => confirmDelete({ id: c.id, label: `${c.vendor_name} — ${formatCurrency(Number(c.cashout_amount ?? 0))}` })}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
@@ -615,6 +615,7 @@ export default function CodCashoutPage() {
           </form>
         </DialogContent>
       </Dialog>
+      {deleteDialog}
     </div>
   );
 }
