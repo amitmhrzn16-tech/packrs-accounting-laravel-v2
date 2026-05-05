@@ -72,7 +72,12 @@ class DeletedEntriesController extends Controller
 
         $page = $query->orderBy('created_at', 'desc')->paginate($perPage);
 
-        $page->getCollection()->transform(fn (EntryLog $log) => $this->shape($log));
+        // Build per-page lookup maps for FK fields so the frontend doesn't
+        // see raw UUIDs in the snapshot view (e.g. `created_by`, `staff_id`,
+        // `from_account_id`, `payment_method` keys, etc.).
+        $maps = $this->buildResolutionMaps($page->getCollection(), $companyId);
+
+        $page->getCollection()->transform(fn (EntryLog $log) => $this->shape($log, $maps));
 
         return response()->json($page);
     }
@@ -226,8 +231,12 @@ class DeletedEntriesController extends Controller
 
     /**
      * Shape a raw entry-log row for the API response.
+     *
+     * @param array<string, array<string, string>> $maps id -> friendly-name lookups,
+     *   keyed by table (users, staff, vendors, customers, categories, bank_accounts,
+     *   payment_methods, companies). Built once per page in index().
      */
-    private function shape(EntryLog $log): array
+    private function shape(EntryLog $log, array $maps = []): array
     {
         $snapshot = is_array($log->field_changes) ? $log->field_changes : [];
         return [
@@ -240,10 +249,170 @@ class DeletedEntriesController extends Controller
             'performed_by_name' => $log->performed_by_name
                 ?? $log->performedByUser?->name,
             'created_at' => $log->created_at,
-            'snapshot' => $snapshot,
+            'snapshot' => $this->resolveSnapshot($snapshot, $maps),
             'summary' => $this->summary($log->module, $snapshot),
             'restorable' => $this->isRestorable($log->module),
         ];
+    }
+
+    /**
+     * Replace common foreign-key UUIDs and payment-method keys in the snapshot
+     * with the human-readable label they point to. Keeps the snapshot view
+     * useful — without this it's a wall of UUIDs that nobody can interpret.
+     *
+     * Unknown ids fall back to a short prefix ("019ddf8f…") so the row is
+     * never silently dropped.
+     */
+    private function resolveSnapshot(array $snapshot, array $maps): array
+    {
+        // (snapshot key) => (map name to look up the value in)
+        $idToTable = [
+            'company_id' => 'companies',
+            'created_by' => 'users',
+            'created_by_id' => 'users',
+            'performed_by' => 'users',
+            'reviewed_by' => 'users',
+            'approved_by' => 'users',
+            'enabled_by' => 'users',
+            'staff_id' => 'staff',
+            'vendor_id' => 'vendors',
+            'customer_id' => 'customers',
+            'category_id' => 'categories',
+            'from_account_id' => 'bank_accounts',
+            'to_account_id' => 'bank_accounts',
+            'bank_account_id' => 'bank_accounts',
+        ];
+
+        $methodKeys = ['payment_method', 'from_method', 'to_method'];
+
+        $out = [];
+        foreach ($snapshot as $key => $value) {
+            if (isset($idToTable[$key]) && is_string($value) && $value !== '') {
+                $table = $idToTable[$key];
+                $resolved = $maps[$table][$value] ?? null;
+                $out[$key] = $resolved
+                    ?? (strlen($value) > 12 ? substr($value, 0, 8) . '…' : $value);
+            } elseif (in_array($key, $methodKeys, true) && is_string($value) && $value !== '') {
+                $out[$key] = $maps['payment_methods'][$value]
+                    ?? $this->formatBuiltInMethod($value);
+            } else {
+                $out[$key] = $value;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Build all id -> name maps needed to resolve the snapshots on this page.
+     * Walks every snapshot once to collect the unique ids we need, then runs
+     * one query per table — bounded regardless of page size.
+     */
+    private function buildResolutionMaps($logs, string $companyId): array
+    {
+        $collect = [
+            'users' => [],
+            'staff' => [],
+            'vendors' => [],
+            'customers' => [],
+            'categories' => [],
+            'bank_accounts' => [],
+            'companies' => [],
+            'payment_methods' => [],
+        ];
+        $idFields = [
+            'company_id' => 'companies',
+            'created_by' => 'users',
+            'created_by_id' => 'users',
+            'performed_by' => 'users',
+            'reviewed_by' => 'users',
+            'approved_by' => 'users',
+            'enabled_by' => 'users',
+            'staff_id' => 'staff',
+            'vendor_id' => 'vendors',
+            'customer_id' => 'customers',
+            'category_id' => 'categories',
+            'from_account_id' => 'bank_accounts',
+            'to_account_id' => 'bank_accounts',
+            'bank_account_id' => 'bank_accounts',
+        ];
+
+        foreach ($logs as $log) {
+            // Always resolve the user who performed the action.
+            if (! empty($log->performed_by)) $collect['users'][$log->performed_by] = true;
+            $snap = is_array($log->field_changes) ? $log->field_changes : [];
+            foreach ($snap as $k => $v) {
+                if (isset($idFields[$k]) && is_string($v) && $v !== '') {
+                    $collect[$idFields[$k]][$v] = true;
+                }
+                if (in_array($k, ['payment_method', 'from_method', 'to_method'], true)
+                    && is_string($v) && $v !== ''
+                ) {
+                    $collect['payment_methods'][$v] = true;
+                }
+            }
+        }
+
+        $maps = [];
+        if (! empty($collect['users'])) {
+            $maps['users'] = DB::table('users')
+                ->whereIn('id', array_keys($collect['users']))
+                ->pluck('name', 'id')->all();
+        }
+        if (! empty($collect['staff'])) {
+            $maps['staff'] = DB::table('staff')
+                ->whereIn('id', array_keys($collect['staff']))
+                ->pluck('name', 'id')->all();
+        }
+        if (! empty($collect['vendors'])) {
+            $maps['vendors'] = DB::table('vendors')
+                ->whereIn('id', array_keys($collect['vendors']))
+                ->pluck('name', 'id')->all();
+        }
+        if (! empty($collect['customers'])) {
+            $maps['customers'] = DB::table('customers')
+                ->whereIn('id', array_keys($collect['customers']))
+                ->pluck('name', 'id')->all();
+        }
+        if (! empty($collect['categories'])) {
+            $maps['categories'] = DB::table('categories')
+                ->whereIn('id', array_keys($collect['categories']))
+                ->pluck('name', 'id')->all();
+        }
+        if (! empty($collect['bank_accounts'])) {
+            $rows = DB::table('bank_accounts')
+                ->whereIn('id', array_keys($collect['bank_accounts']))
+                ->get(['id', 'bank_name', 'account_name', 'account_number']);
+            $maps['bank_accounts'] = [];
+            foreach ($rows as $r) {
+                $maps['bank_accounts'][$r->id] = $r->bank_name
+                    ?: ($r->account_name ?: ('Account ' . $r->account_number));
+            }
+        }
+        if (! empty($collect['companies'])) {
+            $maps['companies'] = DB::table('companies')
+                ->whereIn('id', array_keys($collect['companies']))
+                ->pluck('name', 'id')->all();
+        }
+        if (! empty($collect['payment_methods'])) {
+            $maps['payment_methods'] = DB::table('payment_methods')
+                ->where('company_id', $companyId)
+                ->whereIn('key', array_keys($collect['payment_methods']))
+                ->pluck('label', 'key')->all();
+        }
+        return $maps;
+    }
+
+    /** Friendly title-case fallback for built-in payment-method keys. */
+    private function formatBuiltInMethod(string $key): string
+    {
+        $built = [
+            'cash' => 'Cash',
+            'bank' => 'Bank',
+            'esewa' => 'Esewa',
+            'fonepay' => 'Fonepay QR',
+            'cheque' => 'Cheque',
+        ];
+        return $built[$key] ?? ucwords(str_replace('_', ' ', $key));
     }
 
     /**
