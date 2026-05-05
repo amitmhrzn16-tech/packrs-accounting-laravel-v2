@@ -27,6 +27,7 @@ interface Collection {
   return_count: number;
   cash_in: number;
   fonepay_in: number;
+  return_amount: number;
   notes?: string | null;
   status: 'pending' | 'approved' | 'rejected';
   review_comment?: string | null;
@@ -43,6 +44,7 @@ const emptyForm = {
   return_count: '',
   cash_in: '',
   fonepay_in: '',
+  return_amount: '',
   notes: '',
 };
 
@@ -86,6 +88,18 @@ export default function RiderCollectionsPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (totalParcels > 0 && !parcelsMatch) {
+      toast.error(
+        `Total parcels must equal delivered + returned (${accountedParcels} ≠ ${totalParcels}).`,
+      );
+      return;
+    }
+    if (parcelAmount > 0 && !amountMatches) {
+      toast.error(
+        `Parcel amount must equal cash + fonepay + returned (${formatCurrency(accountedAmount)} ≠ ${formatCurrency(parcelAmount)}).`,
+      );
+      return;
+    }
     try {
       setSaving(true);
       const payload = {
@@ -96,6 +110,7 @@ export default function RiderCollectionsPage() {
         return_count: Number(form.return_count) || 0,
         cash_in: parseFloat(form.cash_in) || 0,
         fonepay_in: parseFloat(form.fonepay_in) || 0,
+        return_amount: parseFloat(form.return_amount) || 0,
         notes: form.notes || null,
       };
       const res = await api.post('/rider/daily-collections', payload);
@@ -122,8 +137,21 @@ export default function RiderCollectionsPage() {
     [rows, page, perPage],
   );
 
-  const liveTotal =
-    (parseFloat(form.cash_in) || 0) + (parseFloat(form.fonepay_in) || 0);
+  const cashIn = parseFloat(form.cash_in) || 0;
+  const fonepayIn = parseFloat(form.fonepay_in) || 0;
+  const returnAmount = parseFloat(form.return_amount) || 0;
+  const parcelAmount = parseFloat(form.parcel_amount) || 0;
+  const totalParcels = Number(form.total_parcels) || 0;
+  const deliveryCount = Number(form.delivery_count) || 0;
+  const returnCount = Number(form.return_count) || 0;
+
+  const liveTotal = cashIn + fonepayIn;
+  const accountedAmount = cashIn + fonepayIn + returnAmount;
+  const accountedParcels = deliveryCount + returnCount;
+  const amountDelta = +(parcelAmount - accountedAmount).toFixed(2);
+  const parcelDelta = totalParcels - accountedParcels;
+  const amountMatches = Math.abs(amountDelta) < 0.005;
+  const parcelsMatch = parcelDelta === 0;
 
   return (
     <div className="space-y-6">
@@ -163,6 +191,7 @@ export default function RiderCollectionsPage() {
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Returned</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay QR</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Returned ₹</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Total</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Comment</th>
@@ -177,6 +206,7 @@ export default function RiderCollectionsPage() {
                       <td className="py-2 px-3 text-right">{r.return_count}</td>
                       <td className="py-2 px-3 text-right">{formatCurrency(Number(r.cash_in ?? 0))}</td>
                       <td className="py-2 px-3 text-right">{formatCurrency(Number(r.fonepay_in ?? 0))}</td>
+                      <td className="py-2 px-3 text-right">{formatCurrency(Number(r.return_amount ?? 0))}</td>
                       <td className="py-2 px-3 text-right font-semibold">
                         {formatCurrency(Number(r.cash_in ?? 0) + Number(r.fonepay_in ?? 0))}
                       </td>
@@ -276,11 +306,70 @@ export default function RiderCollectionsPage() {
                   onChange={(e) => setForm({ ...form, fonepay_in: e.target.value })}
                 />
               </div>
+              <div className="space-y-2 col-span-2">
+                <Label>Returned Amount</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.return_amount}
+                  onChange={(e) => setForm({ ...form, return_amount: e.target.value })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  COD value of parcels that came back undelivered.
+                </p>
+              </div>
             </div>
-            <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+            <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Total handed in</span>
+                <span className="text-muted-foreground">Cash + Fonepay handed in</span>
                 <span className="font-semibold">{formatCurrency(liveTotal)}</span>
+              </div>
+              <div className="border-t pt-2 space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">
+                    Total parcels: delivered + returned
+                  </span>
+                  <span
+                    className={`font-semibold ${
+                      totalParcels === 0 && accountedParcels === 0
+                        ? 'text-muted-foreground'
+                        : parcelsMatch
+                          ? 'text-emerald-600'
+                          : 'text-red-600'
+                    }`}
+                  >
+                    {accountedParcels} / {totalParcels}
+                    {!parcelsMatch && totalParcels > 0 && (
+                      <span className="ml-1">
+                        ({parcelDelta > 0 ? '+' : ''}
+                        {parcelDelta} unaccounted)
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-muted-foreground">
+                    Parcel amount: cash + fonepay + returned
+                  </span>
+                  <span
+                    className={`font-semibold ${
+                      parcelAmount === 0 && accountedAmount === 0
+                        ? 'text-muted-foreground'
+                        : amountMatches
+                          ? 'text-emerald-600'
+                          : 'text-red-600'
+                    }`}
+                  >
+                    {formatCurrency(accountedAmount)} / {formatCurrency(parcelAmount)}
+                    {!amountMatches && parcelAmount > 0 && (
+                      <span className="ml-1">
+                        ({amountDelta > 0 ? '+' : ''}
+                        {formatCurrency(amountDelta)} unaccounted)
+                      </span>
+                    )}
+                  </span>
+                </div>
               </div>
             </div>
             <div className="space-y-2">

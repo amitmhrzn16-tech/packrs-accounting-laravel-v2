@@ -16,7 +16,7 @@ class DailyCollection extends Model
         'company_id', 'staff_id', 'date',
         'total_parcels', 'parcel_amount',
         'delivery_count', 'return_count',
-        'cash_in', 'fonepay_in',
+        'cash_in', 'fonepay_in', 'return_amount',
         'notes', 'status',
         'review_comment', 'reviewed_by', 'reviewed_at',
         'daily_cash_payment_id',
@@ -27,6 +27,7 @@ class DailyCollection extends Model
         'parcel_amount' => 'decimal:2',
         'cash_in' => 'decimal:2',
         'fonepay_in' => 'decimal:2',
+        'return_amount' => 'decimal:2',
         'reviewed_at' => 'datetime',
     ];
 

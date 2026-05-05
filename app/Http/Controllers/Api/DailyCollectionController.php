@@ -50,6 +50,7 @@ class DailyCollectionController extends Controller
             'return_count' => ['nullable', 'integer', 'min:0'],
             'cash_in' => ['nullable', 'numeric', 'min:0'],
             'fonepay_in' => ['nullable', 'numeric', 'min:0'],
+            'return_amount' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 
@@ -126,6 +127,7 @@ class DailyCollectionController extends Controller
             'return_count' => ['nullable', 'integer', 'min:0'],
             'cash_in' => ['nullable', 'numeric', 'min:0'],
             'fonepay_in' => ['nullable', 'numeric', 'min:0'],
+            'return_amount' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:2000'],
             'review_comment' => ['nullable', 'string', 'max:2000'],
         ]);

@@ -30,6 +30,7 @@ interface Collection {
   return_count: number;
   cash_in: number;
   fonepay_in: number;
+  return_amount: number;
   notes?: string | null;
   status: 'pending' | 'approved' | 'rejected';
   review_comment?: string | null;
@@ -48,6 +49,7 @@ type EditForm = {
   return_count: string;
   cash_in: string;
   fonepay_in: string;
+  return_amount: string;
   notes: string;
 };
 
@@ -60,7 +62,34 @@ function toEditForm(c: Collection): EditForm {
     return_count: String(c.return_count ?? ''),
     cash_in: String(c.cash_in ?? ''),
     fonepay_in: String(c.fonepay_in ?? ''),
+    return_amount: String(c.return_amount ?? ''),
     notes: c.notes ?? '',
+  };
+}
+
+function reconcile(f: EditForm) {
+  const cashIn = parseFloat(f.cash_in) || 0;
+  const fonepayIn = parseFloat(f.fonepay_in) || 0;
+  const returnAmount = parseFloat(f.return_amount) || 0;
+  const parcelAmount = parseFloat(f.parcel_amount) || 0;
+  const totalParcels = Number(f.total_parcels) || 0;
+  const deliveryCount = Number(f.delivery_count) || 0;
+  const returnCount = Number(f.return_count) || 0;
+
+  const accountedAmount = cashIn + fonepayIn + returnAmount;
+  const accountedParcels = deliveryCount + returnCount;
+  const amountDelta = +(parcelAmount - accountedAmount).toFixed(2);
+  const parcelDelta = totalParcels - accountedParcels;
+
+  return {
+    parcelAmount,
+    totalParcels,
+    accountedAmount,
+    accountedParcels,
+    amountDelta,
+    parcelDelta,
+    amountMatches: Math.abs(amountDelta) < 0.005,
+    parcelsMatch: parcelDelta === 0,
   };
 }
 
@@ -143,6 +172,19 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
 
   async function submitEdit() {
     if (!editing || !editForm || !companyId) return;
+    const r = reconcile(editForm);
+    if (r.totalParcels > 0 && !r.parcelsMatch) {
+      toast.error(
+        `Total parcels must equal delivered + returned (${r.accountedParcels} ≠ ${r.totalParcels}).`,
+      );
+      return;
+    }
+    if (r.parcelAmount > 0 && !r.amountMatches) {
+      toast.error(
+        `Parcel amount must equal cash + fonepay + returned (${formatCurrency(r.accountedAmount)} ≠ ${formatCurrency(r.parcelAmount)}).`,
+      );
+      return;
+    }
     try {
       setSaving(true);
       const payload = {
@@ -153,6 +195,7 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
         return_count: Number(editForm.return_count) || 0,
         cash_in: parseFloat(editForm.cash_in) || 0,
         fonepay_in: parseFloat(editForm.fonepay_in) || 0,
+        return_amount: parseFloat(editForm.return_amount) || 0,
         notes: editForm.notes || null,
       };
       await api.put(
@@ -198,6 +241,7 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                   <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Returned</th>
                   <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash</th>
                   <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay QR</th>
+                  <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Returned ₹</th>
                   <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Total</th>
                   <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Notes</th>
                   <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
@@ -213,6 +257,7 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                     <td className="py-2 px-3 text-right">{r.return_count}</td>
                     <td className="py-2 px-3 text-right">{formatCurrency(Number(r.cash_in ?? 0))}</td>
                     <td className="py-2 px-3 text-right">{formatCurrency(Number(r.fonepay_in ?? 0))}</td>
+                    <td className="py-2 px-3 text-right">{formatCurrency(Number(r.return_amount ?? 0))}</td>
                     <td className="py-2 px-3 text-right font-semibold">
                       <Coins className="mr-1 inline h-3 w-3 text-amber-600" />
                       {formatCurrency(Number(r.cash_in ?? 0) + Number(r.fonepay_in ?? 0))}
@@ -288,10 +333,10 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                 <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
                   <div>Cash: <strong>{formatCurrency(Number(viewing.cash_in ?? 0))}</strong></div>
                   <div>Fonepay QR: <strong>{formatCurrency(Number(viewing.fonepay_in ?? 0))}</strong></div>
-                  <div>Parcels: <strong>{viewing.total_parcels}</strong></div>
+                  <div>Returned ₹: <strong>{formatCurrency(Number(viewing.return_amount ?? 0))}</strong></div>
                   <div>Parcel amount: <strong>{formatCurrency(Number(viewing.parcel_amount ?? 0))}</strong></div>
-                  <div>Delivered: <strong>{viewing.delivery_count}</strong></div>
-                  <div>Returned: <strong>{viewing.return_count}</strong></div>
+                  <div>Parcels: <strong>{viewing.total_parcels}</strong></div>
+                  <div>Delivered / Returned: <strong>{viewing.delivery_count} / {viewing.return_count}</strong></div>
                 </div>
               </div>
               <div className="space-y-1">
@@ -412,7 +457,71 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                     onChange={(e) => setEditForm({ ...editForm, fonepay_in: e.target.value })}
                   />
                 </div>
+                <div className="space-y-2 col-span-2">
+                  <Label>Returned Amount</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editForm.return_amount}
+                    onChange={(e) => setEditForm({ ...editForm, return_amount: e.target.value })}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    COD value of parcels that came back undelivered.
+                  </p>
+                </div>
               </div>
+              {(() => {
+                const r = reconcile(editForm);
+                return (
+                  <div className="rounded-md border bg-muted/40 px-3 py-2 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted-foreground">
+                        Total parcels: delivered + returned
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          r.totalParcels === 0 && r.accountedParcels === 0
+                            ? 'text-muted-foreground'
+                            : r.parcelsMatch
+                              ? 'text-emerald-600'
+                              : 'text-red-600'
+                        }`}
+                      >
+                        {r.accountedParcels} / {r.totalParcels}
+                        {!r.parcelsMatch && r.totalParcels > 0 && (
+                          <span className="ml-1">
+                            ({r.parcelDelta > 0 ? '+' : ''}
+                            {r.parcelDelta} unaccounted)
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted-foreground">
+                        Parcel amount: cash + fonepay + returned
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          r.parcelAmount === 0 && r.accountedAmount === 0
+                            ? 'text-muted-foreground'
+                            : r.amountMatches
+                              ? 'text-emerald-600'
+                              : 'text-red-600'
+                        }`}
+                      >
+                        {formatCurrency(r.accountedAmount)} / {formatCurrency(r.parcelAmount)}
+                        {!r.amountMatches && r.parcelAmount > 0 && (
+                          <span className="ml-1">
+                            ({r.amountDelta > 0 ? '+' : ''}
+                            {formatCurrency(r.amountDelta)} unaccounted)
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
               <div className="space-y-2">
                 <Label>Notes</Label>
                 <Textarea
@@ -465,6 +574,8 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                 <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-muted-foreground">
                   <div>Cash: <strong>{formatCurrency(Number(reviewing.row.cash_in ?? 0))}</strong></div>
                   <div>Fonepay QR: <strong>{formatCurrency(Number(reviewing.row.fonepay_in ?? 0))}</strong></div>
+                  <div>Returned ₹: <strong>{formatCurrency(Number(reviewing.row.return_amount ?? 0))}</strong></div>
+                  <div>Parcel amount: <strong>{formatCurrency(Number(reviewing.row.parcel_amount ?? 0))}</strong></div>
                   <div>Parcels: <strong>{reviewing.row.total_parcels}</strong></div>
                   <div>Delivered / Returned: <strong>{reviewing.row.delivery_count} / {reviewing.row.return_count}</strong></div>
                 </div>
