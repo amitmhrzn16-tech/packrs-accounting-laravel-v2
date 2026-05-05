@@ -121,6 +121,8 @@ class CodCashoutController extends Controller
                 // customer, retained when paying vendor the lower
                 // cashout_amount). This row is purely for P&L reporting;
                 // it must NOT double-count toward any method's balance.
+                // source_id links back to the cashout so destroy() can
+                // cascade-delete the income row in lockstep.
                 Transaction::create([
                     'company_id' => $companyId,
                     'type' => 'income',
@@ -130,6 +132,7 @@ class CodCashoutController extends Controller
                     'payment_method' => null,
                     'reference_no' => $validated['reference_no'] ?? null,
                     'source' => 'cod_cashout',
+                    'source_id' => $cashout->id,
                     'created_by_id' => $request->user()->id,
                     'status' => 'approved',
                 ]);
@@ -259,8 +262,26 @@ class CodCashoutController extends Controller
         $codCashout = CodCashout::where('company_id', $companyId)
             ->findOrFail($id);
 
-        $codCashout->deletionReason = $request->input('reason');
-        $codCashout->delete();
+        $reason = $request->input('reason');
+
+        DB::transaction(function () use ($codCashout, $companyId, $reason) {
+            // Cascade-delete the sibling income transaction this cashout
+            // created (the service-charges row in P&L). Without this the
+            // income stays on the books even though its source is gone.
+            // Reason propagates so the audit log shows why both rows were
+            // removed in the same admin action.
+            $linked = \App\Models\Transaction::where('company_id', $companyId)
+                ->where('source', 'cod_cashout')
+                ->where('source_id', $codCashout->id)
+                ->get();
+            foreach ($linked as $txn) {
+                $txn->deletionReason = $reason;
+                $txn->delete();
+            }
+
+            $codCashout->deletionReason = $reason;
+            $codCashout->delete();
+        });
 
         return response()->json(['message' => 'COD cashout entry deleted successfully']);
     }
