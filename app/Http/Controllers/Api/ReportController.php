@@ -81,9 +81,13 @@ class ReportController extends Controller
             'outside_valley_charges' => (float) $codRow->outside_valley,
             'banking_charges' => (float) $codRow->banking,
             'cancellation_charges' => (float) $codRow->cancellation,
+            'additional_charges' => (float) $codRow->additional,
         ];
         $codChargesTotal = array_sum($codCharges);
-        $codAdditional = (float) $codRow->additional;
+        // Kept on the response for back-compat with frontends that still
+        // read this field. Always 0 now — `additional_charges` is included
+        // in the breakdown above.
+        $codAdditional = 0.0;
 
         $advances = (float) AdvancePayment::where('company_id', $companyId)
             ->whereBetween('date', [$start, $end])
@@ -159,7 +163,8 @@ class ReportController extends Controller
             ->selectRaw("$dateExpr as bucket,
                 COALESCE(SUM(commission), 0) + COALESCE(SUM(inside_valley_charges), 0) +
                 COALESCE(SUM(outside_valley_charges), 0) + COALESCE(SUM(banking_charges), 0) +
-                COALESCE(SUM(cancellation_charges), 0) as cod_income")
+                COALESCE(SUM(cancellation_charges), 0) + COALESCE(SUM(additional_charges), 0)
+                as cod_income")
             ->groupBy('bucket')
             ->orderBy('bucket')
             ->get();

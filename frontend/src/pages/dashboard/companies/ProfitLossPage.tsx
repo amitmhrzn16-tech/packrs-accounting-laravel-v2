@@ -27,6 +27,7 @@ interface CodCharges {
   outside_valley_charges: number;
   banking_charges: number;
   cancellation_charges: number;
+  additional_charges: number;
 }
 
 interface PLReport {
@@ -210,6 +211,7 @@ export default function ProfitLossPage() {
                 ['Outside Valley', report?.income.cod_charges_breakdown.outside_valley_charges ?? 0],
                 ['Banking', report?.income.cod_charges_breakdown.banking_charges ?? 0],
                 ['Cancellation', report?.income.cod_charges_breakdown.cancellation_charges ?? 0],
+                ['Additional', report?.income.cod_charges_breakdown.additional_charges ?? 0],
               ].map(([label, v]) => (
                 <div key={label} className="flex items-center justify-between border-b py-1.5">
                   <span className="text-muted-foreground">{label}</span>
@@ -219,10 +221,6 @@ export default function ProfitLossPage() {
               <div className="flex items-center justify-between pt-2 text-sm font-semibold">
                 <span>Total COD income</span>
                 <span className="text-emerald-700">{formatCurrency(report?.income.cod_charges ?? 0)}</span>
-              </div>
-              <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
-                <span>Additional charges (excluded)</span>
-                <span>{formatCurrency(report?.cod_additional_charges_excluded ?? 0)}</span>
               </div>
             </div>
           </CardContent>

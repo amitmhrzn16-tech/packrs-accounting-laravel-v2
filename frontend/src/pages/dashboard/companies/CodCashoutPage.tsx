@@ -239,16 +239,15 @@ export default function CodCashoutPage() {
     }),
     { commission: 0, inside: 0, outside: 0, banking: 0, cancellation: 0, additional: 0 }
   );
-  // Earned charges = the five P&L-recognised buckets (commission + the four
-  // valley/banking/cancellation lines). Matches ReportController::profitLoss.
-  // `additional_charges` is pass-through to the vendor (settlement deduction,
-  // not company revenue) and is reported separately.
+  // Earned charges = every COD deduction recognised as company revenue.
+  // Matches ReportController::profitLoss exactly (all six buckets).
   const earnedCharges =
     chargesByCategory.commission +
     chargesByCategory.inside +
     chargesByCategory.outside +
     chargesByCategory.banking +
-    chargesByCategory.cancellation;
+    chargesByCategory.cancellation +
+    chargesByCategory.additional;
 
   const totals = cashouts.reduce(
     (acc, c) => ({
@@ -278,11 +277,6 @@ export default function CodCashoutPage() {
         <StatCard
           title="Total Charges Earned"
           value={formatCurrency(earnedCharges)}
-          subtitle={
-            chargesByCategory.additional > 0
-              ? `+ ${formatCurrency(chargesByCategory.additional)} pass-through`
-              : undefined
-          }
           icon={<Truck className="h-4 w-4 text-orange-500" />}
         />
         <StatCard title="Total Entries" value={String(cashouts.length)} icon={<Truck className="h-4 w-4 text-purple-500" />} />
@@ -300,7 +294,7 @@ export default function CodCashoutPage() {
               { label: 'Outside Valley', value: chargesByCategory.outside, tone: 'text-emerald-700' },
               { label: 'Banking', value: chargesByCategory.banking, tone: 'text-emerald-700' },
               { label: 'Cancellation', value: chargesByCategory.cancellation, tone: 'text-emerald-700' },
-              { label: 'Additional (excluded from P&L)', value: chargesByCategory.additional, tone: 'text-muted-foreground' },
+              { label: 'Additional', value: chargesByCategory.additional, tone: 'text-emerald-700' },
             ].map((c) => (
               <div key={c.label} className="rounded-md border p-3">
                 <p className="text-xs text-muted-foreground">{c.label}</p>
