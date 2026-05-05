@@ -228,21 +228,6 @@ export default function CodCashoutPage() {
     }
   });
 
-  const totals = cashouts.reduce(
-    (acc, c) => ({
-      cod: acc.cod + Number(c.total_cod_payment ?? 0),
-      cashout: acc.cashout + Number(c.cashout_amount ?? 0),
-      charges:
-        acc.charges +
-        Number(c.inside_valley_charges ?? 0) +
-        Number(c.outside_valley_charges ?? 0) +
-        Number(c.banking_charges ?? 0) +
-        Number(c.cancellation_charges ?? 0) +
-        Number(c.additional_charges ?? 0),
-    }),
-    { cod: 0, cashout: 0, charges: 0 }
-  );
-
   const chargesByCategory = cashouts.reduce(
     (acc, c) => ({
       commission: acc.commission + Number((c as any).commission ?? 0),
@@ -254,12 +239,24 @@ export default function CodCashoutPage() {
     }),
     { commission: 0, inside: 0, outside: 0, banking: 0, cancellation: 0, additional: 0 }
   );
+  // Earned charges = the five P&L-recognised buckets (commission + the four
+  // valley/banking/cancellation lines). Matches ReportController::profitLoss.
+  // `additional_charges` is pass-through to the vendor (settlement deduction,
+  // not company revenue) and is reported separately.
   const earnedCharges =
     chargesByCategory.commission +
     chargesByCategory.inside +
     chargesByCategory.outside +
     chargesByCategory.banking +
     chargesByCategory.cancellation;
+
+  const totals = cashouts.reduce(
+    (acc, c) => ({
+      cod: acc.cod + Number(c.total_cod_payment ?? 0),
+      cashout: acc.cashout + Number(c.cashout_amount ?? 0),
+    }),
+    { cod: 0, cashout: 0 }
+  );
 
   return (
     <div className="space-y-6">
@@ -278,7 +275,16 @@ export default function CodCashoutPage() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard title="Total COD Payment" value={formatCurrency(totals.cod)} icon={<Truck className="h-4 w-4 text-blue-500" />} />
         <StatCard title="Total Cashout" value={formatCurrency(totals.cashout)} icon={<Truck className="h-4 w-4 text-emerald-500" />} />
-        <StatCard title="Total Charges" value={formatCurrency(totals.charges)} icon={<Truck className="h-4 w-4 text-orange-500" />} />
+        <StatCard
+          title="Total Charges Earned"
+          value={formatCurrency(earnedCharges)}
+          subtitle={
+            chargesByCategory.additional > 0
+              ? `+ ${formatCurrency(chargesByCategory.additional)} pass-through`
+              : undefined
+          }
+          icon={<Truck className="h-4 w-4 text-orange-500" />}
+        />
         <StatCard title="Total Entries" value={String(cashouts.length)} icon={<Truck className="h-4 w-4 text-purple-500" />} />
       </div>
 
