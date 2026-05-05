@@ -131,6 +131,7 @@ class AttendanceChangeRequestController extends Controller
 
         $data = $request->validate([
             'review_comment' => ['nullable', 'string', 'max:2000'],
+            'reason' => ['nullable', 'string', 'max:2000'],
         ]);
 
         $req = AttendanceChangeRequest::where('company_id', $companyId)->findOrFail($id);
@@ -145,6 +146,9 @@ class AttendanceChangeRequestController extends Controller
                 'reviewed_at' => now(),
                 'review_comment' => $data['review_comment'] ?? null,
             ]);
+            if ($status === 'rejected') {
+                $req->writeEntryLog('rejected', [], $data['reason'] ?? $data['review_comment'] ?? null);
+            }
 
             if ($status === 'approved') {
                 $changes = array_intersect_key(

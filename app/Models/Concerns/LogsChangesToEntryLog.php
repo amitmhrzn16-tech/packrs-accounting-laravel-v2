@@ -34,11 +34,14 @@ trait LogsChangesToEntryLog
             // gone but the cache is still intact.
             $snapshot = $model->getOriginal();
             unset($snapshot['updated_at'], $snapshot['created_at']);
-            $model->writeEntryLog('deleted', $snapshot);
+            // Controllers may set $model->deletionReason = '...' before delete()
+            // to capture the human-supplied reason ("why are you deleting this?").
+            $reason = $model->deletionReason ?? null;
+            $model->writeEntryLog('deleted', $snapshot, $reason);
         });
     }
 
-    public function writeEntryLog(string $action, array $changes = []): void
+    public function writeEntryLog(string $action, array $changes = [], ?string $reason = null): void
     {
         try {
             $user = auth()->user();
@@ -51,6 +54,7 @@ trait LogsChangesToEntryLog
                 'field_changes' => empty($changes) ? null : $changes,
                 'performed_by' => $user?->id,
                 'performed_by_name' => $user?->name,
+                'notes' => $reason,
                 'created_at' => now(),
             ]);
         } catch (\Throwable) {

@@ -57,6 +57,7 @@ class ItemController extends Controller
         if ($item->movements()->exists()) {
             return response()->json(['error' => 'Item has stock movements; deactivate instead.'], 422);
         }
+        $item->deletionReason = $request->input('reason');
         $item->delete();
         return response()->json(['deleted' => true]);
     }

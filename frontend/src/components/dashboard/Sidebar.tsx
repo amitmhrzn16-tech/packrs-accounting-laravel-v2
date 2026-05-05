@@ -32,6 +32,7 @@ import {
   ClipboardEdit,
   MessageSquareWarning,
   Box,
+  Trash2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -95,6 +96,12 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
       to: `/dashboard/companies/${companyId}/complaints`,
       label: 'Complaints',
       icon: MessageSquareWarning,
+      feature: 'admin_only',
+    });
+    companyLinks.push({
+      to: `/dashboard/companies/${companyId}/deleted-entries`,
+      label: 'Deleted Entries',
+      icon: Trash2,
       feature: 'admin_only',
     });
   }

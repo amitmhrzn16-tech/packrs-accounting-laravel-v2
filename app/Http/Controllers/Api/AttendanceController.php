@@ -226,6 +226,7 @@ class AttendanceController extends Controller
         }
 
         $row = Attendance::where('company_id', $companyId)->findOrFail($id);
+        $row->deletionReason = $request->input('reason');
         $row->delete();
         return response()->json(['deleted' => true]);
     }

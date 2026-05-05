@@ -19,6 +19,7 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import {
   Dialog,
   DialogContent,
@@ -233,16 +234,15 @@ export default function TypedTransactionsPage({ type }: Props) {
     }
   }
 
-  async function handleDelete(id: number) {
-    if (!confirm('Delete this entry?')) return;
+  const { confirmDelete, dialog: deleteDialog } = useDeleteWithReason(async (id, reason) => {
     try {
-      await api.delete(`/companies/${companyId}/transactions/${id}`);
+      await api.delete(`/companies/${companyId}/transactions/${id}`, { data: { reason } });
       toast.success('Deleted');
       await loadData();
     } catch {
       toast.error('Failed to delete');
     }
-  }
+  });
 
   async function handleBulkDelete() {
     if (!isSuperAdmin) return;
@@ -508,7 +508,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
-                              onClick={() => handleDelete(t.id)}
+                              onClick={() => confirmDelete({ id: t.id, label: `${t.particulars || type} — ${formatCurrency(Number(t.amount))}` })}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
@@ -652,6 +652,7 @@ export default function TypedTransactionsPage({ type }: Props) {
           </form>
         </DialogContent>
       </Dialog>
+      {deleteDialog}
     </div>
   );
 }

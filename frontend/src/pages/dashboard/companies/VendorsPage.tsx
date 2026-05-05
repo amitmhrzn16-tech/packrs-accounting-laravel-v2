@@ -7,6 +7,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
@@ -273,16 +274,15 @@ export default function VendorsPage() {
     }
   }
 
-  async function handleDelete(id: number) {
-    if (!confirm('Delete this vendor?')) return;
+  const { confirmDelete, dialog: deleteDialog } = useDeleteWithReason(async (id, reason) => {
     try {
-      await api.delete(`/companies/${companyId}/vendors/${id}`);
+      await api.delete(`/companies/${companyId}/vendors/${id}`, { data: { reason } });
       toast.success('Vendor deleted');
       await load();
     } catch {
       toast.error('Failed to delete vendor');
     }
-  }
+  });
 
   async function handleRemoveDuplicates() {
     if (
@@ -628,7 +628,7 @@ export default function VendorsPage() {
                                 size="sm"
                                 variant="ghost"
                                 className="text-red-600 hover:text-red-700"
-                                onClick={() => handleDelete(v.id)}
+                                onClick={() => confirmDelete({ id: v.id, label: v.name })}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </Button>
@@ -1066,6 +1066,7 @@ export default function VendorsPage() {
           )}
         </DialogContent>
       </Dialog>
+      {deleteDialog}
     </div>
   );
 }

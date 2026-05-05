@@ -227,6 +227,10 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::delete('/intercompany/{id}', [IntercompanyController::class, 'destroy'])->middleware(['throttle:api-write', 'feature:intercompany,delete']);
                 Route::get('/transactions/{transactionId}/comments', [CommentController::class, 'index']);
                 Route::get('/entry-logs', [EntryLogController::class, 'index']);
+                // Deleted Entries — admin-only audit view + best-effort restore.
+                Route::get('/deleted-entries', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'index']);
+                Route::get('/deleted-entries/modules', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'modules']);
+                Route::post('/deleted-entries/{logId}/restore', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'restore']);
             });
             // Payment methods (admin CRUD) — listing open to anyone with company access
             Route::get('/payment-methods', [PaymentMethodController::class, 'index'])->middleware('throttle:api-read');

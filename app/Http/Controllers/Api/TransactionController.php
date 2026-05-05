@@ -174,6 +174,7 @@ class TransactionController extends Controller
             ], 403);
         }
 
+        $transaction->deletionReason = $request->input('reason');
         $transaction->delete();
 
         return response()->json(['message' => 'Transaction deleted successfully']);
@@ -219,7 +220,7 @@ class TransactionController extends Controller
             'approved_by' => $request->user()->id,
             'approved_at' => now(),
         ]);
-        $txn->writeEntryLog('rejected');
+        $txn->writeEntryLog('rejected', [], $request->input('reason'));
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_TRANSACTIONS, ucfirst($txn->type) . ' rejected', [
             'Amount' => number_format((float) $txn->amount, 2),
             'Category' => optional($txn->category)->name,

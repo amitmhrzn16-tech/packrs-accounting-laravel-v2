@@ -10,6 +10,7 @@ import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Combobox } from '@/components/ui/combobox';
 import { RiderCollectionsBanner } from '@/components/dashboard/RiderCollectionsBanner';
+import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -286,16 +287,15 @@ export default function DailyCashPage() {
     }
   }
 
-  async function handleDelete(id: number) {
-    if (!confirm('Delete this entry?')) return;
+  const { confirmDelete, dialog: deleteDialog } = useDeleteWithReason(async (id, reason) => {
     try {
-      await api.delete(`/companies/${companyId}/daily-cash/${id}`);
+      await api.delete(`/companies/${companyId}/daily-cash/${id}`, { data: { reason } });
       toast.success('Entry deleted');
       await loadData();
     } catch {
       toast.error('Failed to delete');
     }
-  }
+  });
 
   return (
     <div className="space-y-6">
@@ -479,7 +479,7 @@ export default function DailyCashPage() {
                                 : undefined
                             }
                           />
-                          <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={() => handleDelete(d.id)}>
+                          <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={() => confirmDelete({ id: d.id, label: `${d.staff_name ?? 'Daily cash'} — ${formatCurrency(Number(d.amount))}` })}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
@@ -622,6 +622,7 @@ export default function DailyCashPage() {
           </form>
         </DialogContent>
       </Dialog>
+      {deleteDialog}
     </div>
   );
 }

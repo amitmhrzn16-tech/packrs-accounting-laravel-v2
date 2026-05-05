@@ -67,6 +67,7 @@ class FixedAssetCategoryController extends Controller
             ], 422);
         }
 
+        $category->deletionReason = $request->input('reason');
         $category->delete();
         return response()->json(['message' => 'Deleted']);
     }

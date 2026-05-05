@@ -7,6 +7,7 @@ import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
+import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -200,16 +201,15 @@ export default function AdvancesPage() {
     }
   }
 
-  async function handleDelete(id: number) {
-    if (!confirm('Delete this advance?')) return;
+  const { confirmDelete, dialog: deleteDialog } = useDeleteWithReason(async (id, reason) => {
     try {
-      await api.delete(`/companies/${companyId}/advance-payments/${id}`);
+      await api.delete(`/companies/${companyId}/advance-payments/${id}`, { data: { reason } });
       toast.success('Advance deleted');
       await loadData();
     } catch {
       toast.error('Failed to delete');
     }
-  }
+  });
 
   async function handleApprove(id: number) {
     try {
@@ -434,7 +434,7 @@ export default function AdvancesPage() {
                             size="sm"
                             variant="ghost"
                             className="text-red-600 hover:text-red-700"
-                            onClick={() => handleDelete(a.id)}
+                            onClick={() => confirmDelete({ id: a.id, label: `${a.staff_name ?? 'Advance'} — ${formatCurrency(Number(a.amount))}` })}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
@@ -658,6 +658,7 @@ export default function AdvancesPage() {
           </form>
         </DialogContent>
       </Dialog>
+      {deleteDialog}
     </div>
   );
 }

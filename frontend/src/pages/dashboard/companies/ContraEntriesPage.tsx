@@ -4,6 +4,7 @@ import { Plus, Pencil, Trash2, Repeat, ArrowRight, TrendingDown, TrendingUp, Lan
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -363,16 +364,15 @@ export default function ContraEntriesPage() {
     }
   }
 
-  async function handleDelete(id: string) {
-    if (!confirm('Delete this contra entry?')) return;
+  const { confirmDelete, dialog: deleteDialog } = useDeleteWithReason(async (id, reason) => {
     try {
-      await api.delete(`/companies/${companyId}/contra-entries/${id}`);
+      await api.delete(`/companies/${companyId}/contra-entries/${id}`, { data: { reason } });
       toast.success('Deleted');
       await loadData();
     } catch {
       toast.error('Failed to delete');
     }
-  }
+  });
 
   return (
     <div className="space-y-6">
@@ -612,7 +612,7 @@ export default function ContraEntriesPage() {
                             size="sm"
                             variant="ghost"
                             className="text-red-600 hover:text-red-700"
-                            onClick={() => handleDelete(entry.id)}
+                            onClick={() => confirmDelete({ id: entry.id, label: `${formatDate(entry.date)} — ${formatCurrency(Number(entry.amount))}` })}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
@@ -900,6 +900,7 @@ export default function ContraEntriesPage() {
           </form>
         </DialogContent>
       </Dialog>
+      {deleteDialog}
     </div>
   );
 }

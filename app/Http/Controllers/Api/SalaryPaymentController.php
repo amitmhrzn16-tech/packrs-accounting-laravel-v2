@@ -266,7 +266,7 @@ class SalaryPaymentController extends Controller
         }
         $entry = SalaryPayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
         $entry->updateQuietly(['status' => 'rejected']);
-        $entry->writeEntryLog('rejected');
+        $entry->writeEntryLog('rejected', [], $request->input('reason'));
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_SALARIES, 'Salary rejected', [
             'Staff' => optional($entry->staff)->name,
             'Month' => $entry->month,

@@ -136,6 +136,7 @@ class ComplaintController extends Controller
         }
 
         $complaint = Complaint::where('company_id', $companyId)->findOrFail($id);
+        $complaint->deletionReason = $request->input('reason');
         $complaint->delete();
 
         return response()->json(['message' => 'Complaint deleted']);

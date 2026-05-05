@@ -153,6 +153,7 @@ class LeaveRequestController extends Controller
 
         $data = $request->validate([
             'review_comment' => ['nullable', 'string', 'max:2000'],
+            'reason' => ['nullable', 'string', 'max:2000'],
         ]);
 
         $leave = LeaveRequest::where('company_id', $companyId)->findOrFail($id);
@@ -163,6 +164,9 @@ class LeaveRequestController extends Controller
             'reviewed_at' => now(),
         ]);
 
+        if ($status === 'rejected') {
+            $leave->writeEntryLog('rejected', [], $data['reason'] ?? $data['review_comment'] ?? null);
+        }
         if ($status === 'approved') {
             AttendanceController::syncFromLeave($leave->fresh());
         }
