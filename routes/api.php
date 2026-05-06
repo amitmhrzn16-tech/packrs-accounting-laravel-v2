@@ -26,6 +26,7 @@ use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\BillController;
 use App\Http\Controllers\Api\CustomerPaymentController;
 use App\Http\Controllers\Api\DailyCashController;
+use App\Http\Controllers\Api\DailyCashPenaltyController;
 use App\Http\Controllers\Api\DailyCollectionController;
 use App\Http\Controllers\Api\LeaveRequestController;
 use App\Http\Controllers\Api\RiderSelfController;
@@ -297,6 +298,17 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::put('/daily-collections/{id}', [DailyCollectionController::class, 'update'])->middleware('feature:daily_cash,edit');
                     Route::post('/daily-collections/{id}/approve', [DailyCollectionController::class, 'approve'])->middleware('feature:daily_cash,approve');
                     Route::post('/daily-collections/{id}/reject', [DailyCollectionController::class, 'reject'])->middleware('feature:daily_cash,approve');
+                });
+
+                // === Daily cash penalty (settings + computed penalties) ===
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/daily-cash-penalties/settings', [DailyCashPenaltyController::class, 'getSettings'])->middleware('feature:daily_cash,view');
+                    Route::get('/daily-cash-penalties', [DailyCashPenaltyController::class, 'index'])->middleware('feature:daily_cash,view');
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::put('/daily-cash-penalties/settings', [DailyCashPenaltyController::class, 'updateSettings'])->middleware('feature:daily_cash,edit');
+                    Route::post('/daily-cash-penalties/recompute', [DailyCashPenaltyController::class, 'recompute'])->middleware('feature:daily_cash,approve');
+                    Route::post('/daily-cash-penalties/{id}/waive', [DailyCashPenaltyController::class, 'waive'])->middleware('feature:daily_cash,approve');
                 });
 
                 // === Leave requests (admin side) ===
