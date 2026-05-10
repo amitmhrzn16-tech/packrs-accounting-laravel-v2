@@ -59,7 +59,6 @@ const DEFAULT_METHODS: PaymentMethodOption[] = [
   { key: 'cash', label: 'Cash' },
   { key: 'bank', label: 'Bank' },
   { key: 'esewa', label: 'Esewa' },
-  { key: 'fonepay', label: 'Fonepay QR' },
   { key: 'cheque', label: 'Cheque' },
 ];
 
