@@ -12,9 +12,12 @@ class PaymentBalanceService
      * (caller should skip the balance check). Otherwise returns the current
      * available balance: opening_balance + inflows - outflows.
      *
-     * Inflows: income transactions on this method.
-     * Outflows: expense transactions (incl. intercompany loans), COD cashouts,
-     * staff advances, and salary payments on this method.
+     * Inflows: income transactions, approved rider collections (held cash),
+     * and contra-entry transfers landing in this method.
+     * Outflows: expense transactions (incl. intercompany loans), approved
+     * non-rider daily-cash entries (staff cash expenses), COD cashouts,
+     * staff advances, salary payments, and contra-entry transfers leaving
+     * this method.
      */
     public function balanceFor(string $companyId, ?string $methodKey): ?float
     {
@@ -45,32 +48,15 @@ class PaymentBalanceService
             })
             ->sum('amount');
 
-        // Daily cash entries are COD collection held in this method bucket
-        // until paid out via COD cashout. New entries don't create
-        // Transaction rows (so we sum them here); historical entries
-        // linked to a Transaction are counted via the income subquery
-        // above and skipped here to avoid double-counting.
-        $dailyCash = (float) DB::table('daily_cash_payments')
-            ->where('company_id', $companyId)
-            ->where('payment_method', $methodKey)
-            ->whereNull('transaction_id')
-            ->sum('amount');
-
-        $rowsWithLines = DB::table('daily_cash_payments')
-            ->where('company_id', $companyId)
-            ->whereNotNull('lines')
-            ->whereNull('transaction_id')
-            ->where('payment_method', '!=', $methodKey)
-            ->select('lines')
-            ->get();
-        foreach ($rowsWithLines as $row) {
-            $lines = is_string($row->lines) ? (json_decode($row->lines, true) ?: []) : (is_array($row->lines) ? $row->lines : []);
-            foreach ($lines as $l) {
-                if (($l['payment_method'] ?? null) === $methodKey) {
-                    $dailyCash += (float) ($l['amount'] ?? 0);
-                }
-            }
-        }
+        // Daily cash entries split two ways by category:
+        //   * `rider_collection` — COD held in this method bucket until paid
+        //      out via COD cashout. INFLOW.
+        //   * everything else (fuel, etc.) — staff cash expense paid out of
+        //      this bucket. OUTFLOW.
+        // Pending/rejected rows haven't moved money either way. Rows linked
+        // to a Transaction are already counted via the income/expense sums
+        // above, so skip them here to avoid double-counting.
+        [$dailyCashIn, $dailyCashOut] = $this->dailyCashSplit($companyId, $methodKey);
 
         $cod = (float) DB::table('cod_cashouts')
             ->where('company_id', $companyId)
@@ -101,7 +87,54 @@ class PaymentBalanceService
             ->where('from_method', $methodKey)
             ->sum('amount');
 
-        return (float) $pm->opening_balance + $income + $dailyCash + $contraIn - $expense - $cod - $advances - $salary - $contraOut;
+        return (float) $pm->opening_balance + $income + $dailyCashIn + $contraIn - $expense - $dailyCashOut - $cod - $advances - $salary - $contraOut;
+    }
+
+    /**
+     * Returns [inflow, outflow] for daily_cash_payments hitting $methodKey.
+     * Splits by category (rider_collection = inflow, other = outflow) and
+     * counts only approved rows. Mixed rows (with a `lines` array) are
+     * decomposed by line.payment_method.
+     */
+    private function dailyCashSplit(string $companyId, string $methodKey): array
+    {
+        $in = 0.0;
+        $out = 0.0;
+
+        $rows = DB::table('daily_cash_payments')
+            ->where('company_id', $companyId)
+            ->where('status', 'approved')
+            ->whereNull('transaction_id')
+            ->select('amount', 'category', 'payment_method', 'lines')
+            ->get();
+
+        foreach ($rows as $row) {
+            $isRider = ($row->category ?? null) === 'rider_collection';
+            $lines = is_string($row->lines)
+                ? (json_decode($row->lines, true) ?: [])
+                : (is_array($row->lines) ? $row->lines : []);
+
+            $contribution = 0.0;
+            if (! empty($lines)) {
+                foreach ($lines as $l) {
+                    if (($l['payment_method'] ?? null) === $methodKey) {
+                        $contribution += (float) ($l['amount'] ?? 0);
+                    }
+                }
+            } elseif (($row->payment_method ?? null) === $methodKey) {
+                $contribution = (float) $row->amount;
+            }
+
+            if ($contribution <= 0) continue;
+
+            if ($isRider) {
+                $in += $contribution;
+            } else {
+                $out += $contribution;
+            }
+        }
+
+        return [$in, $out];
     }
 
     public function assertSufficient(string $companyId, ?string $methodKey, float $amount): void

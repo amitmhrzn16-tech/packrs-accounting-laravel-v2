@@ -45,6 +45,7 @@ interface ContraEntry {
   notes?: string;
   from_account?: BankAccount;
   to_account?: BankAccount;
+  breakdown?: Array<{ method: string; amount: number }>;
 }
 
 interface PaymentMethodOption {
@@ -123,6 +124,8 @@ export default function ContraEntriesPage() {
   const [bankSide, setBankSide] = useState<'from' | 'to' | null>(null);
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
+  const [fromMethodFilter, setFromMethodFilter] = useState<string>('all');
+  const [toMethodFilter, setToMethodFilter] = useState<string>('all');
 
   useEffect(() => {
     if (featuresLoading) return;
@@ -151,11 +154,24 @@ export default function ContraEntriesPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [perPage]);
+  }, [perPage, fromMethodFilter, toMethodFilter]);
+
+  const filteredEntries = useMemo(() => {
+    return entries.filter((e) => {
+      if (fromMethodFilter !== 'all' && (e.from_method ?? '') !== fromMethodFilter) return false;
+      if (toMethodFilter !== 'all') {
+        const matchesTo = (e.to_method ?? '') === toMethodFilter;
+        const matchesBreakdown = Array.isArray(e.breakdown)
+          && e.breakdown.some((b) => b.method === toMethodFilter);
+        if (!matchesTo && !matchesBreakdown) return false;
+      }
+      return true;
+    });
+  }, [entries, fromMethodFilter, toMethodFilter]);
 
   const pageRows = useMemo(
-    () => entries.slice((page - 1) * perPage, page * perPage),
-    [entries, page, perPage],
+    () => filteredEntries.slice((page - 1) * perPage, page * perPage),
+    [filteredEntries, page, perPage],
   );
 
   async function loadData() {
@@ -197,23 +213,40 @@ export default function ContraEntriesPage() {
         return true;
       });
 
-      const dcAsContra: ContraEntry[] = dcInRange.flatMap((dc: any) => {
+      // Only approved rider collections appear here as synthetic transfers;
+      // manual daily-cash expense entries (fuel, etc.) belong on the Daily
+      // Cash page, and pending/rejected rider submissions haven't moved money.
+      const riderRows = dcInRange.filter(
+        (dc: any) => (dc.category ?? '') === 'rider_collection' && (dc.status ?? '') === 'approved',
+      );
+
+      const dcAsContra: ContraEntry[] = riderRows.flatMap((dc: any) => {
         const lines: any[] = Array.isArray(dc.lines) && dc.lines.length > 0
           ? dc.lines
           : [{ payment_method: dc.payment_method, amount: dc.amount, description: dc.description }];
-        return lines
-          .filter((l) => Number(l.amount ?? 0) > 0)
-          .map((l, idx) => ({
-            id: `dc:${dc.id}:${idx}`,
-            date: dc.date,
-            reference: '',
-            from_method: 'rider_collection',
-            to_method: l.payment_method ?? 'cash',
-            from_account_id: null,
-            to_account_id: null,
-            amount: Number(l.amount ?? 0),
-            notes: 'Rider collection' + (dc.staff_name ? ` — ${dc.staff_name}` : '') + (l.description ? ` (${l.description})` : ''),
-          }));
+        const positive = lines.filter((l) => Number(l.amount ?? 0) > 0);
+        if (positive.length === 0) return [];
+
+        const total = positive.reduce((s, l) => s + Number(l.amount ?? 0), 0);
+        const breakdown = positive.map((l) => ({
+          method: String(l.payment_method ?? 'cash'),
+          amount: Number(l.amount ?? 0),
+        }));
+        const uniqueMethods = Array.from(new Set(breakdown.map((b) => b.method)));
+        const toMethod = uniqueMethods.length === 1 ? uniqueMethods[0] : 'mixed';
+
+        return [{
+          id: `dc:${dc.id}`,
+          date: dc.date,
+          reference: '',
+          from_method: 'rider_collection',
+          to_method: toMethod,
+          from_account_id: null,
+          to_account_id: null,
+          amount: total,
+          notes: 'Rider collection' + (dc.staff_name ? ` — ${dc.staff_name}` : ''),
+          breakdown,
+        }];
       });
 
       const codAsContra: ContraEntry[] = (codRows ?? []).flatMap((c: any) => {
@@ -468,6 +501,47 @@ export default function ContraEntriesPage() {
               ? `Showing ${startDate || '…'} → ${endDate || '…'}`
               : 'Showing all dates'}
           </div>
+          <div className="flex w-full flex-wrap items-end gap-3 border-t pt-3">
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">From channel</Label>
+              <Select value={fromMethodFilter} onValueChange={setFromMethodFilter}>
+                <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All channels</SelectItem>
+                  {methods.map((m) => (
+                    <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>
+                  ))}
+                  <SelectItem value="rider_collection">Rider collection</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">To channel</Label>
+              <Select value={toMethodFilter} onValueChange={setToMethodFilter}>
+                <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All channels</SelectItem>
+                  {methods.map((m) => (
+                    <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>
+                  ))}
+                  <SelectItem value="vendor_cashout">Vendor (COD cashout)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {(fromMethodFilter !== 'all' || toMethodFilter !== 'all') && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setFromMethodFilter('all');
+                  setToMethodFilter('all');
+                }}
+              >
+                <X className="mr-1 h-3.5 w-3.5" /> Clear channels
+              </Button>
+            )}
+          </div>
         </CardContent>
       </Card>
 
@@ -492,7 +566,7 @@ export default function ContraEntriesPage() {
               ))}
             </div>
             <p className="mt-3 text-xs text-muted-foreground">
-              Balance = opening + income − expenses − COD cashouts − advances − salaries (per method).
+              Balance = opening + income + rider collections + contra in − expenses − staff cash − COD cashouts − advances − salaries − contra out (per method).
             </p>
           </CardContent>
         </Card>
@@ -500,18 +574,31 @@ export default function ContraEntriesPage() {
 
       {(() => {
         const movement = new Map<string, { label: string; inflow: number; outflow: number }>();
-        for (const e of entries) {
+        for (const e of filteredEntries) {
           const from = endpointLabel(e.from_method, e.from_account, methods);
-          const to = endpointLabel(e.to_method, e.to_account, methods);
           if (from && from !== '—') {
             const cur = movement.get(from) ?? { label: from, inflow: 0, outflow: 0 };
             cur.outflow += Number(e.amount);
             movement.set(from, cur);
           }
-          if (to && to !== '—') {
-            const cur = movement.get(to) ?? { label: to, inflow: 0, outflow: 0 };
-            cur.inflow += Number(e.amount);
-            movement.set(to, cur);
+          // For mixed-method entries (rider collections paying into both cash
+          // and fonepay), split the inflow by the per-method breakdown so each
+          // bucket reflects what actually landed in it.
+          if (Array.isArray(e.breakdown) && e.breakdown.length > 0) {
+            for (const b of e.breakdown) {
+              const label = endpointLabel(b.method, undefined, methods);
+              if (!label || label === '—') continue;
+              const cur = movement.get(label) ?? { label, inflow: 0, outflow: 0 };
+              cur.inflow += Number(b.amount);
+              movement.set(label, cur);
+            }
+          } else {
+            const to = endpointLabel(e.to_method, e.to_account, methods);
+            if (to && to !== '—') {
+              const cur = movement.get(to) ?? { label: to, inflow: 0, outflow: 0 };
+              cur.inflow += Number(e.amount);
+              movement.set(to, cur);
+            }
           }
         }
         const rows = Array.from(movement.values());
@@ -570,8 +657,10 @@ export default function ContraEntriesPage() {
             <div className="space-y-2">
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
-          ) : entries.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">No contra entries yet</p>
+          ) : filteredEntries.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              {entries.length === 0 ? 'No contra entries yet' : 'No entries match the selected filters'}
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -597,7 +686,11 @@ export default function ContraEntriesPage() {
                           </span>
                           <ArrowRight className="h-3 w-3 text-muted-foreground" />
                           <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-700">
-                            {endpointLabel(entry.to_method, entry.to_account, methods)}
+                            {Array.isArray(entry.breakdown) && entry.breakdown.length > 1
+                              ? entry.breakdown
+                                  .map((b) => endpointLabel(b.method, undefined, methods))
+                                  .join(' · ')
+                              : endpointLabel(entry.to_method, entry.to_account, methods)}
                           </span>
                         </div>
                       </td>
@@ -625,7 +718,7 @@ export default function ContraEntriesPage() {
               <Pagination
                 page={page}
                 perPage={perPage}
-                total={entries.length}
+                total={filteredEntries.length}
                 onPageChange={setPage}
                 onPerPageChange={setPerPage}
               />
