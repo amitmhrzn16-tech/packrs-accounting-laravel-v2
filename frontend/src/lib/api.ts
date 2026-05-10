@@ -12,8 +12,8 @@ const api = axios.create({
 
 let csrfPrimed = false;
 
-export async function ensureCsrf(): Promise<void> {
-  if (csrfPrimed) return;
+export async function ensureCsrf(force = false): Promise<void> {
+  if (csrfPrimed && !force) return;
   await axios.get('/sanctum/csrf-cookie', { withCredentials: true });
   csrfPrimed = true;
 }
@@ -33,7 +33,24 @@ api.interceptors.request.use(async (config) => {
 // best-effort fetch doesn't bounce the whole app.
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    // 419 = CSRF token mismatch. Happens when the XSRF-TOKEN cookie or the
+    // server-side session has gone stale (server restart, rotated APP_KEY,
+    // cleared sessions table, session_lifetime passed). Re-prime the cookie
+    // once and retry — without this the page is wedged until the user
+    // manually clears cookies.
+    if (error.response?.status === 419) {
+      const config = error.config as any;
+      if (config && !config._csrfRetried) {
+        config._csrfRetried = true;
+        try {
+          await ensureCsrf(true);
+          return api.request(config);
+        } catch {
+          // fall through to reject below
+        }
+      }
+    }
     if (error.response?.status === 401) {
       const skipRedirect = (error.config as any)?._skipAuthRedirect === true;
       csrfPrimed = false;
