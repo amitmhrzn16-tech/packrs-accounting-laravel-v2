@@ -159,6 +159,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/companies/{id}', [CompanyController::class, 'show'])->middleware('throttle:api-read');
         Route::get('/companies/{id}/stats', [CompanyController::class, 'stats'])->middleware('throttle:api-read');
         Route::get('/companies/{id}/chart-data', [CompanyController::class, 'chartData'])->middleware('throttle:api-read');
+        Route::get('/companies/{id}/cash-flow-forecast', [CompanyController::class, 'cashFlowForecast'])->middleware('throttle:api-read');
         Route::put('/companies/{id}', [CompanyController::class, 'update'])->middleware('throttle:api-write');
         Route::post('/companies/{id}/integrations/slack/test', [CompanyController::class, 'testSlack'])->middleware('throttle:api-write');
 
@@ -228,6 +229,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::delete('/intercompany/{id}', [IntercompanyController::class, 'destroy'])->middleware(['throttle:api-write', 'feature:intercompany,delete']);
                 Route::get('/transactions/{transactionId}/comments', [CommentController::class, 'index']);
                 Route::get('/entry-logs', [EntryLogController::class, 'index']);
+                Route::get('/entry-logs/facets', [EntryLogController::class, 'facets']);
                 // Deleted Entries — admin-only audit view + best-effort restore.
                 Route::get('/deleted-entries', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'index']);
                 Route::get('/deleted-entries/modules', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'modules']);

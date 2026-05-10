@@ -118,6 +118,20 @@ interface CodFlowRow {
   gap: number;
 }
 
+interface CashFlowForecast {
+  as_of: string;
+  horizon_days: number;
+  current_available: number;
+  expected_inflow: number;
+  expected_outflow: number;
+  projected_balance: number;
+  components: {
+    rider_collections_last_7d: number;
+    pending_cashouts: number;
+    pending_salaries: number;
+  };
+}
+
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
 
 function categoryName(c: Transaction['category']): string {
@@ -154,6 +168,7 @@ export default function CompanyDashboard() {
   const [categoryBreakdown, setCategoryBreakdown] = useState<ReportCategory[]>([]);
   const [methodBreakdown, setMethodBreakdown] = useState<PaymentMethodEntry[]>([]);
   const [codFlow, setCodFlow] = useState<CodFlowRow[]>([]);
+  const [forecast, setForecast] = useState<CashFlowForecast | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -179,6 +194,7 @@ export default function CompanyDashboard() {
           params: { start_date: yearStart(), end_date: today() },
         }) : skip,
         can('cod_cashout', 'view') ? api.get(`/companies/${companyId}/cod-flow`) : skip,
+        api.get(`/companies/${companyId}/cash-flow-forecast`).catch(() => ({ data: null })),
       ]);
 
       if (results[0].status === 'fulfilled') {
@@ -219,6 +235,10 @@ export default function CompanyDashboard() {
       if (results[8].status === 'fulfilled') {
         const p = results[8].value.data?.data ?? results[8].value.data;
         setCodFlow(Array.isArray(p) ? p : []);
+      }
+      if (results[9].status === 'fulfilled') {
+        const p = results[9].value.data?.data ?? results[9].value.data;
+        setForecast(p && typeof p === 'object' && 'projected_balance' in p ? (p as CashFlowForecast) : null);
       }
     } finally {
       setIsLoading(false);
@@ -337,6 +357,84 @@ export default function CompanyDashboard() {
           breakdown={txnCountBreakdown}
         />
       </div>
+
+      {/* 7-day Cash Flow Forecast */}
+      {forecast && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Wallet className="h-4 w-4" /> 7-Day Cash Flow Forecast
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="rounded-lg border p-3">
+                <p className="text-xs text-muted-foreground">Current available</p>
+                <p
+                  className={`mt-1 text-lg font-bold tabular-nums ${
+                    forecast.current_available < 0 ? 'text-red-600' : 'text-emerald-600'
+                  }`}
+                >
+                  {formatCurrency(forecast.current_available, currency)}
+                </p>
+                <p className="text-[11px] text-muted-foreground">across all methods</p>
+              </div>
+              <div className="rounded-lg border p-3">
+                <p className="text-xs text-muted-foreground">Expected inflow</p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-emerald-600">
+                  +{formatCurrency(forecast.expected_inflow, currency)}
+                </p>
+                <p className="text-[11px] text-muted-foreground">last 7d rider collections</p>
+              </div>
+              <div className="rounded-lg border p-3">
+                <p className="text-xs text-muted-foreground">Expected outflow</p>
+                <p className="mt-1 text-lg font-bold tabular-nums text-red-600">
+                  −{formatCurrency(forecast.expected_outflow, currency)}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  pending cashouts + salaries
+                </p>
+              </div>
+              <div className="rounded-lg border p-3 bg-muted/30">
+                <p className="text-xs text-muted-foreground">Projected balance</p>
+                <p
+                  className={`mt-1 text-lg font-bold tabular-nums ${
+                    forecast.projected_balance < 0 ? 'text-red-600' : 'text-emerald-600'
+                  }`}
+                >
+                  {formatCurrency(forecast.projected_balance, currency)}
+                </p>
+                <p className="text-[11px] text-muted-foreground">in {forecast.horizon_days} days</p>
+              </div>
+            </div>
+            <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-2 text-xs text-muted-foreground">
+              <div className="flex justify-between">
+                <span>Rider collections (last 7d)</span>
+                <span className="tabular-nums">
+                  {formatCurrency(forecast.components.rider_collections_last_7d, currency)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Pending COD cashouts</span>
+                <span className="tabular-nums">
+                  {formatCurrency(forecast.components.pending_cashouts, currency)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Pending salaries</span>
+                <span className="tabular-nums">
+                  {formatCurrency(forecast.components.pending_salaries, currency)}
+                </span>
+              </div>
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">
+              Conservative projection. Inflow is the actual last 7 days of approved rider
+              collections (no extrapolation). Outflow includes every pending cashout and salary
+              even if disbursement is further out — those are real obligations.
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       {/* COD Flow — collected vs cashed out vs pending, per method */}
       {codFlow.length > 0 && (

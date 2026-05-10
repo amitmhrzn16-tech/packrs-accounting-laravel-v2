@@ -105,6 +105,12 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
       icon: Trash2,
       feature: 'admin_only',
     });
+    companyLinks.push({
+      to: `/dashboard/companies/${companyId}/audit-log`,
+      label: 'Audit Log',
+      icon: ClipboardList,
+      feature: 'admin_only',
+    });
   }
 
   return (

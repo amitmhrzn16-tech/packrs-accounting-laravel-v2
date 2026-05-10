@@ -8,9 +8,11 @@ use App\Http\Requests\Companies\UpdateCompanySettingsRequest;
 use App\Models\Company;
 use App\Models\CompanyModule;
 use App\Models\CompanyUser;
+use App\Models\PaymentMethod;
 use App\Models\Transaction;
 use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Accounting\OpeningBalanceService;
+use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -203,6 +205,78 @@ class CompanyController extends Controller
             'net_by_method' => $netByMethod,
             'opening_balance_by_method' => $openingByMethod,
             'transaction_count_by_method' => $countByMethod,
+        ]);
+    }
+
+    /**
+     * 7-day cash flow forecast — current available across all method
+     * buckets, projected inflow from rider collections (last-7-day
+     * actuals as a proxy for the next 7 days), pending COD cashout
+     * obligations, and pending salary obligations. Net = current +
+     * inflow - outflow.
+     *
+     * Conservative on the inflow side (use last 7 days, don't
+     * extrapolate from a noisier longer window) and pessimistic on
+     * the outflow side (count all pending cashouts/salaries even if
+     * the actual disbursement date is further out, since that
+     * obligation is real).
+     */
+    public function cashFlowForecast(Request $request, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($id) && ! $request->user()->isSuperAdmin()) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        Company::findOrFail($id);
+
+        $today = now()->startOfDay();
+        $weekAgo = $today->copy()->subDays(7)->toDateString();
+
+        $service = app(PaymentBalanceService::class);
+        $methods = PaymentMethod::where('company_id', $id)
+            ->where('is_active', true)
+            ->get(['key']);
+
+        $currentAvailable = 0.0;
+        foreach ($methods as $m) {
+            $b = $service->breakdownFor($id, $m->key);
+            if ($b !== null) {
+                $currentAvailable += (float) $b['available'];
+            }
+        }
+
+        $expectedInflow = (float) DB::table('daily_cash_payments')
+            ->where('company_id', $id)
+            ->where('category', 'rider_collection')
+            ->where('status', 'approved')
+            ->whereDate('date', '>=', $weekAgo)
+            ->sum('amount');
+
+        $pendingCashouts = (float) DB::table('cod_cashouts')
+            ->where('company_id', $id)
+            ->where('status', 'pending')
+            ->sum('cashout_amount');
+
+        $pendingSalaries = (float) DB::table('salary_payments')
+            ->where('company_id', $id)
+            ->where('status', 'pending')
+            ->sum('net_amount');
+
+        $expectedOutflow = $pendingCashouts + $pendingSalaries;
+        $projected = $currentAvailable + $expectedInflow - $expectedOutflow;
+
+        return response()->json([
+            'as_of' => $today->toDateString(),
+            'horizon_days' => 7,
+            'current_available' => round($currentAvailable, 2),
+            'expected_inflow' => round($expectedInflow, 2),
+            'expected_outflow' => round($expectedOutflow, 2),
+            'projected_balance' => round($projected, 2),
+            'components' => [
+                'rider_collections_last_7d' => round($expectedInflow, 2),
+                'pending_cashouts' => round($pendingCashouts, 2),
+                'pending_salaries' => round($pendingSalaries, 2),
+            ],
         ]);
     }
 
