@@ -43,6 +43,7 @@ interface CreditorEntry {
   inside_valley_charges: number;
   outside_valley_charges: number;
   out_of_country_charges: number;
+  cancellation_charges: number;
   additional_charges: number;
   additional_charges_label?: string | null;
   description?: string | null;
@@ -63,6 +64,7 @@ const emptyForm = {
   inside_valley_charges: '',
   outside_valley_charges: '',
   out_of_country_charges: '',
+  cancellation_charges: '',
   additional_charges: '',
   additional_charges_label: '',
   description: '',
@@ -75,13 +77,21 @@ const emptyCollectForm = {
   collected_description: '',
 };
 
-function totalToCollect(e: Pick<CreditorEntry, 'inside_valley_charges' | 'outside_valley_charges' | 'out_of_country_charges' | 'additional_charges'>): number {
-  return (
+/**
+ * Net amount the vendor still owes us. Sum of every charge bucket
+ * minus any COD amount we're holding on their behalf — that COD is
+ * our obligation back to them, so when they settle their charges
+ * they offset against the COD we owe. Negative result means we still
+ * owe the vendor on net.
+ */
+function totalToCollect(e: Pick<CreditorEntry, 'inside_valley_charges' | 'outside_valley_charges' | 'out_of_country_charges' | 'cancellation_charges' | 'additional_charges' | 'total_cod_amount'>): number {
+  const charges =
     Number(e.inside_valley_charges ?? 0) +
     Number(e.outside_valley_charges ?? 0) +
     Number(e.out_of_country_charges ?? 0) +
-    Number(e.additional_charges ?? 0)
-  );
+    Number(e.cancellation_charges ?? 0) +
+    Number(e.additional_charges ?? 0);
+  return charges - Number(e.total_cod_amount ?? 0);
 }
 
 function statusBadge(status: string) {
@@ -164,6 +174,7 @@ export default function CreditorsPage() {
       inside_valley_charges: String(e.inside_valley_charges ?? ''),
       outside_valley_charges: String(e.outside_valley_charges ?? ''),
       out_of_country_charges: String(e.out_of_country_charges ?? ''),
+      cancellation_charges: String(e.cancellation_charges ?? ''),
       additional_charges: String(e.additional_charges ?? ''),
       additional_charges_label: e.additional_charges_label ?? '',
       description: e.description ?? '',
@@ -188,6 +199,7 @@ export default function CreditorsPage() {
         inside_valley_charges: parseFloat(form.inside_valley_charges) || 0,
         outside_valley_charges: parseFloat(form.outside_valley_charges) || 0,
         out_of_country_charges: parseFloat(form.out_of_country_charges) || 0,
+        cancellation_charges: parseFloat(form.cancellation_charges) || 0,
         additional_charges: parseFloat(form.additional_charges) || 0,
         additional_charges_label: form.additional_charges_label || null,
         description: form.description || null,
@@ -378,8 +390,9 @@ export default function CreditorsPage() {
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Inside</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Outside</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Out of country</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cancel</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Other</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">To collect</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net to collect</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                   </tr>
@@ -393,8 +406,18 @@ export default function CreditorsPage() {
                       <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(Number(e.inside_valley_charges ?? 0))}</td>
                       <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(Number(e.outside_valley_charges ?? 0))}</td>
                       <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(Number(e.out_of_country_charges ?? 0))}</td>
+                      <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(Number(e.cancellation_charges ?? 0))}</td>
                       <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(Number(e.additional_charges ?? 0))}</td>
-                      <td className="py-2 px-3 text-right tabular-nums font-semibold">
+                      <td
+                        className={`py-2 px-3 text-right tabular-nums font-semibold ${
+                          totalToCollect(e) < 0 ? 'text-amber-600' : ''
+                        }`}
+                        title={
+                          Number(e.total_cod_amount ?? 0) > 0
+                            ? `Charges − COD held (${formatCurrency(Number(e.total_cod_amount))})`
+                            : undefined
+                        }
+                      >
                         {formatCurrency(totalToCollect(e))}
                       </td>
                       <td className="py-2 px-3">{statusBadge(e.status)}</td>
@@ -511,6 +534,16 @@ export default function CreditorsPage() {
                     />
                   </div>
                   <div className="space-y-1">
+                    <Label className="text-xs">Cancellation</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={form.cancellation_charges}
+                      onChange={(e) => setForm({ ...form, cancellation_charges: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1">
                     <Label className="text-xs">Additional</Label>
                     <Input
                       type="number"
@@ -529,17 +562,41 @@ export default function CreditorsPage() {
                     />
                   </div>
                 </div>
-                <div className="border-t pt-2 flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">Total to collect</span>
-                  <span className="font-semibold">
-                    {formatCurrency(
-                      (parseFloat(form.inside_valley_charges) || 0) +
-                        (parseFloat(form.outside_valley_charges) || 0) +
-                        (parseFloat(form.out_of_country_charges) || 0) +
-                        (parseFloat(form.additional_charges) || 0),
-                    )}
-                  </span>
-                </div>
+                {(() => {
+                  const charges =
+                    (parseFloat(form.inside_valley_charges) || 0) +
+                    (parseFloat(form.outside_valley_charges) || 0) +
+                    (parseFloat(form.out_of_country_charges) || 0) +
+                    (parseFloat(form.cancellation_charges) || 0) +
+                    (parseFloat(form.additional_charges) || 0);
+                  const cod = parseFloat(form.total_cod_amount) || 0;
+                  const net = charges - cod;
+                  return (
+                    <div className="border-t pt-2 space-y-1 text-sm">
+                      <div className="flex items-center justify-between text-xs text-muted-foreground">
+                        <span>Sum of charges</span>
+                        <span className="tabular-nums">{formatCurrency(charges)}</span>
+                      </div>
+                      {cod > 0 && (
+                        <div className="flex items-center justify-between text-xs text-muted-foreground">
+                          <span>Less COD held for vendor</span>
+                          <span className="tabular-nums">−{formatCurrency(cod)}</span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between border-t pt-1 font-semibold">
+                        <span className="text-muted-foreground">Net to collect</span>
+                        <span className={`tabular-nums ${net < 0 ? 'text-amber-600' : ''}`}>
+                          {formatCurrency(net)}
+                        </span>
+                      </div>
+                      {net < 0 && (
+                        <p className="text-[11px] text-amber-600">
+                          Negative — we owe the vendor more in COD than they owe us in charges.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="space-y-2">
