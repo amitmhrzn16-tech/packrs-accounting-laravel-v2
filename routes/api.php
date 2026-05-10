@@ -74,6 +74,7 @@ Route::middleware('auth:staff')->group(function () {
 
     Route::get('/rider/daily-collections', [DailyCollectionController::class, 'riderIndex']);
     Route::post('/rider/daily-collections', [DailyCollectionController::class, 'riderStore']);
+    Route::get('/rider/payment-methods', [DailyCollectionController::class, 'riderPaymentMethods']);
     Route::get('/rider/leave-requests', [LeaveRequestController::class, 'riderIndex']);
     Route::post('/rider/leave-requests', [LeaveRequestController::class, 'riderStore']);
     Route::get('/rider/complaints', [ComplaintController::class, 'riderIndex']);

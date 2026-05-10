@@ -17,6 +17,7 @@ class DailyCollection extends Model
         'total_parcels', 'parcel_amount',
         'delivery_count', 'return_count',
         'cash_in', 'fonepay_in', 'return_amount',
+        'collection_lines',
         'notes', 'status',
         'review_comment', 'reviewed_by', 'reviewed_at',
         'daily_cash_payment_id',
@@ -28,6 +29,7 @@ class DailyCollection extends Model
         'cash_in' => 'decimal:2',
         'fonepay_in' => 'decimal:2',
         'return_amount' => 'decimal:2',
+        'collection_lines' => 'array',
         'reviewed_at' => 'datetime',
     ];
 
@@ -53,6 +55,10 @@ class DailyCollection extends Model
 
     public function totalIn(): float
     {
+        $lines = $this->collection_lines;
+        if (is_array($lines) && ! empty($lines)) {
+            return (float) array_sum(array_map(fn ($l) => (float) ($l['amount'] ?? 0), $lines));
+        }
         return (float) $this->cash_in + (float) $this->fonepay_in;
     }
 }
