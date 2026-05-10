@@ -121,13 +121,11 @@ class CodCashoutController extends Controller
                 + (float) ($validated['additional_charges'] ?? 0);
 
             if ($charges > 0) {
-                // payment_method copies the cashout's method so P&L /
-                // reports can group income by the bucket the customer paid
-                // into. The charges money is already physically in that
-                // bucket (it stayed there when we paid the vendor the
-                // lower cashout_amount) — so PaymentBalanceService skips
-                // any transaction with source = 'cod_cashout' to avoid
-                // double-counting it into the method's running balance.
+                // payment_method intentionally left null — charges are
+                // already physically in the cash bucket (collected from
+                // customer, retained when paying vendor the lower
+                // cashout_amount). This row is purely for P&L reporting;
+                // it must NOT double-count toward any method's balance.
                 // source_id links back to the cashout so destroy() can
                 // cascade-delete the income row in lockstep.
                 Transaction::create([
@@ -136,7 +134,7 @@ class CodCashoutController extends Controller
                     'amount' => $charges,
                     'particulars' => 'COD service charges — ' . ($validated['vendor_name'] ?? ''),
                     'date' => $validated['date'],
-                    'payment_method' => $validated['payment_method'] ?? null,
+                    'payment_method' => null,
                     'reference_no' => $validated['reference_no'] ?? null,
                     'source' => 'cod_cashout',
                     'source_id' => $cashout->id,
