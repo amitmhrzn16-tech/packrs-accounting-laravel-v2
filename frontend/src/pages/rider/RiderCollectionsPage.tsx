@@ -390,7 +390,7 @@ export default function RiderCollectionsPage() {
               />
             </div>
             </div>
-            <div className="sticky bottom-0 flex justify-end gap-2 border-t bg-background px-6 py-3">
+            <div className="mt-auto flex shrink-0 items-center justify-end gap-2 border-t bg-background px-6 py-3 shadow-[0_-4px_8px_-4px_rgb(0_0_0_/_0.08)]">
               <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={saving}>
                 Cancel
               </Button>
