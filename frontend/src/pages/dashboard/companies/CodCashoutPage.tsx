@@ -703,11 +703,14 @@ export default function CodCashoutPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label>Reference No.</Label>
+                <Label>
+                  Reference No. <span className="text-red-500">*</span>
+                </Label>
                 <Input
                   value={form.reference_no}
                   onChange={(e) => setForm({ ...form, reference_no: e.target.value })}
                   placeholder="Bank ref, cheque no."
+                  required
                 />
               </div>
             </div>

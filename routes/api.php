@@ -405,6 +405,20 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::post('/scheduled-payments/{id}/advance', [ScheduledPaymentController::class, 'advance'])->middleware('feature:vendors,edit');
             });
 
+            // === Creditors (vendor receivables — delivery charges to collect) ===
+            Route::middleware('throttle:api-read')->group(function () {
+                Route::get('/creditors', [\App\Http\Controllers\Api\CreditorController::class, 'index'])->middleware('feature:vendors,view');
+                Route::get('/creditors/from-cashouts', [\App\Http\Controllers\Api\CreditorController::class, 'fromCashouts'])->middleware('feature:vendors,view');
+                Route::get('/creditors/{id}', [\App\Http\Controllers\Api\CreditorController::class, 'show'])->middleware('feature:vendors,view');
+            });
+            Route::middleware('throttle:api-write')->group(function () {
+                Route::post('/creditors', [\App\Http\Controllers\Api\CreditorController::class, 'store'])->middleware('feature:vendors,add');
+                Route::put('/creditors/{id}', [\App\Http\Controllers\Api\CreditorController::class, 'update'])->middleware('feature:vendors,edit');
+                Route::delete('/creditors/{id}', [\App\Http\Controllers\Api\CreditorController::class, 'destroy'])->middleware('feature:vendors,delete');
+                Route::post('/creditors/{id}/collect', [\App\Http\Controllers\Api\CreditorController::class, 'collect'])->middleware('feature:vendors,edit');
+                Route::post('/creditors/{id}/cancel', [\App\Http\Controllers\Api\CreditorController::class, 'cancel'])->middleware('feature:vendors,edit');
+            });
+
             // === ar module (Sales / Invoices) ===
             Route::middleware('module:ar')->group(function () {
                 Route::middleware('throttle:api-read')->group(function () {

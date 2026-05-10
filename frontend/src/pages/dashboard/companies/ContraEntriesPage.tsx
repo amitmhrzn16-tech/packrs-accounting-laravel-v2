@@ -116,7 +116,7 @@ export default function ContraEntriesPage() {
   const [form, setForm] = useState(emptyForm);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
-  const [balances, setBalances] = useState<Record<string, { label: string; balance: number }>>({});
+  const [balances, setBalances] = useState<Record<string, { label: string; balance: number; approved_balance: number; pending_out: number }>>({});
   const [bankModalOpen, setBankModalOpen] = useState(false);
   const [bankSaving, setBankSaving] = useState(false);
   const [bankForm, setBankForm] = useState(emptyBankForm);
@@ -139,8 +139,15 @@ export default function ContraEntriesPage() {
         const res = await api.get(`/companies/${companyId}/payment-methods/balances`);
         const rows: any[] = res.data?.data ?? res.data ?? [];
         if (cancelled) return;
-        const map: Record<string, { label: string; balance: number }> = {};
-        for (const r of rows) map[String(r.key)] = { label: String(r.label ?? r.key), balance: Number(r.balance ?? 0) };
+        const map: Record<string, { label: string; balance: number; approved_balance: number; pending_out: number }> = {};
+        for (const r of rows) {
+          map[String(r.key)] = {
+            label: String(r.label ?? r.key),
+            balance: Number(r.balance ?? 0),
+            approved_balance: Number(r.approved_balance ?? r.balance ?? 0),
+            pending_out: Number(r.pending_out ?? 0),
+          };
+        }
         setBalances(map);
       } catch {
         if (!cancelled) setBalances({});
@@ -550,7 +557,7 @@ export default function ContraEntriesPage() {
             <CardTitle className="text-base">Available to Transfer</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {Object.entries(balances).map(([key, b]) => (
                 <div key={key} className="rounded-lg border p-3">
                   <p className="text-sm font-medium truncate">{b.label}</p>
@@ -561,11 +568,27 @@ export default function ContraEntriesPage() {
                   >
                     {formatCurrency(b.balance)}
                   </p>
+                  <div className="mt-2 space-y-1 border-t pt-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted-foreground">Approved</span>
+                      <span className="font-medium tabular-nums">{formatCurrency(b.approved_balance)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-muted-foreground">Pending out (COD)</span>
+                      <span
+                        className={`font-medium tabular-nums ${
+                          b.pending_out > 0 ? 'text-amber-600' : 'text-muted-foreground'
+                        }`}
+                      >
+                        −{formatCurrency(b.pending_out)}
+                      </span>
+                    </div>
+                  </div>
                 </div>
               ))}
             </div>
             <p className="mt-3 text-xs text-muted-foreground">
-              Balance = opening + income + rider collections + contra in − expenses − staff cash − COD cashouts − advances − salaries − contra out (per method).
+              Available to transfer = approved balance − pending COD cashouts. Money earmarked for pending cashouts can't be transferred until those are approved or rejected.
             </p>
           </CardContent>
         </Card>
@@ -743,10 +766,14 @@ export default function ContraEntriesPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label>Reference (optional)</Label>
+                <Label>
+                  Reference <span className="text-red-500">*</span>
+                </Label>
                 <Input
                   value={form.reference}
                   onChange={(e) => setForm({ ...form, reference: e.target.value })}
+                  placeholder="Bank ref / cheque no."
+                  required
                 />
               </div>
             </div>
@@ -873,6 +900,11 @@ export default function ContraEntriesPage() {
                     >
                       {formatCurrency(balances[form.from_method].balance)}
                     </span>
+                    {balances[form.from_method].pending_out > 0 && (
+                      <span className="ml-1 text-amber-600">
+                        ({formatCurrency(balances[form.from_method].pending_out)} earmarked for pending COD)
+                      </span>
+                    )}
                   </span>
                 )}
               </div>

@@ -10,16 +10,27 @@ class PaymentBalanceService
     /**
      * Returns null if the payment method is not registered for the company
      * (caller should skip the balance check). Otherwise returns the current
-     * available balance: opening_balance + inflows - outflows.
+     * available balance: opening_balance + inflows - outflows. This is the
+     * "what can actually be transferred right now" number — pending COD
+     * cashouts are subtracted because that money is earmarked.
      *
-     * Inflows: income transactions, approved rider collections (held cash),
-     * and contra-entry transfers landing in this method.
-     * Outflows: expense transactions (incl. intercompany loans), approved
-     * non-rider daily-cash entries (staff cash expenses), COD cashouts,
-     * staff advances, salary payments, and contra-entry transfers leaving
-     * this method.
+     * For callers that want the approved-only balance and the pending
+     * obligation separately, use breakdownFor() instead.
      */
     public function balanceFor(string $companyId, ?string $methodKey): ?float
+    {
+        $b = $this->breakdownFor($companyId, $methodKey);
+        return $b ? $b['available'] : null;
+    }
+
+    /**
+     * Returns ['approved_balance', 'pending_out', 'available'] (or null).
+     * `approved_balance` is the post-settlement position assuming every
+     * pending cashout completes. `pending_out` is the sum of cashouts
+     * earmarked but not yet paid. `available` = approved_balance, and is
+     * what transfers should be checked against — it equals balanceFor().
+     */
+    public function breakdownFor(string $companyId, ?string $methodKey): ?array
     {
         if (! $methodKey) return null;
 
@@ -58,10 +69,23 @@ class PaymentBalanceService
         // above, so skip them here to avoid double-counting.
         [$dailyCashIn, $dailyCashOut] = $this->dailyCashSplit($companyId, $methodKey);
 
-        $cod = (float) DB::table('cod_cashouts')
+        // Split cashouts by status so callers can show "approved balance"
+        // separately from "pending obligations". Pending cashouts haven't
+        // physically moved money yet, but the funds are earmarked — they
+        // shouldn't be available for fresh contra transfers. Rejected
+        // cashouts are dropped entirely (the money never left).
+        $codCompleted = (float) DB::table('cod_cashouts')
             ->where('company_id', $companyId)
             ->where('payment_method', $methodKey)
+            ->where('status', 'completed')
             ->sum('cashout_amount');
+
+        $codPending = (float) DB::table('cod_cashouts')
+            ->where('company_id', $companyId)
+            ->where('payment_method', $methodKey)
+            ->where('status', 'pending')
+            ->sum('cashout_amount');
+
 
         $advances = (float) DB::table('advance_payments')
             ->where('company_id', $companyId)
@@ -87,7 +111,14 @@ class PaymentBalanceService
             ->where('from_method', $methodKey)
             ->sum('amount');
 
-        return (float) $pm->opening_balance + $income + $dailyCashIn + $contraIn - $expense - $dailyCashOut - $cod - $advances - $salary - $contraOut;
+        $approved = (float) $pm->opening_balance + $income + $dailyCashIn + $contraIn
+            - $expense - $dailyCashOut - $codCompleted - $advances - $salary - $contraOut;
+
+        return [
+            'approved_balance' => round($approved, 2),
+            'pending_out' => round($codPending, 2),
+            'available' => round($approved - $codPending, 2),
+        ];
     }
 
     /**
@@ -139,17 +170,23 @@ class PaymentBalanceService
 
     public function assertSufficient(string $companyId, ?string $methodKey, float $amount): void
     {
-        $balance = $this->balanceFor($companyId, $methodKey);
+        $b = $this->breakdownFor($companyId, $methodKey);
 
-        if ($balance === null) {
+        if ($b === null) {
             return; // unregistered method — skip check
         }
 
-        if ($amount > $balance + 0.001) {
+        if ($amount > $b['available'] + 0.001) {
+            $msg = "Insufficient balance. Available: {$b['available']}, required: {$amount}.";
+            if ($b['pending_out'] > 0.001) {
+                $msg .= " ({$b['pending_out']} is earmarked for pending COD cashouts; approve or reject those first.)";
+            }
             abort(
                 response()->json([
-                    'message' => "Insufficient balance in payment method. Available: {$balance}, required: {$amount}.",
-                    'balance' => $balance,
+                    'message' => $msg,
+                    'balance' => $b['available'],
+                    'approved_balance' => $b['approved_balance'],
+                    'pending_out' => $b['pending_out'],
                     'required' => $amount,
                 ], 422)
             );
