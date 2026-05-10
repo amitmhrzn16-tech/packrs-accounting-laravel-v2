@@ -84,17 +84,18 @@ export default function CodCashoutPage() {
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
 
   useEffect(() => {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId, vendorFilter, startDate, endDate, statusFilter]);
+  }, [companyId, vendorFilter, startDate, endDate, statusFilter, paymentMethodFilter]);
 
   useEffect(() => {
     setPage(1);
-  }, [vendorFilter, startDate, endDate, statusFilter, perPage]);
+  }, [vendorFilter, startDate, endDate, statusFilter, paymentMethodFilter, perPage]);
 
   async function loadData() {
     try {
@@ -104,6 +105,7 @@ export default function CodCashoutPage() {
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
       if (statusFilter !== 'all') params.status = statusFilter;
+      if (paymentMethodFilter !== 'all') params.payment_method = paymentMethodFilter;
 
       // Vendor list still loads unfiltered for the form dropdown + filter dropdown.
       const [allVendors, allCashouts] = await Promise.all([
@@ -129,7 +131,7 @@ export default function CodCashoutPage() {
   );
 
   const filtersActive =
-    vendorFilter !== 'all' || statusFilter !== 'all' || !!startDate || !!endDate;
+    vendorFilter !== 'all' || statusFilter !== 'all' || paymentMethodFilter !== 'all' || !!startDate || !!endDate;
 
   function openCreate() {
     setEditingId(null);
@@ -342,6 +344,17 @@ export default function CodCashoutPage() {
             </Select>
           </div>
           <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Payment method</Label>
+            <PaymentMethodSelect
+              companyId={companyId}
+              value={paymentMethodFilter}
+              onChange={setPaymentMethodFilter}
+              includeAll
+              allLabel="All methods"
+              className="w-44"
+            />
+          </div>
+          <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">From date</Label>
             <Input
               type="date"
@@ -394,6 +407,7 @@ export default function CodCashoutPage() {
                 onClick={() => {
                   setVendorFilter('all');
                   setStatusFilter('all');
+                  setPaymentMethodFilter('all');
                   setStartDate('');
                   setEndDate('');
                 }}

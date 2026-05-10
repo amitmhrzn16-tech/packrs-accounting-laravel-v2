@@ -100,6 +100,20 @@ class PaymentMethodController extends Controller
             'is_active' => ['nullable', 'boolean'],
         ]);
 
+        // Prevent creating a second payment method with the same label —
+        // settings used to slug-suffix a duplicate (`fonepay_qr` next to
+        // the seeded `fonepay`), which split data across two channels and
+        // duplicated rows on the Daily Cash page and balance cards.
+        $existing = PaymentMethod::where('company_id', $companyId)
+            ->whereRaw('LOWER(label) = ?', [strtolower(trim($data['label']))])
+            ->first();
+        if ($existing) {
+            return response()->json([
+                'message' => "A payment method labeled \"{$existing->label}\" already exists.",
+                'errors' => ['label' => ['Payment method label must be unique.']],
+            ], 422);
+        }
+
         $key = Str::slug($data['label'], '_');
         $suffix = 1;
         $baseKey = $key;
@@ -129,6 +143,19 @@ class PaymentMethodController extends Controller
             'opening_balance' => ['sometimes', 'nullable', 'numeric'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
+
+        if (array_key_exists('label', $data)) {
+            $clash = PaymentMethod::where('company_id', $companyId)
+                ->whereKeyNot($method->id)
+                ->whereRaw('LOWER(label) = ?', [strtolower(trim($data['label']))])
+                ->first();
+            if ($clash) {
+                return response()->json([
+                    'message' => "A payment method labeled \"{$clash->label}\" already exists.",
+                    'errors' => ['label' => ['Payment method label must be unique.']],
+                ], 422);
+            }
+        }
 
         $method->update($data);
 

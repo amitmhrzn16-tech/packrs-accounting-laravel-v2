@@ -26,6 +26,7 @@ class CodCashoutController extends Controller
             'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
             'status' => 'nullable|in:pending,completed,rejected',
             'vendor_name' => 'nullable|string|max:255',
+            'payment_method' => 'nullable|string|max:100',
             'per_page' => 'nullable|integer|between:1,100',
         ]);
 
@@ -46,6 +47,10 @@ class CodCashoutController extends Controller
 
         if (!empty($validated['vendor_name'])) {
             $query->where('vendor_name', 'like', "%{$validated['vendor_name']}%");
+        }
+
+        if (!empty($validated['payment_method'])) {
+            $query->where('payment_method', $validated['payment_method']);
         }
 
         $perPage = $validated['per_page'] ?? 20;
