@@ -12,55 +12,43 @@ export interface PaymentMethodOption {
 const cache = new Map<string, PaymentMethodOption[]>();
 const inflight = new Map<string, Promise<PaymentMethodOption[]>>();
 
-async function fetchMethods(cacheKey: string, url: string): Promise<PaymentMethodOption[]> {
-  if (cache.has(cacheKey)) return cache.get(cacheKey)!;
-  if (inflight.has(cacheKey)) return inflight.get(cacheKey)!;
+async function fetchMethods(companyId: string): Promise<PaymentMethodOption[]> {
+  if (cache.has(companyId)) return cache.get(companyId)!;
+  if (inflight.has(companyId)) return inflight.get(companyId)!;
 
   const promise = api
-    .get(url)
+    .get(`/companies/${companyId}/payment-methods`)
     .then((res) => {
       const raw = res.data?.data ?? res.data ?? [];
       const list: PaymentMethodOption[] = Array.isArray(raw) ? raw : [];
-      cache.set(cacheKey, list);
-      inflight.delete(cacheKey);
+      cache.set(companyId, list);
+      inflight.delete(companyId);
       return list;
     })
     .catch((err) => {
-      inflight.delete(cacheKey);
+      inflight.delete(companyId);
       throw err;
     });
 
-  inflight.set(cacheKey, promise);
+  inflight.set(companyId, promise);
   return promise;
-}
-
-interface Options {
-  /**
-   * Override the endpoint. Riders authenticate via the staff guard and
-   * cannot hit `/companies/{id}/payment-methods`, so they pass
-   * `/rider/payment-methods` instead. The cache key is keyed off the URL
-   * so admin and rider responses don't collide.
-   */
-  url?: string;
 }
 
 /**
  * Hook to read the company's configured payment methods. Caches in-memory
  * for the page lifetime so multiple components on a page don't re-fetch.
  */
-export function usePaymentMethods(companyId: string | undefined, options: Options = {}) {
-  const url = options.url ?? (companyId ? `/companies/${companyId}/payment-methods` : '');
-  const cacheKey = url;
+export function usePaymentMethods(companyId: string | undefined) {
   const [methods, setMethods] = useState<PaymentMethodOption[]>(
-    cacheKey ? cache.get(cacheKey) ?? [] : [],
+    companyId ? cache.get(companyId) ?? [] : [],
   );
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!cacheKey) return;
+    if (!companyId) return;
     let cancelled = false;
     setLoading(true);
-    fetchMethods(cacheKey, url)
+    fetchMethods(companyId)
       .then((list) => {
         if (!cancelled) setMethods(list);
       })
@@ -70,14 +58,14 @@ export function usePaymentMethods(companyId: string | undefined, options: Option
     return () => {
       cancelled = true;
     };
-  }, [cacheKey, url]);
+  }, [companyId]);
 
   const active = useMemo(() => methods.filter((m) => m.is_active !== false), [methods]);
 
   function refresh() {
-    if (!cacheKey) return Promise.resolve([] as PaymentMethodOption[]);
-    cache.delete(cacheKey);
-    return fetchMethods(cacheKey, url).then((list) => {
+    if (!companyId) return Promise.resolve([] as PaymentMethodOption[]);
+    cache.delete(companyId);
+    return fetchMethods(companyId).then((list) => {
       setMethods(list);
       return list;
     });

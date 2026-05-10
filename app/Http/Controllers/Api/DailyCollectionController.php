@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\DailyCashPayment;
 use App\Models\DailyCollection;
-use App\Models\PaymentMethod;
 use App\Models\Staff;
 use App\Models\Transaction;
 use Illuminate\Http\JsonResponse;
@@ -15,27 +14,6 @@ use Illuminate\Support\Facades\DB;
 
 class DailyCollectionController extends Controller
 {
-    /**
-     * Rider — list active payment methods for the rider's company so the
-     * submission form can render one input per configured method instead
-     * of hardcoded cash/fonepay fields. Mirrors the admin endpoint at
-     * /companies/{id}/payment-methods but auths via the staff guard.
-     */
-    public function riderPaymentMethods(): JsonResponse
-    {
-        $staff = Auth::guard('staff')->user();
-        if (! $staff) {
-            return response()->json(['message' => 'Unauthenticated.'], 401);
-        }
-
-        $methods = PaymentMethod::where('company_id', $staff->company_id)
-            ->where('is_active', true)
-            ->orderBy('label')
-            ->get(['id', 'key', 'label', 'is_active']);
-
-        return response()->json(['data' => $methods]);
-    }
-
     /**
      * Rider — list own collections with status.
      */
@@ -74,12 +52,7 @@ class DailyCollectionController extends Controller
             'fonepay_in' => ['nullable', 'numeric', 'min:0'],
             'return_amount' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:2000'],
-            'collection_lines' => ['nullable', 'array'],
-            'collection_lines.*.payment_method' => ['required_with:collection_lines', 'string', 'max:100'],
-            'collection_lines.*.amount' => ['required_with:collection_lines', 'numeric', 'min:0'],
         ]);
-
-        $data = $this->normalizeLineTotals($data);
 
         $collection = DailyCollection::create(array_merge($data, [
             'company_id' => $staff->company_id,
@@ -157,12 +130,7 @@ class DailyCollectionController extends Controller
             'return_amount' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:2000'],
             'review_comment' => ['nullable', 'string', 'max:2000'],
-            'collection_lines' => ['nullable', 'array'],
-            'collection_lines.*.payment_method' => ['required_with:collection_lines', 'string', 'max:100'],
-            'collection_lines.*.amount' => ['required_with:collection_lines', 'numeric', 'min:0'],
         ]);
-
-        $data = $this->normalizeLineTotals($data);
 
         $collection->update($data);
 
@@ -194,39 +162,24 @@ class DailyCollectionController extends Controller
             }
 
             $lines = [];
-            $sourceLines = is_array($collection->collection_lines) ? $collection->collection_lines : [];
-            if (! empty($sourceLines)) {
-                foreach ($sourceLines as $l) {
-                    $amount = (float) ($l['amount'] ?? 0);
-                    $method = (string) ($l['payment_method'] ?? '');
-                    if ($amount <= 0 || $method === '') continue;
-                    $lines[] = [
-                        'payment_method' => $method,
-                        'category' => 'rider_collection',
-                        'description' => 'Rider collection — ' . $method,
-                        'amount' => $amount,
-                    ];
-                }
-            } else {
-                if ((float) $collection->cash_in > 0) {
-                    $lines[] = [
-                        'payment_method' => 'cash',
-                        'category' => 'rider_collection',
-                        'description' => 'Cash from rider',
-                        'amount' => (float) $collection->cash_in,
-                    ];
-                }
-                if ((float) $collection->fonepay_in > 0) {
-                    $lines[] = [
-                        'payment_method' => 'fonepay',
-                        'category' => 'rider_collection',
-                        'description' => 'Fonepay from rider',
-                        'amount' => (float) $collection->fonepay_in,
-                    ];
-                }
+            if ((float) $collection->cash_in > 0) {
+                $lines[] = [
+                    'payment_method' => 'cash',
+                    'category' => 'rider_collection',
+                    'description' => 'Cash from rider',
+                    'amount' => (float) $collection->cash_in,
+                ];
+            }
+            if ((float) $collection->fonepay_in > 0) {
+                $lines[] = [
+                    'payment_method' => 'fonepay',
+                    'category' => 'rider_collection',
+                    'description' => 'Fonepay from rider',
+                    'amount' => (float) $collection->fonepay_in,
+                ];
             }
 
-            $total = array_sum(array_map(fn ($l) => (float) $l['amount'], $lines));
+            $total = (float) $collection->cash_in + (float) $collection->fonepay_in;
 
             $description = $collection->notes ?: sprintf(
                 'Rider collection — %d parcels, %d delivered, %d returned',
@@ -264,36 +217,6 @@ class DailyCollectionController extends Controller
 
             return response()->json($collection->fresh(['staff:id,name', 'reviewer:id,name', 'dailyCashPayment']));
         });
-    }
-
-    /**
-     * If the request carries `collection_lines`, derive `cash_in` and
-     * `fonepay_in` from lines whose method matches those legacy keys so
-     * older readers (admin banner, staff report, rider dashboard) keep
-     * showing correct totals without being aware of `collection_lines`.
-     */
-    private function normalizeLineTotals(array $data): array
-    {
-        if (! array_key_exists('collection_lines', $data) || ! is_array($data['collection_lines'])) {
-            return $data;
-        }
-
-        $cash = 0.0;
-        $fonepay = 0.0;
-        $clean = [];
-        foreach ($data['collection_lines'] as $line) {
-            $method = (string) ($line['payment_method'] ?? '');
-            $amount = (float) ($line['amount'] ?? 0);
-            if ($method === '' || $amount <= 0) continue;
-            $clean[] = ['payment_method' => $method, 'amount' => $amount];
-            if ($method === 'cash') $cash += $amount;
-            if ($method === 'fonepay') $fonepay += $amount;
-        }
-
-        $data['collection_lines'] = $clean;
-        $data['cash_in'] = $cash;
-        $data['fonepay_in'] = $fonepay;
-        return $data;
     }
 
     /**
