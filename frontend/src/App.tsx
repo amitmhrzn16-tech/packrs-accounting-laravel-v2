@@ -21,6 +21,7 @@ import AdvancesPage from '@/pages/dashboard/companies/AdvancesPage';
 import DailyCashPage from '@/pages/dashboard/companies/DailyCashPage';
 import CodCashoutPage from '@/pages/dashboard/companies/CodCashoutPage';
 import VendorsPage from '@/pages/dashboard/companies/VendorsPage';
+import CreditorsPage from '@/pages/dashboard/companies/CreditorsPage';
 import ReportsPage from '@/pages/dashboard/companies/ReportsPage';
 import ProfitLossPage from '@/pages/dashboard/companies/ProfitLossPage';
 import SettingsPage from '@/pages/dashboard/companies/SettingsPage';
@@ -96,6 +97,7 @@ export default function App() {
           <Route path="companies/:companyId/daily-cash" element={<DailyCashPage />} />
           <Route path="companies/:companyId/cod-cashout" element={<CodCashoutPage />} />
           <Route path="companies/:companyId/vendors" element={<VendorsPage />} />
+          <Route path="companies/:companyId/creditors" element={<CreditorsPage />} />
           <Route path="companies/:companyId/reports" element={<ReportsPage />} />
           <Route path="companies/:companyId/profit-loss" element={<ProfitLossPage />} />
           <Route path="companies/:companyId/settings" element={<SettingsPage />} />

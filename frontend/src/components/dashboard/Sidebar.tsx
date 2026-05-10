@@ -73,6 +73,7 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
         { to: `/dashboard/companies/${companyId}/advances`, label: 'Advances', icon: HandCoins, feature: 'advances' },
         { to: `/dashboard/companies/${companyId}/daily-cash`, label: 'Daily Cash', icon: Coins, feature: 'daily_cash' },
         { to: `/dashboard/companies/${companyId}/vendors`, label: 'Vendors / Clients', icon: Store, feature: 'vendors' },
+        { to: `/dashboard/companies/${companyId}/creditors`, label: 'Creditors', icon: HandCoins, feature: 'vendors' },
         { to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck, feature: 'cod_cashout' },
         { to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight, feature: 'intercompany' },
         { to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat, feature: 'contra' },
