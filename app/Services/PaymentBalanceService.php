@@ -30,10 +30,22 @@ class PaymentBalanceService
 
         if (! $pm) return null;
 
+        // Skip income rows sourced from cod_cashouts. We started attaching
+        // the cashout's payment_method to its income transaction so P&L /
+        // reports can group COD service charges by the bucket the
+        // customer paid into. But that money is *already* in the method
+        // bucket via the daily collection that originally received it —
+        // counting the linked income Transaction here would double-count
+        // those funds. The cashout row itself debits cashout_amount via
+        // the $cod sum further down, leaving the retained charges
+        // implicitly in the bucket — which is the correct outcome.
         $income = (float) DB::table('transactions')
             ->where('company_id', $companyId)
             ->where('payment_method', $methodKey)
             ->where('type', 'income')
+            ->where(function ($q) {
+                $q->whereNull('source')->orWhere('source', '!=', 'cod_cashout');
+            })
             ->sum('amount');
 
         // Skip transactions sourced from cod_cashouts to avoid double-

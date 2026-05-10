@@ -5,6 +5,8 @@ import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { Pagination } from '@/components/dashboard/Pagination';
+import { useAuth } from '@/contexts/AuthContext';
+import { usePaymentMethods, type PaymentMethodOption } from '@/hooks/usePaymentMethods';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,6 +20,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 
+interface CollectionLine {
+  payment_method: string;
+  amount: number;
+}
+
 interface Collection {
   id: string;
   date: string;
@@ -28,6 +35,7 @@ interface Collection {
   cash_in: number;
   fonepay_in: number;
   return_amount: number;
+  collection_lines?: CollectionLine[] | null;
   notes?: string | null;
   status: 'pending' | 'approved' | 'rejected';
   review_comment?: string | null;
@@ -36,14 +44,24 @@ interface Collection {
 
 const today = () => new Date().toISOString().split('T')[0];
 
-const emptyForm = {
+interface FormState {
+  date: string;
+  total_parcels: string;
+  parcel_amount: string;
+  delivery_count: string;
+  return_count: string;
+  return_amount: string;
+  notes: string;
+  /** Per-method amount strings keyed by method.key. */
+  lines: Record<string, string>;
+}
+
+const baseEmptyForm: Omit<FormState, 'lines'> = {
   date: today(),
   total_parcels: '',
   parcel_amount: '',
   delivery_count: '',
   return_count: '',
-  cash_in: '',
-  fonepay_in: '',
   return_amount: '',
   notes: '',
 };
@@ -54,12 +72,37 @@ function statusBadge(status: string) {
   return <Badge variant="secondary">pending</Badge>;
 }
 
+function rowTotal(r: Collection): number {
+  if (Array.isArray(r.collection_lines) && r.collection_lines.length) {
+    return r.collection_lines.reduce((s, l) => s + Number(l.amount ?? 0), 0);
+  }
+  return Number(r.cash_in ?? 0) + Number(r.fonepay_in ?? 0);
+}
+
+function rowMethodSummary(r: Collection): string {
+  if (Array.isArray(r.collection_lines) && r.collection_lines.length) {
+    return r.collection_lines
+      .map((l) => `${l.payment_method.replace(/_/g, ' ')}: ${formatCurrency(Number(l.amount ?? 0))}`)
+      .join(' · ');
+  }
+  const parts: string[] = [];
+  if (Number(r.cash_in ?? 0) > 0) parts.push(`cash: ${formatCurrency(Number(r.cash_in))}`);
+  if (Number(r.fonepay_in ?? 0) > 0) parts.push(`fonepay: ${formatCurrency(Number(r.fonepay_in))}`);
+  return parts.join(' · ') || '—';
+}
+
 export default function RiderCollectionsPage() {
+  const { user } = useAuth();
+  const companyId = (user as any)?.company_id as string | undefined;
+  const { active: activeMethods, loading: methodsLoading } = usePaymentMethods(companyId, {
+    url: '/rider/payment-methods',
+  });
+
   const [rows, setRows] = useState<Collection[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState<FormState>({ ...baseEmptyForm, lines: {} });
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
@@ -80,8 +123,12 @@ export default function RiderCollectionsPage() {
     }
   }
 
+  function emptyLinesFor(methods: PaymentMethodOption[]): Record<string, string> {
+    return Object.fromEntries(methods.map((m) => [m.key, '']));
+  }
+
   function openNew() {
-    setForm({ ...emptyForm, date: today() });
+    setForm({ ...baseEmptyForm, date: today(), lines: emptyLinesFor(activeMethods) });
     setPendingFiles([]);
     setOpen(true);
   }
@@ -96,21 +143,24 @@ export default function RiderCollectionsPage() {
     }
     if (parcelAmount > 0 && !amountMatches) {
       toast.error(
-        `Parcel amount must equal cash + fonepay + returned (${formatCurrency(accountedAmount)} ≠ ${formatCurrency(parcelAmount)}).`,
+        `Parcel amount must equal collected + returned (${formatCurrency(accountedAmount)} ≠ ${formatCurrency(parcelAmount)}).`,
       );
       return;
     }
     try {
       setSaving(true);
+      const collection_lines = activeMethods
+        .map((m) => ({ payment_method: m.key, amount: parseFloat(form.lines[m.key] ?? '') || 0 }))
+        .filter((l) => l.amount > 0);
+
       const payload = {
         date: form.date,
         total_parcels: Number(form.total_parcels) || 0,
         parcel_amount: parseFloat(form.parcel_amount) || 0,
         delivery_count: Number(form.delivery_count) || 0,
         return_count: Number(form.return_count) || 0,
-        cash_in: parseFloat(form.cash_in) || 0,
-        fonepay_in: parseFloat(form.fonepay_in) || 0,
         return_amount: parseFloat(form.return_amount) || 0,
+        collection_lines,
         notes: form.notes || null,
       };
       const res = await api.post('/rider/daily-collections', payload);
@@ -137,16 +187,18 @@ export default function RiderCollectionsPage() {
     [rows, page, perPage],
   );
 
-  const cashIn = parseFloat(form.cash_in) || 0;
-  const fonepayIn = parseFloat(form.fonepay_in) || 0;
+  const liveTotal = useMemo(
+    () =>
+      activeMethods.reduce((s, m) => s + (parseFloat(form.lines[m.key] ?? '') || 0), 0),
+    [activeMethods, form.lines],
+  );
   const returnAmount = parseFloat(form.return_amount) || 0;
   const parcelAmount = parseFloat(form.parcel_amount) || 0;
   const totalParcels = Number(form.total_parcels) || 0;
   const deliveryCount = Number(form.delivery_count) || 0;
   const returnCount = Number(form.return_count) || 0;
 
-  const liveTotal = cashIn + fonepayIn;
-  const accountedAmount = cashIn + fonepayIn + returnAmount;
+  const accountedAmount = liveTotal + returnAmount;
   const accountedParcels = deliveryCount + returnCount;
   const amountDelta = +(parcelAmount - accountedAmount).toFixed(2);
   const parcelDelta = totalParcels - accountedParcels;
@@ -162,7 +214,7 @@ export default function RiderCollectionsPage() {
             Submit your end-of-day numbers. Admin will review and approve.
           </p>
         </div>
-        <Button onClick={openNew}>
+        <Button onClick={openNew} disabled={methodsLoading || activeMethods.length === 0}>
           <Plus className="mr-2 h-4 w-4" /> New Submission
         </Button>
       </div>
@@ -189,8 +241,7 @@ export default function RiderCollectionsPage() {
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Parcels</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Delivered</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Returned</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay QR</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Methods</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Returned ₹</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Total</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
@@ -204,11 +255,10 @@ export default function RiderCollectionsPage() {
                       <td className="py-2 px-3 text-right">{r.total_parcels}</td>
                       <td className="py-2 px-3 text-right">{r.delivery_count}</td>
                       <td className="py-2 px-3 text-right">{r.return_count}</td>
-                      <td className="py-2 px-3 text-right">{formatCurrency(Number(r.cash_in ?? 0))}</td>
-                      <td className="py-2 px-3 text-right">{formatCurrency(Number(r.fonepay_in ?? 0))}</td>
+                      <td className="py-2 px-3 text-xs text-muted-foreground capitalize">{rowMethodSummary(r)}</td>
                       <td className="py-2 px-3 text-right">{formatCurrency(Number(r.return_amount ?? 0))}</td>
                       <td className="py-2 px-3 text-right font-semibold">
-                        {formatCurrency(Number(r.cash_in ?? 0) + Number(r.fonepay_in ?? 0))}
+                        {formatCurrency(rowTotal(r))}
                       </td>
                       <td className="py-2 px-3">{statusBadge(r.status)}</td>
                       <td className="py-2 px-3 text-xs text-muted-foreground">{r.review_comment || '—'}</td>
@@ -285,44 +335,50 @@ export default function RiderCollectionsPage() {
                 />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2">
-                <Label>Cash In</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={form.cash_in}
-                  onChange={(e) => setForm({ ...form, cash_in: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Fonepay QR In</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={form.fonepay_in}
-                  onChange={(e) => setForm({ ...form, fonepay_in: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2 col-span-2">
-                <Label>Returned Amount</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={form.return_amount}
-                  onChange={(e) => setForm({ ...form, return_amount: e.target.value })}
-                />
+
+            <div className="space-y-2">
+              <Label>Collected by Payment Method</Label>
+              {activeMethods.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
-                  COD value of parcels that came back undelivered.
+                  No payment methods configured. Ask an admin to set them up in Settings → Payment Methods.
                 </p>
-              </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  {activeMethods.map((m) => (
+                    <div key={m.key} className="space-y-1">
+                      <Label className="text-xs text-muted-foreground">{m.label}</Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={form.lines[m.key] ?? ''}
+                        onChange={(e) =>
+                          setForm({ ...form, lines: { ...form.lines, [m.key]: e.target.value } })
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
+
+            <div className="space-y-2">
+              <Label>Returned Amount</Label>
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                value={form.return_amount}
+                onChange={(e) => setForm({ ...form, return_amount: e.target.value })}
+              />
+              <p className="text-xs text-muted-foreground">
+                COD value of parcels that came back undelivered.
+              </p>
+            </div>
+
             <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Cash + Fonepay handed in</span>
+                <span className="text-muted-foreground">Total handed in (all methods)</span>
                 <span className="font-semibold">{formatCurrency(liveTotal)}</span>
               </div>
               <div className="border-t pt-2 space-y-1">
@@ -350,7 +406,7 @@ export default function RiderCollectionsPage() {
                 </div>
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-muted-foreground">
-                    Parcel amount: cash + fonepay + returned
+                    Parcel amount: collected + returned
                   </span>
                   <span
                     className={`font-semibold ${

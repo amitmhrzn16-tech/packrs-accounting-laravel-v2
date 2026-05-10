@@ -574,25 +574,35 @@ export default function ContraEntriesPage() {
 
       {(() => {
         const movement = new Map<string, { label: string; inflow: number; outflow: number }>();
+        // `rider_collection` and `vendor_cashout` are synthetic endpoints
+        // we mint when folding rider submissions and COD cashouts into the
+        // contra-entries view. They aren't real method buckets we own —
+        // counting them would create phantom inflows/outflows that net
+        // against the real movement and make it look like nothing
+        // actually came in (rider) or went out (cashout).
+        const SYNTHETIC = new Set(['rider_collection', 'vendor_cashout']);
         for (const e of filteredEntries) {
-          const from = endpointLabel(e.from_method, e.from_account, methods);
-          if (from && from !== '—') {
-            const cur = movement.get(from) ?? { label: from, inflow: 0, outflow: 0 };
-            cur.outflow += Number(e.amount);
-            movement.set(from, cur);
+          if (e.from_method && !SYNTHETIC.has(e.from_method)) {
+            const from = endpointLabel(e.from_method, e.from_account, methods);
+            if (from && from !== '—') {
+              const cur = movement.get(from) ?? { label: from, inflow: 0, outflow: 0 };
+              cur.outflow += Number(e.amount);
+              movement.set(from, cur);
+            }
           }
           // For mixed-method entries (rider collections paying into both cash
           // and fonepay), split the inflow by the per-method breakdown so each
           // bucket reflects what actually landed in it.
           if (Array.isArray(e.breakdown) && e.breakdown.length > 0) {
             for (const b of e.breakdown) {
+              if (SYNTHETIC.has(b.method)) continue;
               const label = endpointLabel(b.method, undefined, methods);
               if (!label || label === '—') continue;
               const cur = movement.get(label) ?? { label, inflow: 0, outflow: 0 };
               cur.inflow += Number(b.amount);
               movement.set(label, cur);
             }
-          } else {
+          } else if (e.to_method && !SYNTHETIC.has(e.to_method)) {
             const to = endpointLabel(e.to_method, e.to_account, methods);
             if (to && to !== '—') {
               const cur = movement.get(to) ?? { label: to, inflow: 0, outflow: 0 };
