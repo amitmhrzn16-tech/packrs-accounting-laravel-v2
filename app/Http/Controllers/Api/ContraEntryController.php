@@ -30,9 +30,13 @@ class ContraEntryController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
+        $methods = $this->allowedMethodKeys($companyId);
+
         $validated = $request->validate([
             'start_date' => 'nullable|date_format:Y-m-d',
             'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
+            'from_method' => ['nullable', 'string', Rule::in($methods)],
+            'to_method' => ['nullable', 'string', Rule::in($methods)],
             'per_page' => 'nullable|integer|between:1,100',
         ]);
 
@@ -44,6 +48,12 @@ class ContraEntryController extends Controller
         }
         if (! empty($validated['end_date'])) {
             $query->whereDate('date', '<=', $validated['end_date']);
+        }
+        if (! empty($validated['from_method'])) {
+            $query->where('from_method', $validated['from_method']);
+        }
+        if (! empty($validated['to_method'])) {
+            $query->where('to_method', $validated['to_method']);
         }
 
         $perPage = $validated['per_page'] ?? 20;
