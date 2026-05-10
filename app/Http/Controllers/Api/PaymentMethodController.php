@@ -70,12 +70,21 @@ class PaymentMethodController extends Controller
         }
 
         $service = app(PaymentBalanceService::class);
-        $rows = $methods->map(fn ($m) => [
-            'key' => $m->key,
-            'label' => $m->label,
-            'opening_balance' => (float) $m->opening_balance,
-            'balance' => (float) ($service->balanceFor($companyId, $m->key) ?? 0),
-        ]);
+        $rows = $methods->map(function ($m) use ($service, $companyId) {
+            $b = $service->breakdownFor($companyId, $m->key) ?? [
+                'approved_balance' => 0.0,
+                'pending_out' => 0.0,
+                'available' => 0.0,
+            ];
+            return [
+                'key' => $m->key,
+                'label' => $m->label,
+                'opening_balance' => (float) $m->opening_balance,
+                'balance' => (float) $b['available'],
+                'approved_balance' => (float) $b['approved_balance'],
+                'pending_out' => (float) $b['pending_out'],
+            ];
+        });
 
         return response()->json(['data' => $rows]);
     }

@@ -73,7 +73,7 @@ class ContraEntryController extends Controller
 
         $validated = $request->validate([
             'date' => 'required|date_format:Y-m-d',
-            'reference' => 'nullable|string|max:100',
+            'reference' => 'required|string|max:100',
             'from_method' => ['required', 'string', Rule::in($methods)],
             'to_method' => ['required', 'string', Rule::in($methods)],
             'from_account_id' => 'nullable|string|exists:bank_accounts,id',
@@ -119,7 +119,7 @@ class ContraEntryController extends Controller
 
         $validated = $request->validate([
             'date' => 'sometimes|date_format:Y-m-d',
-            'reference' => 'nullable|string|max:100',
+            'reference' => 'sometimes|required|string|max:100',
             'from_method' => ['sometimes', 'string', Rule::in($methods)],
             'to_method' => ['sometimes', 'string', Rule::in($methods)],
             'from_account_id' => 'nullable|string|exists:bank_accounts,id',
