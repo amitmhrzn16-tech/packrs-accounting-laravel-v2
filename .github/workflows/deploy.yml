@@ -97,6 +97,17 @@ jobs:
 
             git fetch --prune origin
             git checkout main
+
+            # Previous deploys ran `npm run build` on this server, so the
+            # tracked `public/build/` files end up modified-in-place vs
+            # git's HEAD, and any new commit that touches build artifacts
+            # makes `git pull --ff-only` refuse to overwrite them. Discard
+            # those local diffs and any untracked build leftovers (chunks
+            # from previous hash-named outputs) before pulling so the pull
+            # always fast-forwards cleanly.
+            git checkout -- .
+            git clean -fd public/build || true
+
             git pull --ff-only origin main
 
             composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
