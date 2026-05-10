@@ -12,8 +12,18 @@ const api = axios.create({
 
 let csrfPrimed = false;
 
-export async function ensureCsrf(): Promise<void> {
-  if (csrfPrimed) return;
+/**
+ * Hit /sanctum/csrf-cookie so axios picks up a fresh XSRF-TOKEN cookie.
+ *
+ * Pass `force = true` from auth flows (login / register / logout) where the
+ * cookie the browser still holds is most likely stale — wrong session id
+ * after a previous logout, expired after SESSION_LIFETIME, or invalidated
+ * by a backend restart. Without forcing, the cached `csrfPrimed = true`
+ * flag would skip the prime and the next POST would 419 with a stale
+ * X-XSRF-TOKEN header.
+ */
+export async function ensureCsrf(force = false): Promise<void> {
+  if (csrfPrimed && !force) return;
   await axios.get('/sanctum/csrf-cookie', { withCredentials: true });
   csrfPrimed = true;
 }
@@ -33,7 +43,23 @@ api.interceptors.request.use(async (config) => {
 // best-effort fetch doesn't bounce the whole app.
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    // 419 = CSRF token mismatch. The cookie axios sent was stale (expired
+    // session, server restart, etc.). Re-prime once and retry the request
+    // transparently so the user doesn't see a misleading "session expired"
+    // toast on a flow they just initiated.
+    if (error.response?.status === 419) {
+      const cfg = error.config ?? {};
+      if (!(cfg as any)._csrfRetried) {
+        (cfg as any)._csrfRetried = true;
+        try {
+          await ensureCsrf(true);
+          return api.request(cfg);
+        } catch {
+          // fall through to the normal rejection
+        }
+      }
+    }
     if (error.response?.status === 401) {
       const skipRedirect = (error.config as any)?._skipAuthRedirect === true;
       csrfPrimed = false;

@@ -54,7 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = async (email: string, password: string, totp_code?: string) => {
-    await ensureCsrf();
+    await ensureCsrf(true);
     // Try the regular user login first; if creds don't match a User row,
     // fall back to the Staff (rider) login endpoint. The first attempt
     // skips the global 401 redirect (we expect it to fail for staff) and
@@ -93,7 +93,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const register = async (name: string, email: string, password: string) => {
-    await ensureCsrf();
+    await ensureCsrf(true);
     const res = await api.post('/auth/register', {
       name,
       email,
