@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CodCashout;
+use App\Models\PaymentMethod;
 use App\Models\Transaction;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
@@ -12,6 +13,127 @@ use Illuminate\Support\Facades\DB;
 
 class CodCashoutController extends Controller
 {
+    /**
+     * Per-method COD flow snapshot — collected via riders vs. paid out
+     * to vendors vs. still pending. Surfaces the gap between what's
+     * sitting in the company's pots as undeposited COD receivable and
+     * what's been cleared, broken down by the method the customer paid
+     * into. Powers the dashboard COD widget.
+     *
+     * Optional `start_date` / `end_date` (Y-m-d) trim by cashout date
+     * AND collection date.
+     */
+    public function flow(Request $request, $companyId)
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'start_date' => 'nullable|date_format:Y-m-d',
+            'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
+        ]);
+
+        $start = $validated['start_date'] ?? null;
+        $end = $validated['end_date'] ?? null;
+
+        // Collected — only approved rider collections, since pending /
+        // rejected daily_cash entries haven't actually moved cash into a
+        // method bucket yet.
+        $collectedRows = DB::table('daily_cash_payments')
+            ->where('company_id', $companyId)
+            ->where('category', 'rider_collection')
+            ->where('status', 'approved')
+            ->when($start, fn ($q) => $q->whereDate('date', '>=', $start))
+            ->when($end, fn ($q) => $q->whereDate('date', '<=', $end))
+            ->select('payment_method', DB::raw('SUM(amount) as total'))
+            ->groupBy('payment_method')
+            ->get();
+
+        // Top-level method on each row only covers single-method submissions.
+        // Mixed submissions store the per-method split in the `lines` JSON.
+        $linesRows = DB::table('daily_cash_payments')
+            ->where('company_id', $companyId)
+            ->where('category', 'rider_collection')
+            ->where('status', 'approved')
+            ->whereNotNull('lines')
+            ->when($start, fn ($q) => $q->whereDate('date', '>=', $start))
+            ->when($end, fn ($q) => $q->whereDate('date', '<=', $end))
+            ->select('lines', 'payment_method', 'amount')
+            ->get();
+
+        $collectedByMethod = [];
+        foreach ($collectedRows as $r) {
+            $collectedByMethod[$r->payment_method] = (float) $r->total;
+        }
+        // For mixed rows the top-level payment_method = 'mixed', amount = total.
+        // Subtract that catch-all and re-add per the per-method `lines` split.
+        foreach ($linesRows as $r) {
+            if ($r->payment_method !== 'mixed') continue;
+            $collectedByMethod['mixed'] = ($collectedByMethod['mixed'] ?? 0) - (float) $r->amount;
+            $lines = is_string($r->lines) ? (json_decode($r->lines, true) ?: []) : [];
+            foreach ($lines as $l) {
+                $key = (string) ($l['payment_method'] ?? '');
+                $amt = (float) ($l['amount'] ?? 0);
+                if ($key === '' || $amt <= 0) continue;
+                $collectedByMethod[$key] = ($collectedByMethod[$key] ?? 0) + $amt;
+            }
+        }
+        unset($collectedByMethod['mixed']);
+
+        $cashoutRows = DB::table('cod_cashouts')
+            ->where('company_id', $companyId)
+            ->whereIn('status', ['pending', 'completed'])
+            ->when($start, fn ($q) => $q->whereDate('date', '>=', $start))
+            ->when($end, fn ($q) => $q->whereDate('date', '<=', $end))
+            ->select('payment_method', 'status', DB::raw('SUM(cashout_amount) as total'))
+            ->groupBy('payment_method', 'status')
+            ->get();
+
+        $paidByMethod = [];
+        $pendingByMethod = [];
+        foreach ($cashoutRows as $r) {
+            $key = (string) ($r->payment_method ?? '');
+            if ($key === '') continue;
+            if ($r->status === 'completed') {
+                $paidByMethod[$key] = (float) $r->total;
+            } else {
+                $pendingByMethod[$key] = (float) $r->total;
+            }
+        }
+
+        $methods = PaymentMethod::where('company_id', $companyId)->get(['key', 'label']);
+        $labelByKey = [];
+        foreach ($methods as $m) {
+            $labelByKey[$m->key] = $m->label;
+        }
+
+        $allKeys = array_unique(array_merge(
+            array_keys($collectedByMethod),
+            array_keys($paidByMethod),
+            array_keys($pendingByMethod),
+        ));
+
+        $rows = [];
+        foreach ($allKeys as $key) {
+            $collected = $collectedByMethod[$key] ?? 0;
+            $paid = $paidByMethod[$key] ?? 0;
+            $pending = $pendingByMethod[$key] ?? 0;
+            $rows[] = [
+                'payment_method' => $key,
+                'label' => $labelByKey[$key] ?? ucfirst(str_replace('_', ' ', $key)),
+                'collected' => round($collected, 2),
+                'cashed_out' => round($paid, 2),
+                'pending_out' => round($pending, 2),
+                'gap' => round($collected - $paid - $pending, 2),
+            ];
+        }
+
+        usort($rows, fn ($a, $b) => abs($b['gap']) <=> abs($a['gap']));
+
+        return response()->json(['data' => $rows]);
+    }
+
     /**
      * List COD cashouts with filters.
      */
