@@ -11,6 +11,7 @@ import {
   HandCoins,
   Coins,
   ChevronRight,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   BarChart,
@@ -108,6 +109,15 @@ interface PaymentMethodEntry {
   expense: number;
 }
 
+interface CodFlowRow {
+  payment_method: string;
+  label: string;
+  collected: number;
+  cashed_out: number;
+  pending_out: number;
+  gap: number;
+}
+
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
 
 function categoryName(c: Transaction['category']): string {
@@ -143,6 +153,7 @@ export default function CompanyDashboard() {
   const [dailyCash, setDailyCash] = useState<DailyCashEntry[]>([]);
   const [categoryBreakdown, setCategoryBreakdown] = useState<ReportCategory[]>([]);
   const [methodBreakdown, setMethodBreakdown] = useState<PaymentMethodEntry[]>([]);
+  const [codFlow, setCodFlow] = useState<CodFlowRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -167,6 +178,7 @@ export default function CompanyDashboard() {
         can('reports', 'view') ? api.get(`/companies/${companyId}/reports`, {
           params: { start_date: yearStart(), end_date: today() },
         }) : skip,
+        can('cod_cashout', 'view') ? api.get(`/companies/${companyId}/cod-flow`) : skip,
       ]);
 
       if (results[0].status === 'fulfilled') {
@@ -203,6 +215,10 @@ export default function CompanyDashboard() {
         const r = results[7].value.data ?? {};
         setCategoryBreakdown(Array.isArray(r.category_breakdown) ? r.category_breakdown : []);
         setMethodBreakdown(Array.isArray(r.payment_method_breakdown) ? r.payment_method_breakdown : []);
+      }
+      if (results[8].status === 'fulfilled') {
+        const p = results[8].value.data?.data ?? results[8].value.data;
+        setCodFlow(Array.isArray(p) ? p : []);
       }
     } finally {
       setIsLoading(false);
@@ -321,6 +337,84 @@ export default function CompanyDashboard() {
           breakdown={txnCountBreakdown}
         />
       </div>
+
+      {/* COD Flow — collected vs cashed out vs pending, per method */}
+      {codFlow.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center justify-between text-base">
+              <span className="flex items-center gap-2">
+                <HandCoins className="h-4 w-4" /> COD Flow — Collected vs. Cashed Out
+              </span>
+              <Link
+                to={`/dashboard/companies/${companyId}/cod-cashout`}
+                className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+              >
+                Manage Cashouts <ChevronRight className="h-3 w-3" />
+              </Link>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Method</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Collected (rider)</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cashed out</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Pending out</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Gap</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {codFlow.map((r) => {
+                    const undeposited = r.gap > 0;
+                    return (
+                      <tr key={r.payment_method} className="border-b last:border-0">
+                        <td className="py-2 px-3 font-medium">{r.label}</td>
+                        <td className="py-2 px-3 text-right tabular-nums text-emerald-600">
+                          {formatCurrency(r.collected, currency)}
+                        </td>
+                        <td className="py-2 px-3 text-right tabular-nums">
+                          {formatCurrency(r.cashed_out, currency)}
+                        </td>
+                        <td className="py-2 px-3 text-right tabular-nums">
+                          {r.pending_out > 0 ? (
+                            <span className="inline-flex items-center gap-1 text-amber-600">
+                              <AlertTriangle className="h-3 w-3" />
+                              {formatCurrency(r.pending_out, currency)}
+                            </span>
+                          ) : (
+                            formatCurrency(0, currency)
+                          )}
+                        </td>
+                        <td
+                          className={`py-2 px-3 text-right tabular-nums font-semibold ${
+                            Math.abs(r.gap) < 1
+                              ? 'text-muted-foreground'
+                              : undeposited
+                                ? 'text-amber-600'
+                                : 'text-red-600'
+                          }`}
+                        >
+                          {r.gap >= 0 ? '+' : ''}
+                          {formatCurrency(r.gap, currency)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">
+              Gap = collected − cashed out − pending out. Positive (amber) means COD has been collected
+              but not yet paid to vendors. Negative (red) means more was cashed out than the rider
+              collections account for — usually means cashouts haven't been matched to their source
+              collections yet, or a balance carried over from an earlier period.
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Payroll & Staff overview */}
       <Card>
