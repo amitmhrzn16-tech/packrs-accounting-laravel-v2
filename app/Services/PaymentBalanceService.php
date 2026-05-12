@@ -14,6 +14,16 @@ class PaymentBalanceService
      * "what can actually be transferred right now" number — pending COD
      * cashouts are subtracted because that money is earmarked.
      *
+     * Inflows: income transactions, cod_collection transactions (custodial
+     * cash a rider handed in on a vendor's behalf), approved rider
+     * daily-cash entries (legacy storage, kept for backwards compat), and
+     * contra-entry transfers landing in this method.
+     * Outflows: expense transactions (incl. intercompany loans), approved
+     * non-rider daily-cash entries (staff cash expenses), completed COD
+     * cashouts (cashout_amount paid to vendor — charges retained stay
+     * implicitly in this bucket as channel earnings), staff advances,
+     * salary payments, and contra-entry transfers leaving this method.
+     *
      * For callers that want the approved-only balance and the pending
      * obligation separately, use breakdownFor() instead.
      */
@@ -47,6 +57,15 @@ class PaymentBalanceService
             ->where('type', 'income')
             ->sum('amount');
 
+        // Rider COD collections — custodial cash physically held in this
+        // bucket on behalf of a vendor, awaiting cashout. Excluded from P&L
+        // (type != 'income') but counted as a channel inflow.
+        $codCollection = (float) DB::table('transactions')
+            ->where('company_id', $companyId)
+            ->where('payment_method', $methodKey)
+            ->where('type', 'cod_collection')
+            ->sum('amount');
+
         // Skip transactions sourced from cod_cashouts to avoid double-
         // counting them — the cashout is already debited via the
         // cod_cashouts table sum below.
@@ -74,6 +93,12 @@ class PaymentBalanceService
         // physically moved money yet, but the funds are earmarked — they
         // shouldn't be available for fresh contra transfers. Rejected
         // cashouts are dropped entirely (the money never left).
+        //
+        // Only the Net (cashout_amount) is subtracted — that's what the
+        // vendor receives. The charges deducted from the COD are retained
+        // in this bucket as the channel's earnings; they live on the
+        // cod_cashouts row itself rather than a duplicate Transaction, so
+        // there's nothing to add back here.
         $codCompleted = (float) DB::table('cod_cashouts')
             ->where('company_id', $companyId)
             ->where('payment_method', $methodKey)
@@ -111,7 +136,7 @@ class PaymentBalanceService
             ->where('from_method', $methodKey)
             ->sum('amount');
 
-        $approved = (float) $pm->opening_balance + $income + $dailyCashIn + $contraIn
+        $approved = (float) $pm->opening_balance + $income + $codCollection + $dailyCashIn + $contraIn
             - $expense - $dailyCashOut - $codCompleted - $advances - $salary - $contraOut;
 
         return [
