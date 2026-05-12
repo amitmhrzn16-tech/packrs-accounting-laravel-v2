@@ -45,7 +45,6 @@ interface ContraEntry {
   notes?: string;
   from_account?: BankAccount;
   to_account?: BankAccount;
-  breakdown?: Array<{ method: string; amount: number }>;
 }
 
 interface PaymentMethodOption {
@@ -165,12 +164,7 @@ export default function ContraEntriesPage() {
   const filteredEntries = useMemo(() => {
     return entries.filter((e) => {
       if (fromMethodFilter !== 'all' && (e.from_method ?? '') !== fromMethodFilter) return false;
-      if (toMethodFilter !== 'all') {
-        const matchesTo = (e.to_method ?? '') === toMethodFilter;
-        const matchesBreakdown = Array.isArray(e.breakdown)
-          && e.breakdown.some((b) => b.method === toMethodFilter);
-        if (!matchesTo && !matchesBreakdown) return false;
-      }
+      if (toMethodFilter !== 'all' && (e.to_method ?? '') !== toMethodFilter) return false;
       return true;
     });
   }, [entries, fromMethodFilter, toMethodFilter]);
@@ -187,73 +181,27 @@ export default function ContraEntriesPage() {
       const dateParams: Record<string, string> = {};
       if (startDate) dateParams.start_date = startDate;
       if (endDate) dateParams.end_date = endDate;
-      const [entryRows, accRows, methodsRes, dailyCashRows, codRows] = await Promise.all([
+      const [entryRows, accRows, methodsRes, codRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/contra-entries`, dateParams),
         canViewBankRecon
           ? fetchAllPages<any>(`/companies/${companyId}/bank-accounts`)
           : skipArr,
         api.get(`/companies/${companyId}/payment-methods`).catch(() => null),
-        // Daily cash entries are COD collection — surfaced here as
-        // synthetic transfers from "cod_collection" → the bucket the
-        // cash landed in, so the contra view shows the held cash.
-        // The endpoint only filters by single `date`, so for ranges we
-        // fetch unfiltered and trim client-side below.
-        fetchAllPages<any>(
-          `/companies/${companyId}/daily-cash`,
-          startDate && endDate && startDate === endDate ? { date: startDate } : {},
-        ).catch(() => [] as any[]),
-        // COD cashouts pay vendors back from a method bucket — also a
-        // movement for this view.
+        // Rider COD collections are NOT synthesised here. PaymentBalanceService
+        // already counts approved category=rider_collection daily_cash_payments
+        // as inflow to the Cash/Fonepay bucket — surfacing a synthetic
+        // "Rider collection → Cash · Fonepay" row in this list would create
+        // a phantom outflow pool that goes negative as rider volume grows.
+        // To see rider collections, use the Daily Cash page.
+        //
+        // COD cashouts pay vendors back from a method bucket — kept as a
+        // synthetic movement so admins can see the outflow on this page.
         canViewCodCashout
           ? fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, dateParams).catch(
               () => [] as any[],
             )
           : skipArr,
       ]);
-
-      const dcInRange = (dailyCashRows ?? []).filter((dc: any) => {
-        const d = (dc.date ?? '').split('T')[0];
-        if (!d) return true;
-        if (startDate && d < startDate) return false;
-        if (endDate && d > endDate) return false;
-        return true;
-      });
-
-      // Only approved rider collections appear here as synthetic transfers;
-      // manual daily-cash expense entries (fuel, etc.) belong on the Daily
-      // Cash page, and pending/rejected rider submissions haven't moved money.
-      const riderRows = dcInRange.filter(
-        (dc: any) => (dc.category ?? '') === 'rider_collection' && (dc.status ?? '') === 'approved',
-      );
-
-      const dcAsContra: ContraEntry[] = riderRows.flatMap((dc: any) => {
-        const lines: any[] = Array.isArray(dc.lines) && dc.lines.length > 0
-          ? dc.lines
-          : [{ payment_method: dc.payment_method, amount: dc.amount, description: dc.description }];
-        const positive = lines.filter((l) => Number(l.amount ?? 0) > 0);
-        if (positive.length === 0) return [];
-
-        const total = positive.reduce((s, l) => s + Number(l.amount ?? 0), 0);
-        const breakdown = positive.map((l) => ({
-          method: String(l.payment_method ?? 'cash'),
-          amount: Number(l.amount ?? 0),
-        }));
-        const uniqueMethods = Array.from(new Set(breakdown.map((b) => b.method)));
-        const toMethod = uniqueMethods.length === 1 ? uniqueMethods[0] : 'mixed';
-
-        return [{
-          id: `dc:${dc.id}`,
-          date: dc.date,
-          reference: '',
-          from_method: 'rider_collection',
-          to_method: toMethod,
-          from_account_id: null,
-          to_account_id: null,
-          amount: total,
-          notes: 'Rider collection' + (dc.staff_name ? ` — ${dc.staff_name}` : ''),
-          breakdown,
-        }];
-      });
 
       const codAsContra: ContraEntry[] = (codRows ?? []).flatMap((c: any) => {
         const amount = Number(c.cashout_amount ?? 0);
@@ -271,7 +219,7 @@ export default function ContraEntriesPage() {
         }];
       });
 
-      const merged = [...entryRows, ...dcAsContra, ...codAsContra];
+      const merged = [...entryRows, ...codAsContra];
       merged.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
       setEntries(merged);
       setAccounts(accRows);
@@ -517,7 +465,6 @@ export default function ContraEntriesPage() {
                   {methods.map((m) => (
                     <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>
                   ))}
-                  <SelectItem value="rider_collection">Rider collection</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -598,29 +545,16 @@ export default function ContraEntriesPage() {
         const movement = new Map<string, { label: string; inflow: number; outflow: number }>();
         for (const e of filteredEntries) {
           const from = endpointLabel(e.from_method, e.from_account, methods);
+          const to = endpointLabel(e.to_method, e.to_account, methods);
           if (from && from !== '—') {
             const cur = movement.get(from) ?? { label: from, inflow: 0, outflow: 0 };
             cur.outflow += Number(e.amount);
             movement.set(from, cur);
           }
-          // For mixed-method entries (rider collections paying into both cash
-          // and fonepay), split the inflow by the per-method breakdown so each
-          // bucket reflects what actually landed in it.
-          if (Array.isArray(e.breakdown) && e.breakdown.length > 0) {
-            for (const b of e.breakdown) {
-              const label = endpointLabel(b.method, undefined, methods);
-              if (!label || label === '—') continue;
-              const cur = movement.get(label) ?? { label, inflow: 0, outflow: 0 };
-              cur.inflow += Number(b.amount);
-              movement.set(label, cur);
-            }
-          } else {
-            const to = endpointLabel(e.to_method, e.to_account, methods);
-            if (to && to !== '—') {
-              const cur = movement.get(to) ?? { label: to, inflow: 0, outflow: 0 };
-              cur.inflow += Number(e.amount);
-              movement.set(to, cur);
-            }
+          if (to && to !== '—') {
+            const cur = movement.get(to) ?? { label: to, inflow: 0, outflow: 0 };
+            cur.inflow += Number(e.amount);
+            movement.set(to, cur);
           }
         }
         const rows = Array.from(movement.values());
@@ -708,11 +642,7 @@ export default function ContraEntriesPage() {
                           </span>
                           <ArrowRight className="h-3 w-3 text-muted-foreground" />
                           <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-700">
-                            {Array.isArray(entry.breakdown) && entry.breakdown.length > 1
-                              ? entry.breakdown
-                                  .map((b) => endpointLabel(b.method, undefined, methods))
-                                  .join(' · ')
-                              : endpointLabel(entry.to_method, entry.to_account, methods)}
+                            {endpointLabel(entry.to_method, entry.to_account, methods)}
                           </span>
                         </div>
                       </td>
