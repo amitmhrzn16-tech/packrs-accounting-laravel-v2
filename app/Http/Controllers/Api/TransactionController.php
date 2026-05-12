@@ -23,6 +23,7 @@ class TransactionController extends Controller
             'category_id' => 'nullable|string',
             'payment_method' => 'nullable|string',
             'staff_id' => 'nullable|string',
+            'status' => 'nullable|in:pending,approved,rejected',
             'search' => 'nullable|string|max:255',
             'start_date' => 'nullable|date_format:Y-m-d',
             'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
@@ -34,6 +35,10 @@ class TransactionController extends Controller
 
         if (! empty($validated['staff_id'])) {
             $query->where('staff_id', $validated['staff_id']);
+        }
+
+        if (! empty($validated['status'])) {
+            $query->where('status', $validated['status']);
         }
 
         // Filter by type

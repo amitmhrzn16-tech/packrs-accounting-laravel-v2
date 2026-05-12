@@ -14,6 +14,7 @@ import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import CompanySwitcher from '@/pages/dashboard/CompanySwitcher';
 import CompanyDashboard from '@/pages/dashboard/companies/CompanyDashboard';
 import TransactionsPage from '@/pages/dashboard/companies/TransactionsPage';
+import PayablesPage from '@/pages/dashboard/companies/PayablesPage';
 import CategoriesPage from '@/pages/dashboard/companies/CategoriesPage';
 import StaffPage from '@/pages/dashboard/companies/StaffPage';
 import SalaryPage from '@/pages/dashboard/companies/SalaryPage';
@@ -91,6 +92,7 @@ export default function App() {
           <Route path="account" element={<AccountPage />} />
           <Route path="companies/:companyId" element={<CompanyDashboard />} />
           <Route path="companies/:companyId/transactions" element={<TransactionsPage />} />
+          <Route path="companies/:companyId/payables" element={<PayablesPage />} />
           <Route path="companies/:companyId/categories" element={<CategoriesPage />} />
           <Route path="companies/:companyId/staff" element={<StaffPage />} />
           <Route path="companies/:companyId/salary" element={<SalaryPage />} />
