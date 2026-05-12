@@ -105,7 +105,6 @@ export default function ContraEntriesPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
   const canViewBankRecon = can('bank_recon', 'view');
-  const canViewCodCashout = can('cod_cashout', 'view');
   const [entries, setEntries] = useState<ContraEntry[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [methods, setMethods] = useState<PaymentMethodOption[]>(DEFAULT_METHODS);
@@ -129,7 +128,7 @@ export default function ContraEntriesPage() {
   useEffect(() => {
     if (featuresLoading) return;
     loadData();
-  }, [companyId, featuresLoading, canViewBankRecon, canViewCodCashout, startDate, endDate]);
+  }, [companyId, featuresLoading, canViewBankRecon, startDate, endDate]);
 
   useEffect(() => {
     if (!companyId) return;
@@ -175,45 +174,20 @@ export default function ContraEntriesPage() {
       const dateParams: Record<string, string> = {};
       if (startDate) dateParams.start_date = startDate;
       if (endDate) dateParams.end_date = endDate;
-      const [entryRows, accRows, methodsRes, codRows] = await Promise.all([
+      // This page lists only true inter-method transfers from contra_entries.
+      // Other movements (rider collections, COD cashouts) belong to their own
+      // ledgers — surfacing them here as synthetic rows created phantom
+      // pools ("Rider collection", "Vendor (COD cashout)") that have no real
+      // balance and confused the Account Movement Summary.
+      const [entryRows, accRows, methodsRes] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/contra-entries`, dateParams),
         canViewBankRecon
           ? fetchAllPages<any>(`/companies/${companyId}/bank-accounts`)
           : skipArr,
         api.get(`/companies/${companyId}/payment-methods`).catch(() => null),
-        // Rider COD collections are NOT synthesised here. PaymentBalanceService
-        // already counts approved category=rider_collection daily_cash_payments
-        // as inflow to the Cash/Fonepay bucket — surfacing a synthetic
-        // "Rider collection → Cash · Fonepay" row in this list would create
-        // a phantom outflow pool that goes negative as rider volume grows.
-        // To see rider collections, use the Daily Cash page.
-        //
-        // COD cashouts pay vendors back from a method bucket — kept as a
-        // synthetic movement so admins can see the outflow on this page.
-        canViewCodCashout
-          ? fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, dateParams).catch(
-              () => [] as any[],
-            )
-          : skipArr,
       ]);
 
-      const codAsContra: ContraEntry[] = (codRows ?? []).flatMap((c: any) => {
-        const amount = Number(c.cashout_amount ?? 0);
-        if (amount <= 0) return [];
-        return [{
-          id: `cod:${c.id}`,
-          date: c.date,
-          reference: c.reference_no ?? '',
-          from_method: c.payment_method ?? 'cash',
-          to_method: 'vendor_cashout',
-          from_account_id: null,
-          to_account_id: null,
-          amount,
-          notes: `COD cashout — ${c.vendor_name ?? ''}`,
-        }];
-      });
-
-      const merged = [...entryRows, ...codAsContra];
+      const merged: ContraEntry[] = [...entryRows];
       merged.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
       setEntries(merged);
       setAccounts(accRows);
@@ -471,7 +445,6 @@ export default function ContraEntriesPage() {
                   {methods.map((m) => (
                     <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>
                   ))}
-                  <SelectItem value="vendor_cashout">Vendor (COD cashout)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
