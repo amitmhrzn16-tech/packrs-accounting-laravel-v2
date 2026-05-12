@@ -228,45 +228,17 @@ class CodCashoutController extends Controller
         }
 
         $codCashout = DB::transaction(function () use ($validated, $companyId, $request) {
-            $cashout = CodCashout::create($validated);
-
-            // The cashout itself is a settlement — paying back cash that
-            // was collected from customers on the vendor's behalf — so it
-            // is NOT an expense. The company's actual revenue is the sum
-            // of charges deducted from the collection. Record those as a
-            // single income Transaction so they appear in P&L / reports.
-            $charges = (float) ($validated['commission'] ?? 0)
-                + (float) ($validated['inside_valley_charges'] ?? 0)
-                + (float) ($validated['outside_valley_charges'] ?? 0)
-                + (float) ($validated['banking_charges'] ?? 0)
-                + (float) ($validated['cancellation_charges'] ?? 0)
-                + (float) ($validated['additional_charges'] ?? 0);
-
-            if ($charges > 0) {
-                // payment_method intentionally left null — charges are
-                // already physically in the cash bucket (collected from
-                // customer, retained when paying vendor the lower
-                // cashout_amount). This row is purely for P&L reporting;
-                // it must NOT double-count toward any method's balance.
-                // source_id links back to the cashout so destroy() can
-                // cascade-delete the income row in lockstep.
-                Transaction::create([
-                    'company_id' => $companyId,
-                    'type' => 'income',
-                    'amount' => $charges,
-                    'particulars' => 'COD service charges — ' . ($validated['vendor_name'] ?? ''),
-                    'date' => $validated['date'],
-                    'payment_method' => null,
-                    'reference_no' => $validated['reference_no'] ?? null,
-                    'source' => 'cod_cashout',
-                    'source_id' => $cashout->id,
-                    'created_by_id' => $request->user()->id,
-                    'status' => 'approved',
-                ]);
-            }
-
-            return $cashout;
+            return CodCashout::create($validated);
         });
+
+        // The charges (commission + inside/outside valley + banking +
+        // cancellation + additional) are already recorded on the
+        // cod_cashouts row itself, tagged with payment_method. P&L and
+        // channel income should read them directly from cod_cashouts; we
+        // do NOT create a parallel income Transaction here. Doing so used
+        // to duplicate the charges in the books and require the balance
+        // formula to subtract Total then add back the income to avoid
+        // double-counting.
         $codCashout->load('createdByUser');
 
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_COD_CASHOUT, 'COD cashout created', [
