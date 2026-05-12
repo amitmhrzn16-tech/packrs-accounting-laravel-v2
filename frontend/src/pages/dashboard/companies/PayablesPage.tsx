@@ -1,0 +1,474 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { ClipboardCheck, X } from 'lucide-react';
+import { toast } from 'sonner';
+import { fetchAllPages } from '@/lib/api';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { formatCurrency, formatDate } from '@/lib/utils';
+import { Pagination } from '@/components/dashboard/Pagination';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Button } from '@/components/ui/button';
+import EntryActionsSheet from '@/components/EntryActionsSheet';
+import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
+
+type PayableSource =
+  | 'transaction'
+  | 'bill'
+  | 'scheduled_payment'
+  | 'advance_payment'
+  | 'salary_payment';
+
+interface PayableRow {
+  id: string;
+  source: PayableSource;
+  sourceLabel: string;
+  date: string;
+  description: string;
+  vendor: string;
+  category: string;
+  paymentMethod: string;
+  amount: number;
+  status: string;
+  createdBy: string;
+  module: string;
+  approveUrl?: string;
+  rejectUrl?: string;
+}
+
+const SOURCE_LABELS: Record<PayableSource, string> = {
+  transaction: 'Transaction',
+  bill: 'Bill',
+  scheduled_payment: 'Scheduled',
+  advance_payment: 'Advance',
+  salary_payment: 'Salary',
+};
+
+const SOURCE_TONES: Record<PayableSource, string> = {
+  transaction: 'bg-amber-100 text-amber-900 border-amber-200',
+  bill: 'bg-blue-100 text-blue-900 border-blue-200',
+  scheduled_payment: 'bg-purple-100 text-purple-900 border-purple-200',
+  advance_payment: 'bg-pink-100 text-pink-900 border-pink-200',
+  salary_payment: 'bg-emerald-100 text-emerald-900 border-emerald-200',
+};
+
+// Bills + scheduled payments don't use the pending/approved/rejected
+// vocabulary, so list every status the system uses to mean "still owed"
+// and exclude paid/cancelled/rejected before display.
+const BILL_OPEN_STATUSES = new Set(['draft', 'open', 'partial', 'overdue']);
+const SCHEDULED_OPEN_STATUSES = new Set(['active', 'paused']);
+
+export default function PayablesPage() {
+  const { companyId } = useParams<{ companyId: string }>();
+  const { can } = useCompanyFeatures(companyId);
+  const canViewBills = can('expenses', 'view') || can('transactions', 'view');
+  const canViewSalary = can('salary', 'view');
+  const canViewAdvances = can('advances', 'view');
+
+  const [rows, setRows] = useState<PayableRow[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
+  const [sourceFilter, setSourceFilter] = useState<'all' | PayableSource>('all');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
+
+  useEffect(() => {
+    if (!companyId) return;
+    loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId, startDate, endDate]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [sourceFilter, paymentMethodFilter, startDate, endDate, perPage]);
+
+  async function loadData() {
+    if (!companyId) return;
+    setIsLoading(true);
+    try {
+      const dateParams: Record<string, string> = {};
+      if (startDate) dateParams.start_date = startDate;
+      if (endDate) dateParams.end_date = endDate;
+
+      const [txns, bills, scheduled, advances, salaries] = await Promise.all([
+        fetchAllPages<any>(`/companies/${companyId}/transactions`, {
+          ...dateParams,
+          type: 'expense',
+          status: 'pending',
+        }).catch(() => [] as any[]),
+        canViewBills
+          ? fetchAllPages<any>(`/companies/${companyId}/bills`).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
+        fetchAllPages<any>(`/companies/${companyId}/scheduled-payments`).catch(
+          () => [] as any[],
+        ),
+        canViewAdvances
+          ? fetchAllPages<any>(`/companies/${companyId}/advance-payments`, {
+              status: 'pending',
+            }).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
+        canViewSalary
+          ? fetchAllPages<any>(`/companies/${companyId}/salary-payments`, {
+              status: 'pending',
+            }).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
+      ]);
+
+      const merged: PayableRow[] = [];
+
+      for (const t of txns) {
+        merged.push({
+          id: `txn:${t.id}`,
+          source: 'transaction',
+          sourceLabel: SOURCE_LABELS.transaction,
+          date: t.date,
+          description: t.particulars || '—',
+          vendor: t.staff?.name || '—',
+          category: t.category?.name || '—',
+          paymentMethod: t.payment_method || '',
+          amount: Number(t.amount ?? 0),
+          status: t.status || 'pending',
+          createdBy: t.creator?.name || '—',
+          module: 'transactions',
+          approveUrl: `/companies/${companyId}/transactions/${t.id}/approve`,
+          rejectUrl: `/companies/${companyId}/transactions/${t.id}/reject`,
+        });
+      }
+
+      for (const b of bills) {
+        if (!BILL_OPEN_STATUSES.has(String(b.status))) continue;
+        const date = b.bill_date ?? b.date;
+        if (startDate && date && String(date).slice(0, 10) < startDate) continue;
+        if (endDate && date && String(date).slice(0, 10) > endDate) continue;
+        merged.push({
+          id: `bill:${b.id}`,
+          source: 'bill',
+          sourceLabel: SOURCE_LABELS.bill,
+          date: date,
+          description: b.memo || b.bill_number || 'Bill',
+          vendor: b.vendor?.name || '—',
+          category: '—',
+          paymentMethod: '',
+          amount: Number(b.total ?? b.balance ?? 0),
+          status: b.status || 'open',
+          createdBy: b.creator?.name || b.created_by_name || '—',
+          module: 'bills',
+        });
+      }
+
+      for (const s of scheduled) {
+        if (!SCHEDULED_OPEN_STATUSES.has(String(s.status))) continue;
+        const date = s.next_run_date ?? s.start_date ?? s.date;
+        if (startDate && date && String(date).slice(0, 10) < startDate) continue;
+        if (endDate && date && String(date).slice(0, 10) > endDate) continue;
+        merged.push({
+          id: `sched:${s.id}`,
+          source: 'scheduled_payment',
+          sourceLabel: SOURCE_LABELS.scheduled_payment,
+          date,
+          description: s.description || 'Scheduled payment',
+          vendor: s.vendor?.name || '—',
+          category: '—',
+          paymentMethod: s.payment_method || '',
+          amount: Number(s.amount ?? 0),
+          status: s.status || 'active',
+          createdBy: s.creator?.name || '—',
+          module: 'scheduled_payments',
+        });
+      }
+
+      for (const a of advances) {
+        const date = a.date;
+        if (startDate && date && String(date).slice(0, 10) < startDate) continue;
+        if (endDate && date && String(date).slice(0, 10) > endDate) continue;
+        merged.push({
+          id: `adv:${a.id}`,
+          source: 'advance_payment',
+          sourceLabel: SOURCE_LABELS.advance_payment,
+          date,
+          description: a.reason || 'Advance to staff',
+          vendor: a.staff?.name || '—',
+          category: '—',
+          paymentMethod: a.payment_method || '',
+          amount: Number(a.amount ?? 0),
+          status: a.status || 'pending',
+          createdBy: a.creator?.name || '—',
+          module: 'advance_payments',
+          approveUrl: `/companies/${companyId}/advance-payments/${a.id}/approve`,
+          rejectUrl: `/companies/${companyId}/advance-payments/${a.id}/reject`,
+        });
+      }
+
+      for (const s of salaries) {
+        const date = s.paid_date ?? s.month ?? s.date;
+        if (startDate && date && String(date).slice(0, 10) < startDate) continue;
+        if (endDate && date && String(date).slice(0, 10) > endDate) continue;
+        merged.push({
+          id: `sal:${s.id}`,
+          source: 'salary_payment',
+          sourceLabel: SOURCE_LABELS.salary_payment,
+          date,
+          description: `Salary — ${s.staff?.name ?? 'staff'}${s.month ? ` (${s.month})` : ''}`,
+          vendor: s.staff?.name || '—',
+          category: '—',
+          paymentMethod: s.payment_method || '',
+          amount: Number(s.net_amount ?? s.amount ?? 0),
+          status: s.status || 'pending',
+          createdBy: s.creator?.name || '—',
+          module: 'salary_payments',
+          approveUrl: `/companies/${companyId}/salary-payments/${s.id}/approve`,
+          rejectUrl: `/companies/${companyId}/salary-payments/${s.id}/reject`,
+        });
+      }
+
+      merged.sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')));
+      setRows(merged);
+    } catch {
+      toast.error('Failed to load payables');
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  const filteredRows = useMemo(() => {
+    return rows.filter((r) => {
+      if (sourceFilter !== 'all' && r.source !== sourceFilter) return false;
+      if (paymentMethodFilter !== 'all' && (r.paymentMethod || '') !== paymentMethodFilter) return false;
+      return true;
+    });
+  }, [rows, sourceFilter, paymentMethodFilter]);
+
+  const totals = useMemo(() => {
+    const bySource: Record<string, { count: number; amount: number }> = {};
+    let grandAmount = 0;
+    for (const r of filteredRows) {
+      const cur = bySource[r.source] ?? { count: 0, amount: 0 };
+      cur.count += 1;
+      cur.amount += r.amount;
+      bySource[r.source] = cur;
+      grandAmount += r.amount;
+    }
+    return { bySource, grandAmount };
+  }, [filteredRows]);
+
+  const pageRows = useMemo(
+    () => filteredRows.slice((page - 1) * perPage, page * perPage),
+    [filteredRows, page, perPage],
+  );
+
+  const filtersActive =
+    sourceFilter !== 'all' || paymentMethodFilter !== 'all' || !!startDate || !!endDate;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold">Payables</h1>
+        <p className="text-sm text-muted-foreground">
+          Expense entries awaiting approval — pending transactions, open bills, scheduled
+          payments, advances, and salary payments.
+        </p>
+      </div>
+
+      <Card>
+        <CardContent className="pt-6">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6">
+            <div className="rounded-lg border p-3">
+              <p className="text-xs text-muted-foreground">Total payable</p>
+              <p className="mt-1 text-lg font-bold tabular-nums">
+                {formatCurrency(totals.grandAmount)}
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {filteredRows.length} {filteredRows.length === 1 ? 'entry' : 'entries'}
+              </p>
+            </div>
+            {(Object.keys(SOURCE_LABELS) as PayableSource[]).map((src) => {
+              const cur = totals.bySource[src];
+              if (!cur || cur.count === 0) return null;
+              return (
+                <div key={src} className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">{SOURCE_LABELS[src]}</p>
+                  <p className="mt-1 text-base font-semibold tabular-nums">
+                    {formatCurrency(cur.amount)}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {cur.count} {cur.count === 1 ? 'entry' : 'entries'}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="flex flex-wrap items-end gap-3 py-4">
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Source</Label>
+            <Select value={sourceFilter} onValueChange={(v) => setSourceFilter(v as 'all' | PayableSource)}>
+              <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All sources</SelectItem>
+                {(Object.keys(SOURCE_LABELS) as PayableSource[]).map((src) => (
+                  <SelectItem key={src} value={src}>{SOURCE_LABELS[src]}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Payment method</Label>
+            <PaymentMethodSelect
+              companyId={companyId}
+              value={paymentMethodFilter}
+              onChange={setPaymentMethodFilter}
+              includeAll
+              allLabel="All methods"
+              className="w-44"
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">From date</Label>
+            <Input
+              type="date"
+              value={startDate}
+              max={endDate || undefined}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-40"
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">To date</Label>
+            <Input
+              type="date"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-40"
+            />
+          </div>
+          {filtersActive && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setSourceFilter('all');
+                setPaymentMethodFilter('all');
+                setStartDate('');
+                setEndDate('');
+              }}
+            >
+              <X className="mr-1 h-3.5 w-3.5" /> Clear
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ClipboardCheck className="h-4 w-4" /> Payable entries
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="space-y-2">
+              {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
+            </div>
+          ) : filteredRows.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              {rows.length === 0 ? 'No payable entries pending approval' : 'No entries match the selected filters'}
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Source</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Description / Vendor</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Method</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Created by</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageRows.map((r) => (
+                    <tr key={r.id} className="border-b last:border-0 hover:bg-muted/40">
+                      <td className="py-3 px-3">
+                        <Badge className={`border ${SOURCE_TONES[r.source]} text-xs font-medium`} variant="outline">
+                          {r.sourceLabel}
+                        </Badge>
+                      </td>
+                      <td className="py-3 px-3 text-muted-foreground">{r.date ? formatDate(r.date) : '—'}</td>
+                      <td className="py-3 px-3">
+                        <div className="font-medium">{r.description}</div>
+                        {r.vendor && r.vendor !== '—' && (
+                          <div className="text-xs text-muted-foreground">{r.vendor}</div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 capitalize text-muted-foreground">{r.category}</td>
+                      <td className="py-3 px-3 capitalize text-muted-foreground">{r.paymentMethod || '—'}</td>
+                      <td className="py-3 px-3 text-right font-semibold tabular-nums">
+                        {formatCurrency(r.amount)}
+                      </td>
+                      <td className="py-3 px-3">
+                        <Badge variant="secondary" className="text-xs capitalize">{r.status}</Badge>
+                      </td>
+                      <td className="py-3 px-3 text-muted-foreground">{r.createdBy}</td>
+                      <td className="py-3 px-3 text-right">
+                        {r.approveUrl ? (
+                          <EntryActionsSheet
+                            title={`${r.sourceLabel} — ${r.description}`}
+                            entryId={r.id.split(':')[1]}
+                            companyId={companyId}
+                            module={r.module}
+                            status={r.status}
+                            approveUrl={r.approveUrl}
+                            rejectUrl={r.rejectUrl}
+                            onChanged={loadData}
+                            details={[
+                              { label: 'Date', value: r.date ? formatDate(r.date) : '—' },
+                              { label: 'Description', value: r.description },
+                              { label: 'Vendor / Staff', value: r.vendor },
+                              { label: 'Category', value: r.category },
+                              { label: 'Payment method', value: r.paymentMethod || '—' },
+                              { label: 'Amount', value: formatCurrency(r.amount) },
+                              { label: 'Created by', value: r.createdBy },
+                            ]}
+                          />
+                        ) : (
+                          <span className="text-xs text-muted-foreground">Review on source page</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <Pagination
+                page={page}
+                perPage={perPage}
+                total={filteredRows.length}
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+              />
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

@@ -33,6 +33,7 @@ import {
   MessageSquareWarning,
   Box,
   Trash2,
+  ClipboardCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -62,6 +63,7 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
         { to: `/dashboard/companies/${companyId}/income`, label: 'Income', icon: TrendingUp, feature: 'income' },
         { to: `/dashboard/companies/${companyId}/expenses`, label: 'Expenses', icon: TrendingDown, feature: 'expenses' },
         { to: `/dashboard/companies/${companyId}/transactions`, label: 'Transactions', icon: ArrowDownUp, feature: 'transactions' },
+        { to: `/dashboard/companies/${companyId}/payables`, label: 'Payables', icon: ClipboardCheck, feature: 'payables' },
         { to: `/dashboard/companies/${companyId}/hr`, label: 'HR Dashboard', icon: Briefcase, feature: 'hr' },
         { to: `/dashboard/companies/${companyId}/staff`, label: 'Staff & Riders', icon: UserCheck, feature: 'staff' },
         { to: `/dashboard/companies/${companyId}/attendance`, label: 'Attendance', icon: CalendarCheck, feature: 'attendance' },
