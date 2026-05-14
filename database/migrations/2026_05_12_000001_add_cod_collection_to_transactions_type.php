@@ -12,6 +12,12 @@ use Illuminate\Support\Facades\DB;
 return new class extends Migration {
     public function up(): void
     {
+        // SQLite (used by the in-memory test suite) has no ENUM type and no
+        // MODIFY COLUMN — values are just stored as TEXT, so the new value
+        // works without any schema change. Only MySQL needs the ALTER.
+        if (DB::getDriverName() !== 'mysql') {
+            return;
+        }
         DB::statement("ALTER TABLE transactions MODIFY COLUMN type ENUM('income', 'expense', 'cod_collection') NOT NULL");
     }
 
@@ -25,6 +31,9 @@ return new class extends Migration {
                 "Cannot remove cod_collection from type enum: {$count} transactions still use it. " .
                 'Retag or delete those rows before rolling back this migration.'
             );
+        }
+        if (DB::getDriverName() !== 'mysql') {
+            return;
         }
         DB::statement("ALTER TABLE transactions MODIFY COLUMN type ENUM('income', 'expense') NOT NULL");
     }
