@@ -79,13 +79,27 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
     { to: '/dashboard/account', label: 'My Account', icon: UserCog },
   ];
 
+  // Admin-only links bypass the per-module feature gate. Items can opt
+  // into this with `feature: 'admin_only'` (sentinel) so the visibility
+  // filter below can apply the role check inline.
+  const isAdmin = user?.role === 'super_admin' || user?.role === 'company_admin';
+
   const allCompanyItems: SidebarItem[] = companyId
     ? [
         { kind: 'link', to: `/dashboard/companies/${companyId}`, label: 'Dashboard', icon: LayoutDashboard, feature: 'dashboard' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/income`, label: 'Income', icon: TrendingUp, feature: 'income' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/expenses`, label: 'Expenses', icon: TrendingDown, feature: 'expenses' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/transactions`, label: 'Transactions', icon: ArrowDownUp, feature: 'transactions' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/payables`, label: 'Payables', icon: ClipboardCheck, feature: 'payables' },
+        {
+          kind: 'group',
+          key: 'transactions',
+          label: 'Transactions',
+          icon: ArrowDownUp,
+          children: [
+            { to: `/dashboard/companies/${companyId}/income`, label: 'Income', icon: TrendingUp, feature: 'income' },
+            { to: `/dashboard/companies/${companyId}/expenses`, label: 'Expenses', icon: TrendingDown, feature: 'expenses' },
+            { to: `/dashboard/companies/${companyId}/payables`, label: 'Payables', icon: ClipboardCheck, feature: 'payables' },
+            { to: `/dashboard/companies/${companyId}/transactions`, label: 'All Transactions', icon: ArrowDownUp, feature: 'transactions' },
+            { to: `/dashboard/companies/${companyId}/creditors`, label: 'Creditors', icon: HandCoins, feature: 'vendors' },
+          ],
+        },
         {
           kind: 'group',
           key: 'hr',
@@ -101,18 +115,26 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
             { to: `/dashboard/companies/${companyId}/staff-report`, label: 'Staff Report', icon: UserCheck, feature: 'staff' },
             { to: `/dashboard/companies/${companyId}/salary`, label: 'Salary Payments', icon: Banknote, feature: 'salary' },
             { to: `/dashboard/companies/${companyId}/advances`, label: 'Advances', icon: HandCoins, feature: 'advances' },
+            { to: `/dashboard/companies/${companyId}/complaints`, label: 'Complaints', icon: MessageSquareWarning, feature: 'admin_only' },
           ],
         },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/daily-cash`, label: 'Daily Cash', icon: Coins, feature: 'daily_cash' },
+        {
+          kind: 'group',
+          key: 'cash_entries',
+          label: 'Cash Entries',
+          icon: Wallet,
+          children: [
+            { to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight, feature: 'intercompany' },
+            { to: `/dashboard/companies/${companyId}/daily-cash`, label: 'Daily Cash', icon: Coins, feature: 'daily_cash' },
+            { to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat, feature: 'contra' },
+            { to: `/dashboard/companies/${companyId}/bank-recon`, label: 'Bank Reconciliation', icon: Landmark, feature: 'bank_recon' },
+            { to: `/dashboard/companies/${companyId}/cash-reconciliation`, label: 'Cash Reconciliation', icon: Wallet, feature: 'cash_reconciliation' },
+            { to: `/dashboard/companies/${companyId}/reconciliation`, label: 'Legacy Reconciliation', icon: FileSpreadsheet, feature: 'reconciliation' },
+          ],
+        },
         { kind: 'link', to: `/dashboard/companies/${companyId}/vendors`, label: 'Vendors / Clients', icon: Store, feature: 'vendors' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/creditors`, label: 'Creditors', icon: HandCoins, feature: 'vendors' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck, feature: 'cod_cashout' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight, feature: 'intercompany' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat, feature: 'contra' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/bank-recon`, label: 'Bank Reconciliation', icon: Landmark, feature: 'bank_recon' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/assets`, label: 'Assets', icon: Box, feature: 'fixed_assets' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/reconciliation`, label: 'Legacy Reconciliation', icon: FileSpreadsheet, feature: 'reconciliation' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/cash-reconciliation`, label: 'Cash Reconciliation', icon: Wallet, feature: 'cash_reconciliation' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText, feature: 'reports' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/profit-loss`, label: 'Profit & Loss', icon: TrendingUp, feature: 'reports' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
@@ -120,22 +142,24 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
       ]
     : [];
 
-  // Filter feature-gated items. Groups survive if any child's feature is on.
+  // Visibility check: `feature: 'admin_only'` is a sentinel that skips
+  // the per-module gate but still requires admin role. Groups survive
+  // when any child is visible (incl. an admin-only child for admins).
+  const isLinkVisible = (l: SidebarLink) =>
+    l.feature === 'admin_only' ? isAdmin : hasFeature(l.feature);
+
   const companyItems: SidebarItem[] = allCompanyItems.flatMap<SidebarItem>((item) => {
     if (item.kind === 'link') {
-      return hasFeature(item.feature) ? [item] : [];
+      return isLinkVisible(item) ? [item] : [];
     }
-    const visibleChildren = item.children.filter((c) => hasFeature(c.feature));
+    const visibleChildren = item.children.filter(isLinkVisible);
     return visibleChildren.length > 0
       ? [{ ...item, children: visibleChildren }]
       : [];
   });
 
-  // Admin-only links bypass the per-module feature gate.
-  const isAdmin = user?.role === 'super_admin' || user?.role === 'company_admin';
   if (companyId && isAdmin) {
     companyItems.push(
-      { kind: 'link', to: `/dashboard/companies/${companyId}/complaints`, label: 'Complaints', icon: MessageSquareWarning, feature: 'admin_only' },
       { kind: 'link', to: `/dashboard/companies/${companyId}/deleted-entries`, label: 'Deleted Entries', icon: Trash2, feature: 'admin_only' },
       { kind: 'link', to: `/dashboard/companies/${companyId}/audit-log`, label: 'Audit Log', icon: ClipboardList, feature: 'admin_only' },
     );
