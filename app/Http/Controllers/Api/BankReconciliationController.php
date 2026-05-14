@@ -32,9 +32,7 @@ class BankReconciliationController extends Controller
             ->with('importBatch', 'matchedTransaction');
 
         if (!empty($validated['bank_account_id'])) {
-            $query->whereHas('importBatch', function ($q) use ($validated) {
-                $q->where('bank_account_id', $validated['bank_account_id']);
-            });
+            $query->where('bank_account_id', $validated['bank_account_id']);
         }
 
         if (isset($validated['is_matched'])) {
@@ -99,6 +97,7 @@ class BankReconciliationController extends Controller
                     BankTransaction::create([
                         'company_id' => $companyId,
                         'import_batch_id' => $importBatch->id,
+                        'bank_account_id' => $validated['bank_account_id'],
                         'date' => $record['date'] ?? null,
                         'description' => $record['description'] ?? null,
                         'debit' => isset($record['debit']) ? (float) $record['debit'] : 0,

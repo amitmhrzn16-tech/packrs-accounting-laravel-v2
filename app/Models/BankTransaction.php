@@ -13,6 +13,7 @@ class BankTransaction extends Model
     protected $fillable = [
         'company_id',
         'import_batch_id',
+        'bank_account_id',
         'date',
         'description',
         'debit',
