@@ -79,6 +79,12 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
     { to: '/dashboard/account', label: 'My Account', icon: UserCog },
   ];
 
+  // Items can use feature: 'admin_only' as a sentinel that bypasses
+  // the per-module gate and just requires admin role. Lets the same
+  // visibility filter handle both regular and admin-only children
+  // inside groups, instead of a separate push-after-filter path.
+  const isAdmin = user?.role === 'super_admin' || user?.role === 'company_admin';
+
   const allCompanyItems: SidebarItem[] = companyId
     ? [
         { kind: 'link', to: `/dashboard/companies/${companyId}`, label: 'Dashboard', icon: LayoutDashboard, feature: 'dashboard' },
@@ -110,17 +116,26 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
             { to: `/dashboard/companies/${companyId}/staff-report`, label: 'Staff Report', icon: UserCheck, feature: 'staff' },
             { to: `/dashboard/companies/${companyId}/salary`, label: 'Salary Payments', icon: Banknote, feature: 'salary' },
             { to: `/dashboard/companies/${companyId}/advances`, label: 'Advances', icon: HandCoins, feature: 'advances' },
+            { to: `/dashboard/companies/${companyId}/complaints`, label: 'Complaints', icon: MessageSquareWarning, feature: 'admin_only' },
           ],
         },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/daily-cash`, label: 'Daily Cash', icon: Coins, feature: 'daily_cash' },
+        {
+          kind: 'group',
+          key: 'cash_entries',
+          label: 'Cash Entries',
+          icon: Wallet,
+          children: [
+            { to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight, feature: 'intercompany' },
+            { to: `/dashboard/companies/${companyId}/daily-cash`, label: 'Daily Cash', icon: Coins, feature: 'daily_cash' },
+            { to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat, feature: 'contra' },
+            { to: `/dashboard/companies/${companyId}/bank-recon`, label: 'Bank Reconciliation', icon: Landmark, feature: 'bank_recon' },
+            { to: `/dashboard/companies/${companyId}/cash-reconciliation`, label: 'Cash Reconciliation', icon: Wallet, feature: 'cash_reconciliation' },
+            { to: `/dashboard/companies/${companyId}/reconciliation`, label: 'Legacy Reconciliation', icon: FileSpreadsheet, feature: 'reconciliation' },
+          ],
+        },
         { kind: 'link', to: `/dashboard/companies/${companyId}/vendors`, label: 'Vendors / Clients', icon: Store, feature: 'vendors' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck, feature: 'cod_cashout' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight, feature: 'intercompany' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat, feature: 'contra' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/bank-recon`, label: 'Bank Reconciliation', icon: Landmark, feature: 'bank_recon' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/assets`, label: 'Assets', icon: Box, feature: 'fixed_assets' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/reconciliation`, label: 'Legacy Reconciliation', icon: FileSpreadsheet, feature: 'reconciliation' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/cash-reconciliation`, label: 'Cash Reconciliation', icon: Wallet, feature: 'cash_reconciliation' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText, feature: 'reports' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/profit-loss`, label: 'Profit & Loss', icon: TrendingUp, feature: 'reports' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
@@ -128,22 +143,23 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
       ]
     : [];
 
-  // Filter feature-gated items. Groups survive if any child's feature is on.
+  // Visibility: 'admin_only' sentinel skips the feature gate but still
+  // requires admin role. Groups survive if any child is visible.
+  const isLinkVisible = (l: SidebarLink) =>
+    l.feature === 'admin_only' ? isAdmin : hasFeature(l.feature);
+
   const companyItems: SidebarItem[] = allCompanyItems.flatMap<SidebarItem>((item) => {
     if (item.kind === 'link') {
-      return hasFeature(item.feature) ? [item] : [];
+      return isLinkVisible(item) ? [item] : [];
     }
-    const visibleChildren = item.children.filter((c) => hasFeature(c.feature));
+    const visibleChildren = item.children.filter(isLinkVisible);
     return visibleChildren.length > 0
       ? [{ ...item, children: visibleChildren }]
       : [];
   });
 
-  // Admin-only links bypass the per-module feature gate.
-  const isAdmin = user?.role === 'super_admin' || user?.role === 'company_admin';
   if (companyId && isAdmin) {
     companyItems.push(
-      { kind: 'link', to: `/dashboard/companies/${companyId}/complaints`, label: 'Complaints', icon: MessageSquareWarning, feature: 'admin_only' },
       { kind: 'link', to: `/dashboard/companies/${companyId}/deleted-entries`, label: 'Deleted Entries', icon: Trash2, feature: 'admin_only' },
       { kind: 'link', to: `/dashboard/companies/${companyId}/audit-log`, label: 'Audit Log', icon: ClipboardList, feature: 'admin_only' },
     );
