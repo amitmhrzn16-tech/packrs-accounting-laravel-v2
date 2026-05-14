@@ -126,6 +126,8 @@ class BankImportTest extends TestCase
         $this->actingAs($this->user);
 
         // Mimic a real bank export: 4 metadata rows before the header.
+        // Laxmi Sunrise format observed in prod is ~18 rows of header
+        // junk; see test_header_row_autodetect_handles_18_row_preamble.
         $csv = "NIC ASIA BANK,,,,\n"
             . "Account: 1234567890,,,,\n"
             . "Period: 2026-06-01 to 2026-06-30,,,,\n"
@@ -156,6 +158,43 @@ class BankImportTest extends TestCase
         $this->assertEquals(1000, (float) $txns[0]->credit);
         $this->assertSame('Opening', $txns[0]->description);
         $this->assertEquals(250, (float) $txns[1]->debit);
+    }
+
+    public function test_header_row_autodetect_handles_18_row_preamble(): void
+    {
+        // Regression: Laxmi Sunrise xlsx exports prefix the table with
+        // ~18 rows of branding + account metadata + a blank
+        // "Account Activity" separator before the column header. The
+        // 15-row autodetect window missed it; widening to 50 fixes it.
+        $this->actingAs($this->user);
+
+        $preamble = '';
+        for ($i = 0; $i < 17; $i++) {
+            $preamble .= "Laxmi Sunrise Bank Account Statement row $i,,,,,\n";
+        }
+        $csv = $preamble
+            . "Date,Value Date,Description,Debit Amount,Credit Amount,Balance\n"
+            . "2026-06-01,2026-06-01,FPQR-1,0,4230.00,144674.59\n"
+            . "2026-06-02,2026-06-02,FPQR-2,0,3780.00,148454.59\n";
+
+        $resp = $this->post(
+            "/api/companies/{$this->company->id}/bank-reconciliation/import",
+            [
+                'file' => UploadedFile::fake()->createWithContent('statement.csv', $csv),
+                'bank_account_id' => $this->bank->id,
+            ],
+            ['Accept' => 'application/json'],
+        );
+
+        $resp->assertStatus(201)
+            ->assertJsonPath('transaction_count', 2)
+            ->assertJsonPath('header_row', 18); // 1-based
+
+        $txns = BankTransaction::where('company_id', $this->company->id)
+            ->orderBy('date')
+            ->get();
+        $this->assertEqualsWithDelta(4230, (float) $txns[0]->credit, 0.01);
+        $this->assertEqualsWithDelta(144674.59, (float) $txns[0]->balance, 0.01);
     }
 
     public function test_xlsx_round_trip_handles_excel_serial_dates(): void

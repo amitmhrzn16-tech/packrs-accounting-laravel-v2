@@ -115,7 +115,7 @@ class BankReconciliationController extends Controller
             $importBatch->delete();
             Storage::disk('local')->delete($filePath);
             return response()->json([
-                'message' => 'Could not find a header row with at least a Date column plus one of Debit / Credit / Balance / Description in the first 15 rows. Check the file structure.',
+                'message' => 'Could not find a header row with at least a Date column plus one of Debit / Credit / Balance / Description in the first 50 rows. Check the file structure.',
                 'error_code' => 'NO_HEADER_DETECTED',
                 'sample_rows' => $parsed['sample_rows'],
             ], 422);
@@ -265,10 +265,15 @@ class BankReconciliationController extends Controller
     }
 
     /**
-     * Detect the most likely header row in the first 15 rows. A row qualifies
+     * Detect the most likely header row in the first 50 rows. A row qualifies
      * if it contains a Date column plus at least one other canonical column
      * (debit/credit/balance/description). Returns [rowIndex, colMap] or
      * [null, []] if nothing matches.
+     *
+     * Widened from 15 → 50 because real bank exports (e.g. Laxmi Sunrise,
+     * NIC Asia) prefix the table with up to ~18 rows of branding, account
+     * metadata, statement-period info, and a blank "Account Activity"
+     * separator before the actual column header lands.
      */
     private function detectHeaderRow(array $raw): array
     {
@@ -276,7 +281,7 @@ class BankReconciliationController extends Controller
         $bestMap = [];
         $bestScore = 0;
 
-        $scanLimit = min(15, count($raw));
+        $scanLimit = min(50, count($raw));
         for ($rowIdx = 0; $rowIdx < $scanLimit; $rowIdx++) {
             $cells = $raw[$rowIdx] ?? [];
             $map = [];
