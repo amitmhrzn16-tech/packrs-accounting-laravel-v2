@@ -5,9 +5,12 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\BankTransaction;
 use App\Models\ImportBatch;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use League\Csv\Reader;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 
 class BankReconciliationController extends Controller
 {
@@ -88,29 +91,28 @@ class BankReconciliationController extends Controller
             $fullPath = storage_path('app/' . $filePath);
             $transactionCount = 0;
 
-            if ($fileType === 'csv') {
-                $csv = Reader::createFromPath($fullPath);
-                $csv->setHeaderOffset(0);
-                $records = $csv->getRecords();
+            $rows = strtolower($fileType) === 'csv'
+                ? $this->readCsvRows($fullPath)
+                : $this->readSpreadsheetRows($fullPath);
 
-                foreach ($records as $record) {
-                    BankTransaction::create([
-                        'company_id' => $companyId,
-                        'import_batch_id' => $importBatch->id,
-                        'bank_account_id' => $validated['bank_account_id'],
-                        'date' => $record['date'] ?? null,
-                        'description' => $record['description'] ?? null,
-                        'debit' => isset($record['debit']) ? (float) $record['debit'] : 0,
-                        'credit' => isset($record['credit']) ? (float) $record['credit'] : 0,
-                        'balance' => isset($record['balance']) ? (float) $record['balance'] : 0,
-                        'is_matched' => false,
-                    ]);
-                    $transactionCount++;
+            foreach ($rows as $row) {
+                $date = $this->parseDate($row['date'] ?? null);
+                if (! $date) {
+                    continue; // skip rows without a parseable date (NOT NULL column)
                 }
-            } else {
-                // Handle Excel files (you may need to install a package like maatwebsite/excel)
-                // This is a placeholder for Excel handling
-                $transactionCount = 0;
+
+                BankTransaction::create([
+                    'company_id' => $companyId,
+                    'import_batch_id' => $importBatch->id,
+                    'bank_account_id' => $validated['bank_account_id'],
+                    'date' => $date,
+                    'description' => $row['description'] ?? null,
+                    'debit' => $this->parseAmount($row['debit'] ?? null),
+                    'credit' => $this->parseAmount($row['credit'] ?? null),
+                    'balance' => $this->parseAmount($row['balance'] ?? null),
+                    'is_matched' => false,
+                ]);
+                $transactionCount++;
             }
 
             $importBatch->update(['row_count' => $transactionCount]);
@@ -177,5 +179,142 @@ class BankReconciliationController extends Controller
         $bankTransaction->load('importBatch', 'matchedTransaction');
 
         return response()->json($bankTransaction);
+    }
+
+    /**
+     * Map raw header strings to canonical column keys. Bank exports use varied
+     * casings and synonyms ("Withdrawal"/"Deposit"), so we normalise here.
+     */
+    private function canonicalKey(string $header): ?string
+    {
+        $h = strtolower(trim($header));
+        $h = preg_replace('/[^a-z0-9]+/', '', $h) ?? '';
+
+        return match (true) {
+            in_array($h, ['date', 'txndate', 'transactiondate', 'postingdate', 'valuedate'], true) => 'date',
+            in_array($h, ['description', 'narration', 'particulars', 'details', 'memo', 'remarks'], true) => 'description',
+            in_array($h, ['debit', 'withdrawal', 'withdrawals', 'dr', 'debitamount'], true) => 'debit',
+            in_array($h, ['credit', 'deposit', 'deposits', 'cr', 'creditamount'], true) => 'credit',
+            in_array($h, ['balance', 'runningbalance', 'closingbalance'], true) => 'balance',
+            default => null,
+        };
+    }
+
+    /**
+     * Read a CSV file and return rows keyed by canonical column names.
+     */
+    private function readCsvRows(string $path): array
+    {
+        $csv = Reader::createFromPath($path);
+        $csv->setHeaderOffset(0);
+        $headers = $csv->getHeader();
+        $map = [];
+        foreach ($headers as $h) {
+            if ($key = $this->canonicalKey((string) $h)) {
+                $map[$h] = $key;
+            }
+        }
+
+        $rows = [];
+        foreach ($csv->getRecords() as $record) {
+            $row = [];
+            foreach ($map as $origKey => $canon) {
+                $row[$canon] = $record[$origKey] ?? null;
+            }
+            $rows[] = $row;
+        }
+        return $rows;
+    }
+
+    /**
+     * Read an xlsx/xls file and return rows keyed by canonical column names.
+     */
+    private function readSpreadsheetRows(string $path): array
+    {
+        $spreadsheet = IOFactory::load($path);
+        $sheet = $spreadsheet->getActiveSheet();
+        $data = $sheet->toArray(null, true, false, false);
+        if (empty($data)) {
+            return [];
+        }
+
+        $headerRow = array_shift($data);
+        $map = []; // column index => canonical key
+        $dateColIdx = null;
+        foreach ($headerRow as $idx => $h) {
+            if (! is_string($h) && ! is_numeric($h)) continue;
+            $key = $this->canonicalKey((string) $h);
+            if ($key) {
+                $map[$idx] = $key;
+                if ($key === 'date') {
+                    $dateColIdx = $idx;
+                }
+            }
+        }
+
+        $rows = [];
+        foreach ($data as $rowIdx => $cells) {
+            if ($this->isEmptyRow($cells)) continue;
+            $row = [];
+            foreach ($map as $idx => $canon) {
+                $val = $cells[$idx] ?? null;
+                if ($canon === 'date' && is_numeric($val)) {
+                    // Excel serial date -> ISO string
+                    try {
+                        $val = ExcelDate::excelToDateTimeObject((float) $val)->format('Y-m-d');
+                    } catch (\Throwable) {
+                        // leave as-is; parseDate will handle/skip
+                    }
+                }
+                $row[$canon] = $val;
+            }
+            $rows[] = $row;
+        }
+        return $rows;
+    }
+
+    private function isEmptyRow(array $cells): bool
+    {
+        foreach ($cells as $c) {
+            if ($c !== null && $c !== '' && $c !== false) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Parse a date value (string or Excel serial already converted upstream).
+     * Returns Y-m-d on success or null on failure.
+     */
+    private function parseDate($value): ?string
+    {
+        if ($value === null || $value === '') return null;
+        if ($value instanceof \DateTimeInterface) {
+            return $value->format('Y-m-d');
+        }
+        try {
+            return Carbon::parse((string) $value)->toDateString();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Parse a money cell. Handles commas, currency symbols, parentheses for
+     * negatives, and blanks.
+     */
+    private function parseAmount($value): float
+    {
+        if ($value === null || $value === '') return 0.0;
+        if (is_numeric($value)) return (float) $value;
+        $s = trim((string) $value);
+        $negative = false;
+        if (preg_match('/^\((.*)\)$/', $s, $m)) {
+            $negative = true;
+            $s = $m[1];
+        }
+        $s = preg_replace('/[^0-9.\-]/', '', $s) ?? '';
+        if ($s === '' || $s === '-' || $s === '.') return 0.0;
+        $n = (float) $s;
+        return $negative ? -$n : $n;
     }
 }
