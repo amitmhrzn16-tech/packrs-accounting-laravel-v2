@@ -82,10 +82,19 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
   const allCompanyItems: SidebarItem[] = companyId
     ? [
         { kind: 'link', to: `/dashboard/companies/${companyId}`, label: 'Dashboard', icon: LayoutDashboard, feature: 'dashboard' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/income`, label: 'Income', icon: TrendingUp, feature: 'income' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/expenses`, label: 'Expenses', icon: TrendingDown, feature: 'expenses' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/transactions`, label: 'Transactions', icon: ArrowDownUp, feature: 'transactions' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/payables`, label: 'Payables', icon: ClipboardCheck, feature: 'payables' },
+        {
+          kind: 'group',
+          key: 'transactions',
+          label: 'Transactions',
+          icon: ArrowDownUp,
+          children: [
+            { to: `/dashboard/companies/${companyId}/income`, label: 'Income', icon: TrendingUp, feature: 'income' },
+            { to: `/dashboard/companies/${companyId}/expenses`, label: 'Expenses', icon: TrendingDown, feature: 'expenses' },
+            { to: `/dashboard/companies/${companyId}/payables`, label: 'Payables', icon: ClipboardCheck, feature: 'payables' },
+            { to: `/dashboard/companies/${companyId}/transactions`, label: 'All Transactions', icon: ArrowDownUp, feature: 'transactions' },
+            { to: `/dashboard/companies/${companyId}/creditors`, label: 'Creditors', icon: HandCoins, feature: 'vendors' },
+          ],
+        },
         {
           kind: 'group',
           key: 'hr',
@@ -105,7 +114,6 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
         },
         { kind: 'link', to: `/dashboard/companies/${companyId}/daily-cash`, label: 'Daily Cash', icon: Coins, feature: 'daily_cash' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/vendors`, label: 'Vendors / Clients', icon: Store, feature: 'vendors' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/creditors`, label: 'Creditors', icon: HandCoins, feature: 'vendors' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck, feature: 'cod_cashout' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight, feature: 'intercompany' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat, feature: 'contra' },
