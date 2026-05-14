@@ -136,10 +136,28 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
         { kind: 'link', to: `/dashboard/companies/${companyId}/vendors`, label: 'Vendors / Clients', icon: Store, feature: 'vendors' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck, feature: 'cod_cashout' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/assets`, label: 'Assets', icon: Box, feature: 'fixed_assets' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText, feature: 'reports' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/profit-loss`, label: 'Profit & Loss', icon: TrendingUp, feature: 'reports' },
+        {
+          kind: 'group',
+          key: 'reports',
+          label: 'Reports',
+          icon: FileText,
+          children: [
+            { to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText, feature: 'reports' },
+            { to: `/dashboard/companies/${companyId}/profit-loss`, label: 'Profit & Loss', icon: TrendingUp, feature: 'reports' },
+          ],
+        },
         { kind: 'link', to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/settings`, label: 'Settings', icon: Settings, feature: 'settings' },
+        {
+          kind: 'group',
+          key: 'system',
+          label: 'System',
+          icon: Settings,
+          children: [
+            { to: `/dashboard/companies/${companyId}/audit-log`, label: 'Audit Log', icon: ClipboardList, feature: 'admin_only' },
+            { to: `/dashboard/companies/${companyId}/deleted-entries`, label: 'Deleted Entries', icon: Trash2, feature: 'admin_only' },
+            { to: `/dashboard/companies/${companyId}/settings`, label: 'Settings', icon: Settings, feature: 'settings' },
+          ],
+        },
       ]
     : [];
 
@@ -158,12 +176,6 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
       : [];
   });
 
-  if (companyId && isAdmin) {
-    companyItems.push(
-      { kind: 'link', to: `/dashboard/companies/${companyId}/deleted-entries`, label: 'Deleted Entries', icon: Trash2, feature: 'admin_only' },
-      { kind: 'link', to: `/dashboard/companies/${companyId}/audit-log`, label: 'Audit Log', icon: ClipboardList, feature: 'admin_only' },
-    );
-  }
 
   return (
     <aside
