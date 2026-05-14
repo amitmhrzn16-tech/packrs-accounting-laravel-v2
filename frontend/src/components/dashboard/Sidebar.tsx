@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSidebarCollapsed, toggleSidebar } from '@/hooks/use-sidebar';
@@ -34,6 +35,9 @@ import {
   Box,
   Trash2,
   ClipboardCheck,
+  ChevronDown,
+  ChevronRight,
+  type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -41,6 +45,24 @@ interface SidebarProps {
   companyId?: string;
   companyName?: string;
 }
+
+interface SidebarLink {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  feature: string;
+}
+
+interface SidebarGroup {
+  kind: 'group';
+  key: string;
+  label: string;
+  icon: LucideIcon;
+  // If any of the listed features is enabled, the group renders.
+  children: SidebarLink[];
+}
+
+type SidebarItem = ({ kind: 'link' } & SidebarLink) | SidebarGroup;
 
 export function Sidebar({ companyId, companyName }: SidebarProps) {
   const location = useLocation();
@@ -57,62 +79,66 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
     { to: '/dashboard/account', label: 'My Account', icon: UserCog },
   ];
 
-  const allCompanyLinks = companyId
+  const allCompanyItems: SidebarItem[] = companyId
     ? [
-        { to: `/dashboard/companies/${companyId}`, label: 'Dashboard', icon: LayoutDashboard, feature: 'dashboard' },
-        { to: `/dashboard/companies/${companyId}/income`, label: 'Income', icon: TrendingUp, feature: 'income' },
-        { to: `/dashboard/companies/${companyId}/expenses`, label: 'Expenses', icon: TrendingDown, feature: 'expenses' },
-        { to: `/dashboard/companies/${companyId}/transactions`, label: 'Transactions', icon: ArrowDownUp, feature: 'transactions' },
-        { to: `/dashboard/companies/${companyId}/payables`, label: 'Payables', icon: ClipboardCheck, feature: 'payables' },
-        { to: `/dashboard/companies/${companyId}/hr`, label: 'HR Dashboard', icon: Briefcase, feature: 'hr' },
-        { to: `/dashboard/companies/${companyId}/staff`, label: 'Staff & Riders', icon: UserCheck, feature: 'staff' },
-        { to: `/dashboard/companies/${companyId}/attendance`, label: 'Attendance', icon: CalendarCheck, feature: 'attendance' },
-        { to: `/dashboard/companies/${companyId}/attendance/change-requests`, label: 'Attendance Changes', icon: ClipboardEdit, feature: 'attendance' },
-        { to: `/dashboard/companies/${companyId}/leave-requests`, label: 'Leave Requests', icon: UserCheck, feature: 'attendance' },
-        { to: `/dashboard/companies/${companyId}/hr-reports`, label: 'HR Reports', icon: ClipboardList, feature: 'attendance' },
-        { to: `/dashboard/companies/${companyId}/staff-report`, label: 'Staff Report', icon: UserCheck, feature: 'staff' },
-        { to: `/dashboard/companies/${companyId}/salary`, label: 'Salary Payments', icon: Banknote, feature: 'salary' },
-        { to: `/dashboard/companies/${companyId}/advances`, label: 'Advances', icon: HandCoins, feature: 'advances' },
-        { to: `/dashboard/companies/${companyId}/daily-cash`, label: 'Daily Cash', icon: Coins, feature: 'daily_cash' },
-        { to: `/dashboard/companies/${companyId}/vendors`, label: 'Vendors / Clients', icon: Store, feature: 'vendors' },
-        { to: `/dashboard/companies/${companyId}/creditors`, label: 'Creditors', icon: HandCoins, feature: 'vendors' },
-        { to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck, feature: 'cod_cashout' },
-        { to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight, feature: 'intercompany' },
-        { to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat, feature: 'contra' },
-        { to: `/dashboard/companies/${companyId}/bank-recon`, label: 'Bank Reconciliation', icon: Landmark, feature: 'bank_recon' },
-        { to: `/dashboard/companies/${companyId}/assets`, label: 'Assets', icon: Box, feature: 'fixed_assets' },
-        { to: `/dashboard/companies/${companyId}/reconciliation`, label: 'Legacy Reconciliation', icon: FileSpreadsheet, feature: 'reconciliation' },
-        { to: `/dashboard/companies/${companyId}/cash-reconciliation`, label: 'Cash Reconciliation', icon: Wallet, feature: 'cash_reconciliation' },
-        { to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText, feature: 'reports' },
-        { to: `/dashboard/companies/${companyId}/profit-loss`, label: 'Profit & Loss', icon: TrendingUp, feature: 'reports' },
-        { to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
-        { to: `/dashboard/companies/${companyId}/settings`, label: 'Settings', icon: Settings, feature: 'settings' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}`, label: 'Dashboard', icon: LayoutDashboard, feature: 'dashboard' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/income`, label: 'Income', icon: TrendingUp, feature: 'income' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/expenses`, label: 'Expenses', icon: TrendingDown, feature: 'expenses' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/transactions`, label: 'Transactions', icon: ArrowDownUp, feature: 'transactions' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/payables`, label: 'Payables', icon: ClipboardCheck, feature: 'payables' },
+        {
+          kind: 'group',
+          key: 'hr',
+          label: 'HR Dashboard',
+          icon: Briefcase,
+          children: [
+            { to: `/dashboard/companies/${companyId}/hr`, label: 'Overview', icon: LayoutDashboard, feature: 'hr' },
+            { to: `/dashboard/companies/${companyId}/staff`, label: 'Staff & Riders', icon: UserCheck, feature: 'staff' },
+            { to: `/dashboard/companies/${companyId}/attendance`, label: 'Attendance', icon: CalendarCheck, feature: 'attendance' },
+            { to: `/dashboard/companies/${companyId}/attendance/change-requests`, label: 'Attendance Changes', icon: ClipboardEdit, feature: 'attendance' },
+            { to: `/dashboard/companies/${companyId}/leave-requests`, label: 'Leave Requests', icon: UserCheck, feature: 'attendance' },
+            { to: `/dashboard/companies/${companyId}/hr-reports`, label: 'HR Reports', icon: ClipboardList, feature: 'attendance' },
+            { to: `/dashboard/companies/${companyId}/staff-report`, label: 'Staff Report', icon: UserCheck, feature: 'staff' },
+            { to: `/dashboard/companies/${companyId}/salary`, label: 'Salary Payments', icon: Banknote, feature: 'salary' },
+            { to: `/dashboard/companies/${companyId}/advances`, label: 'Advances', icon: HandCoins, feature: 'advances' },
+          ],
+        },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/daily-cash`, label: 'Daily Cash', icon: Coins, feature: 'daily_cash' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/vendors`, label: 'Vendors / Clients', icon: Store, feature: 'vendors' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/creditors`, label: 'Creditors', icon: HandCoins, feature: 'vendors' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck, feature: 'cod_cashout' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/intercompany`, label: 'Intercompany', icon: ArrowLeftRight, feature: 'intercompany' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/contra`, label: 'Contra Entries', icon: Repeat, feature: 'contra' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/bank-recon`, label: 'Bank Reconciliation', icon: Landmark, feature: 'bank_recon' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/assets`, label: 'Assets', icon: Box, feature: 'fixed_assets' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/reconciliation`, label: 'Legacy Reconciliation', icon: FileSpreadsheet, feature: 'reconciliation' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/cash-reconciliation`, label: 'Cash Reconciliation', icon: Wallet, feature: 'cash_reconciliation' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText, feature: 'reports' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/profit-loss`, label: 'Profit & Loss', icon: TrendingUp, feature: 'reports' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/settings`, label: 'Settings', icon: Settings, feature: 'settings' },
       ]
     : [];
 
-  const companyLinks = allCompanyLinks.filter((l) => hasFeature(l.feature));
+  // Filter feature-gated items. Groups survive if any child's feature is on.
+  const companyItems: SidebarItem[] = allCompanyItems.flatMap<SidebarItem>((item) => {
+    if (item.kind === 'link') {
+      return hasFeature(item.feature) ? [item] : [];
+    }
+    const visibleChildren = item.children.filter((c) => hasFeature(c.feature));
+    return visibleChildren.length > 0
+      ? [{ ...item, children: visibleChildren }]
+      : [];
+  });
 
   // Admin-only links bypass the per-module feature gate.
   const isAdmin = user?.role === 'super_admin' || user?.role === 'company_admin';
   if (companyId && isAdmin) {
-    companyLinks.push({
-      to: `/dashboard/companies/${companyId}/complaints`,
-      label: 'Complaints',
-      icon: MessageSquareWarning,
-      feature: 'admin_only',
-    });
-    companyLinks.push({
-      to: `/dashboard/companies/${companyId}/deleted-entries`,
-      label: 'Deleted Entries',
-      icon: Trash2,
-      feature: 'admin_only',
-    });
-    companyLinks.push({
-      to: `/dashboard/companies/${companyId}/audit-log`,
-      label: 'Audit Log',
-      icon: ClipboardList,
-      feature: 'admin_only',
-    });
+    companyItems.push(
+      { kind: 'link', to: `/dashboard/companies/${companyId}/complaints`, label: 'Complaints', icon: MessageSquareWarning, feature: 'admin_only' },
+      { kind: 'link', to: `/dashboard/companies/${companyId}/deleted-entries`, label: 'Deleted Entries', icon: Trash2, feature: 'admin_only' },
+      { kind: 'link', to: `/dashboard/companies/${companyId}/audit-log`, label: 'Audit Log', icon: ClipboardList, feature: 'admin_only' },
+    );
   }
 
   return (
@@ -188,23 +214,23 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
                   {companyName || 'Company'}
                 </p>
               )}
-              {companyLinks.map((link) => (
-                <Link
-                  key={link.to}
-                  to={link.to}
-                  title={collapsed ? link.label : undefined}
-                  className={cn(
-                    'flex items-center rounded-lg py-2 text-sm font-medium transition-colors',
-                    collapsed ? 'justify-center px-2' : 'gap-3 px-3',
-                    pathname === link.to
-                      ? 'bg-primary/10 text-primary'
-                      : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-                  )}
-                >
-                  <link.icon className="h-4 w-4 shrink-0" />
-                  {!collapsed && link.label}
-                </Link>
-              ))}
+              {companyItems.map((item) =>
+                item.kind === 'link' ? (
+                  <SidebarLinkRow
+                    key={item.to}
+                    item={item}
+                    pathname={pathname}
+                    collapsed={collapsed}
+                  />
+                ) : (
+                  <SidebarGroupRow
+                    key={item.key}
+                    group={item}
+                    pathname={pathname}
+                    collapsed={collapsed}
+                  />
+                )
+              )}
             </>
           )}
         </nav>
@@ -225,5 +251,139 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
         </div>
       </div>
     </aside>
+  );
+}
+
+function SidebarLinkRow({
+  item,
+  pathname,
+  collapsed,
+}: {
+  item: SidebarLink;
+  pathname: string;
+  collapsed: boolean;
+}) {
+  const Icon = item.icon;
+  return (
+    <Link
+      to={item.to}
+      title={collapsed ? item.label : undefined}
+      className={cn(
+        'flex items-center rounded-lg py-2 text-sm font-medium transition-colors',
+        collapsed ? 'justify-center px-2' : 'gap-3 px-3',
+        pathname === item.to
+          ? 'bg-primary/10 text-primary'
+          : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+      )}
+    >
+      <Icon className="h-4 w-4 shrink-0" />
+      {!collapsed && item.label}
+    </Link>
+  );
+}
+
+const GROUP_STORAGE_PREFIX = 'sidebar-group-';
+
+function SidebarGroupRow({
+  group,
+  pathname,
+  collapsed,
+}: {
+  group: SidebarGroup;
+  pathname: string;
+  collapsed: boolean;
+}) {
+  const containsActive = group.children.some((c) => pathname === c.to || pathname.startsWith(c.to + '/'));
+
+  // Open by default when any child route is active; otherwise honour the
+  // user's saved preference (per-group, persisted in localStorage).
+  const storageKey = `${GROUP_STORAGE_PREFIX}${group.key}`;
+  const [open, setOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return containsActive;
+    const saved = localStorage.getItem(storageKey);
+    if (saved === 'true') return true;
+    if (saved === 'false') return false;
+    return containsActive;
+  });
+
+  // Auto-expand when the user navigates into the group from elsewhere.
+  useEffect(() => {
+    if (containsActive) setOpen(true);
+  }, [containsActive]);
+
+  function handleToggle() {
+    setOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(storageKey, String(next));
+      } catch {
+        // localStorage may be unavailable (private mode); ignore.
+      }
+      return next;
+    });
+  }
+
+  // In collapsed/icon-only mode the dropdown UX doesn't fit. Render the
+  // group's children as a flat icon list, prefixed by the group icon so
+  // the visual hierarchy is still readable.
+  if (collapsed) {
+    return (
+      <>
+        <div
+          className="flex justify-center py-1 text-muted-foreground/60"
+          title={group.label}
+        >
+          <group.icon className="h-4 w-4" />
+        </div>
+        {group.children.map((child) => (
+          <SidebarLinkRow key={child.to} item={child} pathname={pathname} collapsed />
+        ))}
+      </>
+    );
+  }
+
+  const Icon = group.icon;
+  const Chevron = open ? ChevronDown : ChevronRight;
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={handleToggle}
+        aria-expanded={open}
+        className={cn(
+          'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+          containsActive
+            ? 'text-foreground'
+            : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+        )}
+      >
+        <Icon className="h-4 w-4 shrink-0" />
+        <span className="flex-1 text-left">{group.label}</span>
+        <Chevron className="h-3.5 w-3.5 shrink-0 transition-transform" />
+      </button>
+      {open && (
+        <div className="mt-1 ml-3 space-y-1 border-l pl-3">
+          {group.children.map((child) => {
+            const ChildIcon = child.icon;
+            return (
+              <Link
+                key={child.to}
+                to={child.to}
+                className={cn(
+                  'flex items-center gap-3 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
+                  pathname === child.to
+                    ? 'bg-primary/10 text-primary'
+                    : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                )}
+              >
+                <ChildIcon className="h-3.5 w-3.5 shrink-0" />
+                {child.label}
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
