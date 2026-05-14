@@ -51,10 +51,18 @@ class PaymentBalanceService
 
         if (! $pm) return null;
 
+        // Skip cod_cashout-sourced income: the charges are already retained
+        // in the bucket via the cod_collection inflow minus cashout_amount
+        // outflow gap, so counting the mirrored "Delivery charges" income
+        // here too would double-count. The income row still lives on P&L
+        // queries that look at transactions directly.
         $income = (float) DB::table('transactions')
             ->where('company_id', $companyId)
             ->where('payment_method', $methodKey)
             ->where('type', 'income')
+            ->where(function ($q) {
+                $q->whereNull('source')->orWhere('source', '!=', 'cod_cashout');
+            })
             ->sum('amount');
 
         // Rider COD collections — custodial cash physically held in this
