@@ -78,11 +78,12 @@ class PaymentBalanceService
             })
             ->sum('amount');
 
-        // Daily cash entries split two ways by category:
-        //   * `rider_collection` — COD held in this method bucket until paid
-        //      out via COD cashout. INFLOW.
-        //   * everything else (fuel, etc.) — staff cash expense paid out of
-        //      this bucket. OUTFLOW.
+        // Daily cash entries split two ways by category (see
+        // isInflowCategory below for the full list):
+        //   INFLOW  — `rider_collection`, `cod_collection` (or "COD
+        //             collection" — production data carries both
+        //             spellings; we normalise on read).
+        //   OUTFLOW — everything else (fuel, office expense, etc.).
         // Pending/rejected rows haven't moved money either way. Rows linked
         // to a Transaction are already counted via the income/expense sums
         // above, so skip them here to avoid double-counting.
@@ -148,9 +149,9 @@ class PaymentBalanceService
 
     /**
      * Returns [inflow, outflow] for daily_cash_payments hitting $methodKey.
-     * Splits by category (rider_collection = inflow, other = outflow) and
-     * counts only approved rows. Mixed rows (with a `lines` array) are
-     * decomposed by line.payment_method.
+     * Splits by category (see isInflowCategory) and counts only approved
+     * rows. Mixed rows (with a `lines` array) are decomposed by
+     * line.payment_method.
      */
     private function dailyCashSplit(string $companyId, string $methodKey): array
     {
@@ -165,7 +166,7 @@ class PaymentBalanceService
             ->get();
 
         foreach ($rows as $row) {
-            $isRider = ($row->category ?? null) === 'rider_collection';
+            $isInflow = $this->isInflowCategory($row->category ?? null);
             $lines = is_string($row->lines)
                 ? (json_decode($row->lines, true) ?: [])
                 : (is_array($row->lines) ? $row->lines : []);
@@ -183,7 +184,7 @@ class PaymentBalanceService
 
             if ($contribution <= 0) continue;
 
-            if ($isRider) {
+            if ($isInflow) {
                 $in += $contribution;
             } else {
                 $out += $contribution;
@@ -191,6 +192,29 @@ class PaymentBalanceService
         }
 
         return [$in, $out];
+    }
+
+    /**
+     * True if a daily_cash_payments category represents money coming INTO
+     * the company (rider/COD cash deposited into the named payment method),
+     * not money going out (fuel/office expense paid from that method).
+     *
+     * Production data carries both `cod_collection` and `"COD collection"`
+     * (with a space and capitalised C); normalisation here keeps the
+     * classifier agnostic to that. NULL/empty category defaults to OUTFLOW
+     * — the safer side, matching the historical behaviour of the form
+     * which defaulted new lines to `fuel`.
+     *
+     * Production audit at the time of the fix:
+     *   368 rows "COD collection"  (inflow, 13,601,755 NPR — was being subtracted)
+     *   187 rows "rider_collection" (inflow, 3,421,464 NPR — already added)
+     *     1 row  "fuel"             (outflow, 20,120 NPR)
+     */
+    private function isInflowCategory(?string $category): bool
+    {
+        if ($category === null || $category === '') return false;
+        $normalized = strtolower((string) preg_replace('/[^a-z0-9]+/i', '_', $category));
+        return in_array($normalized, ['rider_collection', 'cod_collection'], true);
     }
 
     public function assertSufficient(string $companyId, ?string $methodKey, float $amount): void
