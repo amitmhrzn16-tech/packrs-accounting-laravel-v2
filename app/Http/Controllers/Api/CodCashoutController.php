@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\PaymentMethod;
 use App\Models\Transaction;
@@ -228,17 +229,18 @@ class CodCashoutController extends Controller
         }
 
         $codCashout = DB::transaction(function () use ($validated, $companyId, $request) {
-            return CodCashout::create($validated);
+            $cashout = CodCashout::create($validated);
+            // Emit the matching "Delivery charges" income Transaction so the
+            // service-charge revenue shows up on P&L and on the per-method
+            // income list. The Transaction is marked source='cod_cashout'
+            // so PaymentBalanceService can exclude it from the channel
+            // balance — that bucket math already retains charges as the
+            // gap between cod_collection inflow and cashout_amount outflow,
+            // so counting income on top would double-count.
+            $this->syncIncomeTransaction($cashout, $request->user()->id);
+            return $cashout;
         });
 
-        // The charges (commission + inside/outside valley + banking +
-        // cancellation + additional) are already recorded on the
-        // cod_cashouts row itself, tagged with payment_method. P&L and
-        // channel income should read them directly from cod_cashouts; we
-        // do NOT create a parallel income Transaction here. Doing so used
-        // to duplicate the charges in the books and require the balance
-        // formula to subtract Total then add back the income to avoid
-        // double-counting.
         $codCashout->load('createdByUser');
 
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_COD_CASHOUT, 'COD cashout created', [
@@ -301,7 +303,12 @@ class CodCashoutController extends Controller
             'attachment_url' => 'sometimes|nullable|url',
         ]);
 
-        $codCashout->update($validated);
+        DB::transaction(function () use ($codCashout, $validated, $request) {
+            $codCashout->update($validated);
+            // Keep the linked "Delivery charges" income Transaction in sync
+            // when amounts, payment_method, vendor name, or date change.
+            $this->syncIncomeTransaction($codCashout->fresh(), $request->user()->id);
+        });
         $codCashout->load('createdByUser');
 
         return response()->json($codCashout);
@@ -383,5 +390,86 @@ class CodCashoutController extends Controller
         });
 
         return response()->json(['message' => 'COD cashout entry deleted successfully']);
+    }
+
+    /**
+     * Create-or-update the income Transaction that mirrors a cashout's
+     * total service charges. Tagged source='cod_cashout' / source_id so
+     * PaymentBalanceService can exclude it from the channel balance (the
+     * balance already retains the charges as the cod_collection minus
+     * cashout_amount difference) and the destroy() handler can cascade.
+     *
+     * Skips emission when:
+     *   - cashout has no payment_method (we can't attribute it),
+     *   - charges total to zero (nothing to book).
+     */
+    private function syncIncomeTransaction(CodCashout $cashout, ?string $userId): void
+    {
+        $charges = (float) ($cashout->commission ?? 0)
+            + (float) ($cashout->inside_valley_charges ?? 0)
+            + (float) ($cashout->outside_valley_charges ?? 0)
+            + (float) ($cashout->banking_charges ?? 0)
+            + (float) ($cashout->cancellation_charges ?? 0)
+            + (float) ($cashout->additional_charges ?? 0);
+
+        $existing = Transaction::where('company_id', $cashout->company_id)
+            ->where('source', 'cod_cashout')
+            ->where('source_id', $cashout->id)
+            ->first();
+
+        // No payment method or no charges → nothing to book. If a stale
+        // income row exists from a previous save, drop it so we don't
+        // leave a zero-amount or mis-attributed transaction behind.
+        if (empty($cashout->payment_method) || $charges <= 0.0001) {
+            if ($existing) {
+                $existing->delete();
+            }
+            return;
+        }
+
+        $categoryId = $this->resolveDeliveryChargesCategoryId($cashout->company_id);
+        $particulars = 'COD service charges — ' . ($cashout->vendor_name ?: 'vendor');
+        $payload = [
+            'type' => 'income',
+            'amount' => round($charges, 2),
+            'date' => $cashout->date,
+            'payment_method' => $cashout->payment_method,
+            'category_id' => $categoryId,
+            'particulars' => $particulars,
+            'status' => 'approved',
+        ];
+
+        if ($existing) {
+            $existing->update($payload);
+            return;
+        }
+
+        Transaction::create($payload + [
+            'company_id' => $cashout->company_id,
+            'source' => 'cod_cashout',
+            'source_id' => $cashout->id,
+            'created_by_id' => $userId,
+        ]);
+    }
+
+    /**
+     * Find or create the company's "Delivery charges" income category.
+     * Match is case-insensitive on name so re-runs don't fork the
+     * category (Delivery charges / Delivery Charges / delivery charges).
+     */
+    private function resolveDeliveryChargesCategoryId(string $companyId): string
+    {
+        $existing = Category::where('company_id', $companyId)
+            ->where('type', 'income')
+            ->whereRaw('LOWER(name) = ?', ['delivery charges'])
+            ->first();
+        if ($existing) {
+            return $existing->id;
+        }
+        return Category::create([
+            'company_id' => $companyId,
+            'name' => 'Delivery charges',
+            'type' => 'income',
+        ])->id;
     }
 }
