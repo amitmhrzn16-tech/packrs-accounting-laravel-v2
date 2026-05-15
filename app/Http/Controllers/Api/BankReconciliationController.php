@@ -216,13 +216,10 @@ class BankReconciliationController extends Controller
             'staff_id' => 'nullable|string|exists:staff,id',
         ]);
 
-        $featureKey = $validated['type'] === 'income' ? 'income' : 'expenses';
-        if (!$request->user()->hasFeatureAccess($companyId, $featureKey, 'add')) {
-            return response()->json([
-                'message' => "You do not have permission to add {$featureKey} entries.",
-            ], 403);
-        }
-
+        // Route middleware already gates this on `bank_recon,edit` — anyone
+        // who can edit the reconciliation can convert rows here. We don't
+        // additionally require income/expenses add-perms because the user is
+        // resolving a reconciliation row, not creating a free-form entry.
         $bankTransaction = BankTransaction::where('company_id', $companyId)
             ->findOrFail($id);
 
