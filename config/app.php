@@ -30,6 +30,22 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Master Dashboard Snapshot Auth
+    |--------------------------------------------------------------------------
+    |
+    | Static shared secret presented by the Master Dashboard when it calls
+    | GET /api/dashboard/snapshot. Generate with:
+    |   php -r "echo bin2hex(random_bytes(32));"
+    |
+    | DASHBOARD_DEFAULT_COMPANY_ID picks the tenant when the request omits
+    | a ?company_id=… query string. Required for snapshot calls to succeed.
+    |
+    */
+    'dashboard_token' => env('DASHBOARD_TOKEN'),
+    'dashboard_default_company_id' => env('DASHBOARD_DEFAULT_COMPANY_ID'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Debug Mode
     |--------------------------------------------------------------------------
     |
