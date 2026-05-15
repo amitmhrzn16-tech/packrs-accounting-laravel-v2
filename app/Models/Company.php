@@ -4,12 +4,13 @@ namespace App\Models;
 
 use App\Models\Concerns\LogsAuditActivity;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Company extends Model
 {
-    use HasUuids, LogsAuditActivity, SoftDeletes;
+    use HasFactory, HasUuids, LogsAuditActivity, SoftDeletes;
 
     protected $fillable = [
         'name',
