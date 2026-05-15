@@ -5,8 +5,12 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\BankTransaction;
 use App\Models\ImportBatch;
+use App\Models\Transaction;
+use App\Services\PaymentBalanceService;
+use App\Services\SlackNotifier;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
@@ -186,6 +190,117 @@ class BankReconciliationController extends Controller
         $bankTransaction->load('importBatch', 'matchedTransaction');
 
         return response()->json($bankTransaction);
+    }
+
+    /**
+     * Convert a bank transaction into an Income or Expense entry.
+     *
+     * Creates a new Transaction tied back to this BankTransaction so the
+     * reconciliation row is automatically marked as matched. Used by the
+     * "Add as Income" / "Add as Expense" actions on the reconciliation page.
+     */
+    public function convert(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'type' => 'required|in:income,expense',
+            'category_id' => 'required|string|exists:categories,id',
+            'amount' => 'nullable|numeric|min:0.01',
+            'date' => 'nullable|date_format:Y-m-d',
+            'payment_method' => 'nullable|string|max:100',
+            'particulars' => 'nullable|string|max:1000',
+            'reference_no' => 'nullable|string|max:100',
+            'staff_id' => 'nullable|string|exists:staff,id',
+        ]);
+
+        $featureKey = $validated['type'] === 'income' ? 'income' : 'expenses';
+        if (!$request->user()->hasFeatureAccess($companyId, $featureKey, 'add')) {
+            return response()->json([
+                'message' => "You do not have permission to add {$featureKey} entries.",
+            ], 403);
+        }
+
+        $bankTransaction = BankTransaction::where('company_id', $companyId)
+            ->findOrFail($id);
+
+        if ($bankTransaction->is_matched) {
+            return response()->json([
+                'message' => 'This bank transaction has already been matched.',
+            ], 422);
+        }
+
+        // Default amount/date from the bank row when caller didn't override.
+        // Debit-side amounts naturally flow to expenses; credits to income.
+        $defaultAmount = $validated['type'] === 'income'
+            ? (float) $bankTransaction->credit
+            : (float) $bankTransaction->debit;
+        $amount = isset($validated['amount']) ? (float) $validated['amount'] : $defaultAmount;
+
+        if ($amount <= 0) {
+            return response()->json([
+                'message' => 'Amount must be greater than zero. The selected bank row has no '
+                    . ($validated['type'] === 'income' ? 'credit' : 'debit') . ' amount — enter one manually.',
+            ], 422);
+        }
+
+        if ($validated['type'] === 'expense') {
+            app(PaymentBalanceService::class)
+                ->assertSufficient($companyId, $validated['payment_method'] ?? null, $amount);
+        }
+
+        $transaction = DB::transaction(function () use ($bankTransaction, $validated, $amount, $companyId, $request) {
+            $txn = Transaction::create([
+                'company_id' => $companyId,
+                'type' => $validated['type'],
+                'amount' => $amount,
+                'category_id' => $validated['category_id'],
+                'date' => $validated['date'] ?? optional($bankTransaction->date)->format('Y-m-d'),
+                'payment_method' => $validated['payment_method'] ?? null,
+                'particulars' => $validated['particulars'] ?? $bankTransaction->description,
+                'reference_no' => $validated['reference_no'] ?? null,
+                'bank_account_id' => $bankTransaction->bank_account_id,
+                'bank_txn_id' => $bankTransaction->id,
+                'is_reconciled' => true,
+                'created_by_id' => $request->user()->id,
+                'source' => 'bank_reconciliation',
+                'source_id' => $bankTransaction->id,
+            ]);
+
+            $bankTransaction->update([
+                'is_matched' => true,
+                'matched_txn_id' => $txn->id,
+                'match_confidence' => 100,
+            ]);
+
+            return $txn;
+        });
+
+        $transaction->load('category', 'creator');
+
+        app(SlackNotifier::class)->notifyForCompanyId(
+            $companyId,
+            SlackNotifier::MODULE_TRANSACTIONS,
+            ucfirst($transaction->type) . ' created from bank reconciliation',
+            [
+                'Type' => $transaction->type,
+                'Amount' => number_format((float) $transaction->amount, 2),
+                'Date' => $transaction->date,
+                'Category' => optional($transaction->category)->name,
+                'Payment method' => $transaction->payment_method,
+                'Particulars' => $transaction->particulars,
+                'Created by' => $request->user()->name ?? $request->user()->email,
+            ]
+        );
+
+        $bankTransaction->load('importBatch', 'matchedTransaction');
+
+        return response()->json([
+            'transaction' => $transaction,
+            'bank_transaction' => $bankTransaction,
+        ], 201);
     }
 
     /**
