@@ -117,8 +117,10 @@ export default function BankReconciliationPage() {
     reference_no: '',
   });
 
-  const canAddIncome = can('income', 'add');
-  const canAddExpense = can('expenses', 'add');
+  // The convert endpoint is gated by `bank_recon,edit` on the backend, so we
+  // show the action buttons to anyone with that permission. The backend will
+  // still enforce income/expenses add-perms when creating the entry.
+  const canConvert = can('bank_recon', 'edit');
 
   useEffect(() => {
     if (featuresLoading) return;
@@ -551,30 +553,30 @@ export default function BankReconciliationPage() {
                               <span className="text-xs text-muted-foreground">—</span>
                             ) : (
                               <div className="flex justify-end gap-2">
-                                {canAddIncome && (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    className="h-8 px-2 text-emerald-700 hover:bg-emerald-50"
-                                    onClick={() => openConvert(t, 'income')}
-                                  >
-                                    <ArrowDownCircle className="mr-1 h-3.5 w-3.5" />
-                                    Income
-                                  </Button>
-                                )}
-                                {canAddExpense && (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    className="h-8 px-2 text-red-700 hover:bg-red-50"
-                                    onClick={() => openConvert(t, 'expense')}
-                                  >
-                                    <ArrowUpCircle className="mr-1 h-3.5 w-3.5" />
-                                    Expense
-                                  </Button>
-                                )}
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 px-2 text-emerald-700 hover:bg-emerald-50"
+                                  onClick={() => openConvert(t, 'income')}
+                                  disabled={!canConvert}
+                                  title={canConvert ? undefined : 'You do not have permission to edit reconciliation'}
+                                >
+                                  <ArrowDownCircle className="mr-1 h-3.5 w-3.5" />
+                                  Income
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 px-2 text-red-700 hover:bg-red-50"
+                                  onClick={() => openConvert(t, 'expense')}
+                                  disabled={!canConvert}
+                                  title={canConvert ? undefined : 'You do not have permission to edit reconciliation'}
+                                >
+                                  <ArrowUpCircle className="mr-1 h-3.5 w-3.5" />
+                                  Expense
+                                </Button>
                               </div>
                             )}
                           </td>
@@ -628,8 +630,8 @@ export default function BankReconciliationPage() {
                   >
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {canAddIncome && <SelectItem value="income">Income</SelectItem>}
-                      {canAddExpense && <SelectItem value="expense">Expense</SelectItem>}
+                      <SelectItem value="income">Income</SelectItem>
+                      <SelectItem value="expense">Expense</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
