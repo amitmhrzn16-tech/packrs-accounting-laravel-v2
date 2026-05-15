@@ -65,6 +65,14 @@ Route::middleware('throttle:auth')->group(function () {
     Route::post('/auth/staff/login', [StaffAuthController::class, 'login']);
 });
 
+// ===== MASTER DASHBOARD SNAPSHOT =====
+// Bearer-token-protected read-only endpoint consumed by the Master Dashboard.
+// Bypasses Sanctum + 2FA — auth is via a static shared secret in DASHBOARD_TOKEN
+// and tenant binding via ?company_id= or DASHBOARD_DEFAULT_COMPANY_ID env.
+Route::middleware([\App\Http\Middleware\DashboardTokenMiddleware::class, 'throttle:api-read'])
+    ->get('/dashboard/snapshot', \App\Http\Controllers\Api\DashboardSnapshotController::class)
+    ->name('dashboard.snapshot');
+
 // ===== RIDER (Staff guard) ROUTES =====
 Route::middleware('auth:staff')->group(function () {
     Route::get('/auth/staff/me', [StaffAuthController::class, 'me']);
