@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\AdvancePaymentController;
 use App\Http\Controllers\Api\AttendanceChangeRequestController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\DashboardSnapshotController;
 use App\Http\Controllers\Api\HrReportController;
 use App\Http\Controllers\Api\FiscalPeriodController;
 use App\Http\Controllers\Api\GlReportController;
@@ -55,6 +56,9 @@ use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\VendorController;
 use Illuminate\Support\Facades\Route;
+
+// Master dashboard snapshot (bearer-token protected via DASHBOARD_TOKEN env)
+Route::get('/dashboard/snapshot', DashboardSnapshotController::class);
 
 // ===== PUBLIC ROUTES =====
 Route::middleware('throttle:auth')->group(function () {
@@ -370,6 +374,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::middleware('throttle:api-write')->group(function () {
                     Route::post('/bank-accounts', [BankAccountController::class, 'store'])->middleware('feature:bank_recon,add');
                     Route::post('/bank-reconciliation/import', [BankReconciliationController::class, 'import'])->middleware('feature:bank_recon,add');
+                    Route::post('/bank-reconciliation/{id}/convert', [BankReconciliationController::class, 'convert'])->middleware('feature:bank_recon,edit');
                     Route::post('/cod-cashouts', [CodCashoutController::class, 'store'])->middleware('feature:cod_cashout,add');
                     Route::put('/cod-cashouts/{id}', [CodCashoutController::class, 'update'])->middleware('feature:cod_cashout,edit');
                     Route::delete('/cod-cashouts/{id}', [CodCashoutController::class, 'destroy'])->middleware('feature:cod_cashout,delete');

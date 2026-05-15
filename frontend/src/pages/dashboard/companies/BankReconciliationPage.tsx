@@ -8,6 +8,8 @@ import {
   CircleDashed,
   FileUp,
   Plus,
+  ArrowDownCircle,
+  ArrowUpCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
@@ -53,6 +55,22 @@ interface BankTransaction {
   is_matched: boolean;
 }
 
+interface Category {
+  id: string;
+  name: string;
+  type: 'income' | 'expense';
+}
+
+interface ConvertForm {
+  type: 'income' | 'expense';
+  category_id: string;
+  amount: string;
+  date: string;
+  payment_method: string;
+  particulars: string;
+  reference_no: string;
+}
+
 export default function BankReconciliationPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
@@ -86,6 +104,22 @@ export default function BankReconciliationPage() {
     opening_balance: '0',
   });
 
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [convertRow, setConvertRow] = useState<BankTransaction | null>(null);
+  const [convertSaving, setConvertSaving] = useState(false);
+  const [convertForm, setConvertForm] = useState<ConvertForm>({
+    type: 'expense',
+    category_id: '',
+    amount: '',
+    date: '',
+    payment_method: '',
+    particulars: '',
+    reference_no: '',
+  });
+
+  const canAddIncome = can('income', 'add');
+  const canAddExpense = can('expenses', 'add');
+
   useEffect(() => {
     if (featuresLoading) return;
     if (!canView) {
@@ -93,6 +127,7 @@ export default function BankReconciliationPage() {
       return;
     }
     loadAccounts();
+    loadCategories();
   }, [companyId, featuresLoading, canView]);
 
   useEffect(() => {
@@ -115,6 +150,18 @@ export default function BankReconciliationPage() {
       setAccounts(await fetchAllPages<any>(`/companies/${companyId}/bank-accounts`));
     } catch {
       // optional
+    }
+  }
+
+  async function loadCategories() {
+    try {
+      const [income, expense] = await Promise.all([
+        fetchAllPages<Category>(`/companies/${companyId}/categories`, { type: 'income' }),
+        fetchAllPages<Category>(`/companies/${companyId}/categories`, { type: 'expense' }),
+      ]);
+      setCategories([...income, ...expense]);
+    } catch {
+      // optional — convert dialog will show no categories
     }
   }
 
@@ -205,6 +252,66 @@ export default function BankReconciliationPage() {
       setBankSaving(false);
     }
   }
+
+  function openConvert(row: BankTransaction, type: 'income' | 'expense') {
+    const defaultAmount = type === 'income' ? Number(row.credit) : Number(row.debit);
+    setConvertRow(row);
+    setConvertForm({
+      type,
+      category_id: '',
+      amount: defaultAmount > 0 ? String(defaultAmount) : '',
+      date: row.date ? String(row.date).slice(0, 10) : '',
+      payment_method: '',
+      particulars: row.description ?? '',
+      reference_no: '',
+    });
+  }
+
+  function closeConvert() {
+    if (convertSaving) return;
+    setConvertRow(null);
+  }
+
+  async function handleConvert(e: React.FormEvent) {
+    e.preventDefault();
+    if (!convertRow) return;
+    if (!convertForm.category_id) {
+      toast.error('Please select a category');
+      return;
+    }
+    const amt = parseFloat(convertForm.amount);
+    if (!amt || amt <= 0) {
+      toast.error('Amount must be greater than zero');
+      return;
+    }
+    try {
+      setConvertSaving(true);
+      await api.post(
+        `/companies/${companyId}/bank-reconciliation/${convertRow.id}/convert`,
+        {
+          type: convertForm.type,
+          category_id: convertForm.category_id,
+          amount: amt,
+          date: convertForm.date || undefined,
+          payment_method: convertForm.payment_method || undefined,
+          particulars: convertForm.particulars || undefined,
+          reference_no: convertForm.reference_no || undefined,
+        },
+      );
+      toast.success(`${convertForm.type === 'income' ? 'Income' : 'Expense'} entry created`);
+      setConvertRow(null);
+      await loadTransactions();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to create entry');
+    } finally {
+      setConvertSaving(false);
+    }
+  }
+
+  const filteredCategories = useMemo(
+    () => categories.filter((c) => c.type === convertForm.type),
+    [categories, convertForm.type],
+  );
 
   function onDrop(e: React.DragEvent<HTMLDivElement>) {
     e.preventDefault();
@@ -413,6 +520,7 @@ export default function BankReconciliationPage() {
                         <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Credit</th>
                         <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Balance</th>
                         <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Match</th>
+                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -438,6 +546,38 @@ export default function BankReconciliationPage() {
                               </Badge>
                             )}
                           </td>
+                          <td className="py-3 px-3 text-right">
+                            {t.is_matched ? (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            ) : (
+                              <div className="flex justify-end gap-2">
+                                {canAddIncome && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-8 px-2 text-emerald-700 hover:bg-emerald-50"
+                                    onClick={() => openConvert(t, 'income')}
+                                  >
+                                    <ArrowDownCircle className="mr-1 h-3.5 w-3.5" />
+                                    Income
+                                  </Button>
+                                )}
+                                {canAddExpense && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-8 px-2 text-red-700 hover:bg-red-50"
+                                    onClick={() => openConvert(t, 'expense')}
+                                  >
+                                    <ArrowUpCircle className="mr-1 h-3.5 w-3.5" />
+                                    Expense
+                                  </Button>
+                                )}
+                              </div>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -455,6 +595,127 @@ export default function BankReconciliationPage() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      <Dialog open={!!convertRow} onOpenChange={(o) => { if (!o) closeConvert(); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Add as {convertForm.type === 'income' ? 'Income' : 'Expense'}
+            </DialogTitle>
+          </DialogHeader>
+          {convertRow && (
+            <form onSubmit={handleConvert} className="space-y-4">
+              <div className="rounded-md border bg-muted/40 p-3 text-sm space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Bank row</span>
+                  <span>{formatDate(convertRow.date)}</span>
+                </div>
+                <div className="truncate"><strong>{convertRow.description || '—'}</strong></div>
+                <div className="flex justify-between text-xs text-muted-foreground">
+                  <span>Debit: {Number(convertRow.debit) ? formatCurrency(Number(convertRow.debit)) : '—'}</span>
+                  <span>Credit: {Number(convertRow.credit) ? formatCurrency(Number(convertRow.credit)) : '—'}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Type</Label>
+                  <Select
+                    value={convertForm.type}
+                    onValueChange={(v: 'income' | 'expense') =>
+                      setConvertForm({ ...convertForm, type: v, category_id: '' })
+                    }
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {canAddIncome && <SelectItem value="income">Income</SelectItem>}
+                      {canAddExpense && <SelectItem value="expense">Expense</SelectItem>}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Amount</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={convertForm.amount}
+                    onChange={(e) => setConvertForm({ ...convertForm, amount: e.target.value })}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Category</Label>
+                  <Select
+                    value={convertForm.category_id}
+                    onValueChange={(v) => setConvertForm({ ...convertForm, category_id: v })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder={filteredCategories.length ? 'Select category' : `No ${convertForm.type} categories`} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {filteredCategories.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Date</Label>
+                  <Input
+                    type="date"
+                    value={convertForm.date}
+                    onChange={(e) => setConvertForm({ ...convertForm, date: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Payment Method</Label>
+                  <PaymentMethodSelect
+                    companyId={companyId}
+                    value={convertForm.payment_method}
+                    onChange={(v) => setConvertForm({ ...convertForm, payment_method: v })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Reference No.</Label>
+                  <Input
+                    value={convertForm.reference_no}
+                    onChange={(e) => setConvertForm({ ...convertForm, reference_no: e.target.value })}
+                    placeholder="Optional"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label>Particulars</Label>
+                <Input
+                  value={convertForm.particulars}
+                  onChange={(e) => setConvertForm({ ...convertForm, particulars: e.target.value })}
+                  placeholder="Defaults to bank description"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" onClick={closeConvert} disabled={convertSaving}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={convertSaving}>
+                  {convertSaving ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : null}
+                  {convertSaving ? 'Saving...' : `Add as ${convertForm.type === 'income' ? 'Income' : 'Expense'}`}
+                </Button>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={bankModalOpen} onOpenChange={setBankModalOpen}>
         <DialogContent>
