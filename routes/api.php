@@ -383,6 +383,7 @@ Route::middleware('auth:sanctum')->group(function () {
                     Route::post('/bank-accounts', [BankAccountController::class, 'store'])->middleware('feature:bank_recon,add');
                     Route::post('/bank-reconciliation/import', [BankReconciliationController::class, 'import'])->middleware('feature:bank_recon,add');
                     Route::post('/bank-reconciliation/{id}/convert', [BankReconciliationController::class, 'convert'])->middleware('feature:bank_recon,edit');
+                    Route::post('/bank-reconciliation/remove-duplicates', [BankReconciliationController::class, 'removeDuplicates'])->middleware('feature:bank_recon,delete');
                     Route::post('/cod-cashouts', [CodCashoutController::class, 'store'])->middleware('feature:cod_cashout,add');
                     Route::put('/cod-cashouts/{id}', [CodCashoutController::class, 'update'])->middleware('feature:cod_cashout,edit');
                     Route::delete('/cod-cashouts/{id}', [CodCashoutController::class, 'destroy'])->middleware('feature:cod_cashout,delete');
