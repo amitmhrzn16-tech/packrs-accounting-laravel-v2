@@ -10,6 +10,7 @@ import {
   Plus,
   ArrowDownCircle,
   ArrowUpCircle,
+  Copy,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
@@ -121,6 +122,8 @@ export default function BankReconciliationPage() {
   // show the action buttons to anyone with that permission. The backend will
   // still enforce income/expenses add-perms when creating the entry.
   const canConvert = can('bank_recon', 'edit');
+  const canDelete = can('bank_recon', 'delete');
+  const [dedupRunning, setDedupRunning] = useState(false);
 
   useEffect(() => {
     if (featuresLoading) return;
@@ -310,6 +313,34 @@ export default function BankReconciliationPage() {
     }
   }
 
+  async function handleRemoveDuplicates() {
+    const scoped = filters.bank_account_id !== 'all';
+    const confirmMsg = scoped
+      ? 'Remove duplicate unmatched transactions for the selected bank account? Matched rows are preserved.'
+      : 'Remove duplicate unmatched transactions across all bank accounts? Matched rows are preserved.';
+    if (!window.confirm(confirmMsg)) return;
+    try {
+      setDedupRunning(true);
+      const payload: Record<string, string> = {};
+      if (scoped) payload.bank_account_id = filters.bank_account_id;
+      const res = await api.post(
+        `/companies/${companyId}/bank-reconciliation/remove-duplicates`,
+        payload,
+      );
+      const count = res.data?.deleted_count ?? 0;
+      if (count === 0) {
+        toast.info('No duplicates found');
+      } else {
+        toast.success(`Removed ${count} duplicate transaction${count === 1 ? '' : 's'}`);
+        await loadTransactions();
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to remove duplicates');
+    } finally {
+      setDedupRunning(false);
+    }
+  }
+
   const filteredCategories = useMemo(
     () => categories.filter((c) => c.type === convertForm.type),
     [categories, convertForm.type],
@@ -435,6 +466,31 @@ export default function BankReconciliationPage() {
         <TabsContent value="reconciliation">
           <Card>
             <CardContent className="pt-6">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold">Reconcile Transactions</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Click <strong>Income</strong> or <strong>Expense</strong> on a pending row to add an entry directly.
+                  </p>
+                </div>
+                {canDelete && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleRemoveDuplicates}
+                    disabled={dedupRunning || transactions.length === 0}
+                  >
+                    {dedupRunning ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Copy className="mr-2 h-4 w-4" />
+                    )}
+                    {dedupRunning ? 'Cleaning...' : 'Remove Duplicates'}
+                  </Button>
+                )}
+              </div>
+
               <div className="mb-4 space-y-2">
                 <Label>Payment Method</Label>
                 <PaymentMethodSelect

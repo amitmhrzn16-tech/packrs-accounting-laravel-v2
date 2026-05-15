@@ -301,6 +301,71 @@ class BankReconciliationController extends Controller
     }
 
     /**
+     * Find and delete duplicate unmatched bank transactions.
+     *
+     * Duplicates are rows that share the same (bank_account_id, date, debit,
+     * credit, description). For each duplicate group we keep the earliest
+     * created row and delete the rest. Matched rows are never touched, even
+     * if they appear to be duplicates — they're tied to real Transactions.
+     */
+    public function removeDuplicates(Request $request, $companyId)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'bank_account_id' => 'nullable|string',
+        ]);
+
+        $query = BankTransaction::where('company_id', $companyId)
+            ->where('is_matched', false);
+        if (!empty($validated['bank_account_id'])) {
+            $query->where('bank_account_id', $validated['bank_account_id']);
+        }
+
+        // Group by the natural key. Trim and lowercase the description so
+        // whitespace and casing variations don't hide duplicates.
+        $rows = $query->orderBy('created_at', 'asc')->get([
+            'id', 'bank_account_id', 'date', 'debit', 'credit', 'description', 'created_at',
+        ]);
+
+        $seen = [];
+        $toDelete = [];
+        foreach ($rows as $r) {
+            $key = implode('|', [
+                (string) $r->bank_account_id,
+                optional($r->date)->format('Y-m-d') ?? '',
+                number_format((float) $r->debit, 2, '.', ''),
+                number_format((float) $r->credit, 2, '.', ''),
+                strtolower(trim((string) ($r->description ?? ''))),
+            ]);
+            if (isset($seen[$key])) {
+                $toDelete[] = $r->id;
+            } else {
+                $seen[$key] = $r->id;
+            }
+        }
+
+        if (empty($toDelete)) {
+            return response()->json([
+                'message' => 'No duplicates found.',
+                'deleted_count' => 0,
+            ]);
+        }
+
+        $deleted = BankTransaction::where('company_id', $companyId)
+            ->where('is_matched', false)
+            ->whereIn('id', $toDelete)
+            ->delete();
+
+        return response()->json([
+            'message' => "Removed {$deleted} duplicate transaction(s).",
+            'deleted_count' => $deleted,
+        ]);
+    }
+
+    /**
      * Unmatch a bank transaction.
      */
     public function unmatch(Request $request, $companyId, $id)
