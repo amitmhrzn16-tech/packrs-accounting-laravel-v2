@@ -54,30 +54,41 @@ interface PayrollVsAttendance {
   rows: PayrollVsAttendanceRow[];
 }
 
-function currentMonth() {
+function currentMonthStart(): string {
   const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1)).toISOString().slice(0, 10);
+}
+
+function currentMonthEnd(): string {
+  const d = new Date();
+  return new Date(Date.UTC(d.getFullYear(), d.getMonth() + 1, 0)).toISOString().slice(0, 10);
 }
 
 export default function HrReportsPage() {
   const { companyId } = useParams<{ companyId: string }>();
-  const [month, setMonth] = useState<string>(currentMonth());
+  const [startDate, setStartDate] = useState<string>(currentMonthStart());
+  const [endDate, setEndDate] = useState<string>(currentMonthEnd());
   const [filter, setFilter] = useState<'all' | 'staff' | 'rider'>('all');
   const [attendance, setAttendance] = useState<AttendanceSummary | null>(null);
   const [leaves, setLeaves] = useState<LeaveSummary | null>(null);
   const [pva, setPva] = useState<PayrollVsAttendance | null>(null);
   const [loading, setLoading] = useState(false);
 
+  // Human label used in empty-state copy + CSV filename
+  const rangeLabel = startDate === endDate ? startDate : `${startDate} → ${endDate}`;
+
   useEffect(() => {
-    if (!companyId || !month) return;
+    if (!companyId || !startDate || !endDate) return;
+    if (endDate < startDate) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
       try {
+        const params = { start_date: startDate, end_date: endDate };
         const [a, l, p] = await Promise.all([
-          api.get(`/companies/${companyId}/attendance/summary`, { params: { month } }),
-          api.get(`/companies/${companyId}/hr/leave-summary`, { params: { month } }),
-          api.get(`/companies/${companyId}/hr/payroll-vs-attendance`, { params: { month } }),
+          api.get(`/companies/${companyId}/attendance/summary`, { params }),
+          api.get(`/companies/${companyId}/hr/leave-summary`, { params }),
+          api.get(`/companies/${companyId}/hr/payroll-vs-attendance`, { params }),
         ]);
         if (cancelled) return;
         setAttendance(a.data);
@@ -90,7 +101,7 @@ export default function HrReportsPage() {
     return () => {
       cancelled = true;
     };
-  }, [companyId, month]);
+  }, [companyId, startDate, endDate]);
 
   const filteredRows = useMemo(() => {
     if (!attendance) return [];
@@ -163,7 +174,7 @@ export default function HrReportsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `attendance-${month}.csv`;
+    a.download = `attendance-${startDate}_to_${endDate}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -179,7 +190,7 @@ export default function HrReportsPage() {
           <div>
             <h2 className="text-2xl font-bold">HR Reports</h2>
             <p className="text-sm text-purple-100">
-              Attendance, leaves, and payroll-vs-attendance for the selected month.
+              Attendance, leaves, and payroll-vs-attendance for the selected date range.
             </p>
           </div>
         </div>
@@ -195,16 +206,57 @@ export default function HrReportsPage() {
       {/* Controls */}
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-100 bg-white p-4 shadow">
         <div>
-          <Label htmlFor="month" className="text-xs">
-            Month
+          <Label htmlFor="start_date" className="text-xs">
+            From
           </Label>
           <Input
-            id="month"
-            type="month"
-            value={month}
-            onChange={(e) => setMonth(e.target.value)}
-            className="mt-1 w-40"
+            id="start_date"
+            type="date"
+            value={startDate}
+            max={endDate || undefined}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="mt-1 w-44"
           />
+        </div>
+        <div>
+          <Label htmlFor="end_date" className="text-xs">
+            To
+          </Label>
+          <Input
+            id="end_date"
+            type="date"
+            value={endDate}
+            min={startDate || undefined}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="mt-1 w-44"
+          />
+        </div>
+        <div className="flex gap-2 pb-px">
+          <button
+            type="button"
+            onClick={() => {
+              setStartDate(currentMonthStart());
+              setEndDate(currentMonthEnd());
+            }}
+            className="rounded-md border border-gray-300 px-2 py-1.5 text-xs text-gray-700 hover:bg-gray-50"
+          >
+            This month
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const d = new Date();
+              const start = new Date(Date.UTC(d.getFullYear(), d.getMonth() - 1, 1))
+                .toISOString().slice(0, 10);
+              const end = new Date(Date.UTC(d.getFullYear(), d.getMonth(), 0))
+                .toISOString().slice(0, 10);
+              setStartDate(start);
+              setEndDate(end);
+            }}
+            className="rounded-md border border-gray-300 px-2 py-1.5 text-xs text-gray-700 hover:bg-gray-50"
+          >
+            Last month
+          </button>
         </div>
 
         <div className="ml-auto flex overflow-hidden rounded-lg border border-gray-300 text-sm">
@@ -224,6 +276,11 @@ export default function HrReportsPage() {
           ))}
         </div>
       </div>
+      {endDate && startDate && endDate < startDate && (
+        <p className="text-sm text-rose-600">
+          "To" date must be on or after "From" date.
+        </p>
+      )}
 
       {loading && <div className="text-sm text-gray-500">Loading...</div>}
 
@@ -268,7 +325,7 @@ export default function HrReportsPage() {
                   {filteredRows.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="p-6 text-center text-gray-500">
-                        No attendance data for {month}.
+                        No attendance data for {rangeLabel}.
                       </td>
                     </tr>
                   ) : (
@@ -353,7 +410,7 @@ export default function HrReportsPage() {
                     </li>
                   ))}
                 {(!leaves || Object.keys(leaves.by_type).length === 0) && (
-                  <li className="text-gray-500">No leaves in {month}.</li>
+                  <li className="text-gray-500">No leaves in {rangeLabel}.</li>
                 )}
               </ul>
             </Card>
@@ -372,7 +429,7 @@ export default function HrReportsPage() {
             <Card className="p-4 lg:col-span-1">
               <h3 className="text-sm font-semibold">Total leave requests</h3>
               <div className="mt-2 text-3xl font-bold">{leaves?.total ?? 0}</div>
-              <div className="mt-1 text-xs text-gray-500">in {month}</div>
+              <div className="mt-1 text-xs text-gray-500">in {rangeLabel}</div>
             </Card>
           </div>
           <Card className="mt-4 overflow-hidden p-0">
@@ -459,7 +516,7 @@ export default function HrReportsPage() {
                   {(!pva || pva.rows.length === 0) && (
                     <tr>
                       <td colSpan={7} className="p-6 text-center text-gray-500">
-                        No data for {month}.
+                        No data for {rangeLabel}.
                       </td>
                     </tr>
                   )}

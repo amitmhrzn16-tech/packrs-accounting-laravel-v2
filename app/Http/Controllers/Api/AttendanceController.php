@@ -243,13 +243,25 @@ class AttendanceController extends Controller
         }
 
         $validated = $request->validate([
-            'month' => ['required', 'date_format:Y-m'],
+            // Either pass `month=YYYY-MM` (legacy) or explicit `start_date`/`end_date`.
+            'month' => ['nullable', 'date_format:Y-m', 'required_without_all:start_date,end_date'],
+            'start_date' => ['nullable', 'date_format:Y-m-d', 'required_with:end_date'],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'required_with:start_date', 'after_or_equal:start_date'],
             'staff_id' => ['nullable', 'string'],
         ]);
 
-        [$year, $month] = explode('-', $validated['month']);
-        $start = Carbon::createFromDate((int) $year, (int) $month, 1)->startOfMonth();
-        $end = (clone $start)->endOfMonth();
+        if (! empty($validated['start_date'])) {
+            $start = Carbon::parse($validated['start_date'])->startOfDay();
+            $end = Carbon::parse($validated['end_date'])->startOfDay();
+        } else {
+            [$year, $month] = explode('-', $validated['month']);
+            $start = Carbon::createFromDate((int) $year, (int) $month, 1)->startOfMonth();
+            $end = (clone $start)->endOfMonth();
+        }
+
+        // Inclusive day count for the selected window — used as the working-day
+        // denominator so per-day rate scales with the range the user picked.
+        $rangeDays = $start->diffInDays($end) + 1;
 
         $query = Attendance::where('company_id', $companyId)
             ->whereBetween('date', [$start->toDateString(), $end->toDateString()]);
@@ -279,7 +291,7 @@ class AttendanceController extends Controller
                 'weekend' => $records->where('status', 'weekend')->count(),
             ];
             $paidDays = (float) $records->sum('paid_factor');
-            $workingDays = $start->daysInMonth;
+            $workingDays = $rangeDays;
             $perDayRate = $workingDays > 0 ? round(((float) $staff->salary) / $workingDays, 2) : 0;
             $expectedPaid = round($paidDays * $perDayRate, 2);
             $unpaidDays = round(max(0, $workingDays - $paidDays - $counts['weekend'] - $counts['holiday']), 2);
@@ -298,8 +310,11 @@ class AttendanceController extends Controller
         }
 
         return response()->json([
-            'month' => $validated['month'],
+            'month' => $validated['month'] ?? $start->format('Y-m'),
+            'start_date' => $start->toDateString(),
+            'end_date' => $end->toDateString(),
             'days_in_month' => $start->daysInMonth,
+            'days_in_range' => $rangeDays,
             'rows' => $result,
         ]);
     }

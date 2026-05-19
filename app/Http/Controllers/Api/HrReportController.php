@@ -80,18 +80,26 @@ class HrReportController extends Controller
         }
 
         $validated = $request->validate([
-            'month' => ['required', 'date_format:Y-m'],
+            'month' => ['nullable', 'date_format:Y-m', 'required_without_all:start_date,end_date'],
+            'start_date' => ['nullable', 'date_format:Y-m-d', 'required_with:end_date'],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'required_with:start_date', 'after_or_equal:start_date'],
         ]);
 
-        [$year, $month] = explode('-', $validated['month']);
-        $start = Carbon::createFromDate((int) $year, (int) $month, 1)->startOfMonth();
-        $end = (clone $start)->endOfMonth();
+        if (! empty($validated['start_date'])) {
+            $start = Carbon::parse($validated['start_date'])->startOfDay();
+            $end = Carbon::parse($validated['end_date'])->startOfDay();
+        } else {
+            [$year, $month] = explode('-', $validated['month']);
+            $start = Carbon::createFromDate((int) $year, (int) $month, 1)->startOfMonth();
+            $end = (clone $start)->endOfMonth();
+        }
 
         $rows = LeaveRequest::with('staff:id,name')
             ->where('company_id', $companyId)
             ->where(function ($q) use ($start, $end) {
-                $q->whereBetween('start_date', [$start->toDateString(), $end->toDateString()])
-                    ->orWhereBetween('end_date', [$start->toDateString(), $end->toDateString()]);
+                // A leave request counts if its range overlaps the window.
+                $q->where('start_date', '<=', $end->toDateString())
+                    ->where('end_date', '>=', $start->toDateString());
             })
             ->get();
 
@@ -115,7 +123,9 @@ class HrReportController extends Controller
         }
 
         return response()->json([
-            'month' => $validated['month'],
+            'month' => $validated['month'] ?? $start->format('Y-m'),
+            'start_date' => $start->toDateString(),
+            'end_date' => $end->toDateString(),
             'total' => $rows->count(),
             'by_type' => $byType,
             'by_status' => $byStatus,
@@ -135,12 +145,21 @@ class HrReportController extends Controller
         }
 
         $validated = $request->validate([
-            'month' => ['required', 'date_format:Y-m'],
+            'month' => ['nullable', 'date_format:Y-m', 'required_without_all:start_date,end_date'],
+            'start_date' => ['nullable', 'date_format:Y-m-d', 'required_with:end_date'],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'required_with:start_date', 'after_or_equal:start_date'],
         ]);
 
-        [$year, $month] = explode('-', $validated['month']);
-        $start = Carbon::createFromDate((int) $year, (int) $month, 1)->startOfMonth();
-        $end = (clone $start)->endOfMonth();
+        if (! empty($validated['start_date'])) {
+            $start = Carbon::parse($validated['start_date'])->startOfDay();
+            $end = Carbon::parse($validated['end_date'])->startOfDay();
+        } else {
+            [$year, $month] = explode('-', $validated['month']);
+            $start = Carbon::createFromDate((int) $year, (int) $month, 1)->startOfMonth();
+            $end = (clone $start)->endOfMonth();
+        }
+
+        $rangeDays = $start->diffInDays($end) + 1;
 
         $staff = Staff::where('company_id', $companyId)->where('is_active', true)
             ->orderBy('name')->get(['id', 'name', 'salary']);
@@ -150,8 +169,21 @@ class HrReportController extends Controller
             ->get()
             ->groupBy('staff_id');
 
+        // A SalaryPayment counts when its period overlaps the window. Falls
+        // back to the legacy `month` field for rows that pre-date the
+        // period_start/period_end columns.
         $salaries = SalaryPayment::where('company_id', $companyId)
-            ->where('month', $validated['month'])
+            ->where(function ($q) use ($start, $end) {
+                $q->where(function ($q2) use ($start, $end) {
+                    $q2->whereNotNull('period_start')
+                        ->where('period_start', '<=', $end->toDateString())
+                        ->where('period_end', '>=', $start->toDateString());
+                })->orWhere(function ($q2) use ($start, $end) {
+                    $q2->whereNull('period_start')
+                        ->where('month', '>=', $start->format('Y-m'))
+                        ->where('month', '<=', $end->format('Y-m'));
+                });
+            })
             ->get()
             ->keyBy('staff_id');
 
@@ -164,7 +196,7 @@ class HrReportController extends Controller
         foreach ($staff as $s) {
             $records = $attendance->get($s->id, collect());
             $paidFactor = (float) $records->sum('paid_factor');
-            $workingDays = $start->daysInMonth;
+            $workingDays = $rangeDays;
             $perDay = $workingDays > 0 ? round(((float) $s->salary) / $workingDays, 2) : 0;
             $payable = round($paidFactor * $perDay, 2);
 
@@ -185,7 +217,10 @@ class HrReportController extends Controller
         }
 
         return response()->json([
-            'month' => $validated['month'],
+            'month' => $validated['month'] ?? $start->format('Y-m'),
+            'start_date' => $start->toDateString(),
+            'end_date' => $end->toDateString(),
+            'days_in_range' => $rangeDays,
             'totals' => $totals,
             'rows' => $rows,
         ]);
