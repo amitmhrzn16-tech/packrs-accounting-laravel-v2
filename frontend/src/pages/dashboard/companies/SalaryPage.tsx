@@ -94,6 +94,23 @@ function currentMonth() {
 
 const today = () => new Date().toISOString().split('T')[0];
 
+function monthStart(month: string): string {
+  return `${month}-01`;
+}
+
+function monthEnd(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().split('T')[0];
+}
+
+function daysBetween(start: string, end: string): number {
+  if (!start || !end) return 0;
+  const s = new Date(start).getTime();
+  const e = new Date(end).getTime();
+  if (Number.isNaN(s) || Number.isNaN(e) || e < s) return 0;
+  return Math.round((e - s) / 86400000) + 1;
+}
+
 const DEFAULT_DEDUCTIONS: LineItem[] = [
   { label: 'Leave', amount: '0' },
   { label: 'SSF', amount: '0' },
@@ -145,6 +162,8 @@ export default function SalaryPage() {
   const emptyForm = {
     staff_id: '',
     month: currentMonth(),
+    period_start: monthStart(currentMonth()),
+    period_end: monthEnd(currentMonth()),
     base_salary: '',
     payment_method: 'cash',
     reference_no: '',
@@ -282,7 +301,13 @@ export default function SalaryPage() {
 
   function openCreate() {
     setEditingId(null);
-    setForm({ ...emptyForm, month: filters.month, paid_date: today() });
+    setForm({
+      ...emptyForm,
+      month: filters.month,
+      period_start: monthStart(filters.month),
+      period_end: monthEnd(filters.month),
+      paid_date: today(),
+    });
     setDeductionsState(
       companyDefaults.deductions.length ? [...companyDefaults.deductions] : [...DEFAULT_DEDUCTIONS]
     );
@@ -296,9 +321,13 @@ export default function SalaryPage() {
 
   function openEdit(s: Salary) {
     setEditingId(s.id);
+    const start = (s as any).period_start ?? monthStart(s.month);
+    const end = (s as any).period_end ?? monthEnd(s.month);
     setForm({
       staff_id: String(s.staff_id),
       month: s.month,
+      period_start: typeof start === 'string' ? start.slice(0, 10) : start,
+      period_end: typeof end === 'string' ? end.slice(0, 10) : end,
       base_salary: String(s.base_salary),
       payment_method: s.payment_method ?? 'cash',
       reference_no: s.reference_no ?? '',
@@ -354,9 +383,22 @@ export default function SalaryPage() {
           .map((r) => ({ label: r.label.trim(), amount: parseFloat(r.amount) || 0 }))
           .filter((r) => r.label !== '' && r.amount > 0);
 
+      if (!form.period_start || !form.period_end) {
+        toast.error('Please select a payout period (from and to dates)');
+        setSaving(false);
+        return;
+      }
+      if (form.period_end < form.period_start) {
+        toast.error('"To" date must be on or after "From" date');
+        setSaving(false);
+        return;
+      }
+
       const payload: Record<string, unknown> = {
         staff_id: form.staff_id,
         month: form.month,
+        period_start: form.period_start,
+        period_end: form.period_end,
         base_salary: parseFloat(form.base_salary),
         bonus: computedBonus,
         deductions: computedDeductions,
@@ -422,11 +464,14 @@ export default function SalaryPage() {
     try {
       setBulkSaving(true);
       let ok = 0;
+      let skipped = 0;
       for (const s of pending) {
         try {
           await api.post(`/companies/${companyId}/salary-payments`, {
             staff_id: String(s.id),
             month: filters.month,
+            period_start: monthStart(filters.month),
+            period_end: monthEnd(filters.month),
             base_salary: Number(s.salary ?? 0),
             bonus: 0,
             deductions: 0,
@@ -434,11 +479,15 @@ export default function SalaryPage() {
             status: 'pending',
           });
           ok += 1;
-        } catch {
-          /* continue on individual failures */
+        } catch (err: any) {
+          // Already-paid duplicates aren't a hard failure for a bulk run.
+          if (err?.response?.data?.error_code === 'SALARY_PERIOD_OVERLAP') {
+            skipped += 1;
+          }
         }
       }
-      toast.success(`${ok}/${pending.length} salary entries created.`);
+      const skippedMsg = skipped > 0 ? ` (${skipped} skipped — already paid for that period)` : '';
+      toast.success(`${ok}/${pending.length} salary entries created${skippedMsg}.`);
       await loadData();
     } finally {
       setBulkSaving(false);
@@ -774,11 +823,58 @@ export default function SalaryPage() {
                 <Input
                   type="month"
                   value={form.month}
-                  onChange={(e) => setForm({ ...form, month: e.target.value })}
+                  onChange={(e) => {
+                    const m = e.target.value;
+                    setForm({
+                      ...form,
+                      month: m,
+                      period_start: monthStart(m),
+                      period_end: monthEnd(m),
+                    });
+                  }}
+                  required
+                />
+                <p className="text-xs text-muted-foreground">
+                  Changing the month resets the date range below.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Payout Period — From</Label>
+                <Input
+                  type="date"
+                  value={form.period_start}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      period_start: e.target.value,
+                      month: e.target.value ? e.target.value.slice(0, 7) : form.month,
+                    })
+                  }
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Payout Period — To</Label>
+                <Input
+                  type="date"
+                  value={form.period_end}
+                  min={form.period_start || undefined}
+                  onChange={(e) => setForm({ ...form, period_end: e.target.value })}
                   required
                 />
               </div>
             </div>
+            {form.period_start && form.period_end && (
+              <p className="text-xs text-muted-foreground">
+                Calculating salary for{' '}
+                <strong>{daysBetween(form.period_start, form.period_end)} day(s)</strong>.
+                Each staff member can have a different period — duplicates for the same staff/range are blocked.
+              </p>
+            )}
+
             <div className="space-y-2">
               <Label>Gross Amount</Label>
               <Input
