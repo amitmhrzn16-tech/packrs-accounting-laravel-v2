@@ -80,7 +80,11 @@ class SalaryPaymentController extends Controller
 
         $validated = $request->validate([
             'staff_id' => 'required|string|exists:staff,id',
-            'month' => 'required|date_format:Y-m',
+            // `month` is still accepted for backward compatibility, but callers
+            // should send `period_start` + `period_end` for explicit ranges.
+            'month' => 'nullable|date_format:Y-m',
+            'period_start' => 'nullable|date_format:Y-m-d|required_without:month',
+            'period_end' => 'nullable|date_format:Y-m-d|required_without:month|after_or_equal:period_start',
             'base_salary' => 'required|numeric|min:0',
             'bonus' => 'nullable|numeric|min:0',
             'deductions' => 'nullable|numeric|min:0',
@@ -99,6 +103,47 @@ class SalaryPaymentController extends Controller
             'deduction_lines.*.label' => 'required_with:deduction_lines|string|max:100',
             'deduction_lines.*.amount' => 'required_with:deduction_lines|numeric|min:0',
         ]);
+
+        // Normalise period + month so we have all three even if the caller only
+        // sent one of them. Range overrides month if both arrive.
+        if (!empty($validated['period_start'])) {
+            $start = Carbon::parse($validated['period_start']);
+            $end = Carbon::parse($validated['period_end']);
+            $validated['month'] = $start->format('Y-m');
+        } else {
+            $start = Carbon::parse($validated['month'] . '-01')->startOfMonth();
+            $end = $start->copy()->endOfMonth();
+            $validated['period_start'] = $start->toDateString();
+            $validated['period_end'] = $end->toDateString();
+        }
+
+        // Reject overlapping periods for the same staff. A new range is a
+        // duplicate if any existing entry's period overlaps it
+        // (existing.period_start <= new.period_end AND
+        //  existing.period_end   >= new.period_start).
+        $clash = SalaryPayment::where('company_id', $companyId)
+            ->where('staff_id', $validated['staff_id'])
+            ->where('status', '!=', 'rejected')
+            ->where('period_start', '<=', $end->toDateString())
+            ->where('period_end', '>=', $start->toDateString())
+            ->with('staff:id,name')
+            ->first();
+
+        if ($clash) {
+            $staffName = optional($clash->staff)->name ?? 'this staff member';
+            $existingRange = optional($clash->period_start)->format('Y-m-d') . ' → '
+                . optional($clash->period_end)->format('Y-m-d');
+            return response()->json([
+                'message' => "Already paid/generated for {$staffName} for {$existingRange}. Pick a different period.",
+                'error_code' => 'SALARY_PERIOD_OVERLAP',
+                'conflict' => [
+                    'id' => $clash->id,
+                    'period_start' => optional($clash->period_start)->toDateString(),
+                    'period_end' => optional($clash->period_end)->toDateString(),
+                    'status' => $clash->status,
+                ],
+            ], 422);
+        }
 
         $recoveries = $validated['advance_recoveries'] ?? [];
         unset($validated['advance_recoveries']);
@@ -204,6 +249,8 @@ class SalaryPaymentController extends Controller
         $validated = $request->validate([
             'staff_id' => 'sometimes|required|string|exists:staff,id',
             'month' => 'sometimes|required|date_format:Y-m',
+            'period_start' => 'sometimes|nullable|date_format:Y-m-d',
+            'period_end' => 'sometimes|nullable|date_format:Y-m-d|after_or_equal:period_start',
             'base_salary' => 'sometimes|required|numeric|min:0',
             'bonus' => 'sometimes|nullable|numeric|min:0',
             'deductions' => 'sometimes|nullable|numeric|min:0',
@@ -219,6 +266,52 @@ class SalaryPaymentController extends Controller
             'deduction_lines.*.label' => 'required_with:deduction_lines|string|max:100',
             'deduction_lines.*.amount' => 'required_with:deduction_lines|numeric|min:0',
         ]);
+
+        // If the caller is changing the period, run the same overlap guard as
+        // on create — but ignore the row being edited.
+        $rangeChanging = array_key_exists('period_start', $validated)
+            || array_key_exists('period_end', $validated)
+            || array_key_exists('month', $validated)
+            || array_key_exists('staff_id', $validated);
+
+        if ($rangeChanging) {
+            $start = !empty($validated['period_start'])
+                ? Carbon::parse($validated['period_start'])
+                : ($salaryPayment->period_start
+                    ? Carbon::parse($salaryPayment->period_start)
+                    : Carbon::parse(($validated['month'] ?? $salaryPayment->month) . '-01')->startOfMonth());
+            $end = !empty($validated['period_end'])
+                ? Carbon::parse($validated['period_end'])
+                : ($salaryPayment->period_end
+                    ? Carbon::parse($salaryPayment->period_end)
+                    : $start->copy()->endOfMonth());
+            $staffId = $validated['staff_id'] ?? $salaryPayment->staff_id;
+
+            $clash = SalaryPayment::where('company_id', $companyId)
+                ->where('staff_id', $staffId)
+                ->where('id', '!=', $salaryPayment->id)
+                ->where('status', '!=', 'rejected')
+                ->where('period_start', '<=', $end->toDateString())
+                ->where('period_end', '>=', $start->toDateString())
+                ->with('staff:id,name')
+                ->first();
+
+            if ($clash) {
+                $staffName = optional($clash->staff)->name ?? 'this staff member';
+                $existingRange = optional($clash->period_start)->format('Y-m-d') . ' → '
+                    . optional($clash->period_end)->format('Y-m-d');
+                return response()->json([
+                    'message' => "Already paid/generated for {$staffName} for {$existingRange}. Pick a different period.",
+                    'error_code' => 'SALARY_PERIOD_OVERLAP',
+                ], 422);
+            }
+
+            $validated['period_start'] = $start->toDateString();
+            $validated['period_end'] = $end->toDateString();
+            if (empty($validated['month'])) {
+                $validated['month'] = $start->format('Y-m');
+            }
+        }
 
         if (isset($validated['base_salary']) || isset($validated['bonus']) ||
             isset($validated['deductions']) || isset($validated['advance_deduction'])) {
