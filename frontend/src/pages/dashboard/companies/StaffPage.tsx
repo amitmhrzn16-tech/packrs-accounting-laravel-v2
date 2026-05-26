@@ -117,7 +117,10 @@ export default function StaffPage() {
       let page = 1;
       while (true) {
         const res = await api.get(`/companies/${companyId}/staff`, {
-          params: { per_page: 100, page },
+          // Always pull inactive rows too — the "Show Inactive" toggle filters
+          // them client-side, and they must be present so a deactivated
+          // staff/rider can be reactivated from the list.
+          params: { per_page: 100, page, include_inactive: 1 },
         });
         const body = res.data;
         const rows: Staff[] = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
@@ -264,7 +267,9 @@ export default function StaffPage() {
     (s) => (s.position ?? '').toLowerCase().includes('rider') &&
       (s.is_active ?? s.status === 'active') !== false
   ).length;
-  const monthlyPayroll = staff.reduce((sum, s) => sum + Number(s.salary ?? 0), 0);
+  const monthlyPayroll = staff
+    .filter((s) => (s.is_active ?? s.status === 'active') !== false)
+    .reduce((sum, s) => sum + Number(s.salary ?? 0), 0);
 
   return (
     <div className="space-y-6">
