@@ -33,6 +33,7 @@ use App\Http\Controllers\Api\LeaveRequestController;
 use App\Http\Controllers\Api\RiderSelfController;
 use App\Http\Controllers\Api\StaffAuthController;
 use App\Http\Controllers\Api\InvoiceController;
+use App\Http\Controllers\Api\MarketingCodCashoutController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\StockController;
 use App\Http\Controllers\Api\VendorPaymentController;
@@ -76,6 +77,15 @@ Route::middleware('throttle:auth')->group(function () {
 Route::middleware([\App\Http\Middleware\DashboardTokenMiddleware::class, 'throttle:api-read'])
     ->get('/dashboard/snapshot', \App\Http\Controllers\Api\DashboardSnapshotController::class)
     ->name('dashboard.snapshot');
+
+// ===== MARKETING SITE — COD CASHOUT LOOKUP =====
+// Bearer-token-protected read-only endpoint for an external marketing site to
+// reconcile COD cashouts by vendor name + phone number. Auth via a dedicated
+// MARKETING_API_TOKEN; company bound via ?company_id= or
+// MARKETING_API_DEFAULT_COMPANY_ID. Requires ?vendor_name= and ?phone=.
+Route::middleware([\App\Http\Middleware\MarketingApiTokenMiddleware::class, 'throttle:api-read'])
+    ->get('/marketing/cod-cashouts', [MarketingCodCashoutController::class, 'lookup'])
+    ->name('marketing.cod-cashouts');
 
 // ===== RIDER (Staff guard) ROUTES =====
 Route::middleware('auth:staff')->group(function () {
