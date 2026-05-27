@@ -46,6 +46,7 @@ class CodCashout extends Model
         'banking_charges' => 'decimal:2',
         'cancellation_charges' => 'decimal:2',
         'additional_charges' => 'decimal:2',
+        'marketing_synced_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];

@@ -45,6 +45,24 @@ return [
     'dashboard_default_company_id' => env('DASHBOARD_DEFAULT_COMPANY_ID'),
 
     /*
+    | Marketing-site COD lookup API. Separate, revocable shared secret used by
+    | an external marketing site to reconcile COD cashouts by vendor name +
+    | phone. MARKETING_API_DEFAULT_COMPANY_ID picks the tenant when the request
+    | omits a ?company_id=… query string.
+    */
+    'marketing_api_token' => env('MARKETING_API_TOKEN'),
+    'marketing_api_default_company_id' => env('MARKETING_API_DEFAULT_COMPANY_ID'),
+
+    /*
+    | Outbound COD cashout sync → marketing site. The scheduled command
+    | marketing:sync-cod-cashouts POSTs new/changed cashouts to MARKETING_SYNC_URL
+    | (Bearer MARKETING_SYNC_SECRET). Leave MARKETING_SYNC_URL empty to disable;
+    | the command then no-ops and rows queue until a URL is configured.
+    */
+    'marketing_sync_url' => env('MARKETING_SYNC_URL'),
+    'marketing_sync_secret' => env('MARKETING_SYNC_SECRET'),
+
+    /*
     |--------------------------------------------------------------------------
     | Application Debug Mode
     |--------------------------------------------------------------------------
