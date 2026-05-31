@@ -44,7 +44,14 @@ class FiscalPeriodService
         $startMonth = (int) ($company->fiscal_year_start_month ?: 1);
         $d = CarbonImmutable::parse($date);
 
-        $yearStart = $d->copy()->month($startMonth)->day(1)->startOfDay();
+        // Set the day to 1 BEFORE the month to avoid Carbon's month-overflow:
+        // calling ->month($startMonth) on e.g. the 31st when the target month
+        // has fewer days rolls forward into the next month (April 31 → May 1),
+        // producing a wrong fiscal-year start. Because the FY name is derived
+        // from that start, the wrong start yields a duplicate "FY YYYY/YY" that
+        // collides on the (company_id, name) unique key. Day 1 exists in every
+        // month, so setting it first makes the month change overflow-safe.
+        $yearStart = $d->copy()->day(1)->month($startMonth)->startOfDay();
         if ($d->lt($yearStart)) {
             $yearStart = $yearStart->subYear();
         }
