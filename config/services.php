@@ -39,4 +39,11 @@ return [
         ],
     ],
 
+    // Outbound mirror of approved COD cashouts to the marketing system.
+    // sync_secret must equal the marketing app's PACKRS_WEBHOOK_SECRET.
+    'marketing' => [
+        'sync_url' => env('MARKETING_SYNC_URL'),
+        'sync_secret' => env('MARKETING_SYNC_SECRET'),
+    ],
+
 ];

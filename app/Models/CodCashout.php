@@ -33,6 +33,7 @@ class CodCashout extends Model
         'approved_at',
         'attachment_url',
         'created_by',
+        'marketing_synced_at',
     ];
 
     protected $casts = [
@@ -48,6 +49,8 @@ class CodCashout extends Model
         'additional_charges' => 'decimal:2',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
+        'approved_at' => 'datetime',
+        'marketing_synced_at' => 'datetime',
     ];
 
     public function company(): BelongsTo

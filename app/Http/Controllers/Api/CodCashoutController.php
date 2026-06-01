@@ -7,6 +7,7 @@ use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\PaymentMethod;
 use App\Models\Transaction;
+use App\Services\MarketingCashoutSync;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
@@ -334,6 +335,10 @@ class CodCashoutController extends Controller
             'Cashout amount' => number_format((float) $entry->cashout_amount, 2),
             'Approved by' => $request->user()->name ?? $request->user()->email,
         ], '#22c55e');
+        // Mirror the approved cashout to the marketing system. Best-effort:
+        // a failure here leaves marketing_synced_at null so the
+        // cod-cashouts:sync-marketing sweep resends it later.
+        app(MarketingCashoutSync::class)->push($entry->fresh());
         return response()->json($entry->fresh());
     }
 
@@ -346,6 +351,7 @@ class CodCashoutController extends Controller
             return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
         }
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
+        $wasSynced = $entry->marketing_synced_at !== null;
         $entry->updateQuietly(['status' => 'cancelled']);
         $entry->writeEntryLog('rejected', [], $request->input('reason'));
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_COD_CASHOUT, 'COD cashout rejected', [
@@ -353,6 +359,12 @@ class CodCashoutController extends Controller
             'Cashout amount' => number_format((float) $entry->cashout_amount, 2),
             'Rejected by' => $request->user()->name ?? $request->user()->email,
         ], '#ef4444');
+        // Only push the cancellation if this cashout had already been mirrored
+        // (i.e. it was approved before) — so marketing doesn't keep showing it
+        // as completed. Never-synced drafts stay out of marketing entirely.
+        if ($wasSynced) {
+            app(MarketingCashoutSync::class)->push($entry->fresh());
+        }
         return response()->json($entry->fresh());
     }
 
