@@ -34,6 +34,7 @@ use App\Http\Controllers\Api\RiderSelfController;
 use App\Http\Controllers\Api\StaffAuthController;
 use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
+use App\Http\Controllers\Api\MarketingVendorController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\StockController;
 use App\Http\Controllers\Api\VendorPaymentController;
@@ -86,6 +87,12 @@ Route::middleware([\App\Http\Middleware\DashboardTokenMiddleware::class, 'thrott
 Route::middleware([\App\Http\Middleware\MarketingApiTokenMiddleware::class, 'throttle:api-read'])
     ->get('/marketing/cod-cashouts', [MarketingCodCashoutController::class, 'lookup'])
     ->name('marketing.cod-cashouts');
+
+// Inbound: upsert marketing clients into accounting as vendors (default
+// company), deduped by normalized phone. Same MARKETING_API_TOKEN credential.
+Route::middleware([\App\Http\Middleware\MarketingApiTokenMiddleware::class, 'throttle:api-write'])
+    ->post('/marketing/vendors', [MarketingVendorController::class, 'upsert'])
+    ->name('marketing.vendors.upsert');
 
 // ===== RIDER (Staff guard) ROUTES =====
 Route::middleware('auth:staff')->group(function () {

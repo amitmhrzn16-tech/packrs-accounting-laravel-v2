@@ -63,6 +63,14 @@ return [
     'marketing_sync_secret' => env('MARKETING_SYNC_SECRET'),
 
     /*
+    | Outbound vendor → marketing client sync. When a vendor is created/edited
+    | (default company only), it is upserted into the marketing CRM's client
+    | list at MARKETING_CLIENTS_URL, authed with the same MARKETING_SYNC_SECRET
+    | Bearer token. Empty URL → silent no-op (safe to ship before go-live).
+    */
+    'marketing_clients_url' => env('MARKETING_CLIENTS_URL'),
+
+    /*
     |--------------------------------------------------------------------------
     | Application Debug Mode
     |--------------------------------------------------------------------------
