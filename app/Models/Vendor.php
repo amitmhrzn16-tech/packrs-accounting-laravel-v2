@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsChangesToEntryLog;
+use App\Support\PhoneNormalizer;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,11 +13,23 @@ class Vendor extends Model
 {
     use HasUuids, LogsChangesToEntryLog;
 
+    protected static function booted(): void
+    {
+        // Keep the canonical match key (used by the marketing sync) derived
+        // from phone on every write, so it never drifts.
+        static::saving(function (Vendor $vendor) {
+            if ($vendor->isDirty('phone') || $vendor->phone_normalized === null) {
+                $vendor->phone_normalized = PhoneNormalizer::canonical($vendor->phone);
+            }
+        });
+    }
+
     protected $fillable = [
         'company_id',
         'name',
         'contact_person',
         'phone',
+        'phone_normalized',
         'email',
         'address',
         'pan_vat',
