@@ -7,6 +7,7 @@ use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\PaymentMethod;
 use App\Models\Transaction;
+use App\Services\MarketingCodSync;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
@@ -334,6 +335,11 @@ class CodCashoutController extends Controller
             'Cashout amount' => number_format((float) $entry->cashout_amount, 2),
             'Approved by' => $request->user()->name ?? $request->user()->email,
         ], '#22c55e');
+        // Flush the approval to the marketing site immediately rather than
+        // waiting for the scheduled marketing:sync-cod-cashouts run. Reuses the
+        // same service: best-effort, a silent no-op until MARKETING_SYNC_URL is
+        // set, and never throws into the approve response.
+        app(MarketingCodSync::class)->run();
         return response()->json($entry->fresh());
     }
 
