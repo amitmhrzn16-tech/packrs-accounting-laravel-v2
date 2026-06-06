@@ -34,6 +34,7 @@ class Vendor extends Model
         'address',
         'pan_vat',
         'vendor_type',
+        'business_type',
         'notes',
         'is_active',
         'created_by',

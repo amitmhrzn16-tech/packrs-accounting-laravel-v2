@@ -18,7 +18,8 @@ use Illuminate\Support\Facades\Log;
  * the caller (a vendor save must succeed even if marketing is down).
  *
  * Only the safe common subset of fields is shared (name, phone, email,
- * address, vendor_type) — banking/KYC fields never leave accounting.
+ * address, business_type) — banking/KYC fields never leave accounting, and
+ * vendor_type (the accounting-internal relationship class) is not synced.
  */
 class MarketingClientSync
 {
@@ -60,7 +61,7 @@ class MarketingClientSync
                 'phone' => $v->phone,
                 'email' => $v->email,
                 'address' => $v->address,
-                'vendor_type' => $v->vendor_type,
+                'business_type' => $v->business_type,
             ])->all(),
         ];
 

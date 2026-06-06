@@ -36,6 +36,7 @@ class MarketingVendorController extends Controller
             'clients.*.phone' => 'required|string|max:40',
             'clients.*.email' => 'nullable|email|max:255',
             'clients.*.address' => 'nullable|string|max:1000',
+            'clients.*.business_type' => 'nullable|string|max:120',
         ]);
 
         $created = 0;
@@ -59,6 +60,9 @@ class MarketingVendorController extends Controller
                 'phone_normalized' => $canonical,
                 'email' => $row['email'] ?? ($existing->email ?? null),
                 'address' => $row['address'] ?? ($existing->address ?? null),
+                // Industry category mirrored from marketing; distinct from
+                // vendor_type. Keep the existing value when the push omits it.
+                'business_type' => $row['business_type'] ?? ($existing->business_type ?? null),
             ];
 
             Vendor::withoutEvents(function () use ($existing, $companyId, $company, $attributes, &$created, &$updated) {

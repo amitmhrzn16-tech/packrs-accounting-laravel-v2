@@ -81,6 +81,25 @@ class MarketingVendorSyncTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_inbound_stores_business_type_without_touching_vendor_type(): void
+    {
+        Http::fake();
+
+        $this->postClients([
+            ['name' => 'Cafe Co', 'phone' => '9808881111', 'business_type' => 'Restaurant'],
+        ])->assertOk()->assertJson(['created' => 1]);
+
+        $vendor = Vendor::where('company_id', $this->company->id)->firstOrFail();
+        $this->assertSame('Restaurant', $vendor->business_type);
+        $this->assertSame('client', $vendor->vendor_type); // relationship class untouched
+
+        // A push without business_type must not wipe the stored value.
+        $this->postClients([['name' => 'Cafe Co', 'phone' => '9808881111']])
+            ->assertOk()->assertJson(['updated' => 1]);
+
+        $this->assertSame('Restaurant', $vendor->fresh()->business_type);
+    }
+
     public function test_inbound_skips_unusable_phone(): void
     {
         Http::fake();
@@ -99,6 +118,7 @@ class MarketingVendorSyncTest extends TestCase
             'name' => 'Local Vendor',
             'phone' => '+977 9802223333',
             'vendor_type' => 'vendor',
+            'business_type' => 'Retail',
             'is_active' => true,
             'created_by' => $this->user->id,
         ]);
@@ -109,7 +129,8 @@ class MarketingVendorSyncTest extends TestCase
             return $r->url() === self::CLIENTS_URL
                 && $r->hasHeader('Authorization', 'Bearer shh')
                 && $row['name'] === 'Local Vendor'
-                && $row['phone'] === '+977 9802223333';
+                && $row['phone'] === '+977 9802223333'
+                && $row['business_type'] === 'Retail';
         });
     }
 
