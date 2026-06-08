@@ -88,7 +88,9 @@ Route::middleware([\App\Http\Middleware\MarketingApiTokenMiddleware::class, 'thr
     ->name('marketing.cod-cashouts');
 
 // ===== RIDER (Staff guard) ROUTES =====
-Route::middleware('auth:staff')->group(function () {
+// auth.staff.token lets native riders authenticate with a Bearer token; web
+// riders keep using the staff session cookie. auth:staff then enforces auth.
+Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     Route::get('/auth/staff/me', [StaffAuthController::class, 'me']);
     Route::post('/auth/staff/logout', [StaffAuthController::class, 'logout']);
     Route::post('/auth/staff/change-password', [StaffAuthController::class, 'changePassword'])
@@ -115,7 +117,9 @@ Route::middleware('auth:staff')->group(function () {
 });
 
 // ===== PROTECTED ROUTES =====
-Route::middleware('auth:sanctum')->group(function () {
+// sanctum.user rejects any non-User token (e.g. a rider's Staff token) so these
+// admin/accountant routes only ever see a real User.
+Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
 
     // Auth
     Route::post('/auth/logout', [AuthController::class, 'logout']);

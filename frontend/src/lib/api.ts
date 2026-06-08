@@ -1,10 +1,26 @@
 import axios from 'axios';
 
-// Sanctum SPA cookie mode. Axios reads the XSRF-TOKEN cookie set by
-// GET /sanctum/csrf-cookie and sends it back as X-XSRF-TOKEN automatically.
+// Two auth modes, chosen at build time:
+//  - cookie (default, web): Sanctum SPA cookie mode. Axios reads the
+//    XSRF-TOKEN cookie set by GET /sanctum/csrf-cookie and sends it back as
+//    X-XSRF-TOKEN. baseURL is relative ('/api'), same-origin.
+//  - token (native/APK, VITE_AUTH_MODE=token): Bearer personal-access-token.
+//    baseURL is the absolute production API (VITE_API_URL), no cookies, no CSRF.
+const API_BASE = import.meta.env.VITE_API_URL ?? '/api';
+export const isTokenMode = (import.meta.env.VITE_AUTH_MODE ?? 'cookie') === 'token';
+
+const TOKEN_KEY = 'auth_token';
+export function getAuthToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+export function setAuthToken(token: string | null): void {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
 const api = axios.create({
-  baseURL: '/api',
-  withCredentials: true,
+  baseURL: API_BASE,
+  withCredentials: !isTokenMode,
   headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
   xsrfCookieName: 'XSRF-TOKEN',
   xsrfHeaderName: 'X-XSRF-TOKEN',
@@ -13,13 +29,20 @@ const api = axios.create({
 let csrfPrimed = false;
 
 export async function ensureCsrf(force = false): Promise<void> {
+  if (isTokenMode) return; // token mode never relies on the CSRF cookie
   if (csrfPrimed && !force) return;
   await axios.get('/sanctum/csrf-cookie', { withCredentials: true });
   csrfPrimed = true;
 }
 
-// Prime CSRF once before any mutating request.
+// Token mode: attach the Bearer token, skip CSRF entirely.
+// Cookie mode: prime CSRF once before any mutating request.
 api.interceptors.request.use(async (config) => {
+  if (isTokenMode) {
+    const t = getAuthToken();
+    if (t) config.headers.Authorization = `Bearer ${t}`;
+    return config;
+  }
   const method = (config.method ?? 'get').toLowerCase();
   if (method !== 'get' && method !== 'head') {
     await ensureCsrf();
@@ -54,6 +77,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401) {
       const skipRedirect = (error.config as any)?._skipAuthRedirect === true;
       csrfPrimed = false;
+      if (isTokenMode) setAuthToken(null); // stale/revoked token — drop it
       if (!skipRedirect) {
         localStorage.removeItem('user');
         const path = window.location.pathname;
