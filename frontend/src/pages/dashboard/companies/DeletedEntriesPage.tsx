@@ -306,7 +306,8 @@ export default function DeletedEntriesPage() {
               No deleted, rejected, or cancelled entries match the filters.
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -400,14 +401,81 @@ export default function DeletedEntriesPage() {
                   })}
                 </tbody>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={total}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {rows.map((r) => (
+                <div key={r.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{r.summary}</p>
+                      <p className="font-mono text-[10px] text-muted-foreground">{r.entry_id}</p>
+                    </div>
+                    <div className="shrink-0 text-right">{actionBadge(r.action)}</div>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1">
+                      Module:
+                      <span className="rounded bg-muted px-2 py-0.5 text-xs">
+                        {moduleLabel(r.module)}
+                      </span>
+                    </span>
+                    <span>
+                      When: {formatDate(r.created_at)}{' '}
+                      {new Date(r.created_at).toLocaleTimeString()}
+                    </span>
+                    <span>By: {r.performed_by_name ?? '—'}</span>
+                    <span className="w-full break-words">
+                      Reason:{' '}
+                      {r.reason ? (
+                        <span className="whitespace-pre-wrap break-words text-foreground">
+                          {r.reason}
+                        </span>
+                      ) : (
+                        <span className="italic">no reason given</span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => openView(r)}
+                      title="View full details"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                    </Button>
+                    {r.restorable ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleRestore(r)}
+                        disabled={restoring === r.id}
+                      >
+                        <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                        {restoring === r.id ? 'Restoring…' : 'Restore'}
+                      </Button>
+                    ) : (
+                      <span
+                        className="inline-flex items-center gap-1 text-xs text-muted-foreground"
+                        title="No automatic restore for this module"
+                      >
+                        <AlertTriangle className="h-3 w-3" /> view-only
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={total}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

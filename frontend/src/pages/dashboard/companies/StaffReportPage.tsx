@@ -465,7 +465,8 @@ export default function StaffReportPage() {
           {riderRows.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No riders.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -503,6 +504,36 @@ export default function StaffReportPage() {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-3 sm:hidden">
+              {riderRows.map((r, idx) => (
+                <div key={r.staff.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">
+                        <span className="text-muted-foreground tabular-nums">#{idx + 1}</span> {r.staff.name}
+                      </p>
+                      <p className="text-xs text-muted-foreground">{r.submissions} submissions</p>
+                    </div>
+                    <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(r.totalIn)}</p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>Parcels: <span className="tabular-nums">{r.parcels}</span></span>
+                    <span>Delivered: <span className="tabular-nums text-emerald-700">{r.delivered}</span></span>
+                    <span>Returned: <span className="tabular-nums text-red-700">{r.returned}</span></span>
+                    <span>Cash: <span className="tabular-nums">{formatCurrency(r.cashIn)}</span></span>
+                    <span>Fonepay QR: <span className="tabular-nums">{formatCurrency(r.fonepayIn)}</span></span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-1 border-t pt-2 text-xs">
+                    <span className="mr-1 text-muted-foreground">Status mix:</span>
+                    {r.approved > 0 && <Badge className="mr-1">{r.approved} ok</Badge>}
+                    {r.pending > 0 && <Badge variant="secondary" className="mr-1">{r.pending} pen</Badge>}
+                    {r.rejected > 0 && <Badge variant="destructive">{r.rejected} rej</Badge>}
+                    {r.approved === 0 && r.pending === 0 && r.rejected === 0 && <span>—</span>}
+                  </div>
+                </div>
+              ))}
+            </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -543,7 +574,8 @@ export default function StaffReportPage() {
           {staffPerf.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No staff.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -577,6 +609,35 @@ export default function StaffReportPage() {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-3 sm:hidden">
+              {staffPerf.map((row) => (
+                <div key={row.staff.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{row.staff.name}</p>
+                      <p className="text-xs text-muted-foreground capitalize">{row.staff.position ?? '—'}</p>
+                    </div>
+                    <p className="shrink-0 text-right font-semibold tabular-nums">
+                      {formatCurrency(row.dailyCashAmount)}
+                      <span className="ml-1 text-xs font-normal text-muted-foreground">({row.dailyCashCount})</span>
+                    </p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>
+                      Expenses: <span className="tabular-nums text-red-700">{formatCurrency(row.expensesAmount)}</span> ({row.expensesCount})
+                    </span>
+                    <span>Advances Given: <span className="tabular-nums">{formatCurrency(row.advancesGiven)}</span></span>
+                    <span>
+                      Outstanding:{' '}
+                      <span className={`tabular-nums ${row.advancesOutstanding > 0 ? 'text-amber-700 font-semibold' : ''}`}>
+                        {formatCurrency(row.advancesOutstanding)}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -592,7 +653,8 @@ export default function StaffReportPage() {
           {dailyCashByCategory.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No daily-cash entries in range.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -624,6 +686,27 @@ export default function StaffReportPage() {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-3 sm:hidden">
+              {dailyCashByCategory.map((row) => (
+                <div key={row.category} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium capitalize">{row.category}</p>
+                      <p className="text-xs text-muted-foreground">{row.count} entries · {(row.share * 100).toFixed(1)}% of total</p>
+                    </div>
+                    <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(row.total)}</p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    {allCategoryMethods.map((m) => (
+                      <span key={m}>
+                        {methodLabel(m)}: <span className="tabular-nums">{row.byMethod[m] ? formatCurrency(row.byMethod[m]) : '—'}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -678,7 +761,8 @@ export default function StaffReportPage() {
           {contraMoves.rows.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No contra entries in range.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -702,6 +786,22 @@ export default function StaffReportPage() {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-3 sm:hidden">
+              {contraMoves.rows.map((row, i) => (
+                <div key={i} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">
+                        {methodLabel(row.from)} <ArrowLeftRight className="inline h-3 w-3 text-muted-foreground" /> {methodLabel(row.to)}
+                      </p>
+                      <p className="text-xs text-muted-foreground tabular-nums">{row.count} transfers</p>
+                    </div>
+                    <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(row.total)}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+            </>
           )}
         </CardContent>
       </Card>

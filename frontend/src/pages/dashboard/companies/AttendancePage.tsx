@@ -329,7 +329,7 @@ export default function AttendancePage() {
       )}
 
       <Card className="p-0 overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto hidden sm:block">
           <table className="w-full text-sm">
             <thead className="bg-gray-50 text-left text-xs uppercase text-gray-600">
               <tr>
@@ -485,6 +485,156 @@ export default function AttendancePage() {
               )}
             </tbody>
           </table>
+        </div>
+
+        <div className="space-y-3 p-3 sm:hidden">
+          {loading ? (
+            <div className="p-6 text-center text-gray-500">Loading...</div>
+          ) : staff.length === 0 ? (
+            <div className="p-6 text-center text-gray-500">No active staff.</div>
+          ) : (
+            staff.map((s) => {
+              const row = rowsByStaff[s.id];
+              const status = row?.status ?? 'present';
+              const tone = STATUS_OPTIONS.find((o) => o.value === status)?.tone ?? '';
+              const locked = isLockedFor(s.id);
+              const inputsDisabled = !canEdit || locked;
+              return (
+                <div
+                  key={s.id}
+                  className={`rounded-lg border bg-card p-3 ${locked ? 'bg-amber-50/40' : ''}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-2 break-words font-medium">
+                        {s.name}
+                        {locked && <Lock className="h-3 w-3 text-amber-600" aria-label="Locked — saved" />}
+                      </p>
+                      <p className="text-xs capitalize text-muted-foreground">
+                        Position: {s.position ?? '—'}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      {canEdit && !locked ? (
+                        <Select
+                          value={status}
+                          onValueChange={(v) =>
+                            setRow(s.id, {
+                              status: v as Status,
+                              half_day_period: v === 'half_day' ? row?.half_day_period ?? 'first_half' : null,
+                            })
+                          }
+                        >
+                          <SelectTrigger className="h-8 w-32">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {STATUS_OPTIONS.map((o) => (
+                              <SelectItem key={o.value} value={o.value}>
+                                {o.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <Badge className={tone}>{STATUS_OPTIONS.find((o) => o.value === status)?.label}</Badge>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    <div>
+                      <Label className="text-xs text-muted-foreground">Half day</Label>
+                      {status === 'half_day' ? (
+                        canEdit && !locked ? (
+                          <Select
+                            value={row?.half_day_period ?? 'first_half'}
+                            onValueChange={(v) => setRow(s.id, { half_day_period: v as HalfPeriod })}
+                          >
+                            <SelectTrigger className="h-8 w-full">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="first_half">AM</SelectItem>
+                              <SelectItem value="second_half">PM</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        ) : (
+                          <p className="text-sm text-gray-600">
+                            {row?.half_day_period === 'second_half' ? 'PM' : 'AM'}
+                          </p>
+                        )
+                      ) : (
+                        <p className="text-sm text-gray-300">—</p>
+                      )}
+                    </div>
+                    <div>
+                      <Label className="text-xs text-muted-foreground">Hours</Label>
+                      <Input
+                        type="number"
+                        step="0.25"
+                        min="0"
+                        max="24"
+                        value={row?.hours ?? ''}
+                        onChange={(e) =>
+                          setRow(s.id, { hours: e.target.value === '' ? null : Number(e.target.value) })
+                        }
+                        disabled={inputsDisabled}
+                        className="h-8 w-full"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs text-muted-foreground">In</Label>
+                      <Input
+                        type="time"
+                        value={row?.check_in ?? ''}
+                        onChange={(e) => setRow(s.id, { check_in: e.target.value })}
+                        disabled={inputsDisabled}
+                        className="h-8 w-full"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs text-muted-foreground">Out</Label>
+                      <Input
+                        type="time"
+                        value={row?.check_out ?? ''}
+                        onChange={(e) => setRow(s.id, { check_out: e.target.value })}
+                        disabled={inputsDisabled}
+                        className="h-8 w-full"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-3">
+                    <Label className="text-xs text-muted-foreground">Notes</Label>
+                    <Input
+                      value={row?.notes ?? ''}
+                      onChange={(e) => setRow(s.id, { notes: e.target.value })}
+                      disabled={inputsDisabled}
+                      placeholder=""
+                      className="h-8"
+                    />
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-end gap-1 border-t pt-2">
+                    {locked ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openRequestDialog(s)}
+                        title="Request change from admin"
+                      >
+                        <MailQuestion className="mr-1 h-3.5 w-3.5" />
+                        Request change
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-gray-300">—</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
       </Card>
 

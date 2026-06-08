@@ -390,7 +390,8 @@ export default function PayablesPage() {
               {rows.length === 0 ? 'No payable entries pending approval' : 'No entries match the selected filters'}
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -458,14 +459,71 @@ export default function PayablesPage() {
                   ))}
                 </tbody>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={filteredRows.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((r) => (
+                <div key={r.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{r.description}</p>
+                      {r.vendor && r.vendor !== '—' && (
+                        <p className="text-xs text-muted-foreground break-words">{r.vendor}</p>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        {r.date ? formatDate(r.date) : '—'}
+                      </p>
+                    </div>
+                    <p className="shrink-0 text-right font-semibold tabular-nums">
+                      {formatCurrency(r.amount)}
+                    </p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <Badge className={`border ${SOURCE_TONES[r.source]} text-xs font-medium`} variant="outline">
+                      {r.sourceLabel}
+                    </Badge>
+                    <Badge variant="secondary" className="text-xs capitalize">{r.status}</Badge>
+                    <span className="capitalize">Category: {r.category}</span>
+                    <span className="capitalize">Method: {r.paymentMethod || '—'}</span>
+                    <span>Created by: {r.createdBy}</span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                    {r.approveUrl ? (
+                      <EntryActionsSheet
+                        title={`${r.sourceLabel} — ${r.description}`}
+                        entryId={r.id.split(':')[1]}
+                        companyId={companyId}
+                        module={r.module}
+                        status={r.status}
+                        approveUrl={r.approveUrl}
+                        rejectUrl={r.rejectUrl}
+                        onChanged={loadData}
+                        details={[
+                          { label: 'Date', value: r.date ? formatDate(r.date) : '—' },
+                          { label: 'Description', value: r.description },
+                          { label: 'Vendor / Staff', value: r.vendor },
+                          { label: 'Category', value: r.category },
+                          { label: 'Payment method', value: r.paymentMethod || '—' },
+                          { label: 'Amount', value: formatCurrency(r.amount) },
+                          { label: 'Created by', value: r.createdBy },
+                        ]}
+                      />
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Review on source page</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={filteredRows.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

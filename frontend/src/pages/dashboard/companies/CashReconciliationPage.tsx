@@ -424,38 +424,63 @@ export default function CashReconciliationPage() {
               {cashTransactions.length === 0 ? (
                 <p className="py-6 text-center text-sm text-muted-foreground">No cash transactions in range</p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b">
-                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
-                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Particulars</th>
-                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
-                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
-                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {cashTransactions.slice(0, 25).map((t) => (
-                        <tr key={t.id} className="border-b last:border-0 hover:bg-muted/40">
-                          <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
-                          <td className="py-3 px-3 font-medium">{t.particulars}</td>
-                          <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
-                          <td className="py-3 px-3">
-                            <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>{t.type}</Badge>
-                          </td>
-                          <td
-                            className={`py-3 px-3 text-right font-semibold ${
+                <>
+                  <div className="overflow-x-auto hidden sm:block">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b">
+                          <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                          <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Particulars</th>
+                          <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
+                          <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
+                          <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {cashTransactions.slice(0, 25).map((t) => (
+                          <tr key={t.id} className="border-b last:border-0 hover:bg-muted/40">
+                            <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
+                            <td className="py-3 px-3 font-medium">{t.particulars}</td>
+                            <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
+                            <td className="py-3 px-3">
+                              <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>{t.type}</Badge>
+                            </td>
+                            <td
+                              className={`py-3 px-3 text-right font-semibold ${
+                                t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
+                              }`}
+                            >
+                              {formatCurrency(Number(t.amount))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="space-y-3 sm:hidden">
+                    {cashTransactions.slice(0, 25).map((t) => (
+                      <div key={t.id} className="rounded-lg border bg-card p-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="break-words font-medium">{t.particulars}</p>
+                            <p className="text-xs text-muted-foreground">{formatDate(t.date)}</p>
+                          </div>
+                          <p
+                            className={`shrink-0 text-right font-semibold tabular-nums ${
                               t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
                             }`}
                           >
                             {formatCurrency(Number(t.amount))}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                          </p>
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                          {categoryName(t.category) && <span>Category: {categoryName(t.category)}</span>}
+                          <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>{t.type}</Badge>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
               )}
             </CardContent>
           </Card>
@@ -530,62 +555,109 @@ export default function CashReconciliationPage() {
               ) : recons.length === 0 ? (
                 <p className="py-6 text-center text-sm text-muted-foreground">No reconciliations yet</p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b">
-                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
-                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Physical</th>
-                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Book</th>
-                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Difference</th>
-                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
-                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {reconPageRows.map((r) => {
-                        const d = Number(r.difference);
-                        return (
-                          <tr key={r.id} className="border-b last:border-0 hover:bg-muted/40">
-                            <td className="py-3 px-3 text-muted-foreground">{formatDate(r.date)}</td>
-                            <td className="py-3 px-3 text-right">{formatCurrency(Number(r.physical_count))}</td>
-                            <td className="py-3 px-3 text-right">{formatCurrency(Number(r.book_balance))}</td>
-                            <td
-                              className={`py-3 px-3 text-right font-semibold ${
+                <>
+                  <div className="overflow-x-auto hidden sm:block">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b">
+                          <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                          <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Physical</th>
+                          <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Book</th>
+                          <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Difference</th>
+                          <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                          <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {reconPageRows.map((r) => {
+                          const d = Number(r.difference);
+                          return (
+                            <tr key={r.id} className="border-b last:border-0 hover:bg-muted/40">
+                              <td className="py-3 px-3 text-muted-foreground">{formatDate(r.date)}</td>
+                              <td className="py-3 px-3 text-right">{formatCurrency(Number(r.physical_count))}</td>
+                              <td className="py-3 px-3 text-right">{formatCurrency(Number(r.book_balance))}</td>
+                              <td
+                                className={`py-3 px-3 text-right font-semibold ${
+                                  d === 0 ? 'text-muted-foreground' : d > 0 ? 'text-emerald-600' : 'text-red-600'
+                                }`}
+                              >
+                                {d > 0 ? '+' : ''}{formatCurrency(d)}
+                              </td>
+                              <td className="py-3 px-3">
+                                {d === 0 ? (
+                                  <Badge variant="default">Balanced</Badge>
+                                ) : d > 0 ? (
+                                  <Badge variant="secondary">Surplus</Badge>
+                                ) : (
+                                  <Badge variant="destructive">Shortage</Badge>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 text-right">
+                                <div className="flex justify-end gap-1">
+                                  <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="text-red-600 hover:text-red-700"
+                                    onClick={() => handleDelete(r.id)}
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </Button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="space-y-3 sm:hidden">
+                    {reconPageRows.map((r) => {
+                      const d = Number(r.difference);
+                      return (
+                        <div key={r.id} className="rounded-lg border bg-card p-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="break-words font-medium">{formatDate(r.date)}</p>
+                            </div>
+                            <p
+                              className={`shrink-0 text-right font-semibold tabular-nums ${
                                 d === 0 ? 'text-muted-foreground' : d > 0 ? 'text-emerald-600' : 'text-red-600'
                               }`}
                             >
                               {d > 0 ? '+' : ''}{formatCurrency(d)}
-                            </td>
-                            <td className="py-3 px-3">
-                              {d === 0 ? (
-                                <Badge variant="default">Balanced</Badge>
-                              ) : d > 0 ? (
-                                <Badge variant="secondary">Surplus</Badge>
-                              ) : (
-                                <Badge variant="destructive">Shortage</Badge>
-                              )}
-                            </td>
-                            <td className="py-3 px-3 text-right">
-                              <div className="flex justify-end gap-1">
-                                <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="text-red-600 hover:text-red-700"
-                                  onClick={() => handleDelete(r.id)}
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </Button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                            </p>
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                            <span className="tabular-nums">Physical: {formatCurrency(Number(r.physical_count))}</span>
+                            <span className="tabular-nums">Book: {formatCurrency(Number(r.book_balance))}</span>
+                            {d === 0 ? (
+                              <Badge variant="default">Balanced</Badge>
+                            ) : d > 0 ? (
+                              <Badge variant="secondary">Surplus</Badge>
+                            ) : (
+                              <Badge variant="destructive">Shortage</Badge>
+                            )}
+                          </div>
+                          <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                            <Button size="sm" variant="ghost" onClick={() => openEdit(r)}>
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-red-600 hover:text-red-700"
+                              onClick={() => handleDelete(r.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                   <Pagination
                     page={reconPage}
                     perPage={reconPerPage}
@@ -593,7 +665,7 @@ export default function CashReconciliationPage() {
                     onPageChange={setReconPage}
                     onPerPageChange={setReconPerPage}
                   />
-                </div>
+                </>
               )}
             </CardContent>
           </Card>
@@ -609,37 +681,62 @@ export default function CashReconciliationPage() {
               {cashTransactions.length === 0 ? (
                 <p className="py-6 text-center text-sm text-muted-foreground">No cash transactions in range</p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b">
-                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
-                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Particulars</th>
-                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
-                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
-                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {txPageRows.map((t) => (
-                        <tr key={t.id} className="border-b last:border-0 hover:bg-muted/40">
-                          <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
-                          <td className="py-3 px-3 font-medium">{t.particulars}</td>
-                          <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
-                          <td className="py-3 px-3">
-                            <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>{t.type}</Badge>
-                          </td>
-                          <td
-                            className={`py-3 px-3 text-right font-semibold ${
+                <>
+                  <div className="overflow-x-auto hidden sm:block">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b">
+                          <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                          <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Particulars</th>
+                          <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
+                          <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
+                          <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {txPageRows.map((t) => (
+                          <tr key={t.id} className="border-b last:border-0 hover:bg-muted/40">
+                            <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
+                            <td className="py-3 px-3 font-medium">{t.particulars}</td>
+                            <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
+                            <td className="py-3 px-3">
+                              <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>{t.type}</Badge>
+                            </td>
+                            <td
+                              className={`py-3 px-3 text-right font-semibold ${
+                                t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
+                              }`}
+                            >
+                              {formatCurrency(Number(t.amount))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="space-y-3 sm:hidden">
+                    {txPageRows.map((t) => (
+                      <div key={t.id} className="rounded-lg border bg-card p-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="break-words font-medium">{t.particulars}</p>
+                            <p className="text-xs text-muted-foreground">{formatDate(t.date)}</p>
+                          </div>
+                          <p
+                            className={`shrink-0 text-right font-semibold tabular-nums ${
                               t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
                             }`}
                           >
                             {formatCurrency(Number(t.amount))}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                          </p>
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                          {categoryName(t.category) && <span>Category: {categoryName(t.category)}</span>}
+                          <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>{t.type}</Badge>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                   <Pagination
                     page={txPage}
                     perPage={txPerPage}
@@ -647,7 +744,7 @@ export default function CashReconciliationPage() {
                     onPageChange={setTxPage}
                     onPerPageChange={setTxPerPage}
                   />
-                </div>
+                </>
               )}
             </CardContent>
           </Card>
@@ -663,44 +760,82 @@ export default function CashReconciliationPage() {
               {monthly.length === 0 ? (
                 <p className="py-6 text-center text-sm text-muted-foreground">No data in selected range</p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b">
-                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Month</th>
-                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash In</th>
-                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash Out</th>
-                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {monthly.map((m) => (
-                        <tr key={m.month} className="border-b last:border-0 hover:bg-muted/40">
-                          <td className="py-3 px-3 font-medium">{m.month}</td>
-                          <td className="py-3 px-3 text-right text-emerald-600">{formatCurrency(m.inflow)}</td>
-                          <td className="py-3 px-3 text-right text-red-600">{formatCurrency(m.outflow)}</td>
-                          <td
-                            className={`py-3 px-3 text-right font-semibold ${
+                <>
+                  <div className="overflow-x-auto hidden sm:block">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b">
+                          <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Month</th>
+                          <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash In</th>
+                          <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash Out</th>
+                          <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {monthly.map((m) => (
+                          <tr key={m.month} className="border-b last:border-0 hover:bg-muted/40">
+                            <td className="py-3 px-3 font-medium">{m.month}</td>
+                            <td className="py-3 px-3 text-right text-emerald-600">{formatCurrency(m.inflow)}</td>
+                            <td className="py-3 px-3 text-right text-red-600">{formatCurrency(m.outflow)}</td>
+                            <td
+                              className={`py-3 px-3 text-right font-semibold ${
+                                m.net >= 0 ? 'text-emerald-600' : 'text-red-600'
+                              }`}
+                            >
+                              {formatCurrency(m.net)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t-2 font-bold">
+                          <td className="py-3 px-3">Total</td>
+                          <td className="py-3 px-3 text-right text-emerald-700">{formatCurrency(cashIncome)}</td>
+                          <td className="py-3 px-3 text-right text-red-700">{formatCurrency(cashExpense)}</td>
+                          <td className={`py-3 px-3 text-right ${systemBalance >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                            {formatCurrency(systemBalance)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                  <div className="space-y-3 sm:hidden">
+                    {monthly.map((m) => (
+                      <div key={m.month} className="rounded-lg border bg-card p-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="break-words font-medium">{m.month}</p>
+                          </div>
+                          <p
+                            className={`shrink-0 text-right font-semibold tabular-nums ${
                               m.net >= 0 ? 'text-emerald-600' : 'text-red-600'
                             }`}
                           >
                             {formatCurrency(m.net)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t-2 font-bold">
-                        <td className="py-3 px-3">Total</td>
-                        <td className="py-3 px-3 text-right text-emerald-700">{formatCurrency(cashIncome)}</td>
-                        <td className="py-3 px-3 text-right text-red-700">{formatCurrency(cashExpense)}</td>
-                        <td className={`py-3 px-3 text-right ${systemBalance >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                          </p>
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                          <span className="tabular-nums">Cash In: <span className="text-emerald-600">{formatCurrency(m.inflow)}</span></span>
+                          <span className="tabular-nums">Cash Out: <span className="text-red-600">{formatCurrency(m.outflow)}</span></span>
+                        </div>
+                      </div>
+                    ))}
+                    <div className="rounded-lg border bg-card p-3 font-bold">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="break-words font-medium">Total</p>
+                        </div>
+                        <p className={`shrink-0 text-right tabular-nums ${systemBalance >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
                           {formatCurrency(systemBalance)}
-                        </td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
+                        </p>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                        <span className="tabular-nums">Cash In: <span className="text-emerald-700">{formatCurrency(cashIncome)}</span></span>
+                        <span className="tabular-nums">Cash Out: <span className="text-red-700">{formatCurrency(cashExpense)}</span></span>
+                      </div>
+                    </div>
+                  </div>
+                </>
               )}
             </CardContent>
           </Card>

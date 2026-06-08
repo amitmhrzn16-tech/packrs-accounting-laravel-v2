@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSidebarCollapsed, toggleSidebar } from '@/hooks/use-sidebar';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import {
   LayoutDashboard,
@@ -16,6 +17,7 @@ import {
   Database,
   PanelLeftClose,
   PanelLeft,
+  X,
   Users,
   UserCheck,
   Banknote,
@@ -44,6 +46,10 @@ import { cn } from '@/lib/utils';
 interface SidebarProps {
   companyId?: string;
   companyName?: string;
+  /** Mobile drawer open state (ignored on lg+ where the sidebar is a fixed rail). */
+  mobileOpen?: boolean;
+  /** Close the mobile drawer (e.g. tapping the X). */
+  onClose?: () => void;
 }
 
 interface SidebarLink {
@@ -64,10 +70,14 @@ interface SidebarGroup {
 
 type SidebarItem = ({ kind: 'link' } & SidebarLink) | SidebarGroup;
 
-export function Sidebar({ companyId, companyName }: SidebarProps) {
+export function Sidebar({ companyId, companyName, mobileOpen = false, onClose }: SidebarProps) {
   const location = useLocation();
   const pathname = location.pathname;
-  const collapsed = useSidebarCollapsed();
+  const collapsedPref = useSidebarCollapsed();
+  const isMobile = useIsMobile();
+  // The icon-only rail is a desktop-only affordance; the mobile drawer always
+  // shows full labels.
+  const collapsed = isMobile ? false : collapsedPref;
   const { user, logout } = useAuth();
   const { has: hasFeature } = useCompanyFeatures(companyId);
 
@@ -181,7 +191,10 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
     <aside
       className={cn(
         'fixed left-0 top-0 z-40 h-screen border-r bg-card transition-all duration-300',
-        collapsed ? 'w-16' : 'w-64'
+        collapsed ? 'w-16' : 'w-64',
+        // Mobile: off-canvas drawer that slides in. Desktop (lg+): always visible rail.
+        mobileOpen ? 'translate-x-0' : '-translate-x-full',
+        'lg:translate-x-0'
       )}
     >
       <div className="flex h-full flex-col">
@@ -195,10 +208,19 @@ export function Sidebar({ companyId, companyName }: SidebarProps) {
             </div>
             {!collapsed && <span className="text-lg font-bold">Packrs</span>}
           </Link>
+          {/* Mobile: close (X). Desktop: collapse rail. */}
+          <button
+            onClick={onClose}
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors lg:hidden"
+            title="Close menu"
+            aria-label="Close menu"
+          >
+            <X className="h-5 w-5" />
+          </button>
           {!collapsed && (
             <button
               onClick={toggleSidebar}
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              className="hidden rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors lg:block"
               title="Collapse sidebar"
             >
               <PanelLeftClose className="h-4 w-4" />
