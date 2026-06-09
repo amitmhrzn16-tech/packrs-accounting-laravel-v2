@@ -201,6 +201,7 @@ export default function CodCashoutPage() {
       } else {
         const res = await api.post(`/companies/${companyId}/cod-cashouts`, payload);
         savedId = res.data?.id ?? res.data?.data?.id;
+        setPage(1);
         toast.success('Cashout created');
       }
       if (savedId && pendingFiles.length > 0) {

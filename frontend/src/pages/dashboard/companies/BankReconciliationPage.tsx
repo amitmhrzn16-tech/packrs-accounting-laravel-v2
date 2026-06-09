@@ -209,6 +209,7 @@ export default function BankReconciliationPage() {
       toast.success(`Imported ${count} transactions`);
       setFile(null);
       setUploadAccountId('');
+      setPage(1);
       await loadTransactions();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Import failed');

@@ -421,6 +421,7 @@ export default function SalaryPage() {
       } else {
         const res = await api.post(`/companies/${companyId}/salary-payments`, payload);
         savedId = res.data?.id ?? res.data?.data?.id;
+        setPage(1);
         toast.success('Salary recorded');
       }
       if (savedId && pendingFiles.length > 0) {

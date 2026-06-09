@@ -97,14 +97,36 @@ export default function TransactionsPage() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(filters.search), 350);
+    return () => clearTimeout(t);
+  }, [filters.search]);
 
   useEffect(() => {
     loadData();
-  }, [companyId, filters]);
+  }, [
+    companyId,
+    filters.type,
+    filters.category,
+    filters.paymentMethod,
+    filters.start_date,
+    filters.end_date,
+    debouncedSearch,
+  ]);
 
   useEffect(() => {
     setPage(1);
-  }, [filters, perPage]);
+  }, [
+    filters.type,
+    filters.category,
+    filters.paymentMethod,
+    filters.start_date,
+    filters.end_date,
+    debouncedSearch,
+    perPage,
+  ]);
 
   const pageRows = useMemo(
     () => transactions.slice((page - 1) * perPage, page * perPage),
@@ -118,7 +140,7 @@ export default function TransactionsPage() {
       if (filters.type !== 'all') params.type = filters.type;
       if (filters.category !== 'all') params.category_id = filters.category;
       if (filters.paymentMethod !== 'all') params.payment_method = filters.paymentMethod;
-      if (filters.search) params.search = filters.search;
+      if (debouncedSearch) params.search = debouncedSearch;
       if (filters.start_date) params.start_date = filters.start_date;
       if (filters.end_date) params.end_date = filters.end_date;
 
@@ -211,6 +233,7 @@ export default function TransactionsPage() {
       } else {
         await api.post(`/companies/${companyId}/transactions`, payload);
         toast.success('Transaction created');
+        setPage(1);
       }
       setModalOpen(false);
       await loadData();

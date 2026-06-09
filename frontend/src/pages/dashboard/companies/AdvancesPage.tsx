@@ -183,6 +183,7 @@ export default function AdvancesPage() {
         const res = await api.post(`/companies/${companyId}/advance-payments`, payload);
         savedId = res.data?.id ?? res.data?.data?.id ?? null;
         toast.success('Advance created');
+        setPage(1);
       }
       if (savedId && pendingFiles.length > 0) {
         try {

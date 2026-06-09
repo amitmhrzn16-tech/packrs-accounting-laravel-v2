@@ -157,6 +157,7 @@ export default function IntercompanyPage() {
           description: form.description || null,
         });
         toast.success('Transfer created');
+        setPage(1);
       }
       setModalOpen(false);
       await load();

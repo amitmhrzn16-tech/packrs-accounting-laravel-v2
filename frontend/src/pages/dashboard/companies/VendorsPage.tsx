@@ -254,6 +254,7 @@ export default function VendorsPage() {
       } else {
         const res = await api.post(`/companies/${companyId}/vendors`, payload);
         savedId = res.data?.id ?? res.data?.data?.id;
+        setPage(1);
         toast.success('Vendor created');
       }
       if (savedId && vendorPendingFiles.length > 0) {

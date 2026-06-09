@@ -272,6 +272,7 @@ export default function DailyCashPage() {
         const res = await api.post(`/companies/${companyId}/daily-cash`, payload);
         savedId = res.data?.id ?? res.data?.data?.id;
         toast.success('Entry created');
+        setPage(1);
       }
       if (savedId && pendingFiles.length > 0) {
         try {

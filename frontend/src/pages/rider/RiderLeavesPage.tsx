@@ -113,6 +113,7 @@ export default function RiderLeavesPage() {
       }
       toast.success('Leave request submitted');
       setOpen(false);
+      setPage(1);
       await load();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to submit');

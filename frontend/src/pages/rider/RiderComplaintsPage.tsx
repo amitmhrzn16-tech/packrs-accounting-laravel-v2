@@ -112,6 +112,7 @@ export default function RiderComplaintsPage() {
       });
       toast.success('Complaint submitted — admin will review it');
       setOpen(false);
+      setPage(1);
       await load();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to submit');

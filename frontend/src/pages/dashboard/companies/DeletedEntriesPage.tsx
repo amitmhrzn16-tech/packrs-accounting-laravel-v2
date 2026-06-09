@@ -93,6 +93,12 @@ export default function DeletedEntriesPage() {
     end_date: '',
     search: '',
   });
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(filters.search), 350);
+    return () => clearTimeout(t);
+  }, [filters.search]);
 
   useEffect(() => {
     loadModules();
@@ -102,7 +108,7 @@ export default function DeletedEntriesPage() {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId, page, perPage, filters]);
+  }, [companyId, page, perPage, filters.module, filters.action, filters.start_date, filters.end_date, debouncedSearch]);
 
   async function loadModules() {
     if (!companyId) return;
@@ -123,7 +129,7 @@ export default function DeletedEntriesPage() {
       if (filters.action !== 'all') params.action = filters.action;
       if (filters.start_date) params.start_date = filters.start_date;
       if (filters.end_date) params.end_date = filters.end_date;
-      if (filters.search) params.search = filters.search;
+      if (debouncedSearch) params.search = debouncedSearch;
       const res = await api.get(`/companies/${companyId}/deleted-entries`, { params });
       setRows(res.data?.data ?? []);
       setTotal(res.data?.total ?? 0);

@@ -110,6 +110,7 @@ export default function CategoriesPage() {
       } else {
         await api.post(`/companies/${companyId}/categories`, payload);
         toast.success('Category created');
+        setPage(1);
       }
       setModalOpen(false);
       await loadCategories();

@@ -276,6 +276,7 @@ export default function ContraEntriesPage() {
       } else {
         await api.post(`/companies/${companyId}/contra-entries`, payload);
         toast.success('Entry created');
+        setPage(1);
       }
       setModalOpen(false);
       await loadData();

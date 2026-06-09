@@ -201,6 +201,7 @@ export default function FixedAssetsPage() {
       } else {
         await api.post(`/companies/${companyId}/fixed-assets`, payload);
         toast.success('Asset created');
+        setPage(1);
       }
       setAssetModalOpen(false);
       await loadData();

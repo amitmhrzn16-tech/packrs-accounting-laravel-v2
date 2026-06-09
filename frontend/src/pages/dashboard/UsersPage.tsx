@@ -137,6 +137,7 @@ export default function UsersPage() {
       toast.success('User created');
       setModalOpen(false);
       setForm(emptyForm);
+      setPage(1);
       await loadUsers();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to create user');

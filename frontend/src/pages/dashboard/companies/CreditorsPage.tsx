@@ -217,6 +217,7 @@ export default function CreditorsPage() {
       }
       toast.success(editingId ? 'Updated' : 'Created');
       setModalOpen(false);
+      if (!editingId) setPage(1);
       await loadData();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save');
