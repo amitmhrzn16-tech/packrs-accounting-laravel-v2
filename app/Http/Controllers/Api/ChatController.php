@@ -135,7 +135,7 @@ class ChatController extends Controller
         $chatMessage = ChatMessage::create([
             'sender_id' => auth()->id(),
             'company_id' => $companyId,
-            'message' => $validated['message'],
+            'content' => $validated['message'],
         ]);
 
         return response()->json($chatMessage->load('sender', 'company'), 201);
