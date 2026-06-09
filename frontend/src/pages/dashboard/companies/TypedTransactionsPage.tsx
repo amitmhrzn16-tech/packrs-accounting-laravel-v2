@@ -91,9 +91,18 @@ export default function TypedTransactionsPage({ type }: Props) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
+  // Debounced copy of `search` — the input updates instantly, but we only
+  // refetch/reset pagination after the user pauses typing (avoids a full
+  // refetch + page reset on every keystroke, and the request races it caused).
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 350);
+    return () => clearTimeout(t);
+  }, [search]);
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -101,7 +110,7 @@ export default function TypedTransactionsPage({ type }: Props) {
 
   useEffect(() => {
     setPage(1);
-  }, [companyId, type, search, perPage]);
+  }, [companyId, type, debouncedSearch, perPage]);
 
   const pageRows = useMemo(
     () => transactions.slice((page - 1) * perPage, page * perPage),
@@ -148,13 +157,13 @@ export default function TypedTransactionsPage({ type }: Props) {
 
   useEffect(() => {
     loadData();
-  }, [companyId, type, search, staffFilter]);
+  }, [companyId, type, debouncedSearch, staffFilter]);
 
   async function loadData() {
     try {
       setIsLoading(true);
       const params: Record<string, string> = { type };
-      if (search) params.search = search;
+      if (debouncedSearch) params.search = debouncedSearch;
       if (staffFilter !== 'all') params.staff_id = staffFilter;
       const [txRows, catRows, staffRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, params),
@@ -226,6 +235,9 @@ export default function TypedTransactionsPage({ type }: Props) {
       }
       setPendingFiles([]);
       setModalOpen(false);
+      // Jump back to the first page so a newly-created entry is actually visible
+      // (it sorts to the top); editing leaves the current page untouched.
+      if (!editingId) setPage(1);
       await loadData();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save');
