@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Paperclip, Upload, Loader2, File as FileIcon, Image as ImageIcon, X, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { resolveFileUrl } from '@/lib/api';
 
 interface Attachment {
   id: number;
@@ -116,7 +116,7 @@ export default function AttachmentsInput({ entityType, entityId, pendingFiles, o
                   <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
                 )}
                 <a
-                  href={f.url}
+                  href={resolveFileUrl(f.url)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="truncate flex-1 hover:text-primary"
@@ -124,7 +124,7 @@ export default function AttachmentsInput({ entityType, entityId, pendingFiles, o
                   {f.file_name}
                 </a>
                 <a
-                  href={f.url}
+                  href={resolveFileUrl(f.url)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-muted-foreground hover:text-primary"

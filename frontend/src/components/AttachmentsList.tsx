@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Paperclip, File as FileIcon, Image as ImageIcon, ExternalLink, Loader2 } from 'lucide-react';
-import api from '@/lib/api';
+import api, { resolveFileUrl } from '@/lib/api';
 
 interface Attachment {
   id: number;
@@ -88,7 +88,7 @@ export default function AttachmentsList({ entityType, entityId, emptyText, class
                 <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
               )}
               <a
-                href={f.url}
+                href={resolveFileUrl(f.url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="truncate flex-1 hover:text-primary"
@@ -101,7 +101,7 @@ export default function AttachmentsList({ entityType, entityId, emptyText, class
                 </span>
               )}
               <a
-                href={f.url}
+                href={resolveFileUrl(f.url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-muted-foreground hover:text-primary"
