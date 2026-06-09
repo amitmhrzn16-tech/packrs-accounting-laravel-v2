@@ -154,40 +154,75 @@ export default function RiderLeavesPage() {
           ) : rows.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No requests yet.</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">From</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">To</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Days</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Reason</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Comment</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pageRows.map((l) => (
-                    <tr key={l.id} className="border-b last:border-0">
-                      <td className="py-2 px-3 text-muted-foreground">{formatDate(l.start_date)}</td>
-                      <td className="py-2 px-3 text-muted-foreground">{formatDate(l.end_date)}</td>
-                      <td className="py-2 px-3 capitalize">
-                        {l.leave_type}
-                        {l.is_half_day && (
-                          <Badge variant="outline" className="ml-2">
-                            ½ {l.half_day_period === 'second_half' ? 'PM' : 'AM'}
-                          </Badge>
-                        )}
-                      </td>
-                      <td className="py-2 px-3 text-muted-foreground">{l.days_count ?? '—'}</td>
-                      <td className="py-2 px-3 text-xs text-muted-foreground">{l.reason || '—'}</td>
-                      <td className="py-2 px-3">{statusBadge(l.status)}</td>
-                      <td className="py-2 px-3 text-xs text-muted-foreground">{l.review_comment || '—'}</td>
+            <>
+              <div className="overflow-x-auto hidden sm:block">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">From</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">To</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Days</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Reason</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Comment</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {pageRows.map((l) => (
+                      <tr key={l.id} className="border-b last:border-0">
+                        <td className="py-2 px-3 text-muted-foreground">{formatDate(l.start_date)}</td>
+                        <td className="py-2 px-3 text-muted-foreground">{formatDate(l.end_date)}</td>
+                        <td className="py-2 px-3 capitalize">
+                          {l.leave_type}
+                          {l.is_half_day && (
+                            <Badge variant="outline" className="ml-2">
+                              ½ {l.half_day_period === 'second_half' ? 'PM' : 'AM'}
+                            </Badge>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-muted-foreground">{l.days_count ?? '—'}</td>
+                        <td className="py-2 px-3 text-xs text-muted-foreground">{l.reason || '—'}</td>
+                        <td className="py-2 px-3">{statusBadge(l.status)}</td>
+                        <td className="py-2 px-3 text-xs text-muted-foreground">{l.review_comment || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="space-y-3 sm:hidden">
+                {pageRows.map((l) => (
+                  <div key={l.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium capitalize">
+                          {l.leave_type}
+                          {l.is_half_day && (
+                            <Badge variant="outline" className="ml-2">
+                              ½ {l.half_day_period === 'second_half' ? 'PM' : 'AM'}
+                            </Badge>
+                          )}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatDate(l.start_date)} → {formatDate(l.end_date)}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">{statusBadge(l.status)}</div>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>From: {formatDate(l.start_date)}</span>
+                      <span>To: {formatDate(l.end_date)}</span>
+                      <span>Days: {l.days_count ?? '—'}</span>
+                    </div>
+                    <div className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground">
+                      <span>Reason: {l.reason || '—'}</span>
+                      <span>Comment: {l.review_comment || '—'}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
               <Pagination
                 page={page}
                 perPage={perPage}
@@ -195,7 +230,7 @@ export default function RiderLeavesPage() {
                 onPageChange={setPage}
                 onPerPageChange={setPerPage}
               />
-            </div>
+            </>
           )}
         </CardContent>
       </Card>

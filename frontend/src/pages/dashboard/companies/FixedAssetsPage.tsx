@@ -399,46 +399,88 @@ export default function FixedAssetsPage() {
                 No categories yet. Add one to group assets and pre-fill defaults.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b">
-                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Name</th>
-                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Default method</th>
-                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Default life (months)</th>
-                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {categories.map((c) => (
-                      <tr key={c.id} className="border-b last:border-0 hover:bg-muted/40">
-                        <td className="py-2 px-3 font-medium">{c.name}</td>
-                        <td className="py-2 px-3 text-muted-foreground">{methodLabel(c.default_method)}</td>
-                        <td className="py-2 px-3 text-right tabular-nums">{c.default_useful_life_months}</td>
-                        <td className="py-2 px-3 text-right">
-                          <div className="flex justify-end gap-1">
-                            {canEdit && (
-                              <Button size="sm" variant="ghost" onClick={() => openEditCategory(c)}>
-                                <Pencil className="h-3.5 w-3.5" />
-                              </Button>
-                            )}
-                            {canDelete && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="text-red-600 hover:text-red-700"
-                                onClick={() => confirmDeleteCategory({ id: c.id, label: c.name })}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </Button>
-                            )}
-                          </div>
-                        </td>
+              <>
+                <div className="overflow-x-auto hidden sm:block">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b">
+                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Name</th>
+                        <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Default method</th>
+                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Default life (months)</th>
+                        <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {categories.map((c) => (
+                        <tr key={c.id} className="border-b last:border-0 hover:bg-muted/40">
+                          <td className="py-2 px-3 font-medium">{c.name}</td>
+                          <td className="py-2 px-3 text-muted-foreground">{methodLabel(c.default_method)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{c.default_useful_life_months}</td>
+                          <td className="py-2 px-3 text-right">
+                            <div className="flex justify-end gap-1">
+                              {canEdit && (
+                                <Button size="sm" variant="ghost" onClick={() => openEditCategory(c)}>
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                              {canDelete && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="text-red-600 hover:text-red-700"
+                                  onClick={() => confirmDeleteCategory({ id: c.id, label: c.name })}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="space-y-3 sm:hidden">
+                  {categories.map((c) => (
+                    <div key={c.id} className="rounded-lg border bg-card p-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="break-words font-medium">{c.name}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {methodLabel(c.default_method)}
+                          </p>
+                        </div>
+                        <p className="shrink-0 text-right font-semibold tabular-nums">
+                          {c.default_useful_life_months} mo
+                        </p>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span>Default method: {methodLabel(c.default_method)}</span>
+                        <span>Default life: {c.default_useful_life_months} months</span>
+                      </div>
+                      {(canEdit || canDelete) && (
+                        <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                          {canEdit && (
+                            <Button size="sm" variant="ghost" onClick={() => openEditCategory(c)}>
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          {canDelete && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-red-600 hover:text-red-700"
+                              onClick={() => confirmDeleteCategory({ id: c.id, label: c.name })}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
           </CardContent>
         </Card>
@@ -462,38 +504,104 @@ export default function FixedAssetsPage() {
               No assets yet. {canAdd ? 'Click "New Asset" to add your first one.' : ''}
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Code</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Name</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Acquired</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cost</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Depreciated</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Book value</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pageRows.map((a) => (
-                    <tr key={a.id} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-3 px-3 font-mono text-xs">{a.code}</td>
-                      <td className="py-3 px-3 font-medium">{a.name}</td>
-                      <td className="py-3 px-3 text-muted-foreground">{a.category?.name ?? '—'}</td>
-                      <td className="py-3 px-3 text-muted-foreground">{formatDate(a.acquisition_date)}</td>
-                      <td className="py-3 px-3 text-right tabular-nums">
-                        {formatCurrency(Number(a.acquisition_cost))}
-                      </td>
-                      <td className="py-3 px-3 text-right tabular-nums text-red-600">
-                        {formatCurrency(Number(a.accumulated_depreciation))}
-                      </td>
-                      <td className="py-3 px-3 text-right font-semibold tabular-nums text-emerald-600">
+            <>
+              <div className="overflow-x-auto hidden sm:block">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Code</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Name</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Acquired</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cost</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Depreciated</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Book value</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pageRows.map((a) => (
+                      <tr key={a.id} className="border-b last:border-0 hover:bg-muted/40">
+                        <td className="py-3 px-3 font-mono text-xs">{a.code}</td>
+                        <td className="py-3 px-3 font-medium">{a.name}</td>
+                        <td className="py-3 px-3 text-muted-foreground">{a.category?.name ?? '—'}</td>
+                        <td className="py-3 px-3 text-muted-foreground">{formatDate(a.acquisition_date)}</td>
+                        <td className="py-3 px-3 text-right tabular-nums">
+                          {formatCurrency(Number(a.acquisition_cost))}
+                        </td>
+                        <td className="py-3 px-3 text-right tabular-nums text-red-600">
+                          {formatCurrency(Number(a.accumulated_depreciation))}
+                        </td>
+                        <td className="py-3 px-3 text-right font-semibold tabular-nums text-emerald-600">
+                          {formatCurrency(Number(a.current_book_value))}
+                        </td>
+                        <td className="py-3 px-3">
+                          {a.disposed_at ? (
+                            <span className="inline-flex rounded bg-zinc-100 px-2 py-0.5 text-xs text-zinc-700">
+                              Disposed
+                            </span>
+                          ) : (
+                            <span className="inline-flex rounded bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
+                              Active
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <div className="flex justify-end gap-1">
+                            {canEdit && !a.disposed_at && (
+                              <>
+                                <Button size="sm" variant="ghost" onClick={() => openEditAsset(a)}>
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  title="Dispose"
+                                  onClick={() => openDispose(a)}
+                                >
+                                  <ArrowDownToLine className="h-3.5 w-3.5" />
+                                </Button>
+                              </>
+                            )}
+                            {canDelete && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-red-600 hover:text-red-700"
+                                onClick={() => confirmDeleteAsset({ id: a.id, label: `${a.code} — ${a.name}` })}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="space-y-3 sm:hidden">
+                {pageRows.map((a) => (
+                  <div key={a.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{a.name}</p>
+                        <p className="font-mono text-xs text-muted-foreground">{a.code}</p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums text-emerald-600">
                         {formatCurrency(Number(a.current_book_value))}
-                      </td>
-                      <td className="py-3 px-3">
+                      </p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>Category: {a.category?.name ?? '—'}</span>
+                      <span>Acquired: {formatDate(a.acquisition_date)}</span>
+                      <span>Cost: {formatCurrency(Number(a.acquisition_cost))}</span>
+                      <span className="text-red-600">
+                        Depreciated: {formatCurrency(Number(a.accumulated_depreciation))}
+                      </span>
+                      <span>
+                        Status:{' '}
                         {a.disposed_at ? (
                           <span className="inline-flex rounded bg-zinc-100 px-2 py-0.5 text-xs text-zinc-700">
                             Disposed
@@ -503,40 +611,40 @@ export default function FixedAssetsPage() {
                             Active
                           </span>
                         )}
-                      </td>
-                      <td className="py-3 px-3 text-right">
-                        <div className="flex justify-end gap-1">
-                          {canEdit && !a.disposed_at && (
-                            <>
-                              <Button size="sm" variant="ghost" onClick={() => openEditAsset(a)}>
-                                <Pencil className="h-3.5 w-3.5" />
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                title="Dispose"
-                                onClick={() => openDispose(a)}
-                              >
-                                <ArrowDownToLine className="h-3.5 w-3.5" />
-                              </Button>
-                            </>
-                          )}
-                          {canDelete && (
+                      </span>
+                    </div>
+                    {(canDelete || (canEdit && !a.disposed_at)) && (
+                      <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                        {canEdit && !a.disposed_at && (
+                          <>
+                            <Button size="sm" variant="ghost" onClick={() => openEditAsset(a)}>
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
                             <Button
                               size="sm"
                               variant="ghost"
-                              className="text-red-600 hover:text-red-700"
-                              onClick={() => confirmDeleteAsset({ id: a.id, label: `${a.code} — ${a.name}` })}
+                              title="Dispose"
+                              onClick={() => openDispose(a)}
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <ArrowDownToLine className="h-3.5 w-3.5" />
                             </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                          </>
+                        )}
+                        {canDelete && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-red-600 hover:text-red-700"
+                            onClick={() => confirmDeleteAsset({ id: a.id, label: `${a.code} — ${a.name}` })}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
               <Pagination
                 page={page}
                 perPage={perPage}
@@ -544,7 +652,7 @@ export default function FixedAssetsPage() {
                 onPageChange={setPage}
                 onPerPageChange={setPerPage}
               />
-            </div>
+            </>
           )}
         </CardContent>
       </Card>

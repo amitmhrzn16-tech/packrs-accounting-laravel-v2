@@ -408,7 +408,9 @@ export default function TypedTransactionsPage({ type }: Props) {
               No {type} entries yet
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            {/* Desktop: full table */}
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -531,14 +533,121 @@ export default function TypedTransactionsPage({ type }: Props) {
                   </tr>
                 </tfoot>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={transactions.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            {/* Mobile: stacked cards so every field is visible without horizontal scroll */}
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((t) => {
+                const selected = selectedIds.has(t.id);
+                const isPending = (t.status ?? 'pending') === 'pending';
+                return (
+                  <div
+                    key={t.id}
+                    className={`rounded-lg border p-3 ${
+                      selected ? 'bg-red-50/60' : isPending ? 'bg-amber-50/40' : 'bg-card'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-2">
+                        {isSuperAdmin && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Select entry ${t.particulars}`}
+                            className="mt-1 h-4 w-4 shrink-0 cursor-pointer rounded border-input"
+                            checked={selected}
+                            onChange={() => toggleOne(t.id)}
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="break-words font-medium">{t.particulars}</p>
+                          <p className="text-xs text-muted-foreground">{formatDate(t.date)}</p>
+                        </div>
+                      </div>
+                      <p
+                        className={`shrink-0 text-right font-semibold tabular-nums ${
+                          isIncome ? 'text-emerald-600' : 'text-red-600'
+                        }`}
+                      >
+                        {formatCurrency(Number(t.amount))}
+                      </p>
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>Category: {categoryName(t.category) || '—'}</span>
+                      <span>Staff: {t.staff?.name ?? '—'}</span>
+                      <Badge variant="outline" className="capitalize">
+                        {t.payment_method}
+                      </Badge>
+                      <Badge
+                        variant={
+                          t.status === 'approved'
+                            ? 'default'
+                            : t.status === 'rejected'
+                            ? 'destructive'
+                            : 'secondary'
+                        }
+                      >
+                        {t.status ?? 'pending'}
+                      </Badge>
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                      <CommentThread transactionId={t.id} />
+                      <EntryActionsSheet
+                        title={`${isIncome ? 'Income' : 'Expense'} — ${t.particulars}`}
+                        entryId={t.id}
+                        companyId={companyId}
+                        module="transactions"
+                        status={t.status}
+                        approveUrl={`/companies/${companyId}/transactions/${t.id}/approve`}
+                        rejectUrl={`/companies/${companyId}/transactions/${t.id}/reject`}
+                        onChanged={loadData}
+                        onEdit={() => openEdit(t)}
+                        details={[
+                          { label: 'Date', value: formatDate(t.date) },
+                          { label: 'Amount', value: formatCurrency(Number(t.amount)) },
+                          { label: 'Category', value: categoryName(t.category) || '—' },
+                          { label: 'Method', value: t.payment_method },
+                          { label: 'Reference', value: t.reference || '—' },
+                        ]}
+                      />
+                      {canDelete && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-red-600 hover:text-red-700"
+                          onClick={() =>
+                            confirmDelete({
+                              id: t.id,
+                              label: `${t.particulars || type} — ${formatCurrency(Number(t.amount))}`,
+                            })
+                          }
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="flex items-center justify-between rounded-lg border-2 bg-muted/40 px-3 py-2 text-sm font-semibold">
+                <span>
+                  Total — {transactions.length} {transactions.length === 1 ? 'entry' : 'entries'}
+                </span>
+                <span className={`tabular-nums ${isIncome ? 'text-emerald-700' : 'text-red-700'}`}>
+                  {formatCurrency(total)}
+                </span>
+              </div>
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={transactions.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useParams, Outlet } from 'react-router-dom';
+import { useParams, useLocation, Outlet } from 'react-router-dom';
+import { Menu } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { Sidebar } from './Sidebar';
@@ -10,8 +11,15 @@ import ChatWidget from '@/components/ChatWidget';
 
 export default function DashboardLayout() {
   const { companyId } = useParams();
+  const { pathname } = useLocation();
   const { user } = useAuth();
   const [companyName, setCompanyName] = useState<string | undefined>(undefined);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Close the mobile drawer whenever the route changes.
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
 
   useEffect(() => {
     if (!companyId) {
@@ -36,12 +44,35 @@ export default function DashboardLayout() {
 
   const content = (
     <div className="flex min-h-screen bg-background">
-      <Sidebar companyId={companyId} companyName={companyName} />
+      <Sidebar
+        companyId={companyId}
+        companyName={companyName}
+        mobileOpen={mobileOpen}
+        onClose={() => setMobileOpen(false)}
+      />
+      {/* Backdrop behind the mobile drawer */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+          aria-hidden="true"
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
       <MainContent>
-        <div className="sticky top-0 z-30 flex h-14 items-center justify-end gap-2 border-b bg-card/80 px-6 backdrop-blur">
+        <div className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-card/80 px-4 backdrop-blur sm:px-6">
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            className="-ml-1 rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:hidden"
+            aria-label="Open menu"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+          <div className="flex-1" />
           <NotificationBell />
         </div>
-        <div className="p-6">
+        {/* pb-24 keeps the last row (e.g. pagination) clear of the floating chat FAB */}
+        <div className="p-4 pb-24 sm:p-6 sm:pb-24">
           <Outlet />
         </div>
       </MainContent>

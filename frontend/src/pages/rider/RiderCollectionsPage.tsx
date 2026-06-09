@@ -181,7 +181,8 @@ export default function RiderCollectionsPage() {
           ) : rows.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No submissions yet.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -216,14 +217,45 @@ export default function RiderCollectionsPage() {
                   ))}
                 </tbody>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={rows.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((r) => (
+                <div key={r.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{formatDate(r.date)}</p>
+                      <p className="text-xs text-muted-foreground">{r.total_parcels} parcels</p>
+                    </div>
+                    <p className="shrink-0 text-right font-semibold tabular-nums">
+                      {formatCurrency(Number(r.cash_in ?? 0) + Number(r.fonepay_in ?? 0))}
+                    </p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                    <span>Delivered: {r.delivery_count}</span>
+                    <span>Returned: {r.return_count}</span>
+                    <span>Cash: {formatCurrency(Number(r.cash_in ?? 0))}</span>
+                    <span>Fonepay QR: {formatCurrency(Number(r.fonepay_in ?? 0))}</span>
+                    <span>Returned ₹: {formatCurrency(Number(r.return_amount ?? 0))}</span>
+                    {statusBadge(r.status)}
+                  </div>
+                  {r.review_comment && (
+                    <div className="mt-2 border-t pt-2 text-xs text-muted-foreground">
+                      Comment: {r.review_comment}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={rows.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

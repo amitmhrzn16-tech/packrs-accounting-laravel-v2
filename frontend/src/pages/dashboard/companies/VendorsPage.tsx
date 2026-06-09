@@ -544,7 +544,8 @@ export default function VendorsPage() {
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -640,14 +641,101 @@ export default function VendorsPage() {
                   })}
                 </tbody>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={filtered.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((v) => {
+                const active = (v.is_active ?? v.status === 'active') !== false;
+                return (
+                  <div key={v.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{v.name}</p>
+                        <p className="text-xs capitalize text-muted-foreground">{v.vendor_type || '—'}</p>
+                      </div>
+                      <Badge variant={active ? 'default' : 'secondary'} className="shrink-0">
+                        {active ? 'active' : 'inactive'}
+                      </Badge>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>Contact: {v.contact_person || '—'}</span>
+                      <span>Phone: {v.phone}</span>
+                      <span className="break-all">Email: {v.email || '—'}</span>
+                    </div>
+                    <div className="mt-2 text-xs text-muted-foreground">
+                      <span className="font-medium">Next Payment: </span>
+                      {v.active_schedule ? (
+                        <div className="mt-1 flex flex-col gap-0.5">
+                          <div className="flex flex-wrap gap-1">
+                            <Badge variant="outline" className="w-fit">
+                              {FREQUENCY_LABELS[v.active_schedule.frequency] ?? v.active_schedule.frequency}
+                            </Badge>
+                            {(v.active_schedule.payment_days ?? []).map((d) => (
+                              <Badge key={d} variant="secondary" className="w-fit">
+                                {d.slice(0, 3)}
+                              </Badge>
+                            ))}
+                          </div>
+                          <span className="text-muted-foreground">
+                            {v.active_schedule.next_run_date}
+                            {(v.active_schedule.payment_days ?? []).length === 0 &&
+                            weekdayOf(v.active_schedule.next_run_date)
+                              ? ` · ${weekdayOf(v.active_schedule.next_run_date)}`
+                              : ''}
+                          </span>
+                        </div>
+                      ) : (
+                        '—'
+                      )}
+                    </div>
+                    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setViewVendor(v)}
+                        title="View details"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                      </Button>
+                      {canEdit && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => openSchedule(v)}
+                          title="Schedule payment"
+                        >
+                          <CalendarClock className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      {canEdit && (
+                        <Button size="sm" variant="ghost" onClick={() => openEdit(v)}>
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      {canDelete && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-red-600 hover:text-red-700"
+                          onClick={() => confirmDelete({ id: v.id, label: v.name })}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={filtered.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

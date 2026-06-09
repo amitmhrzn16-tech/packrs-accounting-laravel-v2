@@ -126,7 +126,7 @@ export default function CommentThread({ transactionId, initialCount = 0, onCount
       {open && (
         <div
           ref={panelRef}
-          className="absolute right-0 top-7 z-40 w-80 rounded-lg border border-border bg-card shadow-xl"
+          className="absolute right-0 top-7 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-card shadow-xl max-sm:fixed max-sm:inset-x-4 max-sm:top-24 max-sm:w-auto"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between border-b px-3 py-2">

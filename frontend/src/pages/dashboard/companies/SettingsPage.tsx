@@ -792,7 +792,8 @@ function PermissionsTab({ companyId }: { companyId: string }) {
             No users have access to this company yet.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <div className="overflow-x-auto hidden sm:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b text-left text-xs text-muted-foreground">
@@ -859,6 +860,64 @@ function PermissionsTab({ companyId }: { companyId: string }) {
               </tbody>
             </table>
           </div>
+
+          <div className="space-y-3 sm:hidden">
+            {rows.map((r) => (
+              <div key={r.user_id} className="rounded-lg border bg-card p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="break-words font-medium">{r.name}</p>
+                    <p className="text-xs text-muted-foreground">{r.email}</p>
+                  </div>
+                  <Badge variant="secondary" className="shrink-0">
+                    {labelForRole(r.role, roleLabelMap)}
+                  </Badge>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <span className="font-medium">Modules:</span>
+                  {r.global_role === 'super_admin' ? (
+                    <span>All (super admin)</span>
+                  ) : Object.keys(r.modules).length === 0 ? (
+                    <span>None</span>
+                  ) : (
+                    Object.entries(r.modules).map(([m, acts]) => (
+                      <Badge key={m} variant="outline" className="text-[10px]">
+                        {MODULE_LABELS[m] ?? m} · {acts.length}/6
+                      </Badge>
+                    ))
+                  )}
+                </div>
+                <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                  {ROLES_WITH_DEFAULT_BUNDLE.has(r.role) && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title={`Apply ${labelForRole(r.role, roleLabelMap)} default modules`}
+                      onClick={() => handleApplyDefaults(r.user_id, r.role)}
+                    >
+                      <Zap className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setEditingUser(r)}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-red-600 hover:text-red-700"
+                    onClick={() => handleRemove(r.user_id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+          </>
         )}
       </CardContent>
 
@@ -1811,7 +1870,8 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
             No custom payment methods yet. Add one above.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <div className="overflow-x-auto hidden sm:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b text-left text-xs text-muted-foreground">
@@ -1898,6 +1958,93 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
               </tbody>
             </table>
           </div>
+
+          <div className="space-y-3 sm:hidden">
+            {rows.map((m) =>
+              editingId === m.id ? (
+                <div key={m.id} className="rounded-lg border bg-muted/40 p-3 space-y-2">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Method</Label>
+                    <Input
+                      value={editForm.label}
+                      onChange={(e) => setEditForm({ ...editForm, label: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Opening Balance</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={editForm.opening_balance}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, opening_balance: e.target.value })
+                      }
+                      className="text-right"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={editForm.is_active}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, is_active: e.target.checked })
+                      }
+                      className="h-4 w-4 rounded border-input"
+                    />
+                    Active
+                  </label>
+                  <div className="flex items-center justify-end gap-1 border-t pt-2">
+                    <Button size="sm" onClick={handleSaveEdit}>
+                      Save
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setEditingId(null)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div key={m.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{m.label}</p>
+                    </div>
+                    <p className="shrink-0 text-right font-semibold tabular-nums">
+                      {Number(m.opening_balance).toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1">
+                      Active:{' '}
+                      <Badge variant={m.is_active ? 'default' : 'outline'}>
+                        {m.is_active ? 'Active' : 'Inactive'}
+                      </Badge>
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                    <Button size="sm" variant="ghost" onClick={() => openEdit(m)}>
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-red-600 hover:text-red-700"
+                      onClick={() => handleDelete(m.id)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              )
+            )}
+          </div>
+          </>
         )}
       </CardContent>
     </Card>
