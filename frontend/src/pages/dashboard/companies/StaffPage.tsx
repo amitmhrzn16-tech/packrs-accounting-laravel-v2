@@ -377,7 +377,8 @@ export default function StaffPage() {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -459,6 +460,75 @@ export default function StaffPage() {
                 </tbody>
               </table>
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {filtered.map((s) => {
+                const active = (s.is_active ?? s.status === 'active') !== false;
+                return (
+                  <div key={s.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{s.name}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {s.position}
+                          {s.designation && <span> · {s.designation}</span>}
+                        </p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(Number(s.salary))}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>Phone: {s.phone}</span>
+                      <span>Email: {s.email ?? '—'}</span>
+                      <span>
+                        Last Salary:{' '}
+                        {s.last_salary_date ? (
+                          <>
+                            {s.last_salary_date}
+                            {s.last_salary_month && <span> ({s.last_salary_month})</span>}
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </span>
+                      <Badge variant={active ? 'default' : 'secondary'}>
+                        {active ? 'active' : 'inactive'}
+                      </Badge>
+                    </div>
+                    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setActivityStaff(s)}
+                        title="View activity"
+                      >
+                        <Activity className="h-3.5 w-3.5" />
+                      </Button>
+                      {canEdit && (
+                        <Button size="sm" variant="ghost" onClick={() => handleToggleStatus(s)} title="Toggle status">
+                          <Power className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      {canEdit && (
+                        <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      {canDelete && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-red-600 hover:text-red-700"
+                          onClick={() => handleDelete(s.id)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            </>
           )}
         </CardContent>
       </Card>

@@ -104,38 +104,62 @@ export default function RiderAttendancePage() {
           ) : rows.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No attendance records yet.</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Check In</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Check Out</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Hours</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Paid</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Notes</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((r) => (
-                    <tr key={r.id} className="border-b last:border-0">
-                      <td className="py-2 px-3 text-muted-foreground">{formatDate(r.date)}</td>
-                      <td className="py-2 px-3">{statusBadge(r.status)}</td>
-                      <td className="py-2 px-3 text-muted-foreground">{r.check_in ?? '—'}</td>
-                      <td className="py-2 px-3 text-muted-foreground">{r.check_out ?? '—'}</td>
-                      <td className="py-2 px-3 text-right tabular-nums">
-                        {r.hours != null ? Number(r.hours).toFixed(2) : '—'}
-                      </td>
-                      <td className="py-2 px-3 text-right tabular-nums">
-                        {r.paid_factor != null ? Number(r.paid_factor).toFixed(2) : '—'}
-                      </td>
-                      <td className="py-2 px-3 text-xs text-muted-foreground">{r.notes ?? '—'}</td>
+            <>
+              <div className="overflow-x-auto hidden sm:block">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Check In</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Check Out</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Hours</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Paid</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Notes</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {rows.map((r) => (
+                      <tr key={r.id} className="border-b last:border-0">
+                        <td className="py-2 px-3 text-muted-foreground">{formatDate(r.date)}</td>
+                        <td className="py-2 px-3">{statusBadge(r.status)}</td>
+                        <td className="py-2 px-3 text-muted-foreground">{r.check_in ?? '—'}</td>
+                        <td className="py-2 px-3 text-muted-foreground">{r.check_out ?? '—'}</td>
+                        <td className="py-2 px-3 text-right tabular-nums">
+                          {r.hours != null ? Number(r.hours).toFixed(2) : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-right tabular-nums">
+                          {r.paid_factor != null ? Number(r.paid_factor).toFixed(2) : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-xs text-muted-foreground">{r.notes ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="space-y-3 sm:hidden">
+                {rows.map((r) => (
+                  <div key={r.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{formatDate(r.date)}</p>
+                      </div>
+                      <div className="shrink-0 text-right">{statusBadge(r.status)}</div>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>Check In: {r.check_in ?? '—'}</span>
+                      <span>Check Out: {r.check_out ?? '—'}</span>
+                      <span className="tabular-nums">Hours: {r.hours != null ? Number(r.hours).toFixed(2) : '—'}</span>
+                      <span className="tabular-nums">Paid: {r.paid_factor != null ? Number(r.paid_factor).toFixed(2) : '—'}</span>
+                    </div>
+                    <div className="mt-2 flex items-start gap-1 border-t pt-2 text-xs text-muted-foreground">
+                      <span className="break-words">Notes: {r.notes ?? '—'}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </CardContent>
       </Card>

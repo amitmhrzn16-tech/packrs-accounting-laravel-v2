@@ -201,6 +201,7 @@ export default function CodCashoutPage() {
       } else {
         const res = await api.post(`/companies/${companyId}/cod-cashouts`, payload);
         savedId = res.data?.id ?? res.data?.data?.id;
+        setPage(1);
         toast.success('Cashout created');
       }
       if (savedId && pendingFiles.length > 0) {
@@ -444,7 +445,8 @@ export default function CodCashoutPage() {
               </Button>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -545,14 +547,112 @@ export default function CodCashoutPage() {
                   </tr>
                 </tfoot>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={cashouts.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((c) => {
+                const charges =
+                  Number(c.inside_valley_charges ?? 0) +
+                  Number(c.outside_valley_charges ?? 0) +
+                  Number(c.banking_charges ?? 0) +
+                  Number(c.cancellation_charges ?? 0) +
+                  Number(c.additional_charges ?? 0);
+                return (
+                  <div key={c.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{c.vendor_name}</p>
+                        <p className="text-xs text-muted-foreground">{formatDate(c.date)}</p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">
+                        {formatCurrency(Number(c.cashout_amount))}
+                      </p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>COD Payment: {formatCurrency(Number(c.total_cod_payment))}</span>
+                      <span className="text-orange-600">Charges: {formatCurrency(charges)}</span>
+                      <span className="flex items-center gap-1">
+                        Method:{' '}
+                        <Badge variant="outline" className="capitalize">
+                          {c.payment_method || '—'}
+                        </Badge>
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                      <EntryActionsSheet
+                        title={`COD Cashout — ${c.vendor_name} (${formatDate(c.date)})`}
+                        entryId={c.id}
+                        companyId={companyId}
+                        module="cod_cashouts"
+                        status={c.status}
+                        approveUrl={`/companies/${companyId}/cod-cashouts/${c.id}/approve`}
+                        rejectUrl={`/companies/${companyId}/cod-cashouts/${c.id}/reject`}
+                        onChanged={loadData}
+                        onEdit={() => openEdit(c)}
+                        details={[
+                          { label: 'Vendor', value: c.vendor_name },
+                          { label: 'Date', value: formatDate(c.date) },
+                          { label: 'COD Payment', value: formatCurrency(Number(c.total_cod_payment)) },
+                          { label: 'Charges', value: formatCurrency(charges) },
+                          { label: 'Net Cashout', value: formatCurrency(Number(c.cashout_amount)) },
+                          { label: 'Method', value: c.payment_method || '—' },
+                          { label: 'Reference', value: c.reference_no || '—' },
+                          { label: 'Description', value: c.description || '—' },
+                        ]}
+                      />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-red-600 hover:text-red-700"
+                        onClick={() => confirmDelete({ id: c.id, label: `${c.vendor_name} — ${formatCurrency(Number(c.cashout_amount ?? 0))}` })}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="rounded-lg border-2 bg-muted/40 p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <p className="font-semibold">
+                    Total — {cashouts.length} {cashouts.length === 1 ? 'entry' : 'entries'}
+                  </p>
+                  <p className="shrink-0 text-right font-semibold tabular-nums">
+                    {formatCurrency(cashouts.reduce((s, c) => s + Number(c.cashout_amount ?? 0), 0))}
+                  </p>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <span>
+                    COD Payment:{' '}
+                    {formatCurrency(cashouts.reduce((s, c) => s + Number(c.total_cod_payment ?? 0), 0))}
+                  </span>
+                  <span className="text-orange-700">
+                    Charges:{' '}
+                    {formatCurrency(
+                      cashouts.reduce(
+                        (s, c) =>
+                          s +
+                          Number(c.inside_valley_charges ?? 0) +
+                          Number(c.outside_valley_charges ?? 0) +
+                          Number(c.banking_charges ?? 0) +
+                          Number(c.cancellation_charges ?? 0) +
+                          Number(c.additional_charges ?? 0),
+                        0
+                      )
+                    )}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={cashouts.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

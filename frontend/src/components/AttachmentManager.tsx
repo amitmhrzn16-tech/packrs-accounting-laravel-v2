@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Paperclip, Upload, Loader2, File as FileIcon, Image as ImageIcon, X } from 'lucide-react';
 import { toast } from 'sonner';
-import api from '@/lib/api';
+import api, { resolveFileUrl } from '@/lib/api';
 
 interface Attachment {
   id: number;
@@ -189,7 +189,7 @@ function FileList({ files }: { files: Attachment[] }) {
         return (
           <li key={f.id} className="p-2">
             <a
-              href={f.url}
+              href={resolveFileUrl(f.url)}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-2 text-sm hover:text-primary"

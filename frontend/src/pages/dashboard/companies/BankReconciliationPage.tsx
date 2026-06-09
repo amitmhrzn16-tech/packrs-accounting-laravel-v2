@@ -209,6 +209,7 @@ export default function BankReconciliationPage() {
       toast.success(`Imported ${count} transactions`);
       setFile(null);
       setUploadAccountId('');
+      setPage(1);
       await loadTransactions();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Import failed');
@@ -568,7 +569,8 @@ export default function BankReconciliationPage() {
                   </p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <>
+                <div className="overflow-x-auto hidden sm:block">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b">
@@ -640,14 +642,85 @@ export default function BankReconciliationPage() {
                       ))}
                     </tbody>
                   </table>
-                  <Pagination
-                    page={page}
-                    perPage={perPage}
-                    total={transactions.length}
-                    onPageChange={setPage}
-                    onPerPageChange={setPerPage}
-                  />
                 </div>
+
+                <div className="space-y-3 sm:hidden">
+                  {pageRows.map((t) => (
+                    <div key={String(t.id)} className="rounded-lg border bg-card p-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="break-words font-medium">{t.description || '—'}</p>
+                          <p className="text-xs text-muted-foreground">{formatDate(t.date)}</p>
+                        </div>
+                        <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(Number(t.balance))}</p>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span>
+                          Debit:{' '}
+                          <span className="text-red-600 tabular-nums">
+                            {Number(t.debit) ? formatCurrency(Number(t.debit)) : '—'}
+                          </span>
+                        </span>
+                        <span>
+                          Credit:{' '}
+                          <span className="text-emerald-600 tabular-nums">
+                            {Number(t.credit) ? formatCurrency(Number(t.credit)) : '—'}
+                          </span>
+                        </span>
+                        <span>Balance: <span className="tabular-nums">{formatCurrency(Number(t.balance))}</span></span>
+                        <span className="flex items-center gap-1">
+                          Match:
+                          {t.is_matched ? (
+                            <Badge variant="default">
+                              <CheckCircle2 className="mr-1 h-3 w-3" /> Matched
+                            </Badge>
+                          ) : (
+                            <Badge variant="secondary">
+                              <CircleDashed className="mr-1 h-3 w-3" /> Pending
+                            </Badge>
+                          )}
+                        </span>
+                      </div>
+                      {!t.is_matched && (
+                        <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-2 text-emerald-700 hover:bg-emerald-50"
+                            onClick={() => openConvert(t, 'income')}
+                            disabled={!canConvert}
+                            title={canConvert ? undefined : 'You do not have permission to edit reconciliation'}
+                          >
+                            <ArrowDownCircle className="mr-1 h-3.5 w-3.5" />
+                            Income
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-2 text-red-700 hover:bg-red-50"
+                            onClick={() => openConvert(t, 'expense')}
+                            disabled={!canConvert}
+                            title={canConvert ? undefined : 'You do not have permission to edit reconciliation'}
+                          >
+                            <ArrowUpCircle className="mr-1 h-3.5 w-3.5" />
+                            Expense
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <Pagination
+                  page={page}
+                  perPage={perPage}
+                  total={transactions.length}
+                  onPageChange={setPage}
+                  onPerPageChange={setPerPage}
+                />
+                </>
               )}
             </CardContent>
           </Card>

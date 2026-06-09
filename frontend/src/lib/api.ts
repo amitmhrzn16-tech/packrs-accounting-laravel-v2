@@ -9,6 +9,24 @@ import axios from 'axios';
 const API_BASE = import.meta.env.VITE_API_URL ?? '/api';
 export const isTokenMode = (import.meta.env.VITE_AUTH_MODE ?? 'cookie') === 'token';
 
+// Backend origin for static files (e.g. /storage/uploads/...). On the web the app
+// is same-origin so relative URLs resolve fine, but in the packaged APK the WebView
+// origin is https://localhost — a relative '/storage/...' would resolve there and
+// 404. In token mode we derive the real backend origin from the API base URL.
+const FILE_ORIGIN = isTokenMode ? API_BASE.replace(/\/api\/?$/, '') : '';
+
+/**
+ * Resolve a stored file/attachment URL to one the current build can actually load.
+ * Leaves absolute (http/https), blob:, and data: URLs untouched; only relative
+ * '/storage/...' paths get prefixed with the backend origin (token/APK mode).
+ */
+export function resolveFileUrl(url?: string | null): string {
+  if (!url) return '';
+  if (/^(https?:|blob:|data:)/i.test(url)) return url;
+  if (!FILE_ORIGIN) return url;
+  return FILE_ORIGIN + (url.startsWith('/') ? url : `/${url}`);
+}
+
 const TOKEN_KEY = 'auth_token';
 export function getAuthToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);

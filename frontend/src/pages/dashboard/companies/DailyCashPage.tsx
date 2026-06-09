@@ -272,6 +272,7 @@ export default function DailyCashPage() {
         const res = await api.post(`/companies/${companyId}/daily-cash`, payload);
         savedId = res.data?.id ?? res.data?.data?.id;
         toast.success('Entry created');
+        setPage(1);
       }
       if (savedId && pendingFiles.length > 0) {
         try {
@@ -406,7 +407,8 @@ export default function DailyCashPage() {
           ) : entries.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No entries</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -508,14 +510,101 @@ export default function DailyCashPage() {
                   </tr>
                 </tfoot>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={entries.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((d) => {
+                const row = rowMethodTotals(d);
+                const rowTotal = Object.values(row).reduce((s, v) => s + v, 0);
+                return (
+                  <div key={d.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{d.staff_name}</p>
+                        <p className="text-xs text-muted-foreground">{formatDate(d.date)}</p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(rowTotal)}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span className="capitalize">Category: {d.category}</span>
+                      {methodColumns.map((m) => (
+                        <span key={m}>
+                          {methodLabel(m)}: {row[m] ? formatCurrency(row[m]) : '—'}
+                        </span>
+                      ))}
+                      <Badge
+                        variant={
+                          d.status === 'approved' ? 'default' : d.status === 'rejected' ? 'destructive' : 'secondary'
+                        }
+                      >
+                        {d.status}
+                      </Badge>
+                    </div>
+                    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                      <EntryActionsSheet
+                        title={`Daily Cash — ${d.staff_name} (${formatDate(d.date)})`}
+                        entryId={d.id}
+                        companyId={companyId}
+                        module="daily_cash"
+                        status={d.status}
+                        approveUrl={`/companies/${companyId}/daily-cash/${d.id}/approve`}
+                        rejectUrl={`/companies/${companyId}/daily-cash/${d.id}/reject`}
+                        onChanged={loadData}
+                        onEdit={() => openEdit(d)}
+                        details={[
+                          { label: 'Date', value: formatDate(d.date) },
+                          { label: 'Staff', value: d.staff_name },
+                          { label: 'Category', value: d.category },
+                          { label: 'Amount', value: formatCurrency(Number(d.amount)) },
+                          { label: 'Description', value: d.description || '—' },
+                        ]}
+                        extraAttachments={
+                          d.daily_collection_id
+                            ? [
+                                {
+                                  label: "Rider's submission attachments",
+                                  entityType: 'daily_collections',
+                                  entityId: d.daily_collection_id,
+                                  emptyText: 'Rider submitted no attachments.',
+                                },
+                              ]
+                            : undefined
+                        }
+                      />
+                      <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={() => confirmDelete({ id: d.id, label: `${d.staff_name ?? 'Daily cash'} — ${formatCurrency(Number(d.amount))}` })}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="rounded-lg border-t-2 bg-muted/40 p-3 text-sm font-semibold">
+                <div className="flex items-start justify-between gap-3">
+                  <span>
+                    Total — {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+                  </span>
+                  <span className="shrink-0 text-right tabular-nums">
+                    {formatCurrency(entries.reduce((s, d) => s + Number(d.amount ?? 0), 0))}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  {methodColumns.map((m) => (
+                    <span key={m}>
+                      {methodLabel(m)}: {totalsByMethod[m] ? formatCurrency(totalsByMethod[m]) : '—'}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={entries.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

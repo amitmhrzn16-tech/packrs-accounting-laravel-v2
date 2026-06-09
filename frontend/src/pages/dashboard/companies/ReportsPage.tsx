@@ -519,40 +519,66 @@ export default function ReportsPage() {
           {transactions.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No transactions in range</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Particulars</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Method</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {transactions.map((t) => (
-                    <tr key={t.id} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-2 px-3 text-muted-foreground">{formatDate(t.date)}</td>
-                      <td className="py-2 px-3">{t.particulars}</td>
-                      <td className="py-2 px-3 text-muted-foreground">{categoryName(t.category)}</td>
-                      <td className="py-2 px-3">
-                        <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>{t.type}</Badge>
-                      </td>
-                      <td className="py-2 px-3 capitalize text-muted-foreground">{t.payment_method ?? '—'}</td>
-                      <td
-                        className={`py-2 px-3 text-right font-semibold ${
+            <>
+              <div className="overflow-x-auto hidden sm:block">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Particulars</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Method</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {transactions.map((t) => (
+                      <tr key={t.id} className="border-b last:border-0 hover:bg-muted/40">
+                        <td className="py-2 px-3 text-muted-foreground">{formatDate(t.date)}</td>
+                        <td className="py-2 px-3">{t.particulars}</td>
+                        <td className="py-2 px-3 text-muted-foreground">{categoryName(t.category)}</td>
+                        <td className="py-2 px-3">
+                          <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>{t.type}</Badge>
+                        </td>
+                        <td className="py-2 px-3 capitalize text-muted-foreground">{t.payment_method ?? '—'}</td>
+                        <td
+                          className={`py-2 px-3 text-right font-semibold ${
+                            t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
+                          }`}
+                        >
+                          {formatCurrency(Number(t.amount))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="space-y-3 sm:hidden">
+                {transactions.map((t) => (
+                  <div key={t.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{t.particulars}</p>
+                        <p className="text-xs text-muted-foreground">{formatDate(t.date)}</p>
+                      </div>
+                      <p
+                        className={`shrink-0 text-right font-semibold tabular-nums ${
                           t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
                         }`}
                       >
                         {formatCurrency(Number(t.amount))}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                      </p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>Category: {categoryName(t.category) || '—'}</span>
+                      <span className="capitalize">Method: {t.payment_method ?? '—'}</span>
+                      <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>{t.type}</Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -566,40 +592,64 @@ export default function ReportsPage() {
           {salary.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No salary payments</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Month</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Gross</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Deductions</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Bonus</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {salary.map((s) => (
-                    <tr key={s.id} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-2 px-3 text-muted-foreground">
-                        {s.date ? formatDate(s.date) : s.created_at ? formatDate(s.created_at) : '—'}
-                      </td>
-                      <td className="py-2 px-3 font-medium">{s.staff_name}</td>
-                      <td className="py-2 px-3 text-muted-foreground">{s.month}</td>
-                      <td className="py-2 px-3">
-                        <Badge variant={s.status === 'paid' ? 'default' : 'secondary'}>{s.status}</Badge>
-                      </td>
-                      <td className="py-2 px-3 text-right">{formatCurrency(Number(s.base_salary))}</td>
-                      <td className="py-2 px-3 text-right text-red-600">{formatCurrency(Number(s.deductions))}</td>
-                      <td className="py-2 px-3 text-right text-emerald-600">{formatCurrency(Number(s.bonus))}</td>
-                      <td className="py-2 px-3 text-right font-semibold">{formatCurrency(Number(s.net_amount))}</td>
+            <>
+              <div className="overflow-x-auto hidden sm:block">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Month</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Gross</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Deductions</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Bonus</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {salary.map((s) => (
+                      <tr key={s.id} className="border-b last:border-0 hover:bg-muted/40">
+                        <td className="py-2 px-3 text-muted-foreground">
+                          {s.date ? formatDate(s.date) : s.created_at ? formatDate(s.created_at) : '—'}
+                        </td>
+                        <td className="py-2 px-3 font-medium">{s.staff_name}</td>
+                        <td className="py-2 px-3 text-muted-foreground">{s.month}</td>
+                        <td className="py-2 px-3">
+                          <Badge variant={s.status === 'paid' ? 'default' : 'secondary'}>{s.status}</Badge>
+                        </td>
+                        <td className="py-2 px-3 text-right">{formatCurrency(Number(s.base_salary))}</td>
+                        <td className="py-2 px-3 text-right text-red-600">{formatCurrency(Number(s.deductions))}</td>
+                        <td className="py-2 px-3 text-right text-emerald-600">{formatCurrency(Number(s.bonus))}</td>
+                        <td className="py-2 px-3 text-right font-semibold">{formatCurrency(Number(s.net_amount))}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="space-y-3 sm:hidden">
+                {salary.map((s) => (
+                  <div key={s.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{s.staff_name}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {s.date ? formatDate(s.date) : s.created_at ? formatDate(s.created_at) : '—'}
+                        </p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(Number(s.net_amount))}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>Month: {s.month}</span>
+                      <span>Gross: {formatCurrency(Number(s.base_salary))}</span>
+                      <span className="text-red-600">Deductions: {formatCurrency(Number(s.deductions))}</span>
+                      <span className="text-emerald-600">Bonus: {formatCurrency(Number(s.bonus))}</span>
+                      <Badge variant={s.status === 'paid' ? 'default' : 'secondary'}>{s.status}</Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -613,40 +663,65 @@ export default function ReportsPage() {
           {advances.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No advance payments</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Purpose</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Recovered</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Outstanding</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {advances.map((a) => (
-                    <tr key={a.id} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-2 px-3 text-muted-foreground">{formatDate(a.date)}</td>
-                      <td className="py-2 px-3 font-medium">{a.staff_name}</td>
-                      <td className="py-2 px-3 text-muted-foreground">{a.reason ?? '—'}</td>
-                      <td className="py-2 px-3">
-                        <Badge variant="outline">{a.status ?? 'active'}</Badge>
-                      </td>
-                      <td className="py-2 px-3 text-right">{formatCurrency(Number(a.amount))}</td>
-                      <td className="py-2 px-3 text-right text-emerald-600">
-                        {formatCurrency(Number(a.recovered_amount ?? 0))}
-                      </td>
-                      <td className="py-2 px-3 text-right font-semibold">
-                        {formatCurrency(Number(a.remaining ?? a.amount - (a.recovered_amount ?? 0)))}
-                      </td>
+            <>
+              <div className="overflow-x-auto hidden sm:block">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Purpose</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Recovered</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Outstanding</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {advances.map((a) => (
+                      <tr key={a.id} className="border-b last:border-0 hover:bg-muted/40">
+                        <td className="py-2 px-3 text-muted-foreground">{formatDate(a.date)}</td>
+                        <td className="py-2 px-3 font-medium">{a.staff_name}</td>
+                        <td className="py-2 px-3 text-muted-foreground">{a.reason ?? '—'}</td>
+                        <td className="py-2 px-3">
+                          <Badge variant="outline">{a.status ?? 'active'}</Badge>
+                        </td>
+                        <td className="py-2 px-3 text-right">{formatCurrency(Number(a.amount))}</td>
+                        <td className="py-2 px-3 text-right text-emerald-600">
+                          {formatCurrency(Number(a.recovered_amount ?? 0))}
+                        </td>
+                        <td className="py-2 px-3 text-right font-semibold">
+                          {formatCurrency(Number(a.remaining ?? a.amount - (a.recovered_amount ?? 0)))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="space-y-3 sm:hidden">
+                {advances.map((a) => (
+                  <div key={a.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{a.staff_name}</p>
+                        <p className="text-xs text-muted-foreground">{formatDate(a.date)}</p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(Number(a.amount))}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>Purpose: {a.reason ?? '—'}</span>
+                      <span className="text-emerald-600">
+                        Recovered: {formatCurrency(Number(a.recovered_amount ?? 0))}
+                      </span>
+                      <span>
+                        Outstanding: {formatCurrency(Number(a.remaining ?? a.amount - (a.recovered_amount ?? 0)))}
+                      </span>
+                      <Badge variant="outline">{a.status ?? 'active'}</Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -660,32 +735,52 @@ export default function ReportsPage() {
           {dailyCash.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No daily cash entries</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b">
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Description</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {dailyCash.map((d) => (
-                    <tr key={d.id} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-2 px-3 text-muted-foreground">{formatDate(d.date)}</td>
-                      <td className="py-2 px-3 capitalize text-muted-foreground">{d.category ?? '—'}</td>
-                      <td className="py-2 px-3">{d.description ?? '—'}</td>
-                      <td className="py-2 px-3 text-muted-foreground">{d.type ?? '—'}</td>
-                      <td className="py-2 px-3 text-muted-foreground">{d.staff_name ?? 'General'}</td>
-                      <td className="py-2 px-3 text-right font-semibold">{formatCurrency(Number(d.amount))}</td>
+            <>
+              <div className="overflow-x-auto hidden sm:block">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Category</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Description</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Type</th>
+                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Staff</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Amount</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {dailyCash.map((d) => (
+                      <tr key={d.id} className="border-b last:border-0 hover:bg-muted/40">
+                        <td className="py-2 px-3 text-muted-foreground">{formatDate(d.date)}</td>
+                        <td className="py-2 px-3 capitalize text-muted-foreground">{d.category ?? '—'}</td>
+                        <td className="py-2 px-3">{d.description ?? '—'}</td>
+                        <td className="py-2 px-3 text-muted-foreground">{d.type ?? '—'}</td>
+                        <td className="py-2 px-3 text-muted-foreground">{d.staff_name ?? 'General'}</td>
+                        <td className="py-2 px-3 text-right font-semibold">{formatCurrency(Number(d.amount))}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="space-y-3 sm:hidden">
+                {dailyCash.map((d) => (
+                  <div key={d.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{d.description ?? '—'}</p>
+                        <p className="text-xs text-muted-foreground">{formatDate(d.date)}</p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(Number(d.amount))}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span className="capitalize">Category: {d.category ?? '—'}</span>
+                      <span>Type: {d.type ?? '—'}</span>
+                      <span>Staff: {d.staff_name ?? 'General'}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </CardContent>
       </Card>

@@ -421,6 +421,7 @@ export default function SalaryPage() {
       } else {
         const res = await api.post(`/companies/${companyId}/salary-payments`, payload);
         savedId = res.data?.id ?? res.data?.data?.id;
+        setPage(1);
         toast.success('Salary recorded');
       }
       if (savedId && pendingFiles.length > 0) {
@@ -593,7 +594,7 @@ export default function SalaryPage() {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="overflow-x-auto rounded-md border bg-background">
+              <div className="overflow-x-auto rounded-md border bg-background hidden sm:block">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b">
@@ -634,6 +635,42 @@ export default function SalaryPage() {
                   </tbody>
                 </table>
               </div>
+
+              <div className="space-y-3 sm:hidden">
+                {pending.map((s) => (
+                  <div key={s.id} className="rounded-lg border bg-background p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{s.name}</p>
+                        <p className="text-xs text-muted-foreground">Expected gross</p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">
+                        {formatCurrency(Number(s.salary ?? 0))}
+                      </p>
+                    </div>
+                    {canAdd && (
+                      <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            openCreate();
+                            setForm((f) => ({
+                              ...f,
+                              staff_id: String(s.id),
+                              base_salary: String(s.salary ?? ''),
+                              month: filters.month,
+                            }));
+                            setAdvanceRecoveryPlan(buildRecoveryPlan(String(s.id)));
+                          }}
+                        >
+                          Pay salary
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             </CardContent>
           </Card>
         );
@@ -655,7 +692,8 @@ export default function SalaryPage() {
           ) : salaries.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No salary records</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -773,14 +811,107 @@ export default function SalaryPage() {
                   </tr>
                 </tfoot>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={salaries.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((s) => (
+                <div key={s.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{s.staff_name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {s.month} · {s.paid_date ? formatDate(s.paid_date) : '—'}
+                      </p>
+                    </div>
+                    <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(netAmount(s))}</p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>Gross: {formatCurrency(Number(s.base_salary))}</span>
+                    <span className="text-emerald-600">Bonus: {formatCurrency(Number(s.bonus))}</span>
+                    <span className="text-red-600">Deductions: {formatCurrency(Number(s.deductions))}</span>
+                    <span className="capitalize">Method: {s.payment_method ?? '—'}</span>
+                    <Badge variant={s.status === 'paid' ? 'default' : 'secondary'}>{s.status}</Badge>
+                    {approvalBadge(s)}
+                  </div>
+                  {Array.isArray(s.bonus_lines) && s.bonus_lines.length > 0 && (
+                    <div className="mt-1 text-[10px] text-muted-foreground space-y-0.5">
+                      {s.bonus_lines.map((l, i) => (
+                        <div key={i} className="flex justify-between gap-2">
+                          <span>Bonus · {l.label}</span>
+                          <span className="tabular-nums">{formatCurrency(Number(l.amount))}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {Array.isArray(s.deduction_lines) && s.deduction_lines.length > 0 && (
+                    <div className="mt-1 text-[10px] text-muted-foreground space-y-0.5">
+                      {s.deduction_lines.map((l, i) => (
+                        <div key={i} className="flex justify-between gap-2">
+                          <span>Deduction · {l.label}</span>
+                          <span className="tabular-nums">{formatCurrency(Number(l.amount))}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                    <EntryActionsSheet
+                      title={`Salary — ${s.staff_name} (${s.month})`}
+                      entryId={s.id}
+                      companyId={companyId}
+                      module="salary_payments"
+                      status={s.status}
+                      approveUrl={canApprove ? `/companies/${companyId}/salary-payments/${s.id}/approve` : undefined}
+                      rejectUrl={canApprove ? `/companies/${companyId}/salary-payments/${s.id}/reject` : undefined}
+                      onChanged={loadData}
+                      onEdit={canEdit ? () => openEdit(s) : undefined}
+                      details={[
+                        { label: 'Staff', value: s.staff_name },
+                        { label: 'Month', value: s.month },
+                        { label: 'Gross', value: formatCurrency(Number(s.base_salary)) },
+                        { label: 'Bonus', value: formatCurrency(Number(s.bonus)) },
+                        { label: 'Deductions', value: formatCurrency(Number(s.deductions)) },
+                        { label: 'Net', value: formatCurrency(netAmount(s)) },
+                        { label: 'Method', value: s.payment_method ?? '—' },
+                        { label: 'Paid Date', value: s.paid_date ? formatDate(s.paid_date) : '—' },
+                        { label: 'Reference', value: s.reference_no || '—' },
+                      ]}
+                    />
+                    {canDelete && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-red-600 hover:text-red-700"
+                        onClick={() => handleDelete(s.id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              <div className="rounded-lg border bg-muted/40 p-3 text-sm font-semibold">
+                <div className="flex items-center justify-between">
+                  <span>
+                    Total — {salaries.length} {salaries.length === 1 ? 'entry' : 'entries'}
+                  </span>
+                  <span>{formatCurrency(salaries.reduce((s, x) => s + netAmount(x), 0))}</span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-normal text-muted-foreground">
+                  <span>Gross: {formatCurrency(salaries.reduce((s, x) => s + Number(x.base_salary ?? 0), 0))}</span>
+                  <span className="text-emerald-700">Bonus: {formatCurrency(salaries.reduce((s, x) => s + Number(x.bonus ?? 0), 0))}</span>
+                  <span className="text-red-700">Deductions: {formatCurrency(salaries.reduce((s, x) => s + Number(x.deductions ?? 0), 0))}</span>
+                </div>
+              </div>
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={salaries.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>
@@ -1090,7 +1221,7 @@ function OutstandingAdvancesPanel({
         <AlertTriangle className="h-3.5 w-3.5" />
         Unrecovered advances ({advances.length}) — auto-deducted from this salary
       </div>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto hidden sm:block">
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b text-left text-muted-foreground">
@@ -1137,6 +1268,49 @@ function OutstandingAdvancesPanel({
             </tr>
           </tfoot>
         </table>
+      </div>
+
+      <div className="space-y-2 p-2 sm:hidden">
+        {advances.map((a) => (
+          <div key={String(a.id)} className="rounded-md border bg-background p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="break-words font-medium">{formatDate(a.date)}</p>
+                <p className="text-[11px] text-muted-foreground">Rate: {Number(a.interest_rate ?? 0)}%</p>
+              </div>
+              <p className="shrink-0 text-right font-semibold text-amber-900">
+                {formatCurrency(advanceWithInterest(a))}
+              </p>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+              <span>Remaining: {formatCurrency(Number(a.remaining ?? 0))}</span>
+              <span>Due w/ interest: {formatCurrency(advanceWithInterest(a))}</span>
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2">
+              <Label className="text-[11px] font-semibold">Deduct</Label>
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                max={advanceWithInterest(a)}
+                value={plan[String(a.id)] ?? ''}
+                onChange={(e) => updateRow(String(a.id), e.target.value)}
+                className="h-7 w-28 text-right"
+                placeholder="0"
+              />
+            </div>
+          </div>
+        ))}
+        <div className="rounded-md bg-amber-100/50 p-3 text-xs font-semibold">
+          <div className="flex items-center justify-between">
+            <span>Totals</span>
+            <span className="text-amber-900">Deduct: {formatCurrency(totalRecovering)}</span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-normal text-muted-foreground">
+            <span>Remaining: {formatCurrency(totalRemaining)}</span>
+            <span>Due w/ interest: {formatCurrency(totalWithInterest)}</span>
+          </div>
+        </div>
       </div>
       </div>
     </div>

@@ -233,7 +233,8 @@ export default function ComplaintsPage() {
           ) : filtered.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No complaints.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -327,14 +328,96 @@ export default function ComplaintsPage() {
                   ))}
                 </tbody>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={filtered.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((c) => (
+                <div key={c.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setViewing(c)}
+                        className="break-words text-left font-medium text-primary hover:underline"
+                      >
+                        {c.subject}
+                      </button>
+                      <p className="text-xs text-muted-foreground">{formatDate(c.created_at)}</p>
+                    </div>
+                    <div className="shrink-0 text-right">{statusBadge(c.status)}</div>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>Staff: <span className="font-medium text-foreground">{c.staff?.name ?? '—'}</span></span>
+                    <span className="capitalize">Category: {c.category}</span>
+                    <span className="flex items-center gap-1">Priority: {priorityBadge(c.priority)}</span>
+                    <span>
+                      Reviewer: {c.reviewer?.name ?? '—'}
+                      {c.review_comment ? ` · ${c.review_comment}` : ''}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setViewing(c)}
+                      title="View details"
+                    >
+                      <Eye className="h-4 w-4" />
+                    </Button>
+                    {c.status !== 'resolved' && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-emerald-600"
+                        onClick={() => openReview(c, 'resolved')}
+                        title="Mark resolved"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                      </Button>
+                    )}
+                    {c.status === 'open' && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => openReview(c, 'acknowledged')}
+                        title="Acknowledge"
+                      >
+                        <ShieldAlert className="h-4 w-4" />
+                      </Button>
+                    )}
+                    {c.status !== 'dismissed' && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-red-600"
+                        onClick={() => openReview(c, 'dismissed')}
+                        title="Dismiss"
+                      >
+                        <XCircle className="h-4 w-4" />
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-red-600"
+                      onClick={() => confirmDelete({ id: c.id, label: c.subject })}
+                      title="Delete"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={filtered.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

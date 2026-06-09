@@ -217,6 +217,7 @@ export default function CreditorsPage() {
       }
       toast.success(editingId ? 'Updated' : 'Created');
       setModalOpen(false);
+      if (!editingId) setPage(1);
       await loadData();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save');
@@ -380,7 +381,8 @@ export default function CreditorsPage() {
           ) : entries.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No creditor entries yet.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -445,14 +447,68 @@ export default function CreditorsPage() {
                   ))}
                 </tbody>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={entries.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((e) => (
+                <div key={e.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{e.vendor?.name ?? '—'}</p>
+                      <p className="text-xs text-muted-foreground">{formatDate(e.date)}</p>
+                    </div>
+                    <p
+                      className={`shrink-0 text-right font-semibold tabular-nums ${
+                        totalToCollect(e) < 0 ? 'text-amber-600' : ''
+                      }`}
+                      title={
+                        Number(e.total_cod_amount ?? 0) > 0
+                          ? `Charges − COD held (${formatCurrency(Number(e.total_cod_amount))})`
+                          : undefined
+                      }
+                    >
+                      {formatCurrency(totalToCollect(e))}
+                    </p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>COD amount: {formatCurrency(Number(e.total_cod_amount ?? 0))}</span>
+                    <span>Inside: {formatCurrency(Number(e.inside_valley_charges ?? 0))}</span>
+                    <span>Outside: {formatCurrency(Number(e.outside_valley_charges ?? 0))}</span>
+                    <span>Out of country: {formatCurrency(Number(e.out_of_country_charges ?? 0))}</span>
+                    <span>Cancel: {formatCurrency(Number(e.cancellation_charges ?? 0))}</span>
+                    <span>Other: {formatCurrency(Number(e.additional_charges ?? 0))}</span>
+                    {statusBadge(e.status)}
+                  </div>
+                  <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                    {e.status === 'outstanding' && (
+                      <>
+                        <Button size="sm" variant="ghost" onClick={() => openCollect(e)} title="Mark collected">
+                          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => openEdit(e)} title="Edit">
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => handleCancel(e.id)} title="Cancel">
+                          <XCircle className="h-4 w-4 text-amber-600" />
+                        </Button>
+                      </>
+                    )}
+                    <Button size="sm" variant="ghost" onClick={() => handleDelete(e)} title="Delete">
+                      <Trash2 className="h-4 w-4 text-red-600" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={entries.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

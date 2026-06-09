@@ -205,7 +205,8 @@ export default function DmsSyncPage() {
           ) : logs.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No sync logs yet</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -239,6 +240,37 @@ export default function DmsSyncPage() {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-3 sm:hidden">
+              {logs.map((l) => (
+                <div key={l.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{l.message || '—'}</p>
+                      <p className="text-xs text-muted-foreground">{formatDate(l.created_at)}</p>
+                    </div>
+                    <p className="shrink-0 text-right font-semibold tabular-nums">{l.records_processed ?? 0}</p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1">
+                      Status:
+                      <Badge
+                        variant={
+                          l.status === 'success'
+                            ? 'default'
+                            : l.status === 'failed' || l.status === 'error'
+                            ? 'destructive'
+                            : 'secondary'
+                        }
+                      >
+                        {l.status}
+                      </Badge>
+                    </span>
+                    <span>Records: {l.records_processed ?? 0}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            </>
           )}
         </CardContent>
       </Card>
