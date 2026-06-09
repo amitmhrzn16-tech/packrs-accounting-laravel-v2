@@ -39,7 +39,21 @@ return Application::configure(basePath: dirname(__DIR__))
             SecurityHeaders::class,
         ]);
 
+        // Resolve a rider's Bearer token into the staff guard BEFORE the
+        // framework's Authenticate middleware runs — otherwise auth:staff
+        // (which is higher in the default priority list) 401s first and our
+        // resolver never executes.
+        // The priority list references the AuthenticatesRequests *contract*
+        // (which auth:staff's Authenticate middleware implements), not the
+        // concrete class — insert before the contract so we win the ordering.
+        $middleware->prependToPriorityList(
+            before: \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
+            prepend: \App\Http\Middleware\AuthenticateStaffToken::class,
+        );
+
         $middleware->alias([
+            'auth.staff.token' => \App\Http\Middleware\AuthenticateStaffToken::class,
+            'sanctum.user' => \App\Http\Middleware\EnsureSanctumUser::class,
             'company.access' => EnsureCompanyAccess::class,
             'module' => EnsureModuleEnabled::class,
             'feature' => \App\Http\Middleware\EnsureFeatureAccess::class,

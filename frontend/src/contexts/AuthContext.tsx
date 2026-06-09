@@ -1,6 +1,10 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api, { ensureCsrf } from '@/lib/api';
+import api, { ensureCsrf, isTokenMode, setAuthToken } from '@/lib/api';
+
+// Native builds authenticate with a Bearer token instead of the SPA cookie;
+// the backend mints one only when login is sent a `device_name`.
+const DEVICE_NAME = 'Packrs Mobile';
 
 interface User {
   id: string;
@@ -62,7 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api.post(
         '/auth/login',
-        { email, password, totp_code },
+        { email, password, totp_code, ...(isTokenMode ? { device_name: DEVICE_NAME } : {}) },
         { _skipAuthRedirect: true } as any,
       );
       if (res.status === 202 && res.data?.two_factor_required) {
@@ -70,6 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         err.two_factor_required = true;
         throw err;
       }
+      if (isTokenMode && res.data?.token) setAuthToken(res.data.token);
       setUser(res.data);
       localStorage.setItem('user', JSON.stringify(res.data));
       return;
@@ -85,9 +90,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const res = await api.post(
       '/auth/staff/login',
-      { email, password },
+      { email, password, ...(isTokenMode ? { device_name: DEVICE_NAME } : {}) },
       { _skipAuthRedirect: true } as any,
     );
+    if (isTokenMode && res.data?.token) setAuthToken(res.data.token);
     setUser(res.data);
     localStorage.setItem('user', JSON.stringify(res.data));
   };
@@ -107,6 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = () => {
     const path = user?.is_staff_account ? '/auth/staff/logout' : '/auth/logout';
     api.post(path).catch(() => {});
+    if (isTokenMode) setAuthToken(null);
     localStorage.removeItem('user');
     setUser(null);
     navigate('/login');
