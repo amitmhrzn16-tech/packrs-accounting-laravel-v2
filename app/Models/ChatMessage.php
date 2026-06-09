@@ -22,6 +22,15 @@ class ChatMessage extends Model
         'updated_at' => 'datetime',
     ];
 
+    // The column is `content`, but the API/clients use `message`. Expose it so
+    // responses include `message` without renaming the column.
+    protected $appends = ['message'];
+
+    public function getMessageAttribute(): ?string
+    {
+        return $this->content;
+    }
+
     public function sender(): BelongsTo
     {
         return $this->belongsTo(User::class, 'sender_id');
