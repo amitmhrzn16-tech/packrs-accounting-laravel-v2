@@ -149,12 +149,13 @@ class CodCashoutController extends Controller
             'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
             'status' => 'nullable|in:pending,completed,rejected',
             'vendor_name' => 'nullable|string|max:255',
+            'staff_id' => 'nullable|uuid',
             'payment_method' => 'nullable|string|max:100',
             'per_page' => 'nullable|integer|between:1,100',
         ]);
 
         $query = CodCashout::where('company_id', $companyId)
-            ->with('createdByUser');
+            ->with(['createdByUser', 'staff:id,name']);
 
         if (!empty($validated['start_date'])) {
             $query->whereDate('date', '>=', $validated['start_date']);
@@ -170,6 +171,10 @@ class CodCashoutController extends Controller
 
         if (!empty($validated['vendor_name'])) {
             $query->where('vendor_name', 'like', "%{$validated['vendor_name']}%");
+        }
+
+        if (!empty($validated['staff_id'])) {
+            $query->where('staff_id', $validated['staff_id']);
         }
 
         if (!empty($validated['payment_method'])) {
@@ -195,6 +200,7 @@ class CodCashoutController extends Controller
 
         $validated = $request->validate([
             'vendor_name' => 'required|string|max:255',
+            'staff_id' => ['nullable', 'uuid', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
             'date' => 'required|date_format:Y-m-d',
             'collection_amount' => 'required|numeric|min:0',
             'cashout_amount' => 'required|numeric|min:0',
@@ -241,7 +247,7 @@ class CodCashoutController extends Controller
             return $cashout;
         });
 
-        $codCashout->load('createdByUser');
+        $codCashout->load(['createdByUser', 'staff:id,name']);
 
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_COD_CASHOUT, 'COD cashout created', [
             'Vendor' => $codCashout->vendor_name,
@@ -265,7 +271,7 @@ class CodCashoutController extends Controller
         }
 
         $codCashout = CodCashout::where('company_id', $companyId)
-            ->with('createdByUser')
+            ->with(['createdByUser', 'staff:id,name'])
             ->findOrFail($id);
 
         return response()->json($codCashout);
@@ -285,6 +291,7 @@ class CodCashoutController extends Controller
 
         $validated = $request->validate([
             'vendor_name' => 'sometimes|required|string|max:255',
+            'staff_id' => ['sometimes', 'nullable', 'uuid', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
             'date' => 'sometimes|required|date_format:Y-m-d',
             'collection_amount' => 'sometimes|required|numeric|min:0',
             'cashout_amount' => 'sometimes|required|numeric|min:0',
@@ -309,7 +316,7 @@ class CodCashoutController extends Controller
             // when amounts, payment_method, vendor name, or date change.
             $this->syncIncomeTransaction($codCashout->fresh(), $request->user()->id);
         });
-        $codCashout->load('createdByUser');
+        $codCashout->load(['createdByUser', 'staff:id,name']);
 
         return response()->json($codCashout);
     }

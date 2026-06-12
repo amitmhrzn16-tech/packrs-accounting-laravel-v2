@@ -14,6 +14,7 @@ class CodCashout extends Model
     protected $fillable = [
         'company_id',
         'vendor_name',
+        'staff_id',
         'date',
         'collection_amount',
         'cashout_amount',
@@ -59,5 +60,10 @@ class CodCashout extends Model
     public function createdByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by', 'id');
+    }
+
+    public function staff(): BelongsTo
+    {
+        return $this->belongsTo(Staff::class);
     }
 }

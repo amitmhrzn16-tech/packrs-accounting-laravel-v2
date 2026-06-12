@@ -170,8 +170,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             $labels = [
                 'service' => 'Service business',
                 'retail' => 'Retail / trading',
+                'clothing' => 'Clothing / fashion retail',
                 'manufacturing' => 'Manufacturing',
                 'logistics' => 'Logistics / courier',
+                'personal' => 'Personal / individual',
                 'blank' => 'Blank (minimal)',
             ];
             return collect(\App\Services\Accounting\ChartOfAccountsTemplates::TEMPLATES)->map(
@@ -515,6 +517,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             Route::middleware('throttle:api-read')->group(function () {
                 Route::get('/vendors/import/template', [VendorController::class, 'importTemplate'])->middleware('feature:vendors,view');
                 Route::get('/vendors', [VendorController::class, 'index'])->middleware('feature:vendors,view');
+                Route::get('/vendors/{id}/statement', [VendorController::class, 'statement'])->middleware('feature:vendors,view');
                 Route::get('/vendors/{id}', [VendorController::class, 'show'])->middleware('feature:vendors,view');
             });
             Route::middleware('throttle:api-write')->group(function () {
@@ -544,6 +547,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             // Reports (their own rate limiter — expensive)
             Route::get('/reports', [ReportController::class, 'index'])->middleware(['throttle:reports', 'feature:reports,view']);
             Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss'])->middleware(['throttle:reports', 'feature:reports,view']);
+            Route::get('/reports/cod-reconciliation', [\App\Http\Controllers\Api\LogisticsReportController::class, 'codReconciliation'])->middleware(['throttle:reports', 'feature:reports,view']);
+            Route::get('/reports/delivery-profitability', [\App\Http\Controllers\Api\LogisticsReportController::class, 'deliveryProfitability'])->middleware(['throttle:reports', 'feature:reports,view']);
+            Route::get('/reports/vehicle-costs', [\App\Http\Controllers\Api\LogisticsReportController::class, 'vehicleCosts'])->middleware(['throttle:reports', 'feature:reports,view']);
         });
 
         // Chat

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye, Copy } from 'lucide-react';
+import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye, Copy, FileText, Download } from 'lucide-react';
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Combobox } from '@/components/ui/combobox';
@@ -65,6 +65,33 @@ interface Vendor {
   citizenship_number?: string | null;
   citizenship_issued_place?: string | null;
   citizenship_issued_date?: string | null;
+}
+
+interface StatementLine {
+  id: string;
+  date: string;
+  reference_no?: string | null;
+  staff_name?: string | null;
+  total_cod_payment: number;
+  total_charges: number;
+  net_cashout: number;
+  payment_method?: string | null;
+  status?: string;
+}
+
+interface Statement {
+  vendor: { id: number; name: string; contact_person?: string | null; phone?: string | null; pan_vat?: string | null };
+  period: { start: string | null; end: string | null };
+  lines: StatementLine[];
+  totals: {
+    entries: number;
+    total_cod_payment: number;
+    total_charges: number;
+    net_cashout: number;
+    completed_cashout: number;
+    pending_cashout: number;
+  };
+  bills_summary: { bills: number; billed: number; paid: number; balance: number };
 }
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -148,6 +175,74 @@ export default function VendorsPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [vendorPendingFiles, setVendorPendingFiles] = useState<File[]>([]);
   const [viewVendor, setViewVendor] = useState<Vendor | null>(null);
+
+  // Settlement statement state
+  const [statementVendor, setStatementVendor] = useState<Vendor | null>(null);
+  const [statementStart, setStatementStart] = useState('');
+  const [statementEnd, setStatementEnd] = useState('');
+  const [statement, setStatement] = useState<Statement | null>(null);
+  const [statementLoading, setStatementLoading] = useState(false);
+
+  useEffect(() => {
+    if (!statementVendor) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        setStatementLoading(true);
+        const params: Record<string, string> = {};
+        if (statementStart) params.start_date = statementStart;
+        if (statementEnd) params.end_date = statementEnd;
+        const res = await api.get(
+          `/companies/${companyId}/vendors/${statementVendor.id}/statement`,
+          { params },
+        );
+        if (!cancelled) setStatement(res.data);
+      } catch {
+        if (!cancelled) toast.error('Failed to load statement');
+      } finally {
+        if (!cancelled) setStatementLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, statementVendor, statementStart, statementEnd]);
+
+  function openStatement(v: Vendor) {
+    const now = new Date();
+    setStatementStart(new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]);
+    setStatementEnd(now.toISOString().split('T')[0]);
+    setStatement(null);
+    setStatementVendor(v);
+  }
+
+  function downloadStatementCsv() {
+    if (!statement) return;
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+      ['Date', 'Reference', 'Rider', 'COD Payment', 'Charges', 'Net Cashout', 'Method', 'Status'],
+      ...statement.lines.map((l) => [
+        l.date,
+        l.reference_no ?? '',
+        l.staff_name ?? '',
+        l.total_cod_payment,
+        l.total_charges,
+        l.net_cashout,
+        l.payment_method ?? '',
+        l.status ?? '',
+      ]),
+      [],
+      ['Totals', '', '', statement.totals.total_cod_payment, statement.totals.total_charges, statement.totals.net_cashout, '', ''],
+    ];
+    const csv = rows.map((r) => r.map(esc).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `statement-${statement.vendor.name.replace(/\s+/g, '-').toLowerCase()}-${statementStart || 'all'}-${statementEnd || 'all'}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   useEffect(() => {
     load();
@@ -610,6 +705,14 @@ export default function VendorsPage() {
                             >
                               <Eye className="h-3.5 w-3.5" />
                             </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => openStatement(v)}
+                              title="Settlement statement"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                            </Button>
                             {canEdit && (
                               <Button
                                 size="sm"
@@ -697,6 +800,14 @@ export default function VendorsPage() {
                         title="View details"
                       >
                         <Eye className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => openStatement(v)}
+                        title="Settlement statement"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
                       </Button>
                       {canEdit && (
                         <Button
@@ -1153,6 +1264,117 @@ export default function VendorsPage() {
               </Section>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={statementVendor !== null} onOpenChange={(v) => !v && setStatementVendor(null)}>
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Settlement Statement — {statementVendor?.name}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs text-muted-foreground">From date</Label>
+                <Input
+                  type="date"
+                  value={statementStart}
+                  max={statementEnd || undefined}
+                  onChange={(e) => setStatementStart(e.target.value)}
+                  className="w-40"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs text-muted-foreground">To date</Label>
+                <Input
+                  type="date"
+                  value={statementEnd}
+                  min={statementStart || undefined}
+                  onChange={(e) => setStatementEnd(e.target.value)}
+                  className="w-40"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={downloadStatementCsv}
+                disabled={!statement || statement.lines.length === 0}
+              >
+                <Download className="mr-1.5 h-3.5 w-3.5" /> Export CSV
+              </Button>
+            </div>
+
+            {statementLoading ? (
+              <div className="space-y-2">
+                {[1, 2, 3].map((i) => <div key={i} className="h-10 rounded bg-muted animate-pulse" />)}
+              </div>
+            ) : !statement ? null : (
+              <>
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">
+                  {[
+                    { label: 'COD Payment', value: formatCurrency(statement.totals.total_cod_payment) },
+                    { label: 'Charges', value: formatCurrency(statement.totals.total_charges) },
+                    { label: 'Net Cashout', value: formatCurrency(statement.totals.net_cashout) },
+                    { label: 'Paid Out', value: formatCurrency(statement.totals.completed_cashout) },
+                    { label: 'Pending', value: formatCurrency(statement.totals.pending_cashout) },
+                  ].map((c) => (
+                    <div key={c.label} className="rounded-md border p-2.5">
+                      <p className="text-xs text-muted-foreground">{c.label}</p>
+                      <p className="mt-0.5 text-sm font-semibold">{c.value}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {statement.lines.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-muted-foreground">
+                    No COD cashouts for this vendor in the selected period
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b">
+                          <th className="py-2 px-2 text-left font-semibold text-muted-foreground">Date</th>
+                          <th className="py-2 px-2 text-left font-semibold text-muted-foreground">Reference</th>
+                          <th className="py-2 px-2 text-left font-semibold text-muted-foreground">Rider</th>
+                          <th className="py-2 px-2 text-right font-semibold text-muted-foreground">COD Payment</th>
+                          <th className="py-2 px-2 text-right font-semibold text-muted-foreground">Charges</th>
+                          <th className="py-2 px-2 text-right font-semibold text-muted-foreground">Net Cashout</th>
+                          <th className="py-2 px-2 text-left font-semibold text-muted-foreground">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {statement.lines.map((l) => (
+                          <tr key={l.id} className="border-b last:border-0 hover:bg-muted/40">
+                            <td className="py-2 px-2">{l.date}</td>
+                            <td className="py-2 px-2 text-muted-foreground">{l.reference_no || '—'}</td>
+                            <td className="py-2 px-2 text-muted-foreground">{l.staff_name || '—'}</td>
+                            <td className="py-2 px-2 text-right">{formatCurrency(l.total_cod_payment)}</td>
+                            <td className="py-2 px-2 text-right text-orange-600">{formatCurrency(l.total_charges)}</td>
+                            <td className="py-2 px-2 text-right font-medium">{formatCurrency(l.net_cashout)}</td>
+                            <td className="py-2 px-2">
+                              <Badge variant={l.status === 'completed' ? 'default' : 'secondary'} className="capitalize">
+                                {l.status || '—'}
+                              </Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {statement.bills_summary.bills > 0 && (
+                  <div className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+                    Bills in period: {statement.bills_summary.bills} · Billed{' '}
+                    {formatCurrency(statement.bills_summary.billed)} · Paid{' '}
+                    {formatCurrency(statement.bills_summary.paid)} · Balance{' '}
+                    {formatCurrency(statement.bills_summary.balance)}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </DialogContent>
       </Dialog>
       {deleteDialog}

@@ -12,15 +12,17 @@ namespace App\Services\Accounting;
  */
 class ChartOfAccountsTemplates
 {
-    public const TEMPLATES = ['service', 'retail', 'manufacturing', 'logistics', 'blank'];
+    public const TEMPLATES = ['service', 'retail', 'clothing', 'manufacturing', 'logistics', 'personal', 'blank'];
 
     public static function get(string $key): array
     {
         return match ($key) {
             'service' => self::serviceTemplate(),
             'retail' => self::retailTemplate(),
+            'clothing' => self::clothingTemplate(),
             'manufacturing' => self::manufacturingTemplate(),
             'logistics' => self::logisticsTemplate(),
+            'personal' => self::personalTemplate(),
             'blank' => self::blankTemplate(),
             default => self::blankTemplate(),
         };
@@ -101,6 +103,20 @@ class ChartOfAccountsTemplates
         ]);
     }
 
+    private static function clothingTemplate(): array
+    {
+        return array_merge(self::core(), [
+            ['code' => '1170', 'name_en' => 'Clothing Inventory', 'type' => 'asset', 'subtype' => 'current_asset', 'is_control' => true, 'control_type' => 'inventory'],
+            ['code' => '4100', 'name_en' => 'Clothing Sales Revenue', 'type' => 'income', 'subtype' => 'operating_revenue'],
+            ['code' => '4110', 'name_en' => 'Online Sales Revenue', 'type' => 'income', 'subtype' => 'operating_revenue'],
+            ['code' => '4150', 'name_en' => 'Sales Returns & Allowances', 'type' => 'income', 'subtype' => 'operating_revenue'],
+            ['code' => '4160', 'name_en' => 'Sales Discounts', 'type' => 'income', 'subtype' => 'operating_revenue'],
+            ['code' => '5000', 'name_en' => 'Cost of Goods Sold', 'type' => 'expense', 'subtype' => 'cost_of_sales'],
+            ['code' => '5100', 'name_en' => 'Freight & Customs Duty', 'type' => 'expense', 'subtype' => 'cost_of_sales'],
+            ['code' => '5200', 'name_en' => 'Inventory Shrinkage & Damages', 'type' => 'expense', 'subtype' => 'cost_of_sales'],
+        ]);
+    }
+
     private static function manufacturingTemplate(): array
     {
         return array_merge(self::core(), [
@@ -127,6 +143,42 @@ class ChartOfAccountsTemplates
             ['code' => '5200', 'name_en' => 'Outside Valley Charges', 'type' => 'expense', 'subtype' => 'cost_of_sales'],
             ['code' => '5300', 'name_en' => 'Courier Cancellation Charges', 'type' => 'expense', 'subtype' => 'cost_of_sales'],
             ['code' => '5400', 'name_en' => 'Banking Charges (COD)', 'type' => 'expense', 'subtype' => 'cost_of_sales'],
+        ]);
+    }
+
+    /**
+     * Personal finance for an individual (non-business) user. Built on the
+     * system-only core so business accounts like Salary Expense or AP detail
+     * accounts don't clutter a personal ledger; the freed 6xxx codes are
+     * reused for personal spending categories.
+     */
+    private static function personalTemplate(): array
+    {
+        return array_merge(self::blankTemplate(), [
+            // Assets
+            ['code' => '1150', 'name_en' => 'Savings & Investments', 'type' => 'asset', 'subtype' => 'current_asset'],
+            ['code' => '1160', 'name_en' => 'Money Lent to Others', 'type' => 'asset', 'subtype' => 'current_asset'],
+
+            // Liabilities
+            ['code' => '2130', 'name_en' => 'Personal Loans', 'type' => 'liability', 'subtype' => 'current_liability'],
+            ['code' => '2140', 'name_en' => 'Credit Card Payable', 'type' => 'liability', 'subtype' => 'current_liability'],
+
+            // Income
+            ['code' => '4100', 'name_en' => 'Salary Income', 'type' => 'income', 'subtype' => 'operating_revenue'],
+            ['code' => '4110', 'name_en' => 'Freelance & Side Income', 'type' => 'income', 'subtype' => 'operating_revenue'],
+            ['code' => '4120', 'name_en' => 'Interest & Dividend Income', 'type' => 'income', 'subtype' => 'operating_revenue'],
+            ['code' => '4130', 'name_en' => 'Rental Income', 'type' => 'income', 'subtype' => 'operating_revenue'],
+
+            // Personal spending categories
+            ['code' => '6100', 'name_en' => 'Rent & Housing', 'type' => 'expense', 'subtype' => 'operating_expense'],
+            ['code' => '6200', 'name_en' => 'Food & Groceries', 'type' => 'expense', 'subtype' => 'operating_expense'],
+            ['code' => '6300', 'name_en' => 'Utilities & Bills', 'type' => 'expense', 'subtype' => 'operating_expense'],
+            ['code' => '6400', 'name_en' => 'Transportation & Fuel', 'type' => 'expense', 'subtype' => 'operating_expense'],
+            ['code' => '6500', 'name_en' => 'Health & Medical', 'type' => 'expense', 'subtype' => 'operating_expense'],
+            ['code' => '6600', 'name_en' => 'Education', 'type' => 'expense', 'subtype' => 'operating_expense'],
+            ['code' => '6700', 'name_en' => 'Shopping & Clothing', 'type' => 'expense', 'subtype' => 'operating_expense'],
+            ['code' => '6800', 'name_en' => 'Entertainment & Subscriptions', 'type' => 'expense', 'subtype' => 'operating_expense'],
+            ['code' => '6900', 'name_en' => 'Family Support & Donations', 'type' => 'expense', 'subtype' => 'operating_expense'],
         ]);
     }
 

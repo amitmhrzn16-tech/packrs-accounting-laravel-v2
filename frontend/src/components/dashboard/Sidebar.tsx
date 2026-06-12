@@ -154,6 +154,7 @@ export function Sidebar({ companyId, companyName, mobileOpen = false, onClose }:
           children: [
             { to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText, feature: 'reports' },
             { to: `/dashboard/companies/${companyId}/profit-loss`, label: 'Profit & Loss', icon: TrendingUp, feature: 'reports' },
+            { to: `/dashboard/companies/${companyId}/logistics-reports`, label: 'Logistics Reports', icon: Truck, feature: 'reports' },
           ],
         },
         { kind: 'link', to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },

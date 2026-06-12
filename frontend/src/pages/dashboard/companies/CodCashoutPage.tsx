@@ -33,6 +33,8 @@ import {
 interface CodCashout {
   id: string;
   vendor_name: string;
+  staff_id?: string | null;
+  staff?: { id: string; name: string } | null;
   date: string;
   total_cod_payment: number;
   inside_valley_charges: number;
@@ -52,6 +54,7 @@ const today = () => new Date().toISOString().split('T')[0];
 
 const emptyForm = {
   vendor_name: '',
+  staff_id: '',
   date: today(),
   total_cod_payment: '',
   inside_valley_charges: '0',
@@ -70,10 +73,16 @@ interface VendorOption {
   name: string;
 }
 
+interface StaffOption {
+  id: string;
+  name: string;
+}
+
 export default function CodCashoutPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [cashouts, setCashouts] = useState<CodCashout[]>([]);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
+  const [staffList, setStaffList] = useState<StaffOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -81,6 +90,7 @@ export default function CodCashoutPage() {
   const [form, setForm] = useState(emptyForm);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [vendorFilter, setVendorFilter] = useState<string>('all');
+  const [staffFilter, setStaffFilter] = useState<string>('all');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -91,25 +101,27 @@ export default function CodCashoutPage() {
   useEffect(() => {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId, vendorFilter, startDate, endDate, statusFilter, paymentMethodFilter]);
+  }, [companyId, vendorFilter, staffFilter, startDate, endDate, statusFilter, paymentMethodFilter]);
 
   useEffect(() => {
     setPage(1);
-  }, [vendorFilter, startDate, endDate, statusFilter, paymentMethodFilter, perPage]);
+  }, [vendorFilter, staffFilter, startDate, endDate, statusFilter, paymentMethodFilter, perPage]);
 
   async function loadData() {
     try {
       setIsLoading(true);
       const params: Record<string, string> = {};
       if (vendorFilter !== 'all') params.vendor_name = vendorFilter;
+      if (staffFilter !== 'all') params.staff_id = staffFilter;
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
       if (statusFilter !== 'all') params.status = statusFilter;
       if (paymentMethodFilter !== 'all') params.payment_method = paymentMethodFilter;
 
       // Vendor list still loads unfiltered for the form dropdown + filter dropdown.
-      const [allVendors, allCashouts] = await Promise.all([
+      const [allVendors, allStaff, allCashouts] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/vendors`).catch(() => [] as any[]),
+        fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[]),
         fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, params).catch(
           () => [] as any[],
         ),
@@ -117,6 +129,11 @@ export default function CodCashoutPage() {
       setCashouts(allCashouts);
       setVendors(
         allVendors.map((v: any) => ({ id: String(v.id), name: v.name })),
+      );
+      setStaffList(
+        allStaff
+          .filter((s: any) => s.is_active !== false)
+          .map((s: any) => ({ id: String(s.id), name: s.name })),
       );
     } catch {
       toast.error('Failed to load COD cashouts');
@@ -131,7 +148,7 @@ export default function CodCashoutPage() {
   );
 
   const filtersActive =
-    vendorFilter !== 'all' || statusFilter !== 'all' || paymentMethodFilter !== 'all' || !!startDate || !!endDate;
+    vendorFilter !== 'all' || staffFilter !== 'all' || statusFilter !== 'all' || paymentMethodFilter !== 'all' || !!startDate || !!endDate;
 
   function openCreate() {
     setEditingId(null);
@@ -145,6 +162,7 @@ export default function CodCashoutPage() {
     setPendingFiles([]);
     setForm({
       vendor_name: c.vendor_name,
+      staff_id: c.staff_id || '',
       date: c.date?.split('T')[0] ?? today(),
       total_cod_payment: String(c.total_cod_payment),
       inside_valley_charges: String(c.inside_valley_charges ?? 0),
@@ -179,6 +197,7 @@ export default function CodCashoutPage() {
       setSaving(true);
       const payload = {
         vendor_name: form.vendor_name,
+        staff_id: form.staff_id || null,
         date: form.date,
         collection_amount: num(form.total_cod_payment),
         total_cod_payment: num(form.total_cod_payment),
@@ -333,6 +352,18 @@ export default function CodCashoutPage() {
             </Select>
           </div>
           <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Rider</Label>
+            <Select value={staffFilter} onValueChange={setStaffFilter}>
+              <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All riders</SelectItem>
+                {staffList.map((s) => (
+                  <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Status</Label>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
               <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
@@ -407,6 +438,7 @@ export default function CodCashoutPage() {
                 size="sm"
                 onClick={() => {
                   setVendorFilter('all');
+                  setStaffFilter('all');
                   setStatusFilter('all');
                   setPaymentMethodFilter('all');
                   setStartDate('');
@@ -451,6 +483,7 @@ export default function CodCashoutPage() {
                 <thead>
                   <tr className="border-b">
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Vendor</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Rider</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">COD Payment</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Charges</th>
@@ -470,6 +503,7 @@ export default function CodCashoutPage() {
                     return (
                       <tr key={c.id} className="border-b last:border-0 hover:bg-muted/40">
                         <td className="py-3 px-3 font-medium">{c.vendor_name}</td>
+                        <td className="py-3 px-3 text-muted-foreground">{c.staff?.name || '—'}</td>
                         <td className="py-3 px-3 text-muted-foreground">{formatDate(c.date)}</td>
                         <td className="py-3 px-3 text-right">{formatCurrency(Number(c.total_cod_payment))}</td>
                         <td className="py-3 px-3 text-right text-orange-600">{formatCurrency(charges)}</td>
@@ -495,6 +529,7 @@ export default function CodCashoutPage() {
                               onEdit={() => openEdit(c)}
                               details={[
                                 { label: 'Vendor', value: c.vendor_name },
+                                { label: 'Rider', value: c.staff?.name || '—' },
                                 { label: 'Date', value: formatDate(c.date) },
                                 { label: 'COD Payment', value: formatCurrency(Number(c.total_cod_payment)) },
                                 { label: 'Charges', value: formatCurrency(charges) },
@@ -520,7 +555,7 @@ export default function CodCashoutPage() {
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 bg-muted/40 font-semibold">
-                    <td className="py-3 px-3" colSpan={2}>
+                    <td className="py-3 px-3" colSpan={3}>
                       Total — {cashouts.length} {cashouts.length === 1 ? 'entry' : 'entries'}
                     </td>
                     <td className="py-3 px-3 text-right">
@@ -562,7 +597,10 @@ export default function CodCashoutPage() {
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="break-words font-medium">{c.vendor_name}</p>
-                        <p className="text-xs text-muted-foreground">{formatDate(c.date)}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatDate(c.date)}
+                          {c.staff?.name ? ` · ${c.staff.name}` : ''}
+                        </p>
                       </div>
                       <p className="shrink-0 text-right font-semibold tabular-nums">
                         {formatCurrency(Number(c.cashout_amount))}
@@ -591,6 +629,7 @@ export default function CodCashoutPage() {
                         onEdit={() => openEdit(c)}
                         details={[
                           { label: 'Vendor', value: c.vendor_name },
+                          { label: 'Rider', value: c.staff?.name || '—' },
                           { label: 'Date', value: formatDate(c.date) },
                           { label: 'COD Payment', value: formatCurrency(Number(c.total_cod_payment)) },
                           { label: 'Charges', value: formatCurrency(charges) },
@@ -697,6 +736,26 @@ export default function CodCashoutPage() {
                   required
                 />
               </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Rider / Staff (optional)</Label>
+              <Select
+                value={form.staff_id || 'none'}
+                onValueChange={(v) => setForm({ ...form, staff_id: v === 'none' ? '' : v })}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Attribute to a rider" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">— No rider —</SelectItem>
+                  {staffList.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>
+                      {s.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-2">

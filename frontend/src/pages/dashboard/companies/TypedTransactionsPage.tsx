@@ -47,11 +47,19 @@ interface Transaction {
   status?: 'pending' | 'approved' | 'rejected';
   staff_id?: string | number | null;
   staff?: { id: string | number; name: string } | null;
+  vehicle_id?: number | null;
+  vehicle?: { id: number; name: string; code?: string } | null;
 }
 
 interface StaffOption {
   id: string | number;
   name: string;
+}
+
+interface VehicleOption {
+  id: number;
+  name: string;
+  code?: string;
 }
 
 function categoryName(c: Transaction['category']): string {
@@ -84,6 +92,7 @@ export default function TypedTransactionsPage({ type }: Props) {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
+  const [vehicleList, setVehicleList] = useState<VehicleOption[]>([]);
   const [staffFilter, setStaffFilter] = useState<string>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -151,6 +160,7 @@ export default function TypedTransactionsPage({ type }: Props) {
     payment_method: 'cash',
     reference: '',
     staff_id: '',
+    vehicle_id: '',
   };
   const [form, setForm] = useState(emptyForm);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
@@ -165,14 +175,24 @@ export default function TypedTransactionsPage({ type }: Props) {
       const params: Record<string, string> = { type };
       if (debouncedSearch) params.search = debouncedSearch;
       if (staffFilter !== 'all') params.staff_id = staffFilter;
-      const [txRows, catRows, staffRows] = await Promise.all([
+      const [txRows, catRows, staffRows, assetRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, params),
         fetchAllPages<any>(`/companies/${companyId}/categories`, { type }),
         fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[]),
+        // Vehicle tagging is expense-only; the fixed_assets module may be off,
+        // in which case the call 403s and the select simply doesn't render.
+        type === 'expense'
+          ? fetchAllPages<any>(`/companies/${companyId}/fixed-assets`).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
       ]);
       setTransactions(txRows);
       setCategories(catRows);
       setStaffList(staffRows.map((s: any) => ({ id: s.id, name: s.name })));
+      setVehicleList(
+        assetRows
+          .filter((a: any) => !a.disposed_at)
+          .map((a: any) => ({ id: a.id, name: a.name, code: a.code })),
+      );
     } catch {
       toast.error(`Failed to load ${type} transactions`);
     } finally {
@@ -197,6 +217,7 @@ export default function TypedTransactionsPage({ type }: Props) {
       payment_method: t.payment_method,
       reference: t.reference || '',
       staff_id: t.staff_id ? String(t.staff_id) : '',
+      vehicle_id: t.vehicle_id ? String(t.vehicle_id) : '',
     });
     setPendingFiles([]);
     setModalOpen(true);
@@ -215,6 +236,7 @@ export default function TypedTransactionsPage({ type }: Props) {
         type,
         amount: parseFloat(form.amount),
         staff_id: form.staff_id || null,
+        vehicle_id: form.vehicle_id ? Number(form.vehicle_id) : null,
       };
       let savedId: number | string;
       if (editingId) {
@@ -751,6 +773,27 @@ export default function TypedTransactionsPage({ type }: Props) {
                 Tag this entry to a rider so it shows up on their activity in Staff &amp; Riders.
               </p>
             </div>
+            {type === 'expense' && vehicleList.length > 0 && (
+              <div className="space-y-2">
+                <Label>Vehicle (optional)</Label>
+                <Combobox
+                  value={form.vehicle_id || 'none'}
+                  onChange={(v) => setForm({ ...form, vehicle_id: v === 'none' ? '' : v })}
+                  placeholder="None"
+                  options={[
+                    { value: 'none', label: '— Not tied to a vehicle —' },
+                    ...vehicleList.map((a) => ({
+                      value: String(a.id),
+                      label: a.code ? `${a.name} (${a.code})` : a.name,
+                    })),
+                  ]}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Tag fuel, maintenance, or repair costs to a vehicle from Assets to see
+                  per-vehicle running costs in Logistics Reports.
+                </p>
+              </div>
+            )}
             <AttachmentsInput
               entityType="transactions"
               entityId={editingId}
