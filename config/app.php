@@ -43,6 +43,8 @@ return [
     */
     'dashboard_token' => env('DASHBOARD_TOKEN'),
     'dashboard_default_company_id' => env('DASHBOARD_DEFAULT_COMPANY_ID'),
+    // Optional comma-separated IP allowlist. Empty = no IP restriction.
+    'dashboard_allowed_ips' => env('DASHBOARD_ALLOWED_IPS'),
 
     /*
     | Marketing-site COD lookup API. Separate, revocable shared secret used by
@@ -52,6 +54,8 @@ return [
     */
     'marketing_api_token' => env('MARKETING_API_TOKEN'),
     'marketing_api_default_company_id' => env('MARKETING_API_DEFAULT_COMPANY_ID'),
+    // Optional comma-separated IP allowlist. Empty = no IP restriction.
+    'marketing_api_allowed_ips' => env('MARKETING_API_ALLOWED_IPS'),
 
     /*
     | Outbound COD cashout sync → marketing site. The scheduled command

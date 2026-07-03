@@ -16,10 +16,12 @@ return [
         env('APP_URL') ? [rtrim((string) env('APP_URL'), '/')] : [],
     )))),
 
-    // Allow any localhost / 127.0.0.1 port (dev convenience; tighten in prod).
-    'allowed_origins_patterns' => [
-        '#^https?://(localhost|127\.0\.0\.1)(:\d+)?$#',
-    ],
+    // Allow any localhost / 127.0.0.1 port for dev convenience ONLY. In
+    // production this pattern is dropped so the allowed origins are strictly
+    // FRONTEND_URL / APP_URL.
+    'allowed_origins_patterns' => env('APP_ENV', 'production') === 'production'
+        ? []
+        : ['#^https?://(localhost|127\.0\.0\.1)(:\d+)?$#'],
 
     'allowed_headers' => ['*'],
 

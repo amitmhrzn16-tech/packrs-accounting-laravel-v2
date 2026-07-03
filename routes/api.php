@@ -58,9 +58,6 @@ use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\VendorController;
 use Illuminate\Support\Facades\Route;
 
-// Master dashboard snapshot (bearer-token protected via DASHBOARD_TOKEN env)
-Route::get('/dashboard/snapshot', DashboardSnapshotController::class);
-
 // ===== PUBLIC ROUTES =====
 Route::middleware('throttle:auth')->group(function () {
     Route::post('/auth/login', [AuthController::class, 'login']);
@@ -146,7 +143,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
         // PIN
         Route::get('/user/pin', [PinController::class, 'status']);
         Route::post('/user/pin/set', [PinController::class, 'set']);
-        Route::post('/user/pin/verify', [PinController::class, 'verify']);
+        Route::post('/user/pin/verify', [PinController::class, 'verify'])->middleware('throttle:auth');
         Route::post('/user/pin/admin-reset', [PinController::class, 'adminReset']);
 
         // Notifications
