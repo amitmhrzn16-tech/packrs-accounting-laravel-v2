@@ -184,6 +184,97 @@ class VendorController extends Controller
     }
 
     /**
+     * Settlement statement for one vendor — every COD cashout line in the
+     * range (matched by vendor name, since cashouts store names rather
+     * than FKs), with charge totals and the bills/payables position.
+     */
+    public function statement(Request $request, $companyId, $id)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'start_date' => 'nullable|date_format:Y-m-d',
+            'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
+        ]);
+        $start = $validated['start_date'] ?? null;
+        $end = $validated['end_date'] ?? null;
+
+        $vendor = Vendor::where('company_id', $companyId)->findOrFail($id);
+
+        $lines = \App\Models\CodCashout::where('company_id', $companyId)
+            ->where('vendor_name', $vendor->name)
+            ->whereNotIn('status', ['cancelled', 'rejected'])
+            ->when($start, fn ($q) => $q->whereDate('date', '>=', $start))
+            ->when($end, fn ($q) => $q->whereDate('date', '<=', $end))
+            ->with('staff:id,name')
+            ->orderBy('date')
+            ->orderBy('created_at')
+            ->get()
+            ->map(function ($c) {
+                $charges = (float) ($c->commission ?? 0)
+                    + (float) ($c->inside_valley_charges ?? 0)
+                    + (float) ($c->outside_valley_charges ?? 0)
+                    + (float) ($c->banking_charges ?? 0)
+                    + (float) ($c->cancellation_charges ?? 0)
+                    + (float) ($c->additional_charges ?? 0);
+                return [
+                    'id' => $c->id,
+                    'date' => $c->date?->format('Y-m-d'),
+                    'reference_no' => $c->reference_no,
+                    'staff_name' => $c->staff?->name,
+                    'total_cod_payment' => (float) $c->total_cod_payment,
+                    'commission' => (float) ($c->commission ?? 0),
+                    'inside_valley_charges' => (float) ($c->inside_valley_charges ?? 0),
+                    'outside_valley_charges' => (float) ($c->outside_valley_charges ?? 0),
+                    'banking_charges' => (float) ($c->banking_charges ?? 0),
+                    'cancellation_charges' => (float) ($c->cancellation_charges ?? 0),
+                    'additional_charges' => (float) ($c->additional_charges ?? 0),
+                    'total_charges' => round($charges, 2),
+                    'net_cashout' => (float) $c->cashout_amount,
+                    'payment_method' => $c->payment_method,
+                    'status' => $c->status,
+                ];
+            });
+
+        // Payables context: open bills for this vendor (when AP is in use).
+        $billsSummary = \App\Models\Bill::where('company_id', $companyId)
+            ->where('vendor_id', $vendor->id)
+            ->when($start, fn ($q) => $q->whereDate('bill_date', '>=', $start))
+            ->when($end, fn ($q) => $q->whereDate('bill_date', '<=', $end))
+            ->selectRaw('COUNT(*) as bills, COALESCE(SUM(total), 0) as billed,
+                COALESCE(SUM(paid_total), 0) as paid, COALESCE(SUM(balance), 0) as balance')
+            ->first();
+
+        return response()->json([
+            'vendor' => [
+                'id' => $vendor->id,
+                'name' => $vendor->name,
+                'contact_person' => $vendor->contact_person,
+                'phone' => $vendor->phone,
+                'pan_vat' => $vendor->pan_vat,
+            ],
+            'period' => ['start' => $start, 'end' => $end],
+            'lines' => $lines,
+            'totals' => [
+                'entries' => $lines->count(),
+                'total_cod_payment' => round((float) $lines->sum('total_cod_payment'), 2),
+                'total_charges' => round((float) $lines->sum('total_charges'), 2),
+                'net_cashout' => round((float) $lines->sum('net_cashout'), 2),
+                'completed_cashout' => round((float) $lines->where('status', 'completed')->sum('net_cashout'), 2),
+                'pending_cashout' => round((float) $lines->where('status', 'pending')->sum('net_cashout'), 2),
+            ],
+            'bills_summary' => [
+                'bills' => (int) ($billsSummary->bills ?? 0),
+                'billed' => (float) ($billsSummary->billed ?? 0),
+                'paid' => (float) ($billsSummary->paid ?? 0),
+                'balance' => (float) ($billsSummary->balance ?? 0),
+            ],
+        ]);
+    }
+
+    /**
      * Find vendor groups that share the same (name, phone) within this
      * company and delete all but the oldest in each group. Reports how many
      * duplicate rows were removed. Used by the "Remove duplicates" button on

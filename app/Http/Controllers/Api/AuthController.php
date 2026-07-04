@@ -94,6 +94,16 @@ class AuthController extends Controller
     {
         $data = $request->validated();
 
+        // Public self-registration is closed by default: only the very first
+        // user (initial super_admin bootstrap) may register anonymously. Any
+        // further accounts are created by an admin via POST /users, unless
+        // REGISTRATION_ENABLED is explicitly turned on.
+        if (User::withoutTrashed()->count() > 0 && ! config('auth.registration_enabled', false)) {
+            return response()->json([
+                'message' => 'Public registration is disabled. Contact an administrator.',
+            ], 403);
+        }
+
         $user = DB::transaction(function () use ($data) {
             $isFirstUser = User::withoutTrashed()->count() === 0;
 

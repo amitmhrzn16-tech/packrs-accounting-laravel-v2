@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Middleware\Concerns\ChecksAllowedIps;
 use App\Models\Company;
 use Closure;
 use Illuminate\Http\Request;
@@ -19,8 +20,12 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class MarketingApiTokenMiddleware
 {
+    use ChecksAllowedIps;
+
     public function handle(Request $request, Closure $next): Response
     {
+        $this->enforceIpAllowlist($request, config('app.marketing_api_allowed_ips'), 'Marketing API');
+
         $expected = (string) config('app.marketing_api_token');
         $got = (string) ($request->bearerToken() ?? '');
 

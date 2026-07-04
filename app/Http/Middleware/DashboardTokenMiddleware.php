@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Middleware\Concerns\ChecksAllowedIps;
 use App\Models\Company;
 use Closure;
 use Illuminate\Http\Request;
@@ -17,8 +18,12 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class DashboardTokenMiddleware
 {
+    use ChecksAllowedIps;
+
     public function handle(Request $request, Closure $next): Response
     {
+        $this->enforceIpAllowlist($request, config('app.dashboard_allowed_ips'), 'Dashboard');
+
         $expected = (string) config('app.dashboard_token');
         $got = (string) ($request->bearerToken() ?? '');
 

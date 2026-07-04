@@ -88,7 +88,17 @@ export default function CompanySwitcher() {
     template: 'logistics',
   };
   const [newCompany, setNewCompany] = useState(emptyNewCompany);
-  const DEFAULT_MODULES = ['banking', 'payroll'];
+  // Modules pre-checked per CoA template; the user can still toggle any of them.
+  const TEMPLATE_DEFAULT_MODULES: Record<string, string[]> = {
+    service: ['banking', 'ar'],
+    retail: ['banking', 'inventory', 'ar', 'ap'],
+    clothing: ['banking', 'inventory', 'ar', 'ap'],
+    manufacturing: ['banking', 'inventory', 'ap', 'payroll'],
+    logistics: ['banking', 'payroll'],
+    personal: ['banking'],
+    blank: [],
+  };
+  const DEFAULT_MODULES = TEMPLATE_DEFAULT_MODULES[emptyNewCompany.template] ?? [];
   const [selectedModules, setSelectedModules] = useState<string[]>([...DEFAULT_MODULES]);
 
   useEffect(() => {
@@ -352,7 +362,10 @@ export default function CompanySwitcher() {
                 <Label>Chart of Accounts Template</Label>
                 <Select
                   value={newCompany.template}
-                  onValueChange={(v) => setNewCompany({ ...newCompany, template: v })}
+                  onValueChange={(v) => {
+                    setNewCompany({ ...newCompany, template: v });
+                    setSelectedModules([...(TEMPLATE_DEFAULT_MODULES[v] ?? [])]);
+                  }}
                 >
                   <SelectTrigger>
                     <SelectValue placeholder="Choose template" />

@@ -7,6 +7,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Public Registration
+    |--------------------------------------------------------------------------
+    |
+    | When false (default), the public POST /auth/register endpoint only works
+    | to bootstrap the very first (super_admin) user; every later account must
+    | be created by an administrator. Set REGISTRATION_ENABLED=true to reopen
+    | anonymous self-registration.
+    |
+    */
+
+    'registration_enabled' => env('REGISTRATION_ENABLED', false),
+
+    /*
+    |--------------------------------------------------------------------------
     | Authentication Defaults
     |--------------------------------------------------------------------------
     |

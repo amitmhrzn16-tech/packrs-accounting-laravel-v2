@@ -14,6 +14,7 @@ class CodCashout extends Model
     protected $fillable = [
         'company_id',
         'vendor_name',
+        'staff_id',
         'date',
         'collection_amount',
         'cashout_amount',
@@ -26,6 +27,7 @@ class CodCashout extends Model
         'additional_charges',
         'additional_charges_label',
         'payment_method',
+        'payment_lines',
         'reference_no',
         'description',
         'status',
@@ -46,6 +48,7 @@ class CodCashout extends Model
         'banking_charges' => 'decimal:2',
         'cancellation_charges' => 'decimal:2',
         'additional_charges' => 'decimal:2',
+        'payment_lines' => 'array',
         'marketing_synced_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
@@ -59,5 +62,10 @@ class CodCashout extends Model
     public function createdByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by', 'id');
+    }
+
+    public function staff(): BelongsTo
+    {
+        return $this->belongsTo(Staff::class);
     }
 }
