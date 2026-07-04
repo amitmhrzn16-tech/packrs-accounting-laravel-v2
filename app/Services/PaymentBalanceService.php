@@ -124,6 +124,33 @@ class PaymentBalanceService
             ->where('status', 'pending')
             ->sum('cashout_amount');
 
+        // Split cashouts store per-method amounts in payment_lines with a
+        // top-level payment_method of 'mixed'; add this method's share. As
+        // above, only completed rows reduce the balance — pending is display.
+        $mixedRows = DB::table('cod_cashouts')
+            ->where('company_id', $companyId)
+            ->where('payment_method', 'mixed')
+            ->whereIn('status', ['completed', 'pending'])
+            ->select('status', 'payment_lines')
+            ->get();
+        foreach ($mixedRows as $row) {
+            $lines = is_string($row->payment_lines)
+                ? (json_decode($row->payment_lines, true) ?: [])
+                : (is_array($row->payment_lines) ? $row->payment_lines : []);
+            $share = 0.0;
+            foreach ($lines as $l) {
+                if ((string) ($l['payment_method'] ?? '') === $methodKey) {
+                    $share += (float) ($l['amount'] ?? 0);
+                }
+            }
+            if ($share <= 0) continue;
+            if ($row->status === 'completed') {
+                $codCompleted += $share;
+            } else {
+                $codPending += $share;
+            }
+        }
+
 
         $advances = (float) DB::table('advance_payments')
             ->where('company_id', $companyId)

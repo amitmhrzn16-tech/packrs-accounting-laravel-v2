@@ -45,10 +45,13 @@ interface CodCashout {
   additional_charges_label?: string;
   cashout_amount: number;
   payment_method?: string;
+  payment_lines?: { payment_method: string; amount: number }[] | null;
   reference_no?: string;
   description?: string;
   status?: 'pending' | 'completed';
 }
+
+type PaymentLine = { payment_method: string; amount: string };
 
 const today = () => new Date().toISOString().split('T')[0];
 
@@ -64,6 +67,7 @@ const emptyForm = {
   additional_charges: '0',
   additional_charges_label: '',
   payment_method: 'bank',
+  payment_lines: [] as PaymentLine[],
   reference_no: '',
   description: '',
 };
@@ -88,6 +92,7 @@ export default function CodCashoutPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
+  const [splitMode, setSplitMode] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [vendorFilter, setVendorFilter] = useState<string>('all');
   const [staffFilter, setStaffFilter] = useState<string>('all');
@@ -153,6 +158,7 @@ export default function CodCashoutPage() {
   function openCreate() {
     setEditingId(null);
     setForm({ ...emptyForm, date: today() });
+    setSplitMode(false);
     setPendingFiles([]);
     setModalOpen(true);
   }
@@ -160,6 +166,8 @@ export default function CodCashoutPage() {
   function openEdit(c: CodCashout) {
     setEditingId(c.id);
     setPendingFiles([]);
+    const lines = Array.isArray(c.payment_lines) ? c.payment_lines : [];
+    setSplitMode(lines.length > 0);
     setForm({
       vendor_name: c.vendor_name,
       staff_id: c.staff_id || '',
@@ -171,7 +179,11 @@ export default function CodCashoutPage() {
       cancellation_charges: String(c.cancellation_charges ?? 0),
       additional_charges: String(c.additional_charges ?? 0),
       additional_charges_label: c.additional_charges_label || '',
-      payment_method: c.payment_method || 'bank',
+      payment_method: c.payment_method && c.payment_method !== 'mixed' ? c.payment_method : 'bank',
+      payment_lines: lines.map((l) => ({
+        payment_method: l.payment_method,
+        amount: String(l.amount),
+      })),
       reference_no: c.reference_no || '',
       description: c.description || '',
     });
@@ -179,6 +191,24 @@ export default function CodCashoutPage() {
   }
 
   const num = (s: string) => parseFloat(s) || 0;
+
+  function updateLine(i: number, key: keyof PaymentLine, val: string) {
+    setForm((f) => ({
+      ...f,
+      payment_lines: f.payment_lines.map((l, idx) => (idx === i ? { ...l, [key]: val } : l)),
+    }));
+  }
+
+  function addLine() {
+    setForm((f) => ({
+      ...f,
+      payment_lines: [...f.payment_lines, { payment_method: 'bank', amount: '' }],
+    }));
+  }
+
+  function removeLine(i: number) {
+    setForm((f) => ({ ...f, payment_lines: f.payment_lines.filter((_, idx) => idx !== i) }));
+  }
   const totalCharges =
     num(form.inside_valley_charges) +
     num(form.outside_valley_charges) +
@@ -186,6 +216,28 @@ export default function CodCashoutPage() {
     num(form.cancellation_charges) +
     num(form.additional_charges);
   const netCashout = num(form.total_cod_payment) - totalCharges;
+  const allocated = form.payment_lines.reduce((s, l) => s + num(l.amount), 0);
+  const allocationRemaining = netCashout - allocated;
+  const allocationOk = Math.abs(allocationRemaining) < 0.01;
+
+  function toggleSplit() {
+    if (!splitMode) {
+      // Seed the split with the current single method and the full net amount.
+      setForm((f) => ({
+        ...f,
+        payment_lines: [
+          { payment_method: f.payment_method || 'bank', amount: netCashout ? String(netCashout) : '' },
+        ],
+      }));
+      setSplitMode(true);
+    } else {
+      setForm((f) => ({
+        ...f,
+        payment_method: f.payment_lines[0]?.payment_method || f.payment_method || 'bank',
+      }));
+      setSplitMode(false);
+    }
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -193,6 +245,26 @@ export default function CodCashoutPage() {
       toast.error('Vendor name and COD payment amount are required');
       return;
     }
+
+    let paymentMethod: string = form.payment_method;
+    let paymentLines: { payment_method: string; amount: number }[] | null = null;
+    if (splitMode) {
+      const lines = form.payment_lines
+        .filter((l) => l.payment_method && num(l.amount) > 0)
+        .map((l) => ({ payment_method: l.payment_method, amount: num(l.amount) }));
+      if (lines.length === 0) {
+        toast.error('Add at least one payment method with an amount');
+        return;
+      }
+      const sum = lines.reduce((s, l) => s + l.amount, 0);
+      if (Math.abs(sum - netCashout) > 0.01) {
+        toast.error('Payment method amounts must add up to the net cashout to vendor');
+        return;
+      }
+      paymentLines = lines;
+      paymentMethod = lines.length === 1 ? lines[0].payment_method : 'mixed';
+    }
+
     try {
       setSaving(true);
       const payload = {
@@ -208,7 +280,8 @@ export default function CodCashoutPage() {
         additional_charges: num(form.additional_charges),
         additional_charges_label: form.additional_charges_label || null,
         cashout_amount: netCashout,
-        payment_method: form.payment_method,
+        payment_method: paymentMethod,
+        payment_lines: paymentLines,
         reference_no: form.reference_no || null,
         description: form.description || null,
       };
@@ -852,26 +925,79 @@ export default function CodCashoutPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2">
-                <Label>Payment Method</Label>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label>{splitMode ? 'Payment Methods' : 'Payment Method'}</Label>
+                <button
+                  type="button"
+                  className="text-xs font-medium text-primary hover:underline"
+                  onClick={toggleSplit}
+                >
+                  {splitMode ? 'Use single method' : 'Split across methods'}
+                </button>
+              </div>
+
+              {!splitMode ? (
                 <PaymentMethodSelect
                   companyId={companyId}
                   value={form.payment_method}
                   onChange={(v) => setForm({ ...form, payment_method: v })}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label>
-                  Reference No. <span className="text-red-500">*</span>
-                </Label>
-                <Input
-                  value={form.reference_no}
-                  onChange={(e) => setForm({ ...form, reference_no: e.target.value })}
-                  placeholder="Bank ref, cheque no."
-                  required
-                />
-              </div>
+              ) : (
+                <div className="space-y-2 rounded-md border p-3">
+                  {form.payment_lines.map((line, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <div className="flex-1">
+                        <PaymentMethodSelect
+                          companyId={companyId}
+                          value={line.payment_method}
+                          onChange={(v) => updateLine(i, 'payment_method', v)}
+                        />
+                      </div>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={line.amount}
+                        onChange={(e) => updateLine(i, 'amount', e.target.value)}
+                        placeholder="Amount"
+                        className="w-32"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => removeLine(i)}
+                        disabled={form.payment_lines.length <= 1}
+                      >
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between pt-1">
+                    <Button type="button" variant="outline" size="sm" onClick={addLine}>
+                      <Plus className="mr-1 h-3.5 w-3.5" /> Add method
+                    </Button>
+                    <span className={allocationOk ? 'text-xs text-muted-foreground' : 'text-xs font-medium text-red-600'}>
+                      {allocationOk
+                        ? `Allocated ${formatCurrency(allocated)} ✓`
+                        : `${formatCurrency(allocated)} of ${formatCurrency(netCashout)} (${formatCurrency(allocationRemaining)} left)`}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label>
+                Reference No. <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                value={form.reference_no}
+                onChange={(e) => setForm({ ...form, reference_no: e.target.value })}
+                placeholder="Bank ref, cheque no."
+                required
+              />
             </div>
 
             <div className="space-y-2">

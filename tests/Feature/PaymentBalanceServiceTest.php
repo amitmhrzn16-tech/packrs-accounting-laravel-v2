@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\DailyCashPayment;
@@ -160,6 +161,67 @@ class PaymentBalanceServiceTest extends TestCase
             $this->service->breakdownFor($this->company->id, 'laxmi_sunrise_bank')['approved_balance'],
             0.01,
         );
+    }
+
+    private function makeCashout(string $status, float $net, ?string $method, ?array $lines = null): CodCashout
+    {
+        return CodCashout::create([
+            'company_id' => $this->company->id,
+            'vendor_name' => 'Vendor X',
+            'date' => '2026-05-10',
+            'collection_amount' => $net,
+            'total_cod_payment' => $net,
+            'cashout_amount' => $net,
+            'payment_method' => $method,
+            'payment_lines' => $lines,
+            'reference_no' => 'REF-' . $status,
+            'status' => $status,
+            'created_by' => $this->user->id,
+        ]);
+    }
+
+    public function test_split_cashout_deducts_each_method_when_completed(): void
+    {
+        $this->makeMethod('cash', 'Cash', 100_000);
+        $this->makeMethod('bank', 'Bank', 100_000);
+
+        // Net payout of 9,000 split across two methods, completed → each
+        // method's share leaves its bucket.
+        $this->makeCashout('completed', 9_000, 'mixed', [
+            ['payment_method' => 'cash', 'amount' => 3_000],
+            ['payment_method' => 'bank', 'amount' => 6_000],
+        ]);
+
+        $this->assertEqualsWithDelta(
+            97_000,
+            $this->service->breakdownFor($this->company->id, 'cash')['available'],
+            0.01,
+        );
+        $this->assertEqualsWithDelta(
+            94_000,
+            $this->service->breakdownFor($this->company->id, 'bank')['available'],
+            0.01,
+        );
+    }
+
+    public function test_pending_split_cashout_does_not_reduce_available(): void
+    {
+        $this->makeMethod('cash', 'Cash', 100_000);
+        $this->makeMethod('bank', 'Bank', 100_000);
+
+        $this->makeCashout('pending', 9_000, 'mixed', [
+            ['payment_method' => 'cash', 'amount' => 3_000],
+            ['payment_method' => 'bank', 'amount' => 6_000],
+        ]);
+
+        $cash = $this->service->breakdownFor($this->company->id, 'cash');
+        $bank = $this->service->breakdownFor($this->company->id, 'bank');
+
+        // Available is untouched while pending; the obligation shows in pending_out.
+        $this->assertEqualsWithDelta(100_000, $cash['available'], 0.01);
+        $this->assertEqualsWithDelta(100_000, $bank['available'], 0.01);
+        $this->assertEqualsWithDelta(3_000, $cash['pending_out'], 0.01);
+        $this->assertEqualsWithDelta(6_000, $bank['pending_out'], 0.01);
     }
 
     public function test_unknown_category_defaults_to_outflow(): void
