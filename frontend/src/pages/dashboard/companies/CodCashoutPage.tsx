@@ -352,6 +352,19 @@ export default function CodCashoutPage() {
     { cod: 0, cashout: 0 }
   );
 
+  // "Total Cashout" must reflect money actually disbursed — only completed
+  // (approved) entries. Pending cashouts haven't left the account yet, so
+  // they're summed separately and shown as a "pending" note, not folded into
+  // the cashed-out total.
+  const cashoutCompleted = cashouts.reduce(
+    (s, c) => (c.status === 'completed' ? s + Number(c.cashout_amount ?? 0) : s),
+    0
+  );
+  const cashoutPending = cashouts.reduce(
+    (s, c) => (c.status === 'pending' || c.status == null ? s + Number(c.cashout_amount ?? 0) : s),
+    0
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
@@ -368,7 +381,12 @@ export default function CodCashoutPage() {
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard title="Total COD Payment" value={formatCurrency(totals.cod)} icon={<Truck className="h-4 w-4 text-blue-500" />} />
-        <StatCard title="Total Cashout" value={formatCurrency(totals.cashout)} icon={<Truck className="h-4 w-4 text-emerald-500" />} />
+        <StatCard
+          title="Total Cashout"
+          value={formatCurrency(cashoutCompleted)}
+          subtitle={cashoutPending > 0 ? `+ ${formatCurrency(cashoutPending)} pending` : undefined}
+          icon={<Truck className="h-4 w-4 text-emerald-500" />}
+        />
         <StatCard
           title="Total Charges Earned"
           value={formatCurrency(earnedCharges)}
@@ -649,7 +667,12 @@ export default function CodCashoutPage() {
                       )}
                     </td>
                     <td className="py-3 px-3 text-right">
-                      {formatCurrency(cashouts.reduce((s, c) => s + Number(c.cashout_amount ?? 0), 0))}
+                      {formatCurrency(cashoutCompleted)}
+                      {cashoutPending > 0 && (
+                        <span className="block text-[10px] font-normal text-muted-foreground">
+                          +{formatCurrency(cashoutPending)} pending
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-3" colSpan={2} />
                   </tr>
@@ -730,7 +753,12 @@ export default function CodCashoutPage() {
                     Total — {cashouts.length} {cashouts.length === 1 ? 'entry' : 'entries'}
                   </p>
                   <p className="shrink-0 text-right font-semibold tabular-nums">
-                    {formatCurrency(cashouts.reduce((s, c) => s + Number(c.cashout_amount ?? 0), 0))}
+                    {formatCurrency(cashoutCompleted)}
+                    {cashoutPending > 0 && (
+                      <span className="block text-[10px] font-normal text-muted-foreground">
+                        +{formatCurrency(cashoutPending)} pending
+                      </span>
+                    )}
                   </p>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
