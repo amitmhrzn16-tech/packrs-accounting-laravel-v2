@@ -119,6 +119,13 @@ jobs:
 
             php artisan migrate --force
             php artisan storage:link || true
+
+            # Relocate any legacy public-disk attachments to private storage and
+            # backfill their company_id. Idempotent: only un-migrated rows are
+            # processed, so this is a no-op once everything has moved. Non-fatal
+            # — a hiccup here must never abort the deploy.
+            php artisan attachments:secure-legacy || true
+
             php artisan optimize:clear
             php artisan config:cache
             php artisan view:cache
