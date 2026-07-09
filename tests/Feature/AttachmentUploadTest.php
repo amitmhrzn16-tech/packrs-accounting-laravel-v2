@@ -89,8 +89,20 @@ class AttachmentUploadTest extends TestCase
         $this->assertNull($attachment->url);
         // Company is derived from the attached entity for tenant scoping.
         $this->assertSame($company->id, $attachment->company_id);
-        // A signed, openable URL is minted on read.
-        $this->assertStringContainsString('signature=', $attachment->resolveDownloadUrl());
+
+        // The signed URL must actually SERVE the file (not fall through to the
+        // SPA). Points at /api/files/... so the /{any} catch-all can't swallow
+        // it the way it swallowed /storage/{path}.
+        $url = $attachment->resolveDownloadUrl();
+        $this->assertStringContainsString('/api/files/', $url);
+        $this->assertStringContainsString('signature=', $url);
+
+        $download = $this->get($url);
+        $download->assertOk();
+        $this->assertSame('application/pdf', $download->headers->get('content-type'));
+
+        // Tampered/unsigned requests are rejected.
+        $this->get('/api/files/' . $attachment->id)->assertStatus(403);
     }
 
     public function test_uploader_can_list_then_delete_their_attachment(): void

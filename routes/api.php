@@ -91,6 +91,16 @@ Route::middleware([\App\Http\Middleware\MarketingApiTokenMiddleware::class, 'thr
     ->post('/marketing/vendors', [MarketingVendorController::class, 'upsert'])
     ->name('marketing.vendors.upsert');
 
+// ===== PRIVATE ATTACHMENT DOWNLOAD =====
+// Serves a private-disk attachment via a short-lived signed URL. The signature
+// is the capability (granted only to callers who could list the attachment),
+// so no session/token is needed — the browser can open it directly, including
+// in the APK. Lives under /api so the SPA catch-all (/{any}) can't swallow it
+// the way it swallows /storage paths.
+Route::middleware('signed')
+    ->get('/files/{attachment}', [UploadController::class, 'download'])
+    ->name('attachments.download');
+
 // ===== RIDER (Staff guard) ROUTES =====
 // auth.staff.token lets native riders authenticate with a Bearer token; web
 // riders keep using the staff session cookie. auth:staff then enforces auth.

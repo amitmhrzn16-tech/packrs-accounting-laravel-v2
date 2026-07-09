@@ -120,6 +120,37 @@ class UploadController extends Controller
     }
 
     /**
+     * Stream a private-disk attachment. Reached only via a signed URL (the
+     * `signed` middleware validates the signature, which is the capability),
+     * so no session/token is required — this works when the browser opens the
+     * link in a new tab, including the APK's token-auth mode. Legacy rows that
+     * still live on the public disk redirect to their stored URL.
+     */
+    public function download(Request $request, Attachment $attachment)
+    {
+        if ($attachment->disk && $attachment->path) {
+            $disk = Storage::disk($attachment->disk);
+
+            if (! $disk->exists($attachment->path)) {
+                abort(404);
+            }
+
+            return $disk->response(
+                $attachment->path,
+                $attachment->file_name ?: 'attachment',
+                ['Content-Type' => $attachment->file_type ?: 'application/octet-stream'],
+                'inline',
+            );
+        }
+
+        if ($attachment->url) {
+            return redirect($attachment->url);
+        }
+
+        abort(404);
+    }
+
+    /**
      * Resolve the authenticated actor: a User (admin/accountant/viewer) or a
      * Staff member (rider) — never both.
      */
