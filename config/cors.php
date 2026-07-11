@@ -16,12 +16,15 @@ return [
         env('APP_URL') ? [rtrim((string) env('APP_URL'), '/')] : [],
     )))),
 
-    // Allow any localhost / 127.0.0.1 port for dev convenience ONLY. In
-    // production this pattern is dropped so the allowed origins are strictly
-    // FRONTEND_URL / APP_URL.
-    'allowed_origins_patterns' => env('APP_ENV', 'production') === 'production'
-        ? []
-        : ['#^https?://(localhost|127\.0\.0\.1)(:\d+)?$#'],
+    // The packaged mobile app (Capacitor) runs from WebView origin
+    // https://localhost and talks to the production API in token/Bearer mode,
+    // so this origin MUST be allowed in ALL environments (including production)
+    // or APK login fails with a CORS "network error". Token auth (not cookies)
+    // means there's no credential-theft vector via this origin, and the cookie
+    // SPA is separately protected by SameSite. See docs/mobile-apk.md.
+    'allowed_origins_patterns' => [
+        '#^https?://(localhost|127\.0\.0\.1)(:\d+)?$#',
+    ],
 
     'allowed_headers' => ['*'],
 
