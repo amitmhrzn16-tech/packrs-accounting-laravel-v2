@@ -79,6 +79,15 @@ return Application::configure(basePath: dirname(__DIR__))
             ];
         });
 
+        // PIN unlock is an authenticated, per-user gate (no email in the
+        // payload), so it must be keyed by the user — NOT the login limiter,
+        // whose per-email cap collapses to a single shared ''-bucket here and
+        // would throttle the whole app to 8 unlocks/min. Generous enough for
+        // honest mistypes; still bounds brute force on the 4-digit PIN.
+        RateLimiter::for('pin', fn (Request $request) =>
+            Limit::perMinute(10)->by((string) (optional($request->user())->id ?: $request->ip()))
+        );
+
         RateLimiter::for('api-read', fn (Request $request) =>
             Limit::perMinute(300)->by(optional($request->user())->id ?: $request->ip())
         );

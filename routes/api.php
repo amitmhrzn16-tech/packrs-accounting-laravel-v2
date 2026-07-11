@@ -160,7 +160,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
         // PIN
         Route::get('/user/pin', [PinController::class, 'status']);
         Route::post('/user/pin/set', [PinController::class, 'set']);
-        Route::post('/user/pin/verify', [PinController::class, 'verify'])->middleware('throttle:auth');
+        Route::post('/user/pin/verify', [PinController::class, 'verify'])->middleware('throttle:pin');
         Route::post('/user/pin/admin-reset', [PinController::class, 'adminReset']);
 
         // Notifications
