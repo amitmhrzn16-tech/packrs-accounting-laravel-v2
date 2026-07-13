@@ -11,8 +11,8 @@ class PaymentBalanceService
      * Returns null if the payment method is not registered for the company
      * (caller should skip the balance check). Otherwise returns the current
      * available balance: opening_balance + inflows - outflows. This is the
-     * "what can actually be transferred right now" number — pending COD
-     * cashouts are subtracted because that money is earmarked.
+     * "what can actually be transferred right now" number — only COMPLETED
+     * COD cashouts are subtracted; pending ones haven't moved money yet.
      *
      * Inflows: income transactions, cod_collection transactions (custodial
      * cash a rider handed in on a vendor's behalf), approved rider
@@ -35,10 +35,13 @@ class PaymentBalanceService
 
     /**
      * Returns ['approved_balance', 'pending_out', 'available'] (or null).
-     * `approved_balance` is the post-settlement position assuming every
-     * pending cashout completes. `pending_out` is the sum of cashouts
-     * earmarked but not yet paid. `available` = approved_balance, and is
-     * what transfers should be checked against — it equals balanceFor().
+     * `approved_balance` is the actual cash position — opening plus every
+     * inflow, minus every settled outflow (only COMPLETED cashouts count).
+     * `pending_out` is the sum of cashouts recorded but not yet approved;
+     * it is reported for information only and does NOT reduce the spendable
+     * balance, because a pending cashout hasn't moved any money yet.
+     * `available` = approved_balance and is what transfers / new cashouts
+     * are checked against — it equals balanceFor().
      */
     public function breakdownFor(string $companyId, ?string $methodKey): ?array
     {
@@ -88,10 +91,11 @@ class PaymentBalanceService
         // above, so skip them here to avoid double-counting.
         [$dailyCashIn, $dailyCashOut] = $this->dailyCashSplit($companyId, $methodKey);
 
-        // Split cashouts by status so callers can show "approved balance"
+        // Split cashouts by status so callers can show the actual balance
         // separately from "pending obligations". Pending cashouts haven't
-        // physically moved money yet, but the funds are earmarked — they
-        // shouldn't be available for fresh contra transfers. Rejected
+        // physically moved money yet, so they do NOT reduce the spendable
+        // balance — they are surfaced as `pending_out` for information only.
+        // Only completed cashouts are subtracted. Rejected/cancelled
         // cashouts are dropped entirely (the money never left).
         //
         // Only the Net (cashout_amount) is subtracted — that's what the
@@ -139,10 +143,13 @@ class PaymentBalanceService
         $approved = (float) $pm->opening_balance + $income + $codCollection + $dailyCashIn + $contraIn
             - $expense - $dailyCashOut - $codCompleted - $advances - $salary - $contraOut;
 
+        // Pending cashouts are reported for visibility but do NOT reduce the
+        // spendable balance — no money has left the bucket until the cashout
+        // is completed. So `available` tracks `approved_balance` exactly.
         return [
             'approved_balance' => round($approved, 2),
             'pending_out' => round($codPending, 2),
-            'available' => round($approved - $codPending, 2),
+            'available' => round($approved, 2),
         ];
     }
 
@@ -203,9 +210,6 @@ class PaymentBalanceService
 
         if ($amount > $b['available'] + 0.001) {
             $msg = "Insufficient balance. Available: {$b['available']}, required: {$amount}.";
-            if ($b['pending_out'] > 0.001) {
-                $msg .= " ({$b['pending_out']} is earmarked for pending COD cashouts; approve or reject those first.)";
-            }
             abort(
                 response()->json([
                     'message' => $msg,

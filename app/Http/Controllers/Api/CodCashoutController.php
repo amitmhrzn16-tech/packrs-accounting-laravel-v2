@@ -146,7 +146,7 @@ class CodCashoutController extends Controller
         $validated = $request->validate([
             'start_date' => 'nullable|date_format:Y-m-d',
             'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
-            'status' => 'nullable|in:pending,completed,rejected',
+            'status' => 'nullable|in:pending,completed,cancelled',
             'vendor_name' => 'nullable|string|max:255',
             'payment_method' => 'nullable|string|max:100',
             'per_page' => 'nullable|integer|between:1,100',
@@ -208,7 +208,7 @@ class CodCashoutController extends Controller
             'payment_method' => 'nullable|string|max:100',
             'reference_no' => 'required|string|max:100',
             'description' => 'nullable|string|max:1000',
-            'status' => 'sometimes|in:pending,completed,rejected',
+            'status' => 'sometimes|in:pending,completed,cancelled',
             'attachment_url' => 'nullable|url',
         ]);
 
@@ -297,7 +297,7 @@ class CodCashoutController extends Controller
             'payment_method' => 'sometimes|nullable|string|max:100',
             'reference_no' => 'sometimes|required|string|max:100',
             'description' => 'sometimes|nullable|string|max:1000',
-            'status' => 'sometimes|required|in:pending,completed,rejected',
+            'status' => 'sometimes|required|in:pending,completed,cancelled',
             'attachment_url' => 'sometimes|nullable|url',
         ]);
 
