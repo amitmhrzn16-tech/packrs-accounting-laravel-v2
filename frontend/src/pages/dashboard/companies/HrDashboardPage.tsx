@@ -12,6 +12,7 @@ import {
   Users,
   XCircle,
   Banknote,
+  Navigation,
 } from 'lucide-react';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -40,6 +41,9 @@ interface AttendanceRow {
   half_day_period?: 'first_half' | 'second_half' | null;
   check_in?: string | null;
   check_out?: string | null;
+  distance_km?: number | string | null;
+  last_lat?: number | string | null;
+  last_lng?: number | string | null;
 }
 
 interface PendingLeave {
@@ -315,8 +319,27 @@ export default function HrDashboardPage() {
                     </p>
                   </div>
                   <div className="hidden min-w-[110px] text-right text-xs text-gray-500 sm:block">
-                    {a.check_in ? `In ${a.check_in.slice(0, 5)}` : '—'}
-                    {a.check_out ? ` · Out ${a.check_out.slice(0, 5)}` : ''}
+                    <div>
+                      {a.check_in ? `In ${a.check_in.slice(0, 5)}` : '—'}
+                      {a.check_out ? ` · Out ${a.check_out.slice(0, 5)}` : ''}
+                    </div>
+                    {a.distance_km != null && Number(a.distance_km) > 0 && (
+                      <div className="mt-0.5 flex items-center justify-end gap-1 font-medium text-emerald-600">
+                        <Navigation className="h-3 w-3" />
+                        {Number(a.distance_km).toFixed(2)} km
+                        {a.last_lat != null && a.last_lng != null && (
+                          <a
+                            href={`https://www.google.com/maps?q=${a.last_lat},${a.last_lng}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="ml-1 text-blue-600 underline"
+                            title="Last known location"
+                          >
+                            map
+                          </a>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <span
                     className={`rounded-full px-3 py-1 text-xs font-semibold ${STATUS_BADGE[a.status] ?? ''}`}
