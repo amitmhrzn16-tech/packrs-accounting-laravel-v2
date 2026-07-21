@@ -3,6 +3,7 @@
 namespace App\Services\Accounting;
 
 use App\Models\Account;
+use App\Models\Category;
 use App\Models\Company;
 use App\Models\CompanyModule;
 use App\Models\User;
@@ -23,6 +24,54 @@ class CompanyProvisioningService
 
     public const DEFAULT_ENABLED_MODULES = ['banking', 'payroll'];
 
+    /**
+     * Default income/expense categories seeded for a personal / household
+     * company so the income & expense entry forms are usable immediately.
+     * These drive the day-to-day breakdown; the GL rolls them into the broad
+     * accounts from ChartOfAccountsTemplates::personalTemplate().
+     */
+    public const DEFAULT_PERSONAL_CATEGORIES = [
+        'income' => [
+            'Salary & Wages',
+            'Business & Freelance',
+            'Investment & Interest',
+            'Rental Income',
+            'Gifts Received',
+            'Other Income',
+        ],
+        'expense' => [
+            'Food & Dining',
+            'Groceries',
+            'Housing & Rent',
+            'Electricity & Water',
+            'Internet & Mobile',
+            'Fuel & Vehicle',
+            'Public Transport',
+            'Health & Medical',
+            'Insurance',
+            'Education',
+            'Entertainment',
+            'Shopping & Personal Care',
+            'Subscriptions',
+            'Travel',
+            'Miscellaneous',
+        ],
+    ];
+
+    /**
+     * Modules enabled by default for a given CoA template when the caller does
+     * not specify an explicit module set. A personal company only needs
+     * banking (for reconciliation); income, expense, transactions and contra
+     * entries all run on the core GL, and payroll is irrelevant.
+     */
+    public static function defaultModulesForTemplate(string $templateKey): array
+    {
+        return match ($templateKey) {
+            'personal' => ['banking'],
+            default => self::DEFAULT_ENABLED_MODULES,
+        };
+    }
+
     public function provision(
         Company $company,
         string $templateKey,
@@ -32,11 +81,41 @@ class CompanyProvisioningService
         DB::transaction(function () use ($company, $templateKey, $enabledModules, $by) {
             $this->applyChartOfAccounts($company, $templateKey);
             $this->applyModules($company, $enabledModules, $by);
+            $this->applyDefaultCategories($company, $templateKey);
             $this->roles->provisionForCompany($company);
             $this->taxes->provisionDefaults($company);
             $year = $this->periods->ensureYearForDate($company, now());
             $this->periods->createPeriodsForYear($year);
         });
+    }
+
+    /**
+     * Seed starter income/expense categories. Currently only the personal
+     * template ships defaults; business templates keep the existing
+     * add-your-own behaviour. Idempotent — re-provisioning won't duplicate.
+     */
+    public function applyDefaultCategories(Company $company, string $templateKey): void
+    {
+        if ($templateKey !== 'personal') {
+            return;
+        }
+
+        foreach (self::DEFAULT_PERSONAL_CATEGORIES as $type => $names) {
+            foreach ($names as $name) {
+                $exists = Category::where('company_id', $company->id)
+                    ->where('type', $type)
+                    ->where('name', $name)
+                    ->exists();
+
+                if (! $exists) {
+                    Category::create([
+                        'company_id' => $company->id,
+                        'name' => $name,
+                        'type' => $type,
+                    ]);
+                }
+            }
+        }
     }
 
     public function applyChartOfAccounts(Company $company, string $templateKey): void

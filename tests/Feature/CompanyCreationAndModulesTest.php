@@ -158,6 +158,51 @@ class CompanyCreationAndModulesTest extends TestCase
             ->assertStatus(404);
     }
 
+    public function test_personal_template_provisions_income_accounts_and_default_categories(): void
+    {
+        $this->actingAs($this->user);
+
+        // No explicit modules -> personal profile should default to banking only.
+        $resp = $this->postJson('/api/companies', $this->createCompanyPayload([
+            'name' => 'My Household',
+            'template' => 'personal',
+            'modules' => null,
+        ]));
+
+        $resp->assertCreated();
+        $companyId = $resp->json('id');
+
+        // Personal income accounts exist in the CoA.
+        $accounts = Account::withoutGlobalScope('company')
+            ->where('company_id', $companyId)
+            ->pluck('name_en', 'code');
+        $this->assertSame('Salary & Wages', $accounts['4100'] ?? null);
+        $this->assertSame('Business & Freelance Income', $accounts['4200'] ?? null);
+
+        // Default personal categories were seeded (income + expense).
+        $incomeCats = \App\Models\Category::where('company_id', $companyId)->where('type', 'income')->pluck('name');
+        $expenseCats = \App\Models\Category::where('company_id', $companyId)->where('type', 'expense')->pluck('name');
+        $this->assertContains('Salary & Wages', $incomeCats->all());
+        $this->assertContains('Food & Dining', $expenseCats->all());
+        $this->assertGreaterThanOrEqual(6, $incomeCats->count());
+        $this->assertGreaterThanOrEqual(10, $expenseCats->count());
+
+        // Banking on (reconciliation), payroll off — the personal default set.
+        $this->assertTrue(CompanyModule::where('company_id', $companyId)->where('module_key', 'banking')->where('enabled', true)->exists());
+        $this->assertTrue(CompanyModule::where('company_id', $companyId)->where('module_key', 'payroll')->where('enabled', false)->exists());
+    }
+
+    public function test_personal_template_listed_in_coa_templates_endpoint(): void
+    {
+        $this->actingAs($this->user);
+
+        $resp = $this->getJson('/api/coa-templates');
+        $resp->assertOk();
+
+        $keys = collect($resp->json())->pluck('key')->all();
+        $this->assertContains('personal', $keys);
+    }
+
     public function test_invalid_template_rejected(): void
     {
         $this->actingAs($this->user);

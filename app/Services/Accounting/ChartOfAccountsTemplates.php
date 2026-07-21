@@ -12,7 +12,7 @@ namespace App\Services\Accounting;
  */
 class ChartOfAccountsTemplates
 {
-    public const TEMPLATES = ['service', 'retail', 'manufacturing', 'logistics', 'blank'];
+    public const TEMPLATES = ['service', 'retail', 'manufacturing', 'logistics', 'personal', 'blank'];
 
     public static function get(string $key): array
     {
@@ -21,6 +21,7 @@ class ChartOfAccountsTemplates
             'retail' => self::retailTemplate(),
             'manufacturing' => self::manufacturingTemplate(),
             'logistics' => self::logisticsTemplate(),
+            'personal' => self::personalTemplate(),
             'blank' => self::blankTemplate(),
             default => self::blankTemplate(),
         };
@@ -127,6 +128,35 @@ class ChartOfAccountsTemplates
             ['code' => '5200', 'name_en' => 'Outside Valley Charges', 'type' => 'expense', 'subtype' => 'cost_of_sales'],
             ['code' => '5300', 'name_en' => 'Courier Cancellation Charges', 'type' => 'expense', 'subtype' => 'cost_of_sales'],
             ['code' => '5400', 'name_en' => 'Banking Charges (COD)', 'type' => 'expense', 'subtype' => 'cost_of_sales'],
+        ]);
+    }
+
+    /**
+     * Personal / household accounting. Adds income streams and everyday
+     * spending accounts a person tracks (as opposed to a business). Granular
+     * day-to-day breakdown lives in Categories (see
+     * CompanyProvisioningService::DEFAULT_PERSONAL_CATEGORIES); these accounts
+     * are the GL buckets those categories roll up into.
+     */
+    private static function personalTemplate(): array
+    {
+        return array_merge(self::core(), [
+            // Personal income streams (parent to 4000 Income by code prefix).
+            ['code' => '4100', 'name_en' => 'Salary & Wages', 'type' => 'income', 'subtype' => 'operating_revenue'],
+            ['code' => '4200', 'name_en' => 'Business & Freelance Income', 'type' => 'income', 'subtype' => 'operating_revenue'],
+            ['code' => '4300', 'name_en' => 'Investment & Interest Income', 'type' => 'income', 'subtype' => 'other_revenue'],
+            ['code' => '4400', 'name_en' => 'Rental Income', 'type' => 'income', 'subtype' => 'other_revenue'],
+            ['code' => '4500', 'name_en' => 'Gifts & Other Income', 'type' => 'income', 'subtype' => 'other_revenue'],
+
+            // Household spending sub-accounts that nest cleanly under existing
+            // 6x00 parents by code prefix: 63xx -> 6300 Utilities, 65xx -> 6500
+            // Travel & Transport. Finer breakdown (food, health, education,
+            // etc.) is expressed as Categories, which is what the income/expense
+            // form groups by — see CompanyProvisioningService.
+            ['code' => '6310', 'name_en' => 'Electricity & Water', 'type' => 'expense', 'subtype' => 'operating_expense'],
+            ['code' => '6320', 'name_en' => 'Internet & Mobile', 'type' => 'expense', 'subtype' => 'operating_expense'],
+            ['code' => '6510', 'name_en' => 'Fuel & Vehicle', 'type' => 'expense', 'subtype' => 'operating_expense'],
+            ['code' => '6520', 'name_en' => 'Public Transport', 'type' => 'expense', 'subtype' => 'operating_expense'],
         ]);
     }
 

@@ -146,6 +146,7 @@ Route::middleware('auth:sanctum')->group(function () {
                 'retail' => 'Retail / trading',
                 'manufacturing' => 'Manufacturing',
                 'logistics' => 'Logistics / courier',
+                'personal' => 'Personal / household',
                 'blank' => 'Blank (minimal)',
             ];
             return collect(\App\Services\Accounting\ChartOfAccountsTemplates::TEMPLATES)->map(

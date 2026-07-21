@@ -352,7 +352,17 @@ export default function CompanySwitcher() {
                 <Label>Chart of Accounts Template</Label>
                 <Select
                   value={newCompany.template}
-                  onValueChange={(v) => setNewCompany({ ...newCompany, template: v })}
+                  onValueChange={(v) => {
+                    setNewCompany({ ...newCompany, template: v });
+                    // Preset a sensible module set for the personal profile:
+                    // only banking (reconciliation) is relevant; income,
+                    // expense, transactions and contra run on the core GL.
+                    if (v === 'personal') {
+                      setSelectedModules(['banking']);
+                    } else if (newCompany.template === 'personal') {
+                      setSelectedModules([...DEFAULT_MODULES]);
+                    }
+                  }}
                 >
                   <SelectTrigger>
                     <SelectValue placeholder="Choose template" />
