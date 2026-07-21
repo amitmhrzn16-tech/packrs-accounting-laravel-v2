@@ -39,13 +39,24 @@ interface Callbacks {
   onError?: (message: string) => void;
 }
 
-const FLUSH_MS = 30_000;
+const FLUSH_MS = 30_000; // backstop flush
+const DEBOUNCE_MS = 1_500; // coalesce a burst of fixes, then send promptly
 
 let nativeWatcherId: string | null = null;
 let webWatchId: number | null = null;
 let flushTimer: ReturnType<typeof setInterval> | null = null;
+let flushDebounce: ReturnType<typeof setTimeout> | null = null;
 let buffer: Fix[] = [];
 let cbs: Callbacks = {};
+
+/** Send buffered fixes soon (coalesced) so the rider shows up on the admin map quickly. */
+function scheduleFlush() {
+  if (flushDebounce) return;
+  flushDebounce = setTimeout(() => {
+    flushDebounce = null;
+    void flush();
+  }, DEBOUNCE_MS);
+}
 
 function pushFix(lat: number, lng: number, accuracy: number | null, timeMs?: number | null) {
   buffer.push({
@@ -54,6 +65,7 @@ function pushFix(lat: number, lng: number, accuracy: number | null, timeMs?: num
     accuracy: accuracy ?? null,
     recorded_at: new Date(timeMs ?? Date.now()).toISOString(),
   });
+  scheduleFlush();
 }
 
 async function flush(): Promise<void> {
@@ -114,8 +126,8 @@ export async function startTracking(callbacks: Callbacks = {}): Promise<void> {
     try {
       nativeWatcherId = await BackgroundGeolocation.addWatcher(
         {
-          backgroundTitle: 'Packrs — on shift',
-          backgroundMessage: 'Tracking your delivery route until you check out.',
+          backgroundTitle: 'Packrs — location on',
+          backgroundMessage: 'Sharing your location with dispatch while you are logged in.',
           requestPermissions: true,
           stale: false,
           distanceFilter: 25,
@@ -139,6 +151,18 @@ export async function startTracking(callbacks: Callbacks = {}): Promise<void> {
   }
 
   flushTimer = setInterval(() => void flush(), FLUSH_MS);
+
+  // Prime an immediate fix so the rider appears on the admin map within a couple
+  // of seconds, rather than waiting for the first watch callback / flush tick.
+  void primeFirstFix();
+}
+
+async function primeFirstFix(): Promise<void> {
+  const fix = await getCurrentFix();
+  if (fix) {
+    pushFix(fix.lat, fix.lng, fix.accuracy ?? null, Date.now());
+    await flush();
+  }
 }
 
 export async function stopTracking(): Promise<void> {
@@ -157,6 +181,10 @@ export async function stopTracking(): Promise<void> {
   if (flushTimer) {
     clearInterval(flushTimer);
     flushTimer = null;
+  }
+  if (flushDebounce) {
+    clearTimeout(flushDebounce);
+    flushDebounce = null;
   }
   await flush(); // final drain
 }
