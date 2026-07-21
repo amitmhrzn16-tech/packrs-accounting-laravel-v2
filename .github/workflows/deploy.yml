@@ -119,10 +119,36 @@ jobs:
 
             php artisan migrate --force
             php artisan storage:link || true
+
+            # Relocate any legacy public-disk attachments to private storage and
+            # backfill their company_id. Idempotent: only un-migrated rows are
+            # processed, so this is a no-op once everything has moved. Non-fatal
+            # — a hiccup here must never abort the deploy.
+            php artisan attachments:secure-legacy || true
+
             php artisan optimize:clear
             php artisan config:cache
             php artisan view:cache
             php artisan queue:restart
+
+            # Ensure the Laravel scheduler runs every minute via cron, so
+            # scheduled jobs (e.g. marketing:sync-cod-cashouts) actually fire.
+            # Idempotent: our managed line is tagged with a marker and replaced
+            # in place, so repeated deploys never stack duplicates. Non-fatal —
+            # a locked-down crontab must never abort the deploy.
+            if command -v crontab >/dev/null 2>&1; then
+              APP_DIR="$(pwd)"
+              PHP_BIN="$(command -v php)"
+              CRON_MARKER="# packrs-laravel-scheduler"
+              CRON_LINE="* * * * * cd \"$APP_DIR\" && \"$PHP_BIN\" artisan schedule:run >> /dev/null 2>&1 $CRON_MARKER"
+              if { crontab -l 2>/dev/null | grep -vF "$CRON_MARKER" || true; echo "$CRON_LINE"; } | crontab -; then
+                echo "Scheduler cron ensured: $CRON_LINE"
+              else
+                echo "WARNING: could not install scheduler cron (crontab not permitted for this user?)."
+              fi
+            else
+              echo "WARNING: crontab not available on host; install the scheduler cron manually."
+            fi
 
             php artisan up
             trap - EXIT

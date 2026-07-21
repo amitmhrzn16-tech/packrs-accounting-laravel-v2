@@ -97,14 +97,36 @@ export default function TransactionsPage() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(filters.search), 350);
+    return () => clearTimeout(t);
+  }, [filters.search]);
 
   useEffect(() => {
     loadData();
-  }, [companyId, filters]);
+  }, [
+    companyId,
+    filters.type,
+    filters.category,
+    filters.paymentMethod,
+    filters.start_date,
+    filters.end_date,
+    debouncedSearch,
+  ]);
 
   useEffect(() => {
     setPage(1);
-  }, [filters, perPage]);
+  }, [
+    filters.type,
+    filters.category,
+    filters.paymentMethod,
+    filters.start_date,
+    filters.end_date,
+    debouncedSearch,
+    perPage,
+  ]);
 
   const pageRows = useMemo(
     () => transactions.slice((page - 1) * perPage, page * perPage),
@@ -118,7 +140,7 @@ export default function TransactionsPage() {
       if (filters.type !== 'all') params.type = filters.type;
       if (filters.category !== 'all') params.category_id = filters.category;
       if (filters.paymentMethod !== 'all') params.payment_method = filters.paymentMethod;
-      if (filters.search) params.search = filters.search;
+      if (debouncedSearch) params.search = debouncedSearch;
       if (filters.start_date) params.start_date = filters.start_date;
       if (filters.end_date) params.end_date = filters.end_date;
 
@@ -211,6 +233,7 @@ export default function TransactionsPage() {
       } else {
         await api.post(`/companies/${companyId}/transactions`, payload);
         toast.success('Transaction created');
+        setPage(1);
       }
       setModalOpen(false);
       await loadData();
@@ -362,7 +385,8 @@ export default function TransactionsPage() {
               <p className="text-sm text-muted-foreground">No transactions yet</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -425,14 +449,68 @@ export default function TransactionsPage() {
                   ))}
                 </tbody>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={transactions.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((t) => (
+                <div key={t.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{t.particulars}</p>
+                      <p className="text-xs text-muted-foreground">{formatDate(t.date)}</p>
+                    </div>
+                    <p
+                      className={`shrink-0 text-right font-semibold tabular-nums ${
+                        t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
+                      }`}
+                    >
+                      {formatCurrency(Number(t.amount))}
+                    </p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>Category: {categoryName(t.category) || '—'}</span>
+                    <span className="capitalize">Method: {t.payment_method}</span>
+                    <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>
+                      {t.type}
+                    </Badge>
+                    <span>
+                      Reconciled:{' '}
+                      {t.is_reconciled ? (
+                        <span className="text-emerald-600">✓</span>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                    <CommentThread transactionId={t.id} />
+                    <Button size="sm" variant="ghost" onClick={() => setViewTx(t)} title="View details">
+                      <Eye className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => openHistory(t)} title="Change log">
+                      <History className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-red-600 hover:text-red-700"
+                      onClick={() => confirmDelete({ id: t.id, label: `${t.particulars || 'Transaction'} — ${formatCurrency(Number(t.amount))}` })}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={transactions.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

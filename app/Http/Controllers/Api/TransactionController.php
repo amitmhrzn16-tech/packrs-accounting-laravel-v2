@@ -23,6 +23,7 @@ class TransactionController extends Controller
             'category_id' => 'nullable|string',
             'payment_method' => 'nullable|string',
             'staff_id' => 'nullable|string',
+            'vehicle_id' => 'nullable|integer',
             'status' => 'nullable|in:pending,approved,rejected',
             'search' => 'nullable|string|max:255',
             'start_date' => 'nullable|date_format:Y-m-d',
@@ -31,10 +32,14 @@ class TransactionController extends Controller
         ]);
 
         $query = Transaction::where('company_id', $companyId)
-            ->with('category', 'creator', 'staff:id,name');
+            ->with('category', 'creator', 'staff:id,name', 'vehicle:id,name,code');
 
         if (! empty($validated['staff_id'])) {
             $query->where('staff_id', $validated['staff_id']);
+        }
+
+        if (! empty($validated['vehicle_id'])) {
+            $query->where('vehicle_id', $validated['vehicle_id']);
         }
 
         if (! empty($validated['status'])) {
@@ -102,6 +107,7 @@ class TransactionController extends Controller
             'bank_account_id' => 'nullable|string',
             'status' => 'nullable|string',
             'staff_id' => 'nullable|string|exists:staff,id',
+            'vehicle_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('fixed_assets', 'id')->where('company_id', $companyId)],
         ]);
 
         $validated['company_id'] = $companyId;
@@ -152,10 +158,11 @@ class TransactionController extends Controller
             'bank_account_id' => 'sometimes|nullable|string',
             'status' => 'sometimes|string',
             'staff_id' => 'sometimes|nullable|string|exists:staff,id',
+            'vehicle_id' => ['sometimes', 'nullable', 'integer', \Illuminate\Validation\Rule::exists('fixed_assets', 'id')->where('company_id', $companyId)],
         ]);
 
         $transaction->update($validated);
-        $transaction->load('category', 'creator', 'staff:id,name');
+        $transaction->load('category', 'creator', 'staff:id,name', 'vehicle:id,name,code');
 
         return response()->json($transaction);
     }

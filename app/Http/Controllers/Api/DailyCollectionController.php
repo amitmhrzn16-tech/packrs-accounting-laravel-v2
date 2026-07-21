@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\DailyCashPayment;
 use App\Models\DailyCollection;
+use App\Models\PaymentMethod;
 use App\Models\Staff;
 use App\Models\Transaction;
 use Illuminate\Http\JsonResponse;
@@ -161,10 +162,23 @@ class DailyCollectionController extends Controller
                 return response()->json(['message' => 'Already approved.'], 422);
             }
 
+            // Resolve the company's actual cash / fonepay method keys.
+            // The seeded defaults are 'cash' and 'fonepay', but companies
+            // routinely rename "Fonepay" to "Fonepay QR" via the settings
+            // UI, which produces key 'fonepay_qr'. Hardcoding 'fonepay'
+            // here orphaned every rider's fonepay deposit from the balance
+            // formula in PaymentBalanceService.
+            $cashKey = $this->resolveMethodKey($companyId, ['cash'], 'cash');
+            $fonepayKey = $this->resolveMethodKey(
+                $companyId,
+                ['fonepay', 'fonepay_qr', 'fonepayqr'],
+                'fonepay',
+            );
+
             $lines = [];
             if ((float) $collection->cash_in > 0) {
                 $lines[] = [
-                    'payment_method' => 'cash',
+                    'payment_method' => $cashKey,
                     'category' => 'rider_collection',
                     'description' => 'Cash from rider',
                     'amount' => (float) $collection->cash_in,
@@ -172,7 +186,7 @@ class DailyCollectionController extends Controller
             }
             if ((float) $collection->fonepay_in > 0) {
                 $lines[] = [
-                    'payment_method' => 'fonepay',
+                    'payment_method' => $fonepayKey,
                     'category' => 'rider_collection',
                     'description' => 'Fonepay from rider',
                     'amount' => (float) $collection->fonepay_in,
@@ -244,5 +258,33 @@ class DailyCollectionController extends Controller
         $collection->writeEntryLog('rejected', [], $data['reason'] ?? $data['review_comment'] ?? null);
 
         return response()->json($collection->fresh(['staff:id,name', 'reviewer:id,name']));
+    }
+
+    /**
+     * Find the company's actual payment-method key for a logical channel.
+     * Tries each candidate key (case-insensitive) against the active
+     * payment methods; returns the first match, or $fallback if none of
+     * the candidates exist for this company.
+     *
+     * Fixes the bug where renaming "Fonepay" → "Fonepay QR" in settings
+     * produced key 'fonepay_qr' but DailyCollection still wrote 'fonepay'
+     * onto every rider deposit line, leaving those amounts uncounted in
+     * the per-method balance.
+     */
+    private function resolveMethodKey(string $companyId, array $candidates, string $fallback): string
+    {
+        $keys = PaymentMethod::where('company_id', $companyId)
+            ->where('is_active', true)
+            ->pluck('key')
+            ->map(fn ($k) => strtolower((string) $k))
+            ->all();
+
+        foreach ($candidates as $candidate) {
+            $needle = strtolower($candidate);
+            if (in_array($needle, $keys, true)) {
+                return $needle;
+            }
+        }
+        return $fallback;
     }
 }

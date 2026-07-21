@@ -47,11 +47,19 @@ interface Transaction {
   status?: 'pending' | 'approved' | 'rejected';
   staff_id?: string | number | null;
   staff?: { id: string | number; name: string } | null;
+  vehicle_id?: number | null;
+  vehicle?: { id: number; name: string; code?: string } | null;
 }
 
 interface StaffOption {
   id: string | number;
   name: string;
+}
+
+interface VehicleOption {
+  id: number;
+  name: string;
+  code?: string;
 }
 
 function categoryName(c: Transaction['category']): string {
@@ -84,6 +92,7 @@ export default function TypedTransactionsPage({ type }: Props) {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
+  const [vehicleList, setVehicleList] = useState<VehicleOption[]>([]);
   const [staffFilter, setStaffFilter] = useState<string>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -91,9 +100,18 @@ export default function TypedTransactionsPage({ type }: Props) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
+  // Debounced copy of `search` — the input updates instantly, but we only
+  // refetch/reset pagination after the user pauses typing (avoids a full
+  // refetch + page reset on every keystroke, and the request races it caused).
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 350);
+    return () => clearTimeout(t);
+  }, [search]);
 
   useEffect(() => {
     setSelectedIds(new Set());
@@ -101,7 +119,7 @@ export default function TypedTransactionsPage({ type }: Props) {
 
   useEffect(() => {
     setPage(1);
-  }, [companyId, type, search, perPage]);
+  }, [companyId, type, debouncedSearch, perPage]);
 
   const pageRows = useMemo(
     () => transactions.slice((page - 1) * perPage, page * perPage),
@@ -142,28 +160,39 @@ export default function TypedTransactionsPage({ type }: Props) {
     payment_method: 'cash',
     reference: '',
     staff_id: '',
+    vehicle_id: '',
   };
   const [form, setForm] = useState(emptyForm);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
 
   useEffect(() => {
     loadData();
-  }, [companyId, type, search, staffFilter]);
+  }, [companyId, type, debouncedSearch, staffFilter]);
 
   async function loadData() {
     try {
       setIsLoading(true);
       const params: Record<string, string> = { type };
-      if (search) params.search = search;
+      if (debouncedSearch) params.search = debouncedSearch;
       if (staffFilter !== 'all') params.staff_id = staffFilter;
-      const [txRows, catRows, staffRows] = await Promise.all([
+      const [txRows, catRows, staffRows, assetRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, params),
         fetchAllPages<any>(`/companies/${companyId}/categories`, { type }),
         fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[]),
+        // Vehicle tagging is expense-only; the fixed_assets module may be off,
+        // in which case the call 403s and the select simply doesn't render.
+        type === 'expense'
+          ? fetchAllPages<any>(`/companies/${companyId}/fixed-assets`).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
       ]);
       setTransactions(txRows);
       setCategories(catRows);
       setStaffList(staffRows.map((s: any) => ({ id: s.id, name: s.name })));
+      setVehicleList(
+        assetRows
+          .filter((a: any) => !a.disposed_at)
+          .map((a: any) => ({ id: a.id, name: a.name, code: a.code })),
+      );
     } catch {
       toast.error(`Failed to load ${type} transactions`);
     } finally {
@@ -188,6 +217,7 @@ export default function TypedTransactionsPage({ type }: Props) {
       payment_method: t.payment_method,
       reference: t.reference || '',
       staff_id: t.staff_id ? String(t.staff_id) : '',
+      vehicle_id: t.vehicle_id ? String(t.vehicle_id) : '',
     });
     setPendingFiles([]);
     setModalOpen(true);
@@ -206,6 +236,7 @@ export default function TypedTransactionsPage({ type }: Props) {
         type,
         amount: parseFloat(form.amount),
         staff_id: form.staff_id || null,
+        vehicle_id: form.vehicle_id ? Number(form.vehicle_id) : null,
       };
       let savedId: number | string;
       if (editingId) {
@@ -226,6 +257,9 @@ export default function TypedTransactionsPage({ type }: Props) {
       }
       setPendingFiles([]);
       setModalOpen(false);
+      // Jump back to the first page so a newly-created entry is actually visible
+      // (it sorts to the top); editing leaves the current page untouched.
+      if (!editingId) setPage(1);
       await loadData();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save');
@@ -408,7 +442,9 @@ export default function TypedTransactionsPage({ type }: Props) {
               No {type} entries yet
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            {/* Desktop: full table */}
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -531,14 +567,121 @@ export default function TypedTransactionsPage({ type }: Props) {
                   </tr>
                 </tfoot>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={transactions.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            {/* Mobile: stacked cards so every field is visible without horizontal scroll */}
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((t) => {
+                const selected = selectedIds.has(t.id);
+                const isPending = (t.status ?? 'pending') === 'pending';
+                return (
+                  <div
+                    key={t.id}
+                    className={`rounded-lg border p-3 ${
+                      selected ? 'bg-red-50/60' : isPending ? 'bg-amber-50/40' : 'bg-card'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-2">
+                        {isSuperAdmin && (
+                          <input
+                            type="checkbox"
+                            aria-label={`Select entry ${t.particulars}`}
+                            className="mt-1 h-4 w-4 shrink-0 cursor-pointer rounded border-input"
+                            checked={selected}
+                            onChange={() => toggleOne(t.id)}
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="break-words font-medium">{t.particulars}</p>
+                          <p className="text-xs text-muted-foreground">{formatDate(t.date)}</p>
+                        </div>
+                      </div>
+                      <p
+                        className={`shrink-0 text-right font-semibold tabular-nums ${
+                          isIncome ? 'text-emerald-600' : 'text-red-600'
+                        }`}
+                      >
+                        {formatCurrency(Number(t.amount))}
+                      </p>
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>Category: {categoryName(t.category) || '—'}</span>
+                      <span>Staff: {t.staff?.name ?? '—'}</span>
+                      <Badge variant="outline" className="capitalize">
+                        {t.payment_method}
+                      </Badge>
+                      <Badge
+                        variant={
+                          t.status === 'approved'
+                            ? 'default'
+                            : t.status === 'rejected'
+                            ? 'destructive'
+                            : 'secondary'
+                        }
+                      >
+                        {t.status ?? 'pending'}
+                      </Badge>
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                      <CommentThread transactionId={t.id} />
+                      <EntryActionsSheet
+                        title={`${isIncome ? 'Income' : 'Expense'} — ${t.particulars}`}
+                        entryId={t.id}
+                        companyId={companyId}
+                        module="transactions"
+                        status={t.status}
+                        approveUrl={`/companies/${companyId}/transactions/${t.id}/approve`}
+                        rejectUrl={`/companies/${companyId}/transactions/${t.id}/reject`}
+                        onChanged={loadData}
+                        onEdit={() => openEdit(t)}
+                        details={[
+                          { label: 'Date', value: formatDate(t.date) },
+                          { label: 'Amount', value: formatCurrency(Number(t.amount)) },
+                          { label: 'Category', value: categoryName(t.category) || '—' },
+                          { label: 'Method', value: t.payment_method },
+                          { label: 'Reference', value: t.reference || '—' },
+                        ]}
+                      />
+                      {canDelete && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-red-600 hover:text-red-700"
+                          onClick={() =>
+                            confirmDelete({
+                              id: t.id,
+                              label: `${t.particulars || type} — ${formatCurrency(Number(t.amount))}`,
+                            })
+                          }
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="flex items-center justify-between rounded-lg border-2 bg-muted/40 px-3 py-2 text-sm font-semibold">
+                <span>
+                  Total — {transactions.length} {transactions.length === 1 ? 'entry' : 'entries'}
+                </span>
+                <span className={`tabular-nums ${isIncome ? 'text-emerald-700' : 'text-red-700'}`}>
+                  {formatCurrency(total)}
+                </span>
+              </div>
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={transactions.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>
@@ -630,6 +773,27 @@ export default function TypedTransactionsPage({ type }: Props) {
                 Tag this entry to a rider so it shows up on their activity in Staff &amp; Riders.
               </p>
             </div>
+            {type === 'expense' && vehicleList.length > 0 && (
+              <div className="space-y-2">
+                <Label>Vehicle (optional)</Label>
+                <Combobox
+                  value={form.vehicle_id || 'none'}
+                  onChange={(v) => setForm({ ...form, vehicle_id: v === 'none' ? '' : v })}
+                  placeholder="None"
+                  options={[
+                    { value: 'none', label: '— Not tied to a vehicle —' },
+                    ...vehicleList.map((a) => ({
+                      value: String(a.id),
+                      label: a.code ? `${a.name} (${a.code})` : a.name,
+                    })),
+                  ]}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Tag fuel, maintenance, or repair costs to a vehicle from Assets to see
+                  per-vehicle running costs in Logistics Reports.
+                </p>
+              </div>
+            )}
             <AttachmentsInput
               entityType="transactions"
               entityId={editingId}

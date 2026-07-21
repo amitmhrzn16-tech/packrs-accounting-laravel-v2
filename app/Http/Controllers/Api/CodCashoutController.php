@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\PaymentMethod;
 use App\Models\Transaction;
+use App\Services\MarketingCodSync;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
@@ -81,24 +83,45 @@ class CodCashoutController extends Controller
         }
         unset($collectedByMethod['mixed']);
 
+        // Split cashouts (payment_method='mixed') carry their per-method
+        // breakdown in payment_lines, so decompose those instead of bucketing
+        // everything under 'mixed'. Single-method rows use their top-level
+        // method + cashout_amount.
         $cashoutRows = DB::table('cod_cashouts')
             ->where('company_id', $companyId)
             ->whereIn('status', ['pending', 'completed'])
             ->when($start, fn ($q) => $q->whereDate('date', '>=', $start))
             ->when($end, fn ($q) => $q->whereDate('date', '<=', $end))
-            ->select('payment_method', 'status', DB::raw('SUM(cashout_amount) as total'))
-            ->groupBy('payment_method', 'status')
+            ->select('payment_method', 'payment_lines', 'status', 'cashout_amount')
             ->get();
 
         $paidByMethod = [];
         $pendingByMethod = [];
         foreach ($cashoutRows as $r) {
-            $key = (string) ($r->payment_method ?? '');
-            if ($key === '') continue;
-            if ($r->status === 'completed') {
-                $paidByMethod[$key] = (float) $r->total;
+            $bucket = $r->status === 'completed' ? 'paid' : 'pending';
+            $lines = is_string($r->payment_lines) ? (json_decode($r->payment_lines, true) ?: []) : [];
+
+            $contributions = [];
+            if (! empty($lines)) {
+                foreach ($lines as $l) {
+                    $key = (string) ($l['payment_method'] ?? '');
+                    $amt = (float) ($l['amount'] ?? 0);
+                    if ($key === '' || $amt <= 0) continue;
+                    $contributions[$key] = ($contributions[$key] ?? 0) + $amt;
+                }
             } else {
-                $pendingByMethod[$key] = (float) $r->total;
+                $key = (string) ($r->payment_method ?? '');
+                if ($key !== '') {
+                    $contributions[$key] = (float) $r->cashout_amount;
+                }
+            }
+
+            foreach ($contributions as $key => $amt) {
+                if ($bucket === 'paid') {
+                    $paidByMethod[$key] = ($paidByMethod[$key] ?? 0) + $amt;
+                } else {
+                    $pendingByMethod[$key] = ($pendingByMethod[$key] ?? 0) + $amt;
+                }
             }
         }
 
@@ -148,12 +171,13 @@ class CodCashoutController extends Controller
             'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
             'status' => 'nullable|in:pending,completed,cancelled',
             'vendor_name' => 'nullable|string|max:255',
+            'staff_id' => 'nullable|uuid',
             'payment_method' => 'nullable|string|max:100',
             'per_page' => 'nullable|integer|between:1,100',
         ]);
 
         $query = CodCashout::where('company_id', $companyId)
-            ->with('createdByUser');
+            ->with(['createdByUser', 'staff:id,name']);
 
         if (!empty($validated['start_date'])) {
             $query->whereDate('date', '>=', $validated['start_date']);
@@ -169,6 +193,10 @@ class CodCashoutController extends Controller
 
         if (!empty($validated['vendor_name'])) {
             $query->where('vendor_name', 'like', "%{$validated['vendor_name']}%");
+        }
+
+        if (!empty($validated['staff_id'])) {
+            $query->where('staff_id', $validated['staff_id']);
         }
 
         if (!empty($validated['payment_method'])) {
@@ -194,6 +222,7 @@ class CodCashoutController extends Controller
 
         $validated = $request->validate([
             'vendor_name' => 'required|string|max:255',
+            'staff_id' => ['nullable', 'uuid', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
             'date' => 'required|date_format:Y-m-d',
             'collection_amount' => 'required|numeric|min:0',
             'cashout_amount' => 'required|numeric|min:0',
@@ -206,6 +235,9 @@ class CodCashoutController extends Controller
             'additional_charges' => 'nullable|numeric|min:0',
             'additional_charges_label' => 'nullable|string|max:255',
             'payment_method' => 'nullable|string|max:100',
+            'payment_lines' => 'nullable|array|min:1',
+            'payment_lines.*.payment_method' => 'required_with:payment_lines|string|max:100',
+            'payment_lines.*.amount' => 'required_with:payment_lines|numeric|min:0.01',
             'reference_no' => 'required|string|max:100',
             'description' => 'nullable|string|max:1000',
             'status' => 'sometimes|in:pending,completed,cancelled',
@@ -216,30 +248,24 @@ class CodCashoutController extends Controller
         $validated['created_by'] = $request->user()->id;
         $validated['status'] = $validated['status'] ?? 'pending';
 
-        // Block the entry if the chosen payment method doesn't have enough
-        // available balance. Existing data without a registered payment
-        // method skips the check (returns null).
-        if (! empty($validated['payment_method'])) {
-            app(PaymentBalanceService::class)->assertSufficient(
-                $companyId,
-                $validated['payment_method'],
-                (float) $validated['cashout_amount'],
-            );
-        }
+        // Normalise the payout allocation (single method vs. split across
+        // methods) and block the entry when a chosen method lacks balance.
+        $this->applyPaymentAllocation($validated, $companyId, checkBalance: true);
 
         $codCashout = DB::transaction(function () use ($validated, $companyId, $request) {
-            return CodCashout::create($validated);
+            $cashout = CodCashout::create($validated);
+            // Emit the matching "Delivery charges" income Transaction so the
+            // service-charge revenue shows up on P&L and on the per-method
+            // income list. The Transaction is marked source='cod_cashout'
+            // so PaymentBalanceService can exclude it from the channel
+            // balance — that bucket math already retains charges as the
+            // gap between cod_collection inflow and cashout_amount outflow,
+            // so counting income on top would double-count.
+            $this->syncIncomeTransaction($cashout, $request->user()->id);
+            return $cashout;
         });
 
-        // The charges (commission + inside/outside valley + banking +
-        // cancellation + additional) are already recorded on the
-        // cod_cashouts row itself, tagged with payment_method. P&L and
-        // channel income should read them directly from cod_cashouts; we
-        // do NOT create a parallel income Transaction here. Doing so used
-        // to duplicate the charges in the books and require the balance
-        // formula to subtract Total then add back the income to avoid
-        // double-counting.
-        $codCashout->load('createdByUser');
+        $codCashout->load(['createdByUser', 'staff:id,name']);
 
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_COD_CASHOUT, 'COD cashout created', [
             'Vendor' => $codCashout->vendor_name,
@@ -263,7 +289,7 @@ class CodCashoutController extends Controller
         }
 
         $codCashout = CodCashout::where('company_id', $companyId)
-            ->with('createdByUser')
+            ->with(['createdByUser', 'staff:id,name'])
             ->findOrFail($id);
 
         return response()->json($codCashout);
@@ -283,6 +309,7 @@ class CodCashoutController extends Controller
 
         $validated = $request->validate([
             'vendor_name' => 'sometimes|required|string|max:255',
+            'staff_id' => ['sometimes', 'nullable', 'uuid', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
             'date' => 'sometimes|required|date_format:Y-m-d',
             'collection_amount' => 'sometimes|required|numeric|min:0',
             'cashout_amount' => 'sometimes|required|numeric|min:0',
@@ -295,14 +322,30 @@ class CodCashoutController extends Controller
             'additional_charges' => 'sometimes|nullable|numeric|min:0',
             'additional_charges_label' => 'sometimes|nullable|string|max:255',
             'payment_method' => 'sometimes|nullable|string|max:100',
+            'payment_lines' => 'sometimes|nullable|array|min:1',
+            'payment_lines.*.payment_method' => 'required_with:payment_lines|string|max:100',
+            'payment_lines.*.amount' => 'required_with:payment_lines|numeric|min:0.01',
             'reference_no' => 'sometimes|required|string|max:100',
             'description' => 'sometimes|nullable|string|max:1000',
             'status' => 'sometimes|required|in:pending,completed,cancelled',
             'attachment_url' => 'sometimes|nullable|url',
         ]);
 
-        $codCashout->update($validated);
-        $codCashout->load('createdByUser');
+        // Re-normalise the allocation when the payout or its split changes.
+        // Match the historical update() behaviour of not re-checking balance.
+        if (array_key_exists('payment_lines', $validated) || array_key_exists('payment_method', $validated)) {
+            // Fall back to the stored net when the payout isn't being changed.
+            $validated['cashout_amount'] = $validated['cashout_amount'] ?? (float) $codCashout->cashout_amount;
+            $this->applyPaymentAllocation($validated, $companyId, checkBalance: false);
+        }
+
+        DB::transaction(function () use ($codCashout, $validated, $request) {
+            $codCashout->update($validated);
+            // Keep the linked "Delivery charges" income Transaction in sync
+            // when amounts, payment_method, vendor name, or date change.
+            $this->syncIncomeTransaction($codCashout->fresh(), $request->user()->id);
+        });
+        $codCashout->load(['createdByUser', 'staff:id,name']);
 
         return response()->json($codCashout);
     }
@@ -327,6 +370,11 @@ class CodCashoutController extends Controller
             'Cashout amount' => number_format((float) $entry->cashout_amount, 2),
             'Approved by' => $request->user()->name ?? $request->user()->email,
         ], '#22c55e');
+        // Flush the approval to the marketing site immediately rather than
+        // waiting for the scheduled marketing:sync-cod-cashouts run. Reuses the
+        // same service: best-effort, a silent no-op until MARKETING_SYNC_URL is
+        // set, and never throws into the approve response.
+        app(MarketingCodSync::class)->run();
         return response()->json($entry->fresh());
     }
 
@@ -383,5 +431,168 @@ class CodCashoutController extends Controller
         });
 
         return response()->json(['message' => 'COD cashout entry deleted successfully']);
+    }
+
+    /**
+     * Normalise the payout allocation on $validated in place.
+     *
+     * When `payment_lines` holds two or more {payment_method, amount} entries,
+     * they must add up to `cashout_amount`; the row is then tagged
+     * payment_method='mixed' and (when $checkBalance) each method is verified
+     * to have enough available balance. A single line collapses back to a
+     * plain single-method payout; no lines leaves the existing behaviour.
+     */
+    private function applyPaymentAllocation(array &$validated, string $companyId, bool $checkBalance): void
+    {
+        $cashout = round((float) ($validated['cashout_amount'] ?? 0), 2);
+        $lines = $validated['payment_lines'] ?? null;
+
+        $norm = [];
+        if (is_array($lines)) {
+            foreach ($lines as $l) {
+                $method = trim((string) ($l['payment_method'] ?? ''));
+                $amount = round((float) ($l['amount'] ?? 0), 2);
+                if ($method === '' || $amount <= 0) {
+                    continue;
+                }
+                $norm[] = ['payment_method' => $method, 'amount' => $amount];
+            }
+        }
+
+        // Zero or one usable line → single-method payout; don't tag 'mixed'.
+        if (count($norm) <= 1) {
+            if (count($norm) === 1) {
+                $validated['payment_method'] = $norm[0]['payment_method'];
+            }
+            $validated['payment_lines'] = null;
+            if ($checkBalance && ! empty($validated['payment_method'])) {
+                app(PaymentBalanceService::class)->assertSufficient(
+                    $companyId,
+                    $validated['payment_method'],
+                    $cashout,
+                );
+            }
+            return;
+        }
+
+        $sum = round(array_sum(array_column($norm, 'amount')), 2);
+        if (abs($sum - $cashout) > 0.01) {
+            abort(response()->json([
+                'message' => 'Payment method amounts (' . number_format($sum, 2)
+                    . ') must add up to the net cashout (' . number_format($cashout, 2) . ').',
+            ], 422));
+        }
+
+        // Aggregate duplicate methods before the per-method sufficiency check.
+        $byMethod = [];
+        foreach ($norm as $l) {
+            $byMethod[$l['payment_method']] = ($byMethod[$l['payment_method']] ?? 0) + $l['amount'];
+        }
+
+        if ($checkBalance) {
+            $svc = app(PaymentBalanceService::class);
+            foreach ($byMethod as $method => $amount) {
+                $svc->assertSufficient($companyId, $method, round($amount, 2));
+            }
+        }
+
+        $validated['payment_lines'] = $norm;
+        $validated['payment_method'] = 'mixed';
+    }
+
+    /**
+     * The method a split cashout's income/charges should be attributed to on
+     * P&L — the largest line. Single-method rows use their own method.
+     */
+    private function primaryMethod(CodCashout $cashout): ?string
+    {
+        $lines = is_array($cashout->payment_lines) ? $cashout->payment_lines : [];
+        if (! empty($lines)) {
+            usort($lines, fn ($a, $b) => (float) ($b['amount'] ?? 0) <=> (float) ($a['amount'] ?? 0));
+            return ((string) ($lines[0]['payment_method'] ?? '')) ?: null;
+        }
+        return $cashout->payment_method ?: null;
+    }
+
+    /**
+     * Create-or-update the income Transaction that mirrors a cashout's
+     * total service charges. Tagged source='cod_cashout' / source_id so
+     * PaymentBalanceService can exclude it from the channel balance (the
+     * balance already retains the charges as the cod_collection minus
+     * cashout_amount difference) and the destroy() handler can cascade.
+     *
+     * Skips emission when:
+     *   - cashout has no payment_method (we can't attribute it),
+     *   - charges total to zero (nothing to book).
+     */
+    private function syncIncomeTransaction(CodCashout $cashout, ?string $userId): void
+    {
+        $charges = (float) ($cashout->commission ?? 0)
+            + (float) ($cashout->inside_valley_charges ?? 0)
+            + (float) ($cashout->outside_valley_charges ?? 0)
+            + (float) ($cashout->banking_charges ?? 0)
+            + (float) ($cashout->cancellation_charges ?? 0)
+            + (float) ($cashout->additional_charges ?? 0);
+
+        $existing = Transaction::where('company_id', $cashout->company_id)
+            ->where('source', 'cod_cashout')
+            ->where('source_id', $cashout->id)
+            ->first();
+
+        // No payment method or no charges → nothing to book. If a stale
+        // income row exists from a previous save, drop it so we don't
+        // leave a zero-amount or mis-attributed transaction behind.
+        $attributionMethod = $this->primaryMethod($cashout);
+        if (empty($attributionMethod) || $charges <= 0.0001) {
+            if ($existing) {
+                $existing->delete();
+            }
+            return;
+        }
+
+        $categoryId = $this->resolveDeliveryChargesCategoryId($cashout->company_id);
+        $particulars = 'COD service charges — ' . ($cashout->vendor_name ?: 'vendor');
+        $payload = [
+            'type' => 'income',
+            'amount' => round($charges, 2),
+            'date' => $cashout->date,
+            'payment_method' => $attributionMethod,
+            'category_id' => $categoryId,
+            'particulars' => $particulars,
+            'status' => 'approved',
+        ];
+
+        if ($existing) {
+            $existing->update($payload);
+            return;
+        }
+
+        Transaction::create($payload + [
+            'company_id' => $cashout->company_id,
+            'source' => 'cod_cashout',
+            'source_id' => $cashout->id,
+            'created_by_id' => $userId,
+        ]);
+    }
+
+    /**
+     * Find or create the company's "Delivery charges" income category.
+     * Match is case-insensitive on name so re-runs don't fork the
+     * category (Delivery charges / Delivery Charges / delivery charges).
+     */
+    private function resolveDeliveryChargesCategoryId(string $companyId): string
+    {
+        $existing = Category::where('company_id', $companyId)
+            ->where('type', 'income')
+            ->whereRaw('LOWER(name) = ?', ['delivery charges'])
+            ->first();
+        if ($existing) {
+            return $existing->id;
+        }
+        return Category::create([
+            'company_id' => $companyId,
+            'name' => 'Delivery charges',
+            'type' => 'income',
+        ])->id;
     }
 }

@@ -7,9 +7,23 @@ use App\Models\ChatMessage;
 use App\Models\User;
 use App\Models\Company;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 class ChatController extends Controller
 {
+    /**
+     * A user may only read/post in a company channel they belong to.
+     * super_admin bypasses the membership check.
+     */
+    private function authorizeChannel(Request $request, $companyId): void
+    {
+        $user = $request->user();
+
+        if (! $user || ($user->role !== 'super_admin' && ! $user->hasCompanyAccess($companyId))) {
+            throw new AccessDeniedHttpException('You do not have access to this channel.');
+        }
+    }
+
     /**
      * List user's DM conversations and company channels
      * Group by recipient/company, include last message
@@ -33,19 +47,27 @@ class ChatController extends Controller
                 ];
             });
 
-        // Get company channel conversations
-        $companyConversations = ChatMessage::where('company_id', '!=', null)
+        // Get company channel conversations — only for companies the user can
+        // access (super_admin sees all).
+        $user = auth()->user();
+        $companyChannels = ChatMessage::whereNotNull('company_id')
             ->whereHas('company')
             ->selectRaw('company_id')
             ->distinct()
-            ->get()
-            ->map(function ($msg) {
-                return [
-                    'type' => 'channel',
-                    'company_id' => $msg->company_id,
-                    'company' => Company::find($msg->company_id),
-                ];
-            });
+            ->pluck('company_id');
+
+        if ($user->role !== 'super_admin') {
+            $accessible = $user->companyUsers()->pluck('company_id');
+            $companyChannels = $companyChannels->intersect($accessible);
+        }
+
+        $companyConversations = $companyChannels->map(function ($companyId) {
+            return [
+                'type' => 'channel',
+                'company_id' => $companyId,
+                'company' => Company::find($companyId),
+            ];
+        });
 
         // Get last message for each conversation
         $conversations = [];
@@ -94,15 +116,17 @@ class ChatController extends Controller
     {
         $authId = auth()->id();
 
-        $messages = ChatMessage::where(function ($q) use ($authId, $userId) {
-            $q->where('sender_id', $authId)
-                ->where('recipient_id', $userId);
-        })
-            ->orWhere(function ($q) use ($authId, $userId) {
-                $q->where('sender_id', $userId)
-                    ->where('recipient_id', $authId);
+        $messages = ChatMessage::whereNull('company_id')
+            ->where(function ($outer) use ($authId, $userId) {
+                $outer->where(function ($q) use ($authId, $userId) {
+                    $q->where('sender_id', $authId)
+                        ->where('recipient_id', $userId);
+                })
+                    ->orWhere(function ($q) use ($authId, $userId) {
+                        $q->where('sender_id', $userId)
+                            ->where('recipient_id', $authId);
+                    });
             })
-            ->where('company_id', null)
             ->orderBy('created_at')
             ->with('sender', 'recipient')
             ->get();
@@ -113,8 +137,10 @@ class ChatController extends Controller
     /**
      * Get company channel messages
      */
-    public function channelMessages($companyId)
+    public function channelMessages(Request $request, $companyId)
     {
+        $this->authorizeChannel($request, $companyId);
+
         $messages = ChatMessage::where('company_id', $companyId)
             ->orderBy('created_at')
             ->with('sender', 'company')
@@ -128,6 +154,8 @@ class ChatController extends Controller
      */
     public function sendChannelMessage(Request $request, $companyId)
     {
+        $this->authorizeChannel($request, $companyId);
+
         $validated = $request->validate([
             'message' => 'required|string|max:5000',
         ]);
@@ -135,7 +163,7 @@ class ChatController extends Controller
         $chatMessage = ChatMessage::create([
             'sender_id' => auth()->id(),
             'company_id' => $companyId,
-            'message' => $validated['message'],
+            'content' => $validated['message'],
         ]);
 
         return response()->json($chatMessage->load('sender', 'company'), 201);

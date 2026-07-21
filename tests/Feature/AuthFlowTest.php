@@ -62,6 +62,36 @@ class AuthFlowTest extends TestCase
         ]);
     }
 
+    public function test_login_with_device_name_issues_bearer_token(): void
+    {
+        $user = User::create([
+            'name' => 'Mona Mobile',
+            'email' => 'mona@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'viewer',
+            'password_changed_at' => now(),
+        ]);
+
+        $response = $this->postJson('/api/auth/login', [
+            'email' => 'mona@example.test',
+            'password' => 'StrongPass!234',
+            'device_name' => 'Packrs Mobile',
+        ]);
+
+        $response->assertOk()->assertJsonStructure(['id', 'email', 'token']);
+        $this->assertDatabaseHas('personal_access_tokens', [
+            'tokenable_id' => $user->id,
+            'name' => 'Packrs Mobile',
+        ]);
+
+        // The minted token must authenticate the Bearer-protected API.
+        $token = $response->json('token');
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson('/api/auth/me')
+            ->assertOk()
+            ->assertJsonPath('email', 'mona@example.test');
+    }
+
     public function test_me_endpoint_requires_auth(): void
     {
         $this->getJson('/api/auth/me')->assertUnauthorized();

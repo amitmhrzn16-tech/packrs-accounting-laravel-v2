@@ -230,7 +230,7 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-md border border-amber-200 bg-background">
+          <div className="overflow-x-auto rounded-md border border-amber-200 bg-background hidden sm:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b">
@@ -313,6 +313,76 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                 ))}
               </tbody>
             </table>
+          </div>
+
+          <div className="space-y-3 sm:hidden">
+            {rows.map((r) => (
+              <div key={r.id} className="rounded-lg border bg-card p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="break-words font-medium">{r.staff?.name ?? '—'}</p>
+                    <p className="text-xs text-muted-foreground">{formatDate(r.date)}</p>
+                  </div>
+                  <p className="shrink-0 text-right font-semibold tabular-nums">
+                    <Coins className="mr-1 inline h-3 w-3 text-amber-600" />
+                    {formatCurrency(Number(r.cash_in ?? 0) + Number(r.fonepay_in ?? 0))}
+                  </p>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <span>Parcels: {r.total_parcels}</span>
+                  <span>Delivered: {r.delivery_count}</span>
+                  <span>Returned: {r.return_count}</span>
+                  <span>Cash: {formatCurrency(Number(r.cash_in ?? 0))}</span>
+                  <span>Fonepay QR: {formatCurrency(Number(r.fonepay_in ?? 0))}</span>
+                  <span>Returned ₹: {formatCurrency(Number(r.return_amount ?? 0))}</span>
+                </div>
+                <div className="mt-2 text-xs text-muted-foreground whitespace-pre-wrap break-words">
+                  Notes: {r.notes || '—'}
+                </div>
+                <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => openView(r)}
+                    title="View full details"
+                  >
+                    <Eye className="h-4 w-4" />
+                  </Button>
+                  {canEdit && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => openEdit(r)}
+                      title="Edit submission"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  )}
+                  {canApprove && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-emerald-600"
+                        onClick={() => openReview(r, 'approved')}
+                        title="Approve & post to Daily Cash"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-red-600"
+                        onClick={() => openReview(r, 'rejected')}
+                        title="Reject"
+                      >
+                        <XCircle className="h-4 w-4" />
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         </CardContent>
       </Card>
