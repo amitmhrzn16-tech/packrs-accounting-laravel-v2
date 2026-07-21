@@ -15,6 +15,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import api from '@/lib/api';
+import { startTracking, stopTracking } from '@/lib/riderTracking';
 
 const NAV = [
   { to: '/r', end: true, label: 'Dashboard', icon: LayoutDashboard },
@@ -89,6 +90,21 @@ export default function RiderLayout() {
       };
     }
   }, [sidebarOpen]);
+
+  // Auto location tracking: while a rider is logged in, stream GPS fixes to the
+  // backend (background on the APK, foreground-only on web). No manual
+  // check-in/out — the first fix of the day opens attendance server-side.
+  useEffect(() => {
+    if (!user?.is_staff_account) return;
+    void startTracking({
+      onError: () => {
+        /* permission denied / unavailable — tracking simply stays off */
+      },
+    });
+    return () => {
+      void stopTracking();
+    };
+  }, [user?.is_staff_account]);
 
   if (!user) return <Navigate to="/login" replace />;
   if (!user.is_staff_account) return <Navigate to="/dashboard" replace />;

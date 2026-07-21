@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarCheck, CheckCircle2, XCircle, Clock } from 'lucide-react';
+import { CalendarCheck, CheckCircle2, XCircle, Clock, Navigation } from 'lucide-react';
 import api from '@/lib/api';
 import { formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -16,6 +16,7 @@ interface AttendanceRow {
   hours?: number | string | null;
   paid_factor?: number | string | null;
   notes?: string | null;
+  distance_km?: number | string | null;
 }
 
 function statusBadge(status: string) {
@@ -30,6 +31,8 @@ function statusBadge(status: string) {
 export default function RiderAttendancePage() {
   const [rows, setRows] = useState<AttendanceRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [todayKm, setTodayKm] = useState(0);
+  const [tracking, setTracking] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,6 +41,15 @@ export default function RiderAttendancePage() {
         const res = await api.get('/rider/attendance', { params: { per_page: 100 } });
         if (cancelled) return;
         setRows(res.data?.data ?? []);
+        try {
+          const t = await api.get('/rider/attendance/today');
+          if (!cancelled) {
+            setTodayKm(Number(t.data?.distance_km ?? 0));
+            setTracking(!!t.data?.tracking);
+          }
+        } catch {
+          /* ignore */
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -63,9 +75,41 @@ export default function RiderAttendancePage() {
       <div>
         <h1 className="text-2xl font-bold">My Attendance</h1>
         <p className="text-sm text-muted-foreground">
-          Attendance recorded by admin. Submit a change request via Leave Requests if anything looks off.
+          Your location is tracked automatically while you&apos;re logged in.
         </p>
       </div>
+
+      {/* Passive location tracking status (auto — no check-in/out) */}
+      <Card>
+        <CardContent className="p-4 sm:p-6">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span
+                className={`flex h-9 w-9 items-center justify-center rounded-full ${
+                  tracking ? 'bg-emerald-100 text-emerald-600' : 'bg-muted text-muted-foreground'
+                }`}
+              >
+                <Navigation className="h-4 w-4" />
+              </span>
+              <div>
+                <p className="font-semibold">
+                  {tracking ? 'Location tracking active' : 'Location tracking'}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  Your route is tracked automatically while you&apos;re logged in.
+                </p>
+              </div>
+            </div>
+            <div className="text-right">
+              <p className="text-2xl font-bold tabular-nums">
+                {todayKm.toFixed(2)}
+                <span className="text-sm font-normal text-muted-foreground"> km</span>
+              </p>
+              <p className="text-xs text-muted-foreground">today</p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard
@@ -114,6 +158,7 @@ export default function RiderAttendancePage() {
                       <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Check In</th>
                       <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Check Out</th>
                       <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Hours</th>
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Km</th>
                       <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Paid</th>
                       <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Notes</th>
                     </tr>
@@ -127,6 +172,9 @@ export default function RiderAttendancePage() {
                         <td className="py-2 px-3 text-muted-foreground">{r.check_out ?? '—'}</td>
                         <td className="py-2 px-3 text-right tabular-nums">
                           {r.hours != null ? Number(r.hours).toFixed(2) : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-right tabular-nums">
+                          {r.distance_km != null && Number(r.distance_km) > 0 ? Number(r.distance_km).toFixed(2) : '—'}
                         </td>
                         <td className="py-2 px-3 text-right tabular-nums">
                           {r.paid_factor != null ? Number(r.paid_factor).toFixed(2) : '—'}
@@ -151,6 +199,7 @@ export default function RiderAttendancePage() {
                       <span>Check In: {r.check_in ?? '—'}</span>
                       <span>Check Out: {r.check_out ?? '—'}</span>
                       <span className="tabular-nums">Hours: {r.hours != null ? Number(r.hours).toFixed(2) : '—'}</span>
+                      <span className="tabular-nums">Km: {r.distance_km != null && Number(r.distance_km) > 0 ? Number(r.distance_km).toFixed(2) : '—'}</span>
                       <span className="tabular-nums">Paid: {r.paid_factor != null ? Number(r.paid_factor).toFixed(2) : '—'}</span>
                     </div>
                     <div className="mt-2 flex items-start gap-1 border-t pt-2 text-xs text-muted-foreground">

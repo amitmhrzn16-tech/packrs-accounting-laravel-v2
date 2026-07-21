@@ -30,6 +30,8 @@ use App\Http\Controllers\Api\DailyCashController;
 use App\Http\Controllers\Api\DailyCashPenaltyController;
 use App\Http\Controllers\Api\DailyCollectionController;
 use App\Http\Controllers\Api\LeaveRequestController;
+use App\Http\Controllers\Api\LiveLocationController;
+use App\Http\Controllers\Api\RiderAttendanceController;
 use App\Http\Controllers\Api\RiderSelfController;
 use App\Http\Controllers\Api\StaffAuthController;
 use App\Http\Controllers\Api\InvoiceController;
@@ -122,6 +124,11 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     Route::get('/rider/salary-payments', [RiderSelfController::class, 'salaryPayments']);
     Route::get('/rider/advance-payments', [RiderSelfController::class, 'advances']);
     Route::get('/rider/attendance', [AttendanceController::class, 'riderIndex']);
+
+    // Rider live GPS tracking (auto — no manual check-in/out). The first fix of
+    // the day auto-opens attendance; distance accumulates onto that row.
+    Route::get('/rider/attendance/today', [RiderAttendanceController::class, 'today']);
+    Route::post('/rider/attendance/location', [RiderAttendanceController::class, 'ping']);
 
     // Riders need to attach proof (cash count photos, deposit slips) when
     // submitting daily collections + leave requests, so we expose the same
@@ -369,6 +376,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::middleware('throttle:api-read')->group(function () {
                     Route::get('/attendance', [AttendanceController::class, 'index'])->middleware('feature:attendance,view');
                     Route::get('/attendance/summary', [AttendanceController::class, 'summary'])->middleware('feature:attendance,view');
+                    // Realtime rider/staff location map feed.
+                    Route::get('/live-locations', [LiveLocationController::class, 'index'])->middleware('feature:attendance,view');
                     Route::get('/hr/overview', [HrReportController::class, 'overview'])->middleware('feature:hr,view');
                     Route::get('/hr/leave-summary', [HrReportController::class, 'leaveSummary'])->middleware('feature:attendance,view');
                     Route::get('/hr/payroll-vs-attendance', [HrReportController::class, 'payrollVsAttendance'])->middleware('feature:attendance,view');

@@ -38,6 +38,9 @@ interface AttendanceRow {
   hours?: number | null;
   notes?: string | null;
   paid_factor?: number;
+  distance_km?: number | string | null;
+  last_lat?: number | string | null;
+  last_lng?: number | string | null;
 }
 
 interface RequestDraft {
@@ -340,6 +343,7 @@ export default function AttendancePage() {
                 <th className="px-3 py-2">In</th>
                 <th className="px-3 py-2">Out</th>
                 <th className="px-3 py-2">Hours</th>
+                <th className="px-3 py-2 text-right">Km</th>
                 <th className="px-3 py-2">Notes</th>
                 <th className="px-3 py-2 text-right">Actions</th>
               </tr>
@@ -347,13 +351,13 @@ export default function AttendancePage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="p-6 text-center text-gray-500">
+                  <td colSpan={10} className="p-6 text-center text-gray-500">
                     Loading...
                   </td>
                 </tr>
               ) : staff.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="p-6 text-center text-gray-500">
+                  <td colSpan={10} className="p-6 text-center text-gray-500">
                     No active staff.
                   </td>
                 </tr>
@@ -454,6 +458,28 @@ export default function AttendancePage() {
                           disabled={inputsDisabled}
                           className="h-8 w-20"
                         />
+                      </td>
+                      <td className="px-3 py-2 text-right text-xs tabular-nums">
+                        {row?.distance_km != null && Number(row.distance_km) > 0 ? (
+                          <span className="inline-flex items-center gap-1">
+                            <span className="font-medium text-emerald-600">
+                              {Number(row.distance_km).toFixed(2)}
+                            </span>
+                            {row.last_lat != null && row.last_lng != null && (
+                              <a
+                                href={`https://www.google.com/maps?q=${row.last_lat},${row.last_lng}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-blue-600 underline"
+                                title="Last known location"
+                              >
+                                map
+                              </a>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="text-gray-300">—</span>
+                        )}
                       </td>
                       <td className="px-3 py-2">
                         <Input
