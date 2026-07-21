@@ -117,7 +117,7 @@ export default function HrDashboardPage() {
         value: overview.headcount,
         icon: Users,
         gradient: 'from-indigo-500 to-purple-600',
-        sub: `${overview.active} active · ${overview.riders} riders`,
+        sub: `${Math.max(0, overview.active - overview.riders)} staff · ${overview.riders} riders`,
       },
       {
         title: 'Present Today',
