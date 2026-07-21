@@ -1,0 +1,202 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Attendance;
+use App\Models\RiderLocationPing;
+use App\Support\GeoDistance;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
+
+/**
+ * Rider live location tracking. There is no manual check-in/out: the app
+ * streams GPS fixes automatically while the rider is logged in, and the first
+ * fix of the day auto-opens the attendance row (status = present). Distance
+ * accumulates onto that shared row so it shows up in HR unchanged.
+ */
+class RiderAttendanceController extends Controller
+{
+    /** Drop a fix (no distance credit) when its reported accuracy is worse than this (metres). */
+    private const MAX_ACCURACY_M = 100.0;
+
+    /** Ignore a single hop longer than this (km) — almost always a GPS teleport glitch. */
+    private const MAX_SEGMENT_KM = 5.0;
+
+    private function staffOrFail(): mixed
+    {
+        return Auth::guard('staff')->user();
+    }
+
+    /**
+     * Ingest one fix or a batch (the background tracker buffers and flushes).
+     * Auto-opens today's attendance on the first fix and accumulates distance.
+     */
+    public function ping(Request $request): JsonResponse
+    {
+        $staff = $this->staffOrFail();
+        if (! $staff) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        $data = $request->validate([
+            'lat' => ['nullable', 'numeric', 'between:-90,90', 'required_without:pings'],
+            'lng' => ['nullable', 'numeric', 'between:-180,180', 'required_without:pings'],
+            'accuracy' => ['nullable', 'numeric', 'min:0'],
+            'recorded_at' => ['nullable', 'date'],
+            'pings' => ['nullable', 'array', 'max:500'],
+            'pings.*.lat' => ['required_with:pings', 'numeric', 'between:-90,90'],
+            'pings.*.lng' => ['required_with:pings', 'numeric', 'between:-180,180'],
+            'pings.*.accuracy' => ['nullable', 'numeric', 'min:0'],
+            'pings.*.recorded_at' => ['nullable', 'date'],
+        ]);
+
+        $att = $this->ensureTodayAttendance($staff);
+
+        $points = ! empty($data['pings'])
+            ? $data['pings']
+            : [[
+                'lat' => $data['lat'],
+                'lng' => $data['lng'],
+                'accuracy' => $data['accuracy'] ?? null,
+                'recorded_at' => $data['recorded_at'] ?? now(),
+            ]];
+
+        $accepted = $this->applyPings($staff, $att, $points);
+        $att->save();
+
+        return response()->json($this->summary($att) + ['accepted' => $accepted]);
+    }
+
+    /** Today's tracking state — drives the rider portal's passive status line. */
+    public function today(Request $request): JsonResponse
+    {
+        $staff = $this->staffOrFail();
+        if (! $staff) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        $today = Carbon::today()->toDateString();
+        $att = Attendance::where('staff_id', $staff->id)->whereDate('date', $today)->first();
+
+        return response()->json($this->summary($att));
+    }
+
+    /**
+     * Find or open today's attendance row for this rider. whereDate matches
+     * regardless of the stored time component and dodges a duplicate-insert
+     * race with the unique (staff_id, date) index.
+     */
+    private function ensureTodayAttendance(mixed $staff): Attendance
+    {
+        $today = Carbon::today()->toDateString();
+        $att = Attendance::where('staff_id', $staff->id)->whereDate('date', $today)->first();
+
+        if (! $att) {
+            $att = new Attendance(['staff_id' => $staff->id, 'date' => $today]);
+            $att->company_id = $staff->company_id;
+            $att->status = 'present';
+            $att->checked_in_at = now();
+            $att->distance_km = 0;
+            $att->save();
+        }
+
+        return $att;
+    }
+
+    /**
+     * Append fixes to the trail, crediting plausible legs to distance_km and
+     * advancing the last-known position. Returns how many were stored.
+     */
+    private function applyPings(mixed $staff, Attendance $att, array $points): int
+    {
+        // Process in capture order so segment distances chain correctly.
+        usort($points, function ($a, $b) {
+            return strcmp((string) ($a['recorded_at'] ?? ''), (string) ($b['recorded_at'] ?? ''));
+        });
+
+        $lastLat = $att->last_lat !== null ? (float) $att->last_lat : null;
+        $lastLng = $att->last_lng !== null ? (float) $att->last_lng : null;
+        $total = (float) $att->distance_km;
+        $rows = [];
+        $now = now();
+        $lastRecordedAt = $att->last_location_at;
+
+        foreach ($points as $p) {
+            $lat = (float) $p['lat'];
+            $lng = (float) $p['lng'];
+            $accuracy = isset($p['accuracy']) ? (float) $p['accuracy'] : null;
+            $recordedAt = ! empty($p['recorded_at']) ? Carbon::parse($p['recorded_at']) : $now;
+
+            $seg = 0.0;
+            if ($lastLat !== null && $lastLng !== null) {
+                $hop = GeoDistance::haversineKm($lastLat, $lastLng, $lat, $lng);
+                // Credit the leg only for a decent fix and a believable hop —
+                // this keeps stationary GPS jitter and teleport glitches out of
+                // the odometer.
+                $goodFix = $accuracy === null || $accuracy <= self::MAX_ACCURACY_M;
+                if ($goodFix && $hop <= self::MAX_SEGMENT_KM) {
+                    $seg = $hop;
+                }
+            }
+
+            $total += $seg;
+            $rows[] = [
+                'id' => (string) \Illuminate\Support\Str::uuid(),
+                'company_id' => $staff->company_id,
+                'staff_id' => $staff->id,
+                'attendance_id' => $att->id,
+                'lat' => $lat,
+                'lng' => $lng,
+                'accuracy' => $accuracy,
+                'segment_km' => round($seg, 3),
+                'recorded_at' => $recordedAt,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+
+            $lastLat = $lat;
+            $lastLng = $lng;
+            $lastRecordedAt = $recordedAt;
+        }
+
+        if (! empty($rows)) {
+            RiderLocationPing::insert($rows);
+            $att->distance_km = round($total, 3);
+            $att->last_lat = $lastLat;
+            $att->last_lng = $lastLng;
+            $att->last_location_at = $lastRecordedAt;
+            if (! $att->check_in) {
+                $att->check_in = optional($att->checked_in_at ?? $now)->format('H:i');
+            }
+        }
+
+        return count($rows);
+    }
+
+    private function summary(?Attendance $att): array
+    {
+        if (! $att) {
+            return [
+                'tracking' => false,
+                'distance_km' => 0,
+                'last_lat' => null,
+                'last_lng' => null,
+                'last_location_at' => null,
+                'status' => null,
+            ];
+        }
+
+        return [
+            'attendance_id' => $att->id,
+            'tracking' => $att->last_location_at !== null,
+            'distance_km' => (float) $att->distance_km,
+            'last_lat' => $att->last_lat !== null ? (float) $att->last_lat : null,
+            'last_lng' => $att->last_lng !== null ? (float) $att->last_lng : null,
+            'last_location_at' => optional($att->last_location_at)->toIso8601String(),
+            'status' => $att->status,
+        ];
+    }
+}

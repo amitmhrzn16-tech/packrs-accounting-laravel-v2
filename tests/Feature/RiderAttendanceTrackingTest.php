@@ -1,0 +1,162 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Company;
+use App\Models\CompanyModule;
+use App\Models\CompanyUser;
+use App\Models\Currency;
+use App\Models\Staff;
+use App\Models\User;
+use App\Support\GeoDistance;
+use Database\Seeders\CurrencySeeder;
+use Database\Seeders\PermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
+
+/**
+ * Rider auto location tracking (no manual check-in/out): the first GPS fix of
+ * the day opens attendance, distance accumulates on the shared row, and the
+ * admin realtime feed surfaces every active rider/staff.
+ */
+class RiderAttendanceTrackingTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Company $company;
+    private Staff $staff;
+    private User $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed([CurrencySeeder::class, PermissionSeeder::class]);
+
+        $this->admin = User::create([
+            'name' => 'Admin',
+            'email' => 'admin@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'super_admin',
+            'password_changed_at' => now(),
+        ]);
+
+        $npr = Currency::where('code', 'NPR')->firstOrFail();
+        $this->company = Company::create([
+            'name' => 'Rider Co',
+            'base_currency_id' => $npr->id,
+            'currency' => 'NPR',
+            'fiscal_year_start_month' => 4,
+            'created_by_id' => $this->admin->id,
+        ]);
+
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $this->admin->id,
+            'role' => 'company_admin',
+        ]);
+
+        CompanyModule::create([
+            'company_id' => $this->company->id,
+            'module_key' => 'payroll',
+            'enabled' => true,
+            'enabled_at' => now(),
+        ]);
+
+        $this->staff = Staff::create([
+            'company_id' => $this->company->id,
+            'name' => 'Ravi Rider',
+            'email' => 'ravi@example.test',
+            'phone' => '9812345678',
+            'position' => 'rider',
+            'is_active' => true,
+            'can_login' => true,
+            'password' => 'RiderPass!234',
+            'created_by' => $this->admin->id,
+        ]);
+    }
+
+    private function asRider(): self
+    {
+        $token = $this->staff->createToken('Packrs Mobile')->plainTextToken;
+
+        return $this->withHeader('Authorization', "Bearer {$token}");
+    }
+
+    public function test_first_ping_auto_opens_attendance_and_accumulates_distance(): void
+    {
+        $route = [
+            ['lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8, 'recorded_at' => now()->toIso8601String()],
+            ['lat' => 27.7180, 'lng' => 85.3250, 'accuracy' => 10, 'recorded_at' => now()->addMinutes(1)->toIso8601String()],
+            ['lat' => 27.7205, 'lng' => 85.3280, 'accuracy' => 10, 'recorded_at' => now()->addMinutes(2)->toIso8601String()],
+        ];
+
+        $expected =
+            GeoDistance::haversineKm(27.7172, 85.3240, 27.7180, 85.3250) +
+            GeoDistance::haversineKm(27.7180, 85.3250, 27.7205, 85.3280);
+
+        $resp = $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => $route]);
+        $resp->assertOk()->assertJsonPath('accepted', 3);
+        $this->assertEqualsWithDelta($expected, (float) $resp->json('distance_km'), 0.001);
+
+        // Attendance was auto-opened for the rider as present.
+        $this->assertDatabaseHas('attendances', [
+            'staff_id' => $this->staff->id,
+            'company_id' => $this->company->id,
+            'status' => 'present',
+        ]);
+        $this->assertDatabaseCount('rider_location_pings', 3);
+    }
+
+    public function test_poor_accuracy_and_teleport_fixes_do_not_credit_distance(): void
+    {
+        $resp = $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => [
+            ['lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8],
+            // Poor accuracy fix — recorded but no distance credit.
+            ['lat' => 27.7180, 'lng' => 85.3250, 'accuracy' => 500],
+            // Teleport (~hundreds of km) — glitch, no credit.
+            ['lat' => 28.5000, 'lng' => 84.0000, 'accuracy' => 5],
+        ]]);
+
+        $resp->assertOk();
+        $this->assertEqualsWithDelta(0.0, (float) $resp->json('distance_km'), 0.001);
+    }
+
+    public function test_admin_live_locations_feed_lists_active_riders(): void
+    {
+        // Rider streams a couple of fixes.
+        $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => [
+            ['lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8],
+            ['lat' => 27.7205, 'lng' => 85.3280, 'accuracy' => 10],
+        ]])->assertOk();
+
+        $adminToken = $this->admin->createToken('web')->plainTextToken;
+        $resp = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->getJson("/api/companies/{$this->company->id}/live-locations");
+
+        $resp->assertOk();
+        $row = collect($resp->json('data'))->firstWhere('staff_id', $this->staff->id);
+        $this->assertNotNull($row, 'Rider should appear in the live feed');
+        $this->assertSame('Ravi Rider', $row['name']);
+        $this->assertTrue($row['is_live']);
+        $this->assertGreaterThan(0, (float) $row['distance_km']);
+        $this->assertEqualsWithDelta(27.7205, (float) $row['lat'], 0.0001);
+    }
+
+    public function test_tracked_day_syncs_to_hr_attendance_list(): void
+    {
+        $this->asRider()->postJson('/api/rider/attendance/location', [
+            'lat' => 27.7205, 'lng' => 85.3300, 'accuracy' => 10,
+        ])->assertOk();
+
+        $adminToken = $this->admin->createToken('web')->plainTextToken;
+        $hr = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->getJson("/api/companies/{$this->company->id}/attendance");
+        $hr->assertOk();
+
+        $row = collect($hr->json('data'))->firstWhere('staff_id', $this->staff->id);
+        $this->assertNotNull($row);
+        $this->assertSame('present', $row['status']);
+        $this->assertNotNull($row['last_lat']);
+    }
+}
