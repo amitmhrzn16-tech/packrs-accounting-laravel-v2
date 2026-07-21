@@ -91,7 +91,7 @@ class CompanyController extends Controller
             $this->provisioner->provision(
                 $company,
                 $data['template'],
-                $data['modules'] ?? CompanyProvisioningService::DEFAULT_ENABLED_MODULES,
+                $data['modules'] ?? CompanyProvisioningService::defaultModulesForTemplate($data['template']),
                 $request->user(),
             );
 

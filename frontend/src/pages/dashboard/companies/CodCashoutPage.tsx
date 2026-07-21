@@ -462,7 +462,7 @@ export default function CodCashoutPage() {
                 <SelectItem value="all">All</SelectItem>
                 <SelectItem value="pending">Pending</SelectItem>
                 <SelectItem value="completed">Completed</SelectItem>
-                <SelectItem value="rejected">Rejected</SelectItem>
+                <SelectItem value="cancelled">Rejected</SelectItem>
               </SelectContent>
             </Select>
           </div>

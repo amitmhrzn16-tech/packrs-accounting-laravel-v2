@@ -248,6 +248,13 @@ class StaffController extends Controller
 
         $staff->update($validated);
 
+        // Deactivating a staff/rider must also cut any live rider-portal
+        // session — the login guard blocks new logins on is_active=false, but
+        // an already-issued token would otherwise keep working until it expires.
+        if (array_key_exists('is_active', $validated) && $validated['is_active'] === false) {
+            $staff->tokens()->delete();
+        }
+
         return response()->json($staff);
     }
 
@@ -264,6 +271,8 @@ class StaffController extends Controller
             ->findOrFail($id);
 
         $staff->update(['is_active' => false]);
+        // Cut any live rider-portal session for the deactivated member.
+        $staff->tokens()->delete();
 
         return response()->json(['message' => 'Staff member deactivated successfully']);
     }

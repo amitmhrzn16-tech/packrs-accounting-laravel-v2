@@ -27,7 +27,7 @@ class SalaryPaymentController extends Controller
         $validated = $request->validate([
             'staff_id' => 'nullable|string',
             'month' => 'nullable|date_format:Y-m',
-            'status' => 'nullable|in:pending,paid,rejected,partial',
+            'status' => 'nullable|in:pending,paid,cancelled',
             'search' => 'nullable|string|max:255',
             'include_inactive' => 'nullable|boolean',
             'per_page' => 'nullable|integer|between:1,100',
@@ -94,7 +94,7 @@ class SalaryPaymentController extends Controller
             'advance_recoveries.*.amount' => 'required_with:advance_recoveries|numeric|min:0.01',
             'payment_method' => 'nullable|string|max:100',
             'reference_no' => 'nullable|string|max:100',
-            'status' => 'required|in:pending,paid,rejected,partial',
+            'status' => 'required|in:pending,paid,cancelled',
             'paid_date' => 'nullable|date_format:Y-m-d',
             'bonus_lines' => 'nullable|array',
             'bonus_lines.*.label' => 'required_with:bonus_lines|string|max:100',
@@ -257,7 +257,7 @@ class SalaryPaymentController extends Controller
             'advance_deduction' => 'sometimes|nullable|numeric|min:0',
             'payment_method' => 'sometimes|nullable|string|max:100',
             'reference_no' => 'sometimes|nullable|string|max:100',
-            'status' => 'sometimes|required|in:pending,paid,rejected,partial',
+            'status' => 'sometimes|required|in:pending,paid,cancelled',
             'paid_date' => 'sometimes|nullable|date_format:Y-m-d',
             'bonus_lines' => 'sometimes|nullable|array',
             'bonus_lines.*.label' => 'required_with:bonus_lines|string|max:100',
@@ -358,7 +358,9 @@ class SalaryPaymentController extends Controller
             return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
         }
         $entry = SalaryPayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
-        $entry->updateQuietly(['status' => 'rejected']);
+        // DB enum is ('pending','paid','cancelled') — writing 'rejected' hits
+        // a strict-mode "Data truncated" error and 500s the reject action.
+        $entry->updateQuietly(['status' => 'cancelled']);
         $entry->writeEntryLog('rejected', [], $request->input('reason'));
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_SALARIES, 'Salary rejected', [
             'Staff' => optional($entry->staff)->name,

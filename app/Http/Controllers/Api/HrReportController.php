@@ -27,10 +27,13 @@ class HrReportController extends Controller
         $today = Carbon::today()->toDateString();
         $month = Carbon::today()->format('Y-m');
 
-        $staff = Staff::where('company_id', $companyId);
+        // Deactivated staff are excluded everywhere on the HR dashboard, so
+        // scope the base query to active members. Headcount therefore reflects
+        // the current active workforce, not everyone ever hired.
+        $staff = Staff::where('company_id', $companyId)->where('is_active', true);
         $headcount = (clone $staff)->count();
-        $active = (clone $staff)->where('is_active', true)->count();
-        $riders = (clone $staff)->where('is_active', true)->where('position', 'rider')->count();
+        $active = $headcount;
+        $riders = (clone $staff)->where('position', 'rider')->count();
 
         $todayAttendance = Attendance::where('company_id', $companyId)->whereDate('date', $today)->get();
         $presentToday = $todayAttendance->where('status', 'present')->count();
