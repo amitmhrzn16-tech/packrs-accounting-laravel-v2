@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Attendance;
+use App\Models\RiderLocationPing;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -58,6 +59,63 @@ class LiveLocationController extends Controller
             'server_time' => $now->toIso8601String(),
             'live_window_minutes' => self::LIVE_WINDOW_MIN,
             'data' => $locations,
+        ]);
+    }
+
+    /**
+     * Full location detail for one rider/staff today: their profile, the day's
+     * distance, and the ordered GPS trail so the admin view can draw the route
+     * and show a details panel.
+     */
+    public function trail(Request $request, string $companyId, string $staffId): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! $user->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $today = Carbon::today()->toDateString();
+
+        $att = Attendance::with(['staff:id,name,position,phone'])
+            ->where('company_id', $companyId)
+            ->where('staff_id', $staffId)
+            ->whereDate('date', $today)
+            ->first();
+
+        if (! $att) {
+            return response()->json(['message' => 'No location tracked for this person today.'], 404);
+        }
+
+        $pings = RiderLocationPing::where('attendance_id', $att->id)
+            ->orderBy('recorded_at')
+            ->get(['lat', 'lng', 'accuracy', 'segment_km', 'recorded_at']);
+
+        $now = Carbon::now();
+        $seenAt = $att->last_location_at ? Carbon::parse($att->last_location_at) : null;
+
+        return response()->json([
+            'staff' => [
+                'id' => $att->staff_id,
+                'name' => $att->staff?->name,
+                'position' => $att->staff?->position,
+                'phone' => $att->staff?->phone,
+            ],
+            'status' => $att->status,
+            'distance_km' => (float) $att->distance_km,
+            'check_in' => $att->check_in,
+            'first_seen' => optional($pings->first())->recorded_at?->toIso8601String(),
+            'last_seen' => optional($seenAt)->toIso8601String(),
+            'age_minutes' => $seenAt ? $seenAt->diffInMinutes($now) : null,
+            'is_live' => $seenAt !== null && $seenAt->diffInMinutes($now) <= self::LIVE_WINDOW_MIN,
+            'last_lat' => $att->last_lat !== null ? (float) $att->last_lat : null,
+            'last_lng' => $att->last_lng !== null ? (float) $att->last_lng : null,
+            'points' => $pings->map(fn (RiderLocationPing $p) => [
+                'lat' => (float) $p->lat,
+                'lng' => (float) $p->lng,
+                'accuracy' => $p->accuracy !== null ? (float) $p->accuracy : null,
+                'segment_km' => (float) $p->segment_km,
+                'recorded_at' => optional($p->recorded_at)->toIso8601String(),
+            ])->values(),
         ]);
     }
 }

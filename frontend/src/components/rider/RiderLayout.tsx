@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import api from '@/lib/api';
 import { startTracking, stopTracking } from '@/lib/riderTracking';
+import { toast } from 'sonner';
 
 const NAV = [
   { to: '/r', end: true, label: 'Dashboard', icon: LayoutDashboard },
@@ -96,9 +97,15 @@ export default function RiderLayout() {
   // check-in/out — the first fix of the day opens attendance server-side.
   useEffect(() => {
     if (!user?.is_staff_account) return;
+    let warned = false;
     void startTracking({
-      onError: () => {
-        /* permission denied / unavailable — tracking simply stays off */
+      onError: (msg) => {
+        // A denied/unavailable permission is the usual reason a rider never
+        // shows up on the admin map — tell them once so they can enable it.
+        if (!warned) {
+          warned = true;
+          toast.error(`Location off — enable location so dispatch can see you. (${msg})`);
+        }
       },
     });
     return () => {

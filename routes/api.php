@@ -378,6 +378,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/attendance/summary', [AttendanceController::class, 'summary'])->middleware('feature:attendance,view');
                     // Realtime rider/staff location map feed.
                     Route::get('/live-locations', [LiveLocationController::class, 'index'])->middleware('feature:attendance,view');
+                    Route::get('/live-locations/{staffId}/trail', [LiveLocationController::class, 'trail'])->middleware('feature:attendance,view');
                     Route::get('/hr/overview', [HrReportController::class, 'overview'])->middleware('feature:hr,view');
                     Route::get('/hr/leave-summary', [HrReportController::class, 'leaveSummary'])->middleware('feature:attendance,view');
                     Route::get('/hr/payroll-vs-attendance', [HrReportController::class, 'payrollVsAttendance'])->middleware('feature:attendance,view');
