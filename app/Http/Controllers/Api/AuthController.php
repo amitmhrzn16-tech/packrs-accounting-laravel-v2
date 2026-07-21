@@ -76,12 +76,33 @@ class AuthController extends Controller
 
         $this->attempts->recordSuccess($user, $request, $totpUsed);
 
-        return response()->json($this->presentUser($user));
+        $payload = $this->presentUser($user);
+
+        // Mobile/native clients send a `device_name` and authenticate with a
+        // Bearer token instead of the session cookie (cross-origin WebView
+        // can't rely on the SPA cookie flow). Web clients omit it and keep
+        // the cookie session created above — no token is minted for them.
+        if (filled($request->input('device_name'))) {
+            $deviceName = (string) $request->input('device_name');
+            $payload['token'] = $user->createToken($deviceName)->plainTextToken;
+        }
+
+        return response()->json($payload);
     }
 
     public function register(RegisterRequest $request): JsonResponse
     {
         $data = $request->validated();
+
+        // Public self-registration is closed by default: only the very first
+        // user (initial super_admin bootstrap) may register anonymously. Any
+        // further accounts are created by an admin via POST /users, unless
+        // REGISTRATION_ENABLED is explicitly turned on.
+        if (User::withoutTrashed()->count() > 0 && ! config('auth.registration_enabled', false)) {
+            return response()->json([
+                'message' => 'Public registration is disabled. Contact an administrator.',
+            ], 403);
+        }
 
         $user = DB::transaction(function () use ($data) {
             $isFirstUser = User::withoutTrashed()->count() === 0;
@@ -106,6 +127,14 @@ class AuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
+        // Token clients: revoke the Bearer token they authenticated with so it
+        // can't be replayed. (Cookie clients carry a TransientToken, which has
+        // no DB row to delete.)
+        $token = $request->user()?->currentAccessToken();
+        if ($token instanceof \Laravel\Sanctum\PersonalAccessToken) {
+            $token->delete();
+        }
+
         Auth::guard('web')->logout();
         if ($request->hasSession()) {
             $request->session()->invalidate();

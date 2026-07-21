@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Trash2, Coins } from 'lucide-react';
+import { Plus, Trash2, Coins, AlertTriangle } from 'lucide-react';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
@@ -8,7 +8,6 @@ import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
-import { Combobox } from '@/components/ui/combobox';
 import { RiderCollectionsBanner } from '@/components/dashboard/RiderCollectionsBanner';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -59,9 +58,23 @@ interface Staff {
 
 const today = () => new Date().toISOString().split('T')[0];
 
+// Daily Cash records money flowing INTO the company on behalf of a
+// rider (rider's own collection) or on behalf of a vendor (COD held
+// for cashout). Expenses (fuel, office, etc.) belong in the Expenses
+// module — entering them here books them as outflows on the wrong
+// ledger and pulls Contra Entries balances negative. See
+// PaymentBalanceService::isInflowCategory; the values must match.
+const INFLOW_CATEGORIES: { value: string; label: string }[] = [
+  { value: 'COD collection', label: 'COD collection (rider → vendor)' },
+  { value: 'rider_collection', label: 'Rider collection (rider → company)' },
+];
+const DEFAULT_CATEGORY = 'COD collection';
+const isInflowCategory = (c: string | null | undefined) =>
+  !!c && INFLOW_CATEGORIES.some((o) => o.value === c);
+
 const emptyLine = (): CashLine => ({
   payment_method: '',
-  category: '',
+  category: DEFAULT_CATEGORY,
   description: '',
   amount: '',
 });
@@ -92,26 +105,6 @@ export default function DailyCashPage() {
   const [rangeMode, setRangeMode] = useState(false);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
-  const [categories, setCategories] = useState<{ id: number | string; name: string }[]>([]);
-
-  useEffect(() => {
-    if (!companyId) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await api.get(`/companies/${companyId}/categories`, {
-          params: { type: 'daily_cash' },
-        });
-        const rows: any[] = res.data?.data ?? res.data ?? [];
-        if (!cancelled) setCategories(Array.isArray(rows) ? rows : []);
-      } catch {
-        if (!cancelled) setCategories([]);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [companyId]);
 
   useEffect(() => {
     loadData();
@@ -196,13 +189,16 @@ export default function DailyCashPage() {
     const lines: CashLine[] = Array.isArray(d.lines) && d.lines.length > 0
       ? d.lines.map((l) => ({
           payment_method: l.payment_method ?? d.payment_method ?? 'cash',
-          category: l.category ?? d.category ?? 'fuel',
+          // Legacy rows may carry expense categories like 'fuel' that the
+          // form now rejects. Preserve the raw value so admins can see /
+          // override it; the Save handler validates before submission.
+          category: l.category ?? d.category ?? DEFAULT_CATEGORY,
           description: l.description ?? '',
           amount: String(l.amount ?? 0),
         }))
       : [{
           payment_method: d.payment_method ?? 'cash',
-          category: d.category ?? 'fuel',
+          category: d.category ?? DEFAULT_CATEGORY,
           description: d.description ?? '',
           amount: String(d.amount ?? ''),
         }];
@@ -247,6 +243,13 @@ export default function DailyCashPage() {
       toast.error('Add at least one line with an amount');
       return;
     }
+    const offender = cleanLines.find((l) => !isInflowCategory(l.category));
+    if (offender) {
+      toast.error(
+        `Daily Cash only records money coming IN (rider/COD collection). "${offender.category}" looks like an expense — use the Expenses module instead.`,
+      );
+      return;
+    }
     try {
       setSaving(true);
       const first = cleanLines[0];
@@ -269,6 +272,7 @@ export default function DailyCashPage() {
         const res = await api.post(`/companies/${companyId}/daily-cash`, payload);
         savedId = res.data?.id ?? res.data?.data?.id;
         toast.success('Entry created');
+        setPage(1);
       }
       if (savedId && pendingFiles.length > 0) {
         try {
@@ -403,7 +407,8 @@ export default function DailyCashPage() {
           ) : entries.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No entries</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -505,14 +510,101 @@ export default function DailyCashPage() {
                   </tr>
                 </tfoot>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={entries.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((d) => {
+                const row = rowMethodTotals(d);
+                const rowTotal = Object.values(row).reduce((s, v) => s + v, 0);
+                return (
+                  <div key={d.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{d.staff_name}</p>
+                        <p className="text-xs text-muted-foreground">{formatDate(d.date)}</p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(rowTotal)}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span className="capitalize">Category: {d.category}</span>
+                      {methodColumns.map((m) => (
+                        <span key={m}>
+                          {methodLabel(m)}: {row[m] ? formatCurrency(row[m]) : '—'}
+                        </span>
+                      ))}
+                      <Badge
+                        variant={
+                          d.status === 'approved' ? 'default' : d.status === 'rejected' ? 'destructive' : 'secondary'
+                        }
+                      >
+                        {d.status}
+                      </Badge>
+                    </div>
+                    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                      <EntryActionsSheet
+                        title={`Daily Cash — ${d.staff_name} (${formatDate(d.date)})`}
+                        entryId={d.id}
+                        companyId={companyId}
+                        module="daily_cash"
+                        status={d.status}
+                        approveUrl={`/companies/${companyId}/daily-cash/${d.id}/approve`}
+                        rejectUrl={`/companies/${companyId}/daily-cash/${d.id}/reject`}
+                        onChanged={loadData}
+                        onEdit={() => openEdit(d)}
+                        details={[
+                          { label: 'Date', value: formatDate(d.date) },
+                          { label: 'Staff', value: d.staff_name },
+                          { label: 'Category', value: d.category },
+                          { label: 'Amount', value: formatCurrency(Number(d.amount)) },
+                          { label: 'Description', value: d.description || '—' },
+                        ]}
+                        extraAttachments={
+                          d.daily_collection_id
+                            ? [
+                                {
+                                  label: "Rider's submission attachments",
+                                  entityType: 'daily_collections',
+                                  entityId: d.daily_collection_id,
+                                  emptyText: 'Rider submitted no attachments.',
+                                },
+                              ]
+                            : undefined
+                        }
+                      />
+                      <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={() => confirmDelete({ id: d.id, label: `${d.staff_name ?? 'Daily cash'} — ${formatCurrency(Number(d.amount))}` })}>
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="rounded-lg border-t-2 bg-muted/40 p-3 text-sm font-semibold">
+                <div className="flex items-start justify-between gap-3">
+                  <span>
+                    Total — {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+                  </span>
+                  <span className="shrink-0 text-right tabular-nums">
+                    {formatCurrency(entries.reduce((s, d) => s + Number(d.amount ?? 0), 0))}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  {methodColumns.map((m) => (
+                    <span key={m}>
+                      {methodLabel(m)}: {totalsByMethod[m] ? formatCurrency(totalsByMethod[m]) : '—'}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={entries.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>
@@ -562,13 +654,30 @@ export default function DailyCashPage() {
                       </div>
                       <div className="space-y-1">
                         <Label className="text-[11px] text-muted-foreground">Category</Label>
-                        <Combobox
-                          value={line.category}
-                          onChange={(v) => updateLine(i, { category: v })}
-                          placeholder={categories.length === 0 ? 'No categories — add in Settings' : 'Search...'}
-                          options={categories.map((c) => ({ value: c.name, label: c.name }))}
-                          className="h-8"
-                        />
+                        <Select
+                          value={isInflowCategory(line.category) ? line.category : ''}
+                          onValueChange={(v) => updateLine(i, { category: v })}
+                        >
+                          <SelectTrigger className="h-8">
+                            <SelectValue placeholder="Select…" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INFLOW_CATEGORIES.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        {line.category && !isInflowCategory(line.category) && (
+                          <p className="flex items-start gap-1 text-[11px] text-amber-600">
+                            <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                            <span>
+                              Legacy category &quot;{line.category}&quot; — pick an inflow
+                              option above or move this row to Expenses.
+                            </span>
+                          </p>
+                        )}
                       </div>
                       <div className="space-y-1">
                         <Label className="text-[11px] text-muted-foreground">Amount</Label>

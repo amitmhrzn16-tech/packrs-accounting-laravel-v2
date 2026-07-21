@@ -174,7 +174,8 @@ export default function AttendanceChangeRequestsPage() {
           ) : filtered.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No change requests.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -249,14 +250,88 @@ export default function AttendanceChangeRequestsPage() {
                   ))}
                 </tbody>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={filtered.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((r) => (
+                <div key={r.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="min-w-0 break-words font-medium">{r.attendance?.staff?.name ?? '—'}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {r.attendance?.date ? formatDate(r.attendance.date) : '—'}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">{statusBadge(r.status)}</div>
+                  </div>
+
+                  <div className="mt-2 space-y-1 text-xs text-muted-foreground">
+                    <div>
+                      <span className="font-medium">Requested by:</span> {r.requester?.name ?? '—'}
+                    </div>
+                    <div>
+                      <span className="font-medium text-foreground">Changes:</span>
+                      <ul className="mt-0.5 space-y-0.5">
+                        {Object.entries(r.requested_changes ?? {}).map(([k, v]) => {
+                          const cur = (r.attendance as any)?.[k];
+                          return (
+                            <li key={k}>
+                              <span className="font-medium capitalize">{k.replace(/_/g, ' ')}:</span>{' '}
+                              <span className="line-through">{fmtVal(cur)}</span>{' '}
+                              <span aria-hidden>→</span>{' '}
+                              <span className="text-foreground">{fmtVal(v)}</span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                    <div>
+                      <span className="font-medium">Reason:</span> {r.reason || '—'}
+                    </div>
+                    <div>
+                      <span className="font-medium">Reviewer:</span> {r.reviewer?.name ?? '—'}
+                      {r.review_comment ? ` · ${r.review_comment}` : ''}
+                    </div>
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                    {canApprove && r.status === 'pending' ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-emerald-600"
+                          onClick={() => openReview(r, 'approved')}
+                          title="Approve"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-red-600"
+                          onClick={() => openReview(r, 'rejected')}
+                          title="Reject"
+                        >
+                          <XCircle className="h-4 w-4" />
+                        </Button>
+                      </>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={filtered.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

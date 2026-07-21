@@ -71,32 +71,49 @@ function isRider(s?: { position?: string }): boolean {
   return (s?.position ?? '').toLowerCase() === 'rider';
 }
 
+type AttendanceStatusFilter =
+  | 'all'
+  | 'present'
+  | 'half_day'
+  | 'absent'
+  | 'leave'
+  | 'holiday'
+  | 'weekend';
+
+const ATTENDANCE_STATUS_OPTIONS: { value: AttendanceStatusFilter; label: string }[] = [
+  { value: 'all', label: 'All statuses' },
+  { value: 'present', label: 'Present' },
+  { value: 'half_day', label: 'Half day' },
+  { value: 'absent', label: 'Absent' },
+  { value: 'leave', label: 'On leave' },
+  { value: 'holiday', label: 'Holiday' },
+  { value: 'weekend', label: 'Weekend' },
+];
+
 export default function HrDashboardPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [todayAttendance, setTodayAttendance] = useState<AttendanceRow[]>([]);
+  const [attendanceLoading, setAttendanceLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<AttendanceStatusFilter>('all');
   const [pending, setPending] = useState<PendingLeave[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // Overview + pending leaves load once per company.
   useEffect(() => {
     if (!companyId) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
       try {
-        const today = new Date().toISOString().slice(0, 10);
-        const [ov, att, pl] = await Promise.all([
+        const [ov, pl] = await Promise.all([
           api.get(`/companies/${companyId}/hr/overview`),
-          api.get(`/companies/${companyId}/attendance`, {
-            params: { from: today, to: today, per_page: 20 },
-          }),
           api.get(`/companies/${companyId}/leave-requests`, {
             params: { status: 'pending', per_page: 6 },
           }),
         ]);
         if (cancelled) return;
         setOverview(ov.data);
-        setTodayAttendance(att.data?.data ?? []);
         setPending(pl.data?.data ?? []);
       } finally {
         if (!cancelled) setLoading(false);
@@ -106,6 +123,34 @@ export default function HrDashboardPage() {
       cancelled = true;
     };
   }, [companyId]);
+
+  // Today's attendance reloads whenever the status filter changes so
+  // the rendered list always matches what the API returned for that
+  // status — no client-side filtering on a partial page.
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+    (async () => {
+      setAttendanceLoading(true);
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const params: Record<string, string | number> = {
+          from: today,
+          to: today,
+          per_page: 50,
+        };
+        if (statusFilter !== 'all') params.status = statusFilter;
+        const res = await api.get(`/companies/${companyId}/attendance`, { params });
+        if (cancelled) return;
+        setTodayAttendance(res.data?.data ?? []);
+      } finally {
+        if (!cancelled) setAttendanceLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, statusFilter]);
 
   const stats = useMemo(() => {
     if (!overview) return null;
@@ -215,23 +260,43 @@ export default function HrDashboardPage() {
       {/* Today's attendance + leave queue */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-lg lg:col-span-2">
-          <div className="flex items-center justify-between border-b border-gray-200 bg-gradient-to-r from-indigo-50/50 to-purple-50/50 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-gradient-to-r from-indigo-50/50 to-purple-50/50 p-6">
             <div>
               <h3 className="text-lg font-semibold text-gray-900">Today's Attendance</h3>
               <p className="text-xs text-gray-500">Snapshot for {overview?.today.date ?? ''}</p>
             </div>
-            <Link
-              to={`/dashboard/companies/${companyId}/attendance`}
-              className="text-sm font-medium text-indigo-600 hover:text-indigo-700"
-            >
-              Open attendance →
-            </Link>
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-2 text-xs font-medium text-gray-600">
+                Status
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as AttendanceStatusFilter)}
+                  className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                >
+                  {ATTENDANCE_STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Link
+                to={`/dashboard/companies/${companyId}/attendance`}
+                className="text-sm font-medium text-indigo-600 hover:text-indigo-700"
+              >
+                Open attendance →
+              </Link>
+            </div>
           </div>
           <div className="divide-y divide-gray-200">
-            {loading ? (
+            {attendanceLoading ? (
               <div className="p-6 text-sm text-gray-500">Loading…</div>
             ) : todayAttendance.length === 0 ? (
-              <div className="p-6 text-sm text-gray-500">No attendance recorded yet today.</div>
+              <div className="p-6 text-sm text-gray-500">
+                {statusFilter === 'all'
+                  ? 'No attendance recorded yet today.'
+                  : `No "${ATTENDANCE_STATUS_OPTIONS.find((o) => o.value === statusFilter)?.label.toLowerCase()}" entries today.`}
+              </div>
             ) : (
               todayAttendance.map((a) => (
                 <div key={a.id} className="flex items-center gap-4 p-4">

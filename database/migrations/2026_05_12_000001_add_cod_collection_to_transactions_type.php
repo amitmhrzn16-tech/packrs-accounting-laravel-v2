@@ -1,9 +1,7 @@
 <?php
 
 use Illuminate\Database\Migrations\Migration;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 /**
  * Extends the transactions.type ENUM to include 'cod_collection' — a
@@ -14,15 +12,13 @@ use Illuminate\Support\Facades\Schema;
 return new class extends Migration {
     public function up(): void
     {
-        if (DB::getDriverName() === 'mysql') {
-            DB::statement("ALTER TABLE transactions MODIFY COLUMN type ENUM('income', 'expense', 'cod_collection') NOT NULL");
-        } else {
-            // sqlite/others: drop the enum check constraint by widening to a
-            // plain string. Allowed values are enforced in the controllers.
-            Schema::table('transactions', function (Blueprint $table) {
-                $table->string('type')->change();
-            });
+        // SQLite (used by the in-memory test suite) has no ENUM type and no
+        // MODIFY COLUMN — values are just stored as TEXT, so the new value
+        // works without any schema change. Only MySQL needs the ALTER.
+        if (DB::getDriverName() !== 'mysql') {
+            return;
         }
+        DB::statement("ALTER TABLE transactions MODIFY COLUMN type ENUM('income', 'expense', 'cod_collection') NOT NULL");
     }
 
     public function down(): void
@@ -36,12 +32,9 @@ return new class extends Migration {
                 'Retag or delete those rows before rolling back this migration.'
             );
         }
-        if (DB::getDriverName() === 'mysql') {
-            DB::statement("ALTER TABLE transactions MODIFY COLUMN type ENUM('income', 'expense') NOT NULL");
-        } else {
-            Schema::table('transactions', function (Blueprint $table) {
-                $table->string('type')->change();
-            });
+        if (DB::getDriverName() !== 'mysql') {
+            return;
         }
+        DB::statement("ALTER TABLE transactions MODIFY COLUMN type ENUM('income', 'expense') NOT NULL");
     }
 };

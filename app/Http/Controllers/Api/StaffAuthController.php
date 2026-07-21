@@ -46,7 +46,16 @@ class StaffAuthController extends Controller
 
         $staff->forceFill(['last_login_at' => now()])->save();
 
-        return response()->json($this->present($staff));
+        $payload = $this->present($staff);
+
+        // Native riders send a `device_name` and authenticate with a Bearer
+        // token (see AuthenticateStaffToken). Web riders omit it and keep the
+        // staff session cookie created above.
+        if (filled($request->input('device_name'))) {
+            $payload['token'] = $staff->createToken((string) $request->input('device_name'))->plainTextToken;
+        }
+
+        return response()->json($payload);
     }
 
     public function me(Request $request): JsonResponse
@@ -61,6 +70,16 @@ class StaffAuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
+        // Token riders: revoke the Bearer token they presented so it can't be
+        // replayed (the staff guard set its user via setUser, so there's no
+        // currentAccessToken() — resolve it from the header instead).
+        if ($bearer = $request->bearerToken()) {
+            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($bearer);
+            if ($token && $token->tokenable instanceof Staff) {
+                $token->delete();
+            }
+        }
+
         Auth::guard('staff')->logout();
         if ($request->hasSession()) {
             $request->session()->invalidate();

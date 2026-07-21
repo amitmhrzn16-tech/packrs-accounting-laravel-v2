@@ -10,9 +10,11 @@ class PaymentBalanceService
     /**
      * Returns null if the payment method is not registered for the company
      * (caller should skip the balance check). Otherwise returns the current
-     * available balance: opening_balance + inflows - outflows. This is the
-     * "what can actually be transferred right now" number — only COMPLETED
-     * COD cashouts are subtracted; pending ones haven't moved money yet.
+     * available balance: opening_balance + inflows - outflows. Pending COD
+     * cashouts are NOT subtracted — only completed cashouts move money out
+     * of this bucket. The pending obligation is reported separately via
+     * breakdownFor()['pending_out'] for display, but it does not reduce the
+     * spendable balance.
      *
      * Inflows: income transactions, cod_collection transactions (custodial
      * cash a rider handed in on a vendor's behalf), approved rider
@@ -35,13 +37,11 @@ class PaymentBalanceService
 
     /**
      * Returns ['approved_balance', 'pending_out', 'available'] (or null).
-     * `approved_balance` is the actual cash position — opening plus every
-     * inflow, minus every settled outflow (only COMPLETED cashouts count).
-     * `pending_out` is the sum of cashouts recorded but not yet approved;
-     * it is reported for information only and does NOT reduce the spendable
-     * balance, because a pending cashout hasn't moved any money yet.
-     * `available` = approved_balance and is what transfers / new cashouts
-     * are checked against — it equals balanceFor().
+     * `approved_balance` is the current settled position counting only
+     * completed cashouts as outflows. `pending_out` is the sum of cashouts
+     * earmarked but not yet paid — reported for display only. `available`
+     * equals `approved_balance` (pending cashouts are NOT deducted) and is
+     * what transfers are checked against — it equals balanceFor().
      */
     public function breakdownFor(string $companyId, ?string $methodKey): ?array
     {
@@ -54,10 +54,18 @@ class PaymentBalanceService
 
         if (! $pm) return null;
 
+        // Skip cod_cashout-sourced income: the charges are already retained
+        // in the bucket via the cod_collection inflow minus cashout_amount
+        // outflow gap, so counting the mirrored "Delivery charges" income
+        // here too would double-count. The income row still lives on P&L
+        // queries that look at transactions directly.
         $income = (float) DB::table('transactions')
             ->where('company_id', $companyId)
             ->where('payment_method', $methodKey)
             ->where('type', 'income')
+            ->where(function ($q) {
+                $q->whereNull('source')->orWhere('source', '!=', 'cod_cashout');
+            })
             ->sum('amount');
 
         // Rider COD collections — custodial cash physically held in this
@@ -81,22 +89,23 @@ class PaymentBalanceService
             })
             ->sum('amount');
 
-        // Daily cash entries split two ways by category:
-        //   * `rider_collection` — COD held in this method bucket until paid
-        //      out via COD cashout. INFLOW.
-        //   * everything else (fuel, etc.) — staff cash expense paid out of
-        //      this bucket. OUTFLOW.
+        // Daily cash entries split two ways by category (see
+        // isInflowCategory below for the full list):
+        //   INFLOW  — `rider_collection`, `cod_collection` (or "COD
+        //             collection" — production data carries both
+        //             spellings; we normalise on read).
+        //   OUTFLOW — everything else (fuel, office expense, etc.).
         // Pending/rejected rows haven't moved money either way. Rows linked
         // to a Transaction are already counted via the income/expense sums
         // above, so skip them here to avoid double-counting.
         [$dailyCashIn, $dailyCashOut] = $this->dailyCashSplit($companyId, $methodKey);
 
-        // Split cashouts by status so callers can show the actual balance
+        // Split cashouts by status so callers can show "approved balance"
         // separately from "pending obligations". Pending cashouts haven't
-        // physically moved money yet, so they do NOT reduce the spendable
-        // balance — they are surfaced as `pending_out` for information only.
-        // Only completed cashouts are subtracted. Rejected/cancelled
-        // cashouts are dropped entirely (the money never left).
+        // physically moved money yet, so they do NOT reduce the available
+        // balance — `pending_out` is reported for display only. Only
+        // completed cashouts are subtracted. Rejected cashouts are dropped
+        // entirely (the money never left).
         //
         // Only the Net (cashout_amount) is subtracted — that's what the
         // vendor receives. The charges deducted from the COD are retained
@@ -114,6 +123,33 @@ class PaymentBalanceService
             ->where('payment_method', $methodKey)
             ->where('status', 'pending')
             ->sum('cashout_amount');
+
+        // Split cashouts store per-method amounts in payment_lines with a
+        // top-level payment_method of 'mixed'; add this method's share. As
+        // above, only completed rows reduce the balance — pending is display.
+        $mixedRows = DB::table('cod_cashouts')
+            ->where('company_id', $companyId)
+            ->where('payment_method', 'mixed')
+            ->whereIn('status', ['completed', 'pending'])
+            ->select('status', 'payment_lines')
+            ->get();
+        foreach ($mixedRows as $row) {
+            $lines = is_string($row->payment_lines)
+                ? (json_decode($row->payment_lines, true) ?: [])
+                : (is_array($row->payment_lines) ? $row->payment_lines : []);
+            $share = 0.0;
+            foreach ($lines as $l) {
+                if ((string) ($l['payment_method'] ?? '') === $methodKey) {
+                    $share += (float) ($l['amount'] ?? 0);
+                }
+            }
+            if ($share <= 0) continue;
+            if ($row->status === 'completed') {
+                $codCompleted += $share;
+            } else {
+                $codPending += $share;
+            }
+        }
 
 
         $advances = (float) DB::table('advance_payments')
@@ -143,9 +179,6 @@ class PaymentBalanceService
         $approved = (float) $pm->opening_balance + $income + $codCollection + $dailyCashIn + $contraIn
             - $expense - $dailyCashOut - $codCompleted - $advances - $salary - $contraOut;
 
-        // Pending cashouts are reported for visibility but do NOT reduce the
-        // spendable balance — no money has left the bucket until the cashout
-        // is completed. So `available` tracks `approved_balance` exactly.
         return [
             'approved_balance' => round($approved, 2),
             'pending_out' => round($codPending, 2),
@@ -155,9 +188,9 @@ class PaymentBalanceService
 
     /**
      * Returns [inflow, outflow] for daily_cash_payments hitting $methodKey.
-     * Splits by category (rider_collection = inflow, other = outflow) and
-     * counts only approved rows. Mixed rows (with a `lines` array) are
-     * decomposed by line.payment_method.
+     * Splits by category (see isInflowCategory) and counts only approved
+     * rows. Mixed rows (with a `lines` array) are decomposed by
+     * line.payment_method.
      */
     private function dailyCashSplit(string $companyId, string $methodKey): array
     {
@@ -172,7 +205,7 @@ class PaymentBalanceService
             ->get();
 
         foreach ($rows as $row) {
-            $isRider = ($row->category ?? null) === 'rider_collection';
+            $isInflow = $this->isInflowCategory($row->category ?? null);
             $lines = is_string($row->lines)
                 ? (json_decode($row->lines, true) ?: [])
                 : (is_array($row->lines) ? $row->lines : []);
@@ -190,7 +223,7 @@ class PaymentBalanceService
 
             if ($contribution <= 0) continue;
 
-            if ($isRider) {
+            if ($isInflow) {
                 $in += $contribution;
             } else {
                 $out += $contribution;
@@ -198,6 +231,29 @@ class PaymentBalanceService
         }
 
         return [$in, $out];
+    }
+
+    /**
+     * True if a daily_cash_payments category represents money coming INTO
+     * the company (rider/COD cash deposited into the named payment method),
+     * not money going out (fuel/office expense paid from that method).
+     *
+     * Production data carries both `cod_collection` and `"COD collection"`
+     * (with a space and capitalised C); normalisation here keeps the
+     * classifier agnostic to that. NULL/empty category defaults to OUTFLOW
+     * — the safer side, matching the historical behaviour of the form
+     * which defaulted new lines to `fuel`.
+     *
+     * Production audit at the time of the fix:
+     *   368 rows "COD collection"  (inflow, 13,601,755 NPR — was being subtracted)
+     *   187 rows "rider_collection" (inflow, 3,421,464 NPR — already added)
+     *     1 row  "fuel"             (outflow, 20,120 NPR)
+     */
+    private function isInflowCategory(?string $category): bool
+    {
+        if ($category === null || $category === '') return false;
+        $normalized = strtolower((string) preg_replace('/[^a-z0-9]+/i', '_', $category));
+        return in_array($normalized, ['rider_collection', 'cod_collection'], true);
     }
 
     public function assertSufficient(string $companyId, ?string $methodKey, float $amount): void

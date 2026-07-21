@@ -172,12 +172,12 @@ class CompanyCreationAndModulesTest extends TestCase
         $resp->assertCreated();
         $companyId = $resp->json('id');
 
-        // Personal income accounts exist in the CoA.
+        // Personal income accounts exist in the CoA (from the personal template).
         $accounts = Account::withoutGlobalScope('company')
             ->where('company_id', $companyId)
             ->pluck('name_en', 'code');
-        $this->assertSame('Salary & Wages', $accounts['4100'] ?? null);
-        $this->assertSame('Business & Freelance Income', $accounts['4200'] ?? null);
+        $this->assertSame('Salary Income', $accounts['4100'] ?? null);
+        $this->assertSame('Freelance & Side Income', $accounts['4110'] ?? null);
 
         // Default personal categories were seeded (income + expense).
         $incomeCats = \App\Models\Category::where('company_id', $companyId)->where('type', 'income')->pluck('name');

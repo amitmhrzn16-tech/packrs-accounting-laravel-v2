@@ -88,7 +88,17 @@ export default function CompanySwitcher() {
     template: 'logistics',
   };
   const [newCompany, setNewCompany] = useState(emptyNewCompany);
-  const DEFAULT_MODULES = ['banking', 'payroll'];
+  // Modules pre-checked per CoA template; the user can still toggle any of them.
+  const TEMPLATE_DEFAULT_MODULES: Record<string, string[]> = {
+    service: ['banking', 'ar'],
+    retail: ['banking', 'inventory', 'ar', 'ap'],
+    clothing: ['banking', 'inventory', 'ar', 'ap'],
+    manufacturing: ['banking', 'inventory', 'ap', 'payroll'],
+    logistics: ['banking', 'payroll'],
+    personal: ['banking'],
+    blank: [],
+  };
+  const DEFAULT_MODULES = TEMPLATE_DEFAULT_MODULES[emptyNewCompany.template] ?? [];
   const [selectedModules, setSelectedModules] = useState<string[]>([...DEFAULT_MODULES]);
 
   useEffect(() => {
@@ -354,14 +364,7 @@ export default function CompanySwitcher() {
                   value={newCompany.template}
                   onValueChange={(v) => {
                     setNewCompany({ ...newCompany, template: v });
-                    // Preset a sensible module set for the personal profile:
-                    // only banking (reconciliation) is relevant; income,
-                    // expense, transactions and contra run on the core GL.
-                    if (v === 'personal') {
-                      setSelectedModules(['banking']);
-                    } else if (newCompany.template === 'personal') {
-                      setSelectedModules([...DEFAULT_MODULES]);
-                    }
+                    setSelectedModules([...(TEMPLATE_DEFAULT_MODULES[v] ?? [])]);
                   }}
                 >
                   <SelectTrigger>
@@ -637,7 +640,7 @@ export default function CompanySwitcher() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -673,6 +676,44 @@ export default function CompanySwitcher() {
                   </tr>
                 </tfoot>
               </table>
+            </div>
+            <div className="space-y-3 sm:hidden">
+              {codSummaries
+                .sort((a, b) => b.total_cashout - a.total_cashout)
+                .map((c) => (
+                  <div key={String(c.company_id)} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{c.company_name}</p>
+                        <p className="text-xs text-muted-foreground tabular-nums">Entries: {c.total_count}</p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold text-red-600 tabular-nums">
+                        {formatCurrency(c.total_cashout)}
+                      </p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                      <span>COD Payment: {formatCurrency(c.total_cod_payment)}</span>
+                      <span className="text-orange-600">Charges: {formatCurrency(c.total_charges)}</span>
+                      <span className="text-red-600">Cashout: {formatCurrency(c.total_cashout)}</span>
+                    </div>
+                  </div>
+                ))}
+              <div className="rounded-lg border bg-muted/40 p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="break-words font-bold">Total</p>
+                    <p className="text-xs text-muted-foreground tabular-nums">Entries: {codTotals.count}</p>
+                  </div>
+                  <p className="shrink-0 text-right font-bold text-red-700 tabular-nums">
+                    {formatCurrency(codTotals.cashout)}
+                  </p>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                  <span>COD Payment: {formatCurrency(codTotals.cod)}</span>
+                  <span className="text-orange-700">Charges: {formatCurrency(codTotals.charges)}</span>
+                  <span className="text-red-700">Cashout: {formatCurrency(codTotals.cashout)}</span>
+                </div>
+              </div>
             </div>
           </CardContent>
         </Card>

@@ -18,6 +18,7 @@ class Transaction extends Model
         'approved_by',
         'approved_at',
         'staff_id',
+        'vehicle_id',
     ];
 
     protected $casts = [
@@ -54,5 +55,11 @@ class Transaction extends Model
     public function staff()
     {
         return $this->belongsTo(Staff::class);
+    }
+
+    /** Fixed asset (typically a vehicle) this expense is attributed to. */
+    public function vehicle()
+    {
+        return $this->belongsTo(FixedAsset::class, 'vehicle_id');
     }
 }

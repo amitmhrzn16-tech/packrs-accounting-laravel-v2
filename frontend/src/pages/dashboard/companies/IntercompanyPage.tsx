@@ -157,6 +157,7 @@ export default function IntercompanyPage() {
           description: form.description || null,
         });
         toast.success('Transfer created');
+        setPage(1);
       }
       setModalOpen(false);
       await load();
@@ -250,7 +251,8 @@ export default function IntercompanyPage() {
           ) : transfers.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No intercompany transfers yet</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -326,14 +328,85 @@ export default function IntercompanyPage() {
                   ))}
                 </tbody>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={transfers.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((t) => (
+                <div key={t.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{t.particulars}</p>
+                      <p className="text-xs text-muted-foreground">{formatDate(t.date)}</p>
+                    </div>
+                    <p
+                      className={`shrink-0 text-right font-semibold tabular-nums ${
+                        t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
+                      }`}
+                    >
+                      {formatCurrency(Number(t.amount))}
+                    </p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1">
+                      Type:
+                      <Badge variant={t.type === 'income' ? 'default' : 'secondary'}>
+                        {t.type === 'income' ? 'repayment' : 'loan'}
+                      </Badge>
+                    </span>
+                    <span className="capitalize">Method: {t.payment_method ?? '—'}</span>
+                    <span className="flex items-center gap-1">
+                      Approval:
+                      <Badge
+                        variant={
+                          t.status === 'approved'
+                            ? 'default'
+                            : t.status === 'rejected'
+                            ? 'destructive'
+                            : 'secondary'
+                        }
+                      >
+                        {t.status ?? 'pending'}
+                      </Badge>
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                    <AttachmentManager entityType="intercompany" entityId={t.id} compact />
+                    <EntryLogDialog module="transactions" entryId={t.id} companyId={companyId} />
+                    {t.status !== 'approved' && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-emerald-600"
+                        onClick={() => handleApprove(t.id)}
+                        title="Approve"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                    <Button size="sm" variant="ghost" onClick={() => openEdit(t)}>
+                      <Pencil className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-red-600 hover:text-red-700"
+                      onClick={() => handleDelete(t.id)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={transfers.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>

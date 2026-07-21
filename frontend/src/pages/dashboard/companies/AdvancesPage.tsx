@@ -183,6 +183,7 @@ export default function AdvancesPage() {
         const res = await api.post(`/companies/${companyId}/advance-payments`, payload);
         savedId = res.data?.id ?? res.data?.data?.id ?? null;
         toast.success('Advance created');
+        setPage(1);
       }
       if (savedId && pendingFiles.length > 0) {
         try {
@@ -351,7 +352,8 @@ export default function AdvancesPage() {
               {advances.length === 0 ? 'No advance payments found.' : 'No matches for current filters.'}
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -460,14 +462,111 @@ export default function AdvancesPage() {
                   </tr>
                 </tfoot>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={filteredAdvances.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((a) => {
+                const ap = approvalStatus(a);
+                return (
+                  <div key={a.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{a.staff_name}</p>
+                        <p className="text-xs text-muted-foreground">{formatDate(a.date)}</p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(Number(a.amount))}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span className="tabular-nums">Interest Rate: {Number(a.interest_rate ?? 0)}%</span>
+                      <span className="tabular-nums">Total with Interest: {formatCurrency(totalWithInterest(a))}</span>
+                      <span className="flex items-center gap-1">
+                        Status:
+                        <Badge
+                          variant={
+                            a.status === 'recovered' ? 'default' : a.status === 'partial' ? 'secondary' : 'destructive'
+                          }
+                        >
+                          {a.status === 'pending' ? 'due' : a.status}
+                        </Badge>
+                      </span>
+                      <span className="flex items-center gap-1">
+                        Approval:
+                        <Badge
+                          variant={ap === 'approved' ? 'default' : ap === 'rejected' ? 'destructive' : 'secondary'}
+                        >
+                          {ap}
+                        </Badge>
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                      {a.status !== 'recovered' && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-emerald-600"
+                          onClick={() => openRecovery(a.id)}
+                          title="Record recovery"
+                        >
+                          <RefreshCcw className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      <EntryActionsSheet
+                        title={`Advance — ${a.staff_name} (${formatDate(a.date)})`}
+                        entryId={a.id}
+                        companyId={companyId}
+                        module="advance_payments"
+                        status={approvalStatus(a)}
+                        approveUrl={canApprove ? `/companies/${companyId}/advance-payments/${a.id}/approve` : undefined}
+                        rejectUrl={canApprove ? `/companies/${companyId}/advance-payments/${a.id}/reject` : undefined}
+                        onChanged={loadData}
+                        onEdit={canEdit ? () => openEdit(a) : undefined}
+                        details={[
+                          { label: 'Staff', value: a.staff_name },
+                          { label: 'Date', value: formatDate(a.date) },
+                          { label: 'Amount', value: formatCurrency(Number(a.amount)) },
+                          { label: 'Interest Rate', value: `${Number(a.interest_rate ?? 0)}%` },
+                          { label: 'Total with Interest', value: formatCurrency(totalWithInterest(a)) },
+                          { label: 'Recovered', value: formatCurrency(Number(a.recovered ?? 0)) },
+                          { label: 'Remaining', value: formatCurrency(Number(a.remaining ?? 0)) },
+                          { label: 'Recovery Deadline', value: a.recovery_deadline ? formatDate(a.recovery_deadline) : '—' },
+                        ]}
+                      />
+                      {canDelete && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-red-600 hover:text-red-700"
+                          onClick={() => confirmDelete({ id: a.id, label: `${a.staff_name ?? 'Advance'} — ${formatCurrency(Number(a.amount))}` })}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="rounded-lg border-2 bg-muted/40 p-3 text-sm font-semibold">
+                <div className="flex items-center justify-between">
+                  <span>
+                    Total — {filteredAdvances.length} {filteredAdvances.length === 1 ? 'entry' : 'entries'}
+                  </span>
+                  <span>{formatCurrency(filteredAdvances.reduce((s, a) => s + Number(a.amount), 0))}</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Total with Interest</span>
+                  <span>{formatCurrency(filteredAdvances.reduce((s, a) => s + totalWithInterest(a), 0))}</span>
+                </div>
+              </div>
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={filteredAdvances.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>
@@ -799,7 +898,7 @@ function UnrecoveredAdvances({
         <AlertTriangle className="h-3.5 w-3.5" />
         Unrecovered advances ({unrecovered.length})
       </div>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto hidden sm:block">
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b text-left text-muted-foreground">
@@ -841,6 +940,44 @@ function UnrecoveredAdvances({
             </tr>
           </tfoot>
         </table>
+      </div>
+
+      <div className="space-y-2 p-3 sm:hidden">
+        {unrecovered.map((a) => (
+          <div key={a.id} className="rounded-lg border bg-card p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="break-words font-medium">{formatDate(a.date)}</p>
+                <p className="text-xs text-muted-foreground tabular-nums">Given: {formatCurrency(Number(a.amount))}</p>
+              </div>
+              <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(Number(a.remaining ?? 0))}</p>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <span className="text-emerald-700 tabular-nums">Recovered: {formatCurrency(Number(a.recovered ?? 0))}</span>
+              <span className="tabular-nums">Remaining: {formatCurrency(Number(a.remaining ?? 0))}</span>
+              <span className="flex items-center gap-1 capitalize">
+                Status:
+                <Badge variant="outline" className="text-[10px]">
+                  {a.status}
+                </Badge>
+              </span>
+            </div>
+          </div>
+        ))}
+        <div className="rounded-lg border-2 bg-amber-100/50 p-3 text-xs font-semibold">
+          <div className="flex items-center justify-between">
+            <span>Existing total (given)</span>
+            <span>{formatCurrency(totalGiven)}</span>
+          </div>
+          <div className="mt-1 flex items-center justify-between text-emerald-800">
+            <span>Recovered</span>
+            <span>{formatCurrency(totalRecovered)}</span>
+          </div>
+          <div className="mt-1 flex items-center justify-between">
+            <span>Outstanding</span>
+            <span>{formatCurrency(totalOutstanding)}</span>
+          </div>
+        </div>
       </div>
       {newAmount > 0 && (
         <div className="border-t border-amber-200 bg-amber-100/70 px-3 py-2 text-xs text-amber-900">

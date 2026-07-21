@@ -165,7 +165,8 @@ export default function RiderDashboardPage() {
           ) : collections.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No submissions yet.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -191,6 +192,31 @@ export default function RiderDashboardPage() {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-3 sm:hidden">
+              {collections.map((c) => (
+                <div key={c.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{formatDate(c.date)}</p>
+                      <p className="text-xs text-muted-foreground">{c.total_parcels} parcels</p>
+                    </div>
+                    <p className="shrink-0 text-right font-semibold tabular-nums">
+                      {formatCurrency(Number(c.cash_in ?? 0) + Number(c.fonepay_in ?? 0))}
+                    </p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>Cash: {formatCurrency(Number(c.cash_in ?? 0))}</span>
+                    <span>Fonepay QR: {formatCurrency(Number(c.fonepay_in ?? 0))}</span>
+                    <span className="flex items-center gap-1">Status: {statusBadge(c.status)}</span>
+                  </div>
+                  <div className="mt-2 flex items-start gap-1 border-t pt-2 text-xs text-muted-foreground">
+                    <span className="shrink-0">Comment:</span>
+                    <span className="break-words">{c.review_comment || '—'}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -205,7 +231,8 @@ export default function RiderDashboardPage() {
           ) : leaves.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">No leave requests yet.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -227,6 +254,22 @@ export default function RiderDashboardPage() {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-3 sm:hidden">
+              {leaves.map((l) => (
+                <div key={l.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">
+                        {formatDate(l.start_date)} – {formatDate(l.end_date)}
+                      </p>
+                      <p className="text-xs capitalize text-muted-foreground">{l.leave_type}</p>
+                    </div>
+                    <span className="shrink-0">{statusBadge(l.status)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -262,7 +305,8 @@ export default function RiderDashboardPage() {
               No daily cash entries yet.
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -309,6 +353,48 @@ export default function RiderDashboardPage() {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-3 sm:hidden">
+              {dailyCash.slice(0, 10).map((d) => {
+                const lines = Array.isArray(d.lines) ? d.lines : [];
+                const showBreakdown = lines.length > 1 || d.payment_method === 'mixed';
+                return (
+                  <div key={d.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{formatDate(d.date)}</p>
+                        <p className="text-xs capitalize text-muted-foreground">{d.category ?? '—'}</p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">
+                        {formatCurrency(Number(d.amount ?? 0))}
+                      </p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span className="flex items-center gap-1">Status: {statusBadge(d.status)}</span>
+                    </div>
+                    <div className="mt-2 border-t pt-2 text-xs text-muted-foreground">
+                      <span className="font-medium">Method: </span>
+                      {showBreakdown ? (
+                        <div className="mt-0.5 space-y-0.5">
+                          {lines.map((l, i) => (
+                            <div key={i}>
+                              <span className="capitalize">{(l.payment_method ?? '—').replace(/_/g, ' ')}</span>
+                              <span className="ml-2 tabular-nums">
+                                {formatCurrency(Number(l.amount ?? 0))}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="capitalize">
+                          {(d.payment_method ?? '—').replace(/_/g, ' ')}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -323,7 +409,8 @@ export default function RiderDashboardPage() {
               No salary payments recorded yet.
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -374,6 +461,43 @@ export default function RiderDashboardPage() {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-3 sm:hidden">
+              {salaries.slice(0, 10).map((s) => {
+                const net = Number(s.net_amount ?? (Number(s.base_salary) + Number(s.bonus) - Number(s.deductions) - Number(s.advance_deduction ?? 0)));
+                return (
+                  <div key={s.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{s.month}</p>
+                        <p className="text-xs text-muted-foreground">
+                          Paid: {s.paid_date ? formatDate(s.paid_date) : '—'}
+                        </p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(net)}</p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>Gross: <span className="tabular-nums">{formatCurrency(Number(s.base_salary ?? 0))}</span></span>
+                      <span className="text-emerald-700">Bonus: <span className="tabular-nums">{formatCurrency(Number(s.bonus ?? 0))}</span></span>
+                      <span className="text-red-700">Deductions: <span className="tabular-nums">{formatCurrency(Number(s.deductions ?? 0))}</span></span>
+                    </div>
+                    {Array.isArray(s.bonus_lines) && s.bonus_lines.length > 0 && (
+                      <div className="mt-1 text-[10px] text-muted-foreground">
+                        Bonus: {s.bonus_lines.map((l) => `${l.label} ${formatCurrency(Number(l.amount))}`).join(' · ')}
+                      </div>
+                    )}
+                    {Array.isArray(s.deduction_lines) && s.deduction_lines.length > 0 && (
+                      <div className="mt-1 text-[10px] text-muted-foreground">
+                        Deductions: {s.deduction_lines.map((l) => `${l.label} ${formatCurrency(Number(l.amount))}`).join(' · ')}
+                      </div>
+                    )}
+                    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                      <Badge variant={s.status === 'paid' ? 'default' : 'secondary'}>{s.status}</Badge>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -388,7 +512,8 @@ export default function RiderDashboardPage() {
               No advances on your account.
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -420,6 +545,33 @@ export default function RiderDashboardPage() {
                 </tbody>
               </table>
             </div>
+            <div className="space-y-3 sm:hidden">
+              {advances.slice(0, 10).map((a) => (
+                <div key={a.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{formatDate(a.date)}</p>
+                      <p className="text-xs text-muted-foreground">
+                        Amount: <span className="tabular-nums">{formatCurrency(Number(a.amount ?? 0))}</span>
+                      </p>
+                    </div>
+                    <p className={`shrink-0 text-right font-semibold tabular-nums ${Number(a.remaining ?? 0) > 0 ? 'text-amber-700' : 'text-muted-foreground'}`}>
+                      {formatCurrency(Number(a.remaining ?? 0))}
+                    </p>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span className="text-emerald-700">Recovered: <span className="tabular-nums">{formatCurrency(Number(a.recovered ?? 0))}</span></span>
+                    <span>Outstanding: <span className="tabular-nums">{formatCurrency(Number(a.remaining ?? 0))}</span></span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                    <Badge variant={a.status === 'recovered' ? 'default' : a.status === 'partial' ? 'secondary' : 'destructive'}>
+                      {a.status}
+                    </Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+            </>
           )}
         </CardContent>
       </Card>

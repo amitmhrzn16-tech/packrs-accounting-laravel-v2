@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { resolveFileUrl } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -384,6 +385,7 @@ export function TransactionDetailViewer({ title = "Transaction Details", fields,
               {allAttachments.map((att) => {
                 const isPdf = att.url.toLowerCase().endsWith(".pdf");
                 const isImage = /\.(jpg|jpeg|png|webp|gif)$/i.test(att.url);
+                const fileUrl = resolveFileUrl(att.url);
                 return (
                   <div key={att.id} className="space-y-2">
                     <div className="flex items-center justify-between">
@@ -392,7 +394,7 @@ export function TransactionDetailViewer({ title = "Transaction Details", fields,
                         <span className="text-gray-700 truncate max-w-xs">{att.fileName}</span>
                       </div>
                       <a
-                        href={att.url}
+                        href={fileUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-xs px-2 py-1 rounded bg-blue-500 text-white hover:bg-blue-600 shrink-0"
@@ -402,14 +404,14 @@ export function TransactionDetailViewer({ title = "Transaction Details", fields,
                     </div>
                     <div className="border rounded-lg overflow-hidden bg-gray-50">
                       {isPdf ? (
-                        <iframe src={att.url} className="w-full" style={{ height: "400px" }} />
+                        <iframe src={fileUrl} className="w-full" style={{ height: "400px" }} />
                       ) : isImage ? (
-                        <img src={att.url} alt={att.fileName} className="max-w-full h-auto mx-auto" style={{ maxHeight: "400px" }} />
+                        <img src={fileUrl} alt={att.fileName} className="max-w-full h-auto mx-auto" style={{ maxHeight: "400px" }} />
                       ) : (
                         <div className="p-4 text-center text-sm text-gray-500">
                           <FileText className="h-8 w-8 mx-auto mb-2 text-gray-400" />
                           <p>{att.fileName}</p>
-                          <a href={att.url} target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline">
+                          <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline">
                             Download
                           </a>
                         </div>

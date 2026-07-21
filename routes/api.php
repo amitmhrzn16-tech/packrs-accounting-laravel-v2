@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\AdvancePaymentController;
 use App\Http\Controllers\Api\AttendanceChangeRequestController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\DashboardSnapshotController;
 use App\Http\Controllers\Api\HrReportController;
 use App\Http\Controllers\Api\FiscalPeriodController;
 use App\Http\Controllers\Api\GlReportController;
@@ -32,6 +33,8 @@ use App\Http\Controllers\Api\LeaveRequestController;
 use App\Http\Controllers\Api\RiderSelfController;
 use App\Http\Controllers\Api\StaffAuthController;
 use App\Http\Controllers\Api\InvoiceController;
+use App\Http\Controllers\Api\MarketingCodCashoutController;
+use App\Http\Controllers\Api\MarketingVendorController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\StockController;
 use App\Http\Controllers\Api\VendorPaymentController;
@@ -65,8 +68,43 @@ Route::middleware('throttle:auth')->group(function () {
     Route::post('/auth/staff/login', [StaffAuthController::class, 'login']);
 });
 
+// ===== MASTER DASHBOARD SNAPSHOT =====
+// Bearer-token-protected read-only endpoint consumed by the Master Dashboard.
+// Bypasses Sanctum + 2FA — auth is via a static shared secret in DASHBOARD_TOKEN
+// and tenant binding via ?company_id= or DASHBOARD_DEFAULT_COMPANY_ID env.
+Route::middleware([\App\Http\Middleware\DashboardTokenMiddleware::class, 'throttle:api-read'])
+    ->get('/dashboard/snapshot', \App\Http\Controllers\Api\DashboardSnapshotController::class)
+    ->name('dashboard.snapshot');
+
+// ===== MARKETING SITE — COD CASHOUT LOOKUP =====
+// Bearer-token-protected read-only endpoint for an external marketing site to
+// reconcile COD cashouts by vendor name + phone number. Auth via a dedicated
+// MARKETING_API_TOKEN; company bound via ?company_id= or
+// MARKETING_API_DEFAULT_COMPANY_ID. Requires ?vendor_name= and ?phone=.
+Route::middleware([\App\Http\Middleware\MarketingApiTokenMiddleware::class, 'throttle:api-read'])
+    ->get('/marketing/cod-cashouts', [MarketingCodCashoutController::class, 'lookup'])
+    ->name('marketing.cod-cashouts');
+
+// Inbound: upsert marketing clients into accounting as vendors (default
+// company), deduped by normalized phone. Same MARKETING_API_TOKEN credential.
+Route::middleware([\App\Http\Middleware\MarketingApiTokenMiddleware::class, 'throttle:api-write'])
+    ->post('/marketing/vendors', [MarketingVendorController::class, 'upsert'])
+    ->name('marketing.vendors.upsert');
+
+// ===== PRIVATE ATTACHMENT DOWNLOAD =====
+// Serves a private-disk attachment via a short-lived signed URL. The signature
+// is the capability (granted only to callers who could list the attachment),
+// so no session/token is needed — the browser can open it directly, including
+// in the APK. Lives under /api so the SPA catch-all (/{any}) can't swallow it
+// the way it swallows /storage paths.
+Route::middleware('signed')
+    ->get('/files/{attachment}', [UploadController::class, 'download'])
+    ->name('attachments.download');
+
 // ===== RIDER (Staff guard) ROUTES =====
-Route::middleware('auth:staff')->group(function () {
+// auth.staff.token lets native riders authenticate with a Bearer token; web
+// riders keep using the staff session cookie. auth:staff then enforces auth.
+Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     Route::get('/auth/staff/me', [StaffAuthController::class, 'me']);
     Route::post('/auth/staff/logout', [StaffAuthController::class, 'logout']);
     Route::post('/auth/staff/change-password', [StaffAuthController::class, 'changePassword'])
@@ -93,7 +131,9 @@ Route::middleware('auth:staff')->group(function () {
 });
 
 // ===== PROTECTED ROUTES =====
-Route::middleware('auth:sanctum')->group(function () {
+// sanctum.user rejects any non-User token (e.g. a rider's Staff token) so these
+// admin/accountant routes only ever see a real User.
+Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
 
     // Auth
     Route::post('/auth/logout', [AuthController::class, 'logout']);
@@ -120,7 +160,7 @@ Route::middleware('auth:sanctum')->group(function () {
         // PIN
         Route::get('/user/pin', [PinController::class, 'status']);
         Route::post('/user/pin/set', [PinController::class, 'set']);
-        Route::post('/user/pin/verify', [PinController::class, 'verify']);
+        Route::post('/user/pin/verify', [PinController::class, 'verify'])->middleware('throttle:pin');
         Route::post('/user/pin/admin-reset', [PinController::class, 'adminReset']);
 
         // Notifications
@@ -144,9 +184,10 @@ Route::middleware('auth:sanctum')->group(function () {
             $labels = [
                 'service' => 'Service business',
                 'retail' => 'Retail / trading',
+                'clothing' => 'Clothing / fashion retail',
                 'manufacturing' => 'Manufacturing',
                 'logistics' => 'Logistics / courier',
-                'personal' => 'Personal / household',
+                'personal' => 'Personal / individual',
                 'blank' => 'Blank (minimal)',
             ];
             return collect(\App\Services\Accounting\ChartOfAccountsTemplates::TEMPLATES)->map(
@@ -371,6 +412,8 @@ Route::middleware('auth:sanctum')->group(function () {
                 Route::middleware('throttle:api-write')->group(function () {
                     Route::post('/bank-accounts', [BankAccountController::class, 'store'])->middleware('feature:bank_recon,add');
                     Route::post('/bank-reconciliation/import', [BankReconciliationController::class, 'import'])->middleware('feature:bank_recon,add');
+                    Route::post('/bank-reconciliation/{id}/convert', [BankReconciliationController::class, 'convert'])->middleware('feature:bank_recon,edit');
+                    Route::post('/bank-reconciliation/remove-duplicates', [BankReconciliationController::class, 'removeDuplicates'])->middleware('feature:bank_recon,delete');
                     Route::post('/cod-cashouts', [CodCashoutController::class, 'store'])->middleware('feature:cod_cashout,add');
                     Route::put('/cod-cashouts/{id}', [CodCashoutController::class, 'update'])->middleware('feature:cod_cashout,edit');
                     Route::delete('/cod-cashouts/{id}', [CodCashoutController::class, 'destroy'])->middleware('feature:cod_cashout,delete');
@@ -488,6 +531,7 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::middleware('throttle:api-read')->group(function () {
                 Route::get('/vendors/import/template', [VendorController::class, 'importTemplate'])->middleware('feature:vendors,view');
                 Route::get('/vendors', [VendorController::class, 'index'])->middleware('feature:vendors,view');
+                Route::get('/vendors/{id}/statement', [VendorController::class, 'statement'])->middleware('feature:vendors,view');
                 Route::get('/vendors/{id}', [VendorController::class, 'show'])->middleware('feature:vendors,view');
             });
             Route::middleware('throttle:api-write')->group(function () {
@@ -517,6 +561,9 @@ Route::middleware('auth:sanctum')->group(function () {
             // Reports (their own rate limiter — expensive)
             Route::get('/reports', [ReportController::class, 'index'])->middleware(['throttle:reports', 'feature:reports,view']);
             Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss'])->middleware(['throttle:reports', 'feature:reports,view']);
+            Route::get('/reports/cod-reconciliation', [\App\Http\Controllers\Api\LogisticsReportController::class, 'codReconciliation'])->middleware(['throttle:reports', 'feature:reports,view']);
+            Route::get('/reports/delivery-profitability', [\App\Http\Controllers\Api\LogisticsReportController::class, 'deliveryProfitability'])->middleware(['throttle:reports', 'feature:reports,view']);
+            Route::get('/reports/vehicle-costs', [\App\Http\Controllers\Api\LogisticsReportController::class, 'vehicleCosts'])->middleware(['throttle:reports', 'feature:reports,view']);
         });
 
         // Chat

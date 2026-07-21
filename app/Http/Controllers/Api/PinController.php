@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Models\UserPin;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -82,6 +83,20 @@ class PinController extends Controller
 
         if ($request->target_user_id === $user->id) {
             return response()->json(['error' => 'Use the change PIN flow for your own PIN'], 400);
+        }
+
+        // A company_admin may only reset PINs for users who share one of their
+        // companies; super_admin may reset anyone.
+        if ($user->role !== 'super_admin') {
+            $adminCompanyIds = $user->companyUsers()->pluck('company_id');
+            $target = User::find($request->target_user_id);
+
+            $sharesCompany = $target
+                && $target->companyUsers()->whereIn('company_id', $adminCompanyIds)->exists();
+
+            if (! $sharesCompany) {
+                return response()->json(['error' => 'You cannot reset this user\'s PIN'], 403);
+            }
         }
 
         UserPin::where('user_id', $request->target_user_id)

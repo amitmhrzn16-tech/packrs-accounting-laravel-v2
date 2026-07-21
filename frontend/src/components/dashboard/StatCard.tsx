@@ -24,12 +24,12 @@ export function StatCard({
   const isNegative = change !== undefined && change < 0;
 
   return (
-    <Card className="p-6 overflow-hidden">
-      <div className="flex items-start justify-between gap-2">
+    <Card className="p-4 sm:p-6 overflow-hidden">
+      <div className="flex items-start justify-between gap-2 sm:gap-3">
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium text-gray-600">{title}</p>
+          <p className="text-xs sm:text-sm font-medium text-gray-600 break-words">{title}</p>
           <p
-            className="mt-2 text-lg font-bold text-gray-900 leading-tight break-words"
+            className="mt-2 text-base sm:text-lg font-bold text-gray-900 leading-tight tabular-nums break-words"
             title={value}
           >
             {value}
@@ -78,7 +78,7 @@ export function StatCard({
           )}
         </div>
 
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-600">
+        <div className="flex h-9 w-9 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-600">
           {icon}
         </div>
       </div>

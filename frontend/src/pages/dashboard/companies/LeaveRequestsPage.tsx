@@ -158,7 +158,8 @@ export default function LeaveRequestsPage() {
           ) : filtered.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No leave requests.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b">
@@ -224,14 +225,70 @@ export default function LeaveRequestsPage() {
                   ))}
                 </tbody>
               </table>
-              <Pagination
-                page={page}
-                perPage={perPage}
-                total={filtered.length}
-                onPageChange={setPage}
-                onPerPageChange={setPerPage}
-              />
             </div>
+
+            <div className="space-y-3 sm:hidden">
+              {pageRows.map((l) => (
+                <div key={l.id} className="rounded-lg border bg-card p-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words font-medium">{l.staff?.name ?? '—'}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {formatDate(l.start_date)} → {formatDate(l.end_date)}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">{statusBadge(l.status)}</div>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span className="capitalize">
+                      Type: {l.leave_type}
+                      {l.is_half_day && (
+                        <Badge variant="outline" className="ml-2">
+                          ½ {l.half_day_period === 'second_half' ? 'PM' : 'AM'}
+                        </Badge>
+                      )}
+                    </span>
+                    <span className="tabular-nums">Days: {l.days_count ?? '—'}</span>
+                    <span className="break-words">Reason: {l.reason || '—'}</span>
+                    <span className="break-words">
+                      Reviewer: {l.reviewer?.name ?? '—'}
+                      {l.review_comment ? ` · ${l.review_comment}` : ''}
+                    </span>
+                  </div>
+                  {canApprove && l.status === 'pending' && (
+                    <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-emerald-600"
+                        onClick={() => openReview(l, 'approved')}
+                        title="Approve"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-red-600"
+                        onClick={() => openReview(l, 'rejected')}
+                        title="Reject"
+                      >
+                        <XCircle className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <Pagination
+              page={page}
+              perPage={perPage}
+              total={filtered.length}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+            />
+            </>
           )}
         </CardContent>
       </Card>
