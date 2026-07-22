@@ -315,6 +315,7 @@ export default function SettingsPage() {
           <TabsTrigger value="payment-methods">Payment Methods</TabsTrigger>
           {bankReconAvailable && <TabsTrigger value="banking">Banking</TabsTrigger>}
           {isSuperAdmin && <TabsTrigger value="integrations">Integrations</TabsTrigger>}
+          {isSuperAdmin && <TabsTrigger value="modules">Modules</TabsTrigger>}
           {isSuperAdmin && <TabsTrigger value="permissions">Permissions</TabsTrigger>}
         </TabsList>
 
@@ -634,6 +635,13 @@ export default function SettingsPage() {
           </TabsContent>
         )}
 
+        {/* Modules (super_admin only) — enable/disable which modules the company can access */}
+        {isSuperAdmin && (
+          <TabsContent value="modules">
+            <ModulesTab companyId={companyId!} />
+          </TabsContent>
+        )}
+
         {/* Permissions (super_admin only) */}
         {isSuperAdmin && (
           <TabsContent value="permissions">
@@ -663,6 +671,141 @@ export default function SettingsPage() {
         </Card>
       )}
     </div>
+  );
+}
+
+const COMPANY_MODULE_LABELS: Record<string, string> = {
+  gl: 'General Ledger',
+  fin_stmt: 'Financial Statements',
+  multi_currency: 'Multi-Currency',
+  tax: 'Tax / VAT',
+  ar: 'Accounts Receivable (Invoices)',
+  ap: 'Accounts Payable (Bills)',
+  inventory: 'Inventory',
+  banking: 'Banking & Reconciliation',
+  payroll: 'Payroll',
+  fixed_assets: 'Fixed Assets',
+  rbac: 'Roles & Permissions',
+};
+
+const COMPANY_MODULE_DESCRIPTIONS: Record<string, string> = {
+  ar: 'Customer invoices and receipts.',
+  ap: 'Vendor bills and payments.',
+  inventory: 'Items, stock, and warehouses.',
+  banking: 'Bank accounts, statement import, reconciliation, and COD cashouts.',
+  payroll: 'Staff salaries and payroll runs.',
+  fixed_assets: 'Asset register and depreciation.',
+  rbac: 'Custom company roles and granular permissions.',
+};
+
+interface ModuleRow {
+  key: string;
+  is_core: boolean;
+  enabled: boolean;
+}
+
+/**
+ * Enable/disable which modules a company can access. Core modules are always
+ * on and shown read-only. Backed by GET/PUT /companies/{id}/modules.
+ */
+function ModulesTab({ companyId }: { companyId: string }) {
+  const [loading, setLoading] = useState(true);
+  const [modules, setModules] = useState<ModuleRow[]>([]);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId]);
+
+  async function load() {
+    try {
+      setLoading(true);
+      const res = await api.get<{ data: ModuleRow[] }>(`/companies/${companyId}/modules`);
+      setModules(res.data.data ?? []);
+    } catch {
+      toast.error('Failed to load modules');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function toggle(key: string, enabled: boolean) {
+    setSavingKey(key);
+    setModules((ms) => ms.map((m) => (m.key === key ? { ...m, enabled } : m))); // optimistic
+    try {
+      await api.put(`/companies/${companyId}/modules/${key}`, { enabled });
+      toast.success(`${COMPANY_MODULE_LABELS[key] ?? key} ${enabled ? 'enabled' : 'disabled'}`);
+    } catch (err: any) {
+      setModules((ms) => ms.map((m) => (m.key === key ? { ...m, enabled: !enabled } : m))); // revert
+      toast.error(err?.response?.data?.error || 'Failed to update module');
+    } finally {
+      setSavingKey(null);
+    }
+  }
+
+  const optional = modules.filter((m) => !m.is_core);
+  const core = modules.filter((m) => m.is_core);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <SettingsIcon className="h-4 w-4" /> Company Modules
+        </CardTitle>
+        <p className="text-sm text-muted-foreground">
+          Turn features on or off for this company. Disabling a module hides its pages and blocks its
+          API. Core modules are always active.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {loading ? (
+          <p className="text-sm text-muted-foreground">Loading modules…</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {optional.map((m) => (
+                <label
+                  key={m.key}
+                  className="flex cursor-pointer items-start gap-3 rounded border bg-background px-3 py-2.5 hover:bg-muted/50"
+                >
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4"
+                    checked={m.enabled}
+                    disabled={savingKey === m.key}
+                    onChange={(e) => toggle(m.key, e.target.checked)}
+                  />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-medium">{COMPANY_MODULE_LABELS[m.key] ?? m.key}</span>
+                    {COMPANY_MODULE_DESCRIPTIONS[m.key] && (
+                      <span className="block text-xs text-muted-foreground">
+                        {COMPANY_MODULE_DESCRIPTIONS[m.key]}
+                      </span>
+                    )}
+                  </span>
+                </label>
+              ))}
+            </div>
+
+            {core.length > 0 && (
+              <div>
+                <p className="mb-1.5 text-xs font-medium text-muted-foreground">
+                  Core modules (always on)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {core.map((m) => (
+                    <Badge key={m.key} variant="secondary">
+                      {COMPANY_MODULE_LABELS[m.key] ?? m.key}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
