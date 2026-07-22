@@ -104,6 +104,8 @@ export default function TypedTransactionsPage({ type }: Props) {
   // refetch/reset pagination after the user pauses typing (avoids a full
   // refetch + page reset on every keystroke, and the request races it caused).
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
@@ -119,7 +121,7 @@ export default function TypedTransactionsPage({ type }: Props) {
 
   useEffect(() => {
     setPage(1);
-  }, [companyId, type, debouncedSearch, perPage]);
+  }, [companyId, type, debouncedSearch, perPage, startDate, endDate]);
 
   const pageRows = useMemo(
     () => transactions.slice((page - 1) * perPage, page * perPage),
@@ -167,7 +169,7 @@ export default function TypedTransactionsPage({ type }: Props) {
 
   useEffect(() => {
     loadData();
-  }, [companyId, type, debouncedSearch, staffFilter]);
+  }, [companyId, type, debouncedSearch, staffFilter, startDate, endDate]);
 
   async function loadData() {
     try {
@@ -175,6 +177,8 @@ export default function TypedTransactionsPage({ type }: Props) {
       const params: Record<string, string> = { type };
       if (debouncedSearch) params.search = debouncedSearch;
       if (staffFilter !== 'all') params.staff_id = staffFilter;
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
       const [txRows, catRows, staffRows, assetRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, params),
         fetchAllPages<any>(`/companies/${companyId}/categories`, { type }),
@@ -417,6 +421,65 @@ export default function TypedTransactionsPage({ type }: Props) {
                 ...staffList.map((s) => ({ value: String(s.id), label: s.name })),
               ]}
             />
+          </div>
+
+          {/* Date range filter */}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium text-muted-foreground">Date</span>
+            <Input
+              type="date"
+              className="h-9 w-auto"
+              value={startDate}
+              max={endDate || undefined}
+              onChange={(e) => setStartDate(e.target.value)}
+            />
+            <span className="text-sm text-muted-foreground">to</span>
+            <Input
+              type="date"
+              className="h-9 w-auto"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => setEndDate(e.target.value)}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const d = today();
+                setStartDate(d);
+                setEndDate(d);
+              }}
+            >
+              Today
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const now = new Date();
+                const fmt = (x: Date) =>
+                  `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+                setStartDate(fmt(new Date(now.getFullYear(), now.getMonth(), 1)));
+                setEndDate(fmt(new Date(now.getFullYear(), now.getMonth() + 1, 0)));
+              }}
+            >
+              This month
+            </Button>
+            {(startDate || endDate) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setStartDate('');
+                  setEndDate('');
+                }}
+              >
+                Clear
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>
