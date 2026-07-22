@@ -97,4 +97,22 @@ class CompanyModuleAccessTest extends TestCase
         $this->putJson("/api/companies/{$this->company->id}/modules/not_a_module", ['enabled' => true])
             ->assertStatus(422);
     }
+
+    /**
+     * The toggle must actually gate the module's routes end-to-end: a route
+     * behind module:banking is 404 when banking is off and reachable once on.
+     */
+    public function test_toggling_a_module_gates_its_routes(): void
+    {
+        $base = "/api/companies/{$this->company->id}";
+
+        // Not provisioned → banking off → gated route is hidden.
+        $this->getJson("{$base}/bank-accounts")->assertNotFound();
+
+        $this->putJson("{$base}/modules/banking", ['enabled' => true])->assertOk();
+        $this->getJson("{$base}/bank-accounts")->assertOk();
+
+        $this->putJson("{$base}/modules/banking", ['enabled' => false])->assertOk();
+        $this->getJson("{$base}/bank-accounts")->assertNotFound();
+    }
 }
