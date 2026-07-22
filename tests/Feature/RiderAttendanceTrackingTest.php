@@ -159,4 +159,40 @@ class RiderAttendanceTrackingTest extends TestCase
         $this->assertSame('present', $row['status']);
         $this->assertNotNull($row['last_lat']);
     }
+
+    public function test_admin_can_fetch_a_riders_location_trail(): void
+    {
+        $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => [
+            ['lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8],
+            ['lat' => 27.7205, 'lng' => 85.3280, 'accuracy' => 10],
+            ['lat' => 27.7250, 'lng' => 85.3300, 'accuracy' => 9],
+        ]])->assertOk();
+
+        $adminToken = $this->admin->createToken('web')->plainTextToken;
+        $resp = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->getJson("/api/companies/{$this->company->id}/live-locations/{$this->staff->id}/trail");
+
+        $resp->assertOk()
+            ->assertJsonPath('staff.name', 'Ravi Rider')
+            ->assertJsonPath('staff.position', 'rider')
+            ->assertJsonPath('is_live', true);
+        $this->assertCount(3, $resp->json('points'));
+        $this->assertGreaterThan(0, (float) $resp->json('distance_km'));
+    }
+
+    public function test_trail_returns_404_when_person_has_no_tracking_today(): void
+    {
+        $other = Staff::create([
+            'company_id' => $this->company->id,
+            'name' => 'Office Otto',
+            'position' => 'office',
+            'is_active' => true,
+            'created_by' => $this->admin->id,
+        ]);
+
+        $adminToken = $this->admin->createToken('web')->plainTextToken;
+        $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->getJson("/api/companies/{$this->company->id}/live-locations/{$other->id}/trail")
+            ->assertStatus(404);
+    }
 }
