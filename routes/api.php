@@ -380,6 +380,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/live-locations', [LiveLocationController::class, 'index'])->middleware('feature:attendance,view');
                     Route::get('/live-locations/{staffId}/trail', [LiveLocationController::class, 'trail'])->middleware('feature:attendance,view');
                     Route::get('/hr/overview', [HrReportController::class, 'overview'])->middleware('feature:hr,view');
+                    Route::get('/hr/rider-performance', [HrReportController::class, 'riderPerformance'])->middleware('feature:hr,view');
                     Route::get('/hr/leave-summary', [HrReportController::class, 'leaveSummary'])->middleware('feature:attendance,view');
                     Route::get('/hr/payroll-vs-attendance', [HrReportController::class, 'payrollVsAttendance'])->middleware('feature:attendance,view');
                     Route::get('/salary-payments/attendance-payable', [SalaryPaymentController::class, 'attendancePayable'])->middleware('feature:salary,view');

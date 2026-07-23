@@ -64,6 +64,21 @@ function currentMonthEnd(): string {
   return new Date(Date.UTC(d.getFullYear(), d.getMonth() + 1, 0)).toISOString().slice(0, 10);
 }
 
+interface RiderPerfRow {
+  staff_id: string;
+  name: string;
+  delivered: number;
+  earnings: number;
+  expenses: number;
+  salary: number;
+  net: number;
+}
+interface RiderPerf {
+  data: RiderPerfRow[];
+  rate: number;
+  totals: { delivered: number; earnings: number; expenses: number; salary: number; net: number };
+}
+
 export default function HrReportsPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [startDate, setStartDate] = useState<string>(currentMonthStart());
@@ -72,6 +87,8 @@ export default function HrReportsPage() {
   const [attendance, setAttendance] = useState<AttendanceSummary | null>(null);
   const [leaves, setLeaves] = useState<LeaveSummary | null>(null);
   const [pva, setPva] = useState<PayrollVsAttendance | null>(null);
+  const [perf, setPerf] = useState<RiderPerf | null>(null);
+  const [rate, setRate] = useState<string>('100');
   const [loading, setLoading] = useState(false);
 
   // Human label used in empty-state copy + CSV filename
@@ -85,15 +102,21 @@ export default function HrReportsPage() {
       setLoading(true);
       try {
         const params = { start_date: startDate, end_date: endDate };
-        const [a, l, p] = await Promise.all([
+        const [a, l, p, rp] = await Promise.all([
           api.get(`/companies/${companyId}/attendance/summary`, { params }),
           api.get(`/companies/${companyId}/hr/leave-summary`, { params }),
           api.get(`/companies/${companyId}/hr/payroll-vs-attendance`, { params }),
+          api
+            .get(`/companies/${companyId}/hr/rider-performance`, {
+              params: { ...params, rate: Number(rate) || 100 },
+            })
+            .catch(() => null),
         ]);
         if (cancelled) return;
         setAttendance(a.data);
         setLeaves(l.data);
         setPva(p.data);
+        setPerf(rp?.data ?? null);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -101,7 +124,7 @@ export default function HrReportsPage() {
     return () => {
       cancelled = true;
     };
-  }, [companyId, startDate, endDate]);
+  }, [companyId, startDate, endDate, rate]);
 
   const filteredRows = useMemo(() => {
     if (!attendance) return [];
@@ -289,7 +312,89 @@ export default function HrReportsPage() {
           <TabsTrigger value="attendance">Attendance</TabsTrigger>
           <TabsTrigger value="leaves">Leaves</TabsTrigger>
           <TabsTrigger value="payroll">Payroll vs Attendance</TabsTrigger>
+          <TabsTrigger value="performance">Rider Performance</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="performance">
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-sm">
+              <span className="text-gray-600">Earning per delivered parcel</span>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={rate}
+                onChange={(e) => setRate(e.target.value)}
+                className="h-9 w-24 rounded-md border px-2"
+              />
+            </label>
+            {perf && (
+              <span className="text-xs text-gray-500">
+                Net = (delivered × {formatCurrency(perf.rate)}) − rider expenses − rider salary
+              </span>
+            )}
+          </div>
+
+          {perf && perf.totals && (
+            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              <OverallCard label="Delivered" value={perf.totals.delivered} />
+              <OverallCard label="Earnings" value={formatCurrency(perf.totals.earnings)} />
+              <OverallCard label="Expenses" value={formatCurrency(perf.totals.expenses)} />
+              <OverallCard label="Salary" value={formatCurrency(perf.totals.salary)} />
+              <OverallCard label="Net" value={formatCurrency(perf.totals.net)} highlight />
+            </div>
+          )}
+
+          <Card className="overflow-hidden p-0 shadow-lg">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 text-left text-xs uppercase tracking-wider text-gray-500">
+                  <tr>
+                    <th className="px-4 py-3">#</th>
+                    <th className="px-4 py-3">Rider</th>
+                    <th className="px-4 py-3 text-right">Delivered</th>
+                    <th className="px-4 py-3 text-right">Earnings</th>
+                    <th className="px-4 py-3 text-right">Expenses</th>
+                    <th className="px-4 py-3 text-right">Salary</th>
+                    <th className="px-4 py-3 text-right">Net</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {(perf?.data ?? []).map((r, i) => (
+                    <tr key={r.staff_id} className={i < 3 ? 'bg-emerald-50/40' : ''}>
+                      <td className="px-4 py-3 font-medium text-gray-500">{i + 1}</td>
+                      <td className="px-4 py-3 font-medium">{r.name}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{r.delivered}</td>
+                      <td className="px-4 py-3 text-right tabular-nums text-emerald-700">
+                        {formatCurrency(r.earnings)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-red-600">
+                        {formatCurrency(r.expenses)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-red-600">
+                        {formatCurrency(r.salary)}
+                      </td>
+                      <td
+                        className={`px-4 py-3 text-right font-semibold tabular-nums ${
+                          r.net >= 0 ? 'text-emerald-700' : 'text-red-600'
+                        }`}
+                      >
+                        {formatCurrency(r.net)}
+                      </td>
+                    </tr>
+                  ))}
+                  {(!perf || perf.data.length === 0) && (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-sm text-gray-500">
+                        No rider performance data for {rangeLabel}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </TabsContent>
 
         <TabsContent value="attendance">
           {/* Overall stats */}
