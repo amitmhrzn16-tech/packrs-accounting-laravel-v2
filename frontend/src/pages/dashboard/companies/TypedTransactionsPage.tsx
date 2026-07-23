@@ -486,13 +486,18 @@ export default function TypedTransactionsPage({ type }: Props) {
 
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex flex-wrap items-center gap-2 text-base">
             {isIncome ? (
               <TrendingUp className="h-4 w-4 text-emerald-500" />
             ) : (
               <TrendingDown className="h-4 w-4 text-red-500" />
             )}
             {isIncome ? 'Income' : 'Expense'} Entries
+            {(startDate || endDate) && (
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                {startDate || '…'} → {endDate || '…'}
+              </span>
+            )}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -502,7 +507,9 @@ export default function TypedTransactionsPage({ type }: Props) {
             </div>
           ) : transactions.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
-              No {type} entries yet
+              {startDate || endDate
+                ? `No ${type} entries for the selected date range`
+                : `No ${type} entries yet`}
             </p>
           ) : (
             <>
