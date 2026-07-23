@@ -1,0 +1,42 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class LiabilityEntry extends Model
+{
+    use HasUuids;
+
+    protected $fillable = [
+        'company_id',
+        'type',
+        'counterparty',
+        'amount',
+        'date',
+        'due_date',
+        'interest_rate',
+        'description',
+        'status',
+        'paid_amount',
+        'paid_date',
+        'paid_payment_method',
+        'created_by',
+    ];
+
+    protected $casts = [
+        'date' => 'date',
+        'due_date' => 'date',
+        'paid_date' => 'date',
+        'amount' => 'decimal:2',
+        'interest_rate' => 'decimal:2',
+        'paid_amount' => 'decimal:2',
+    ];
+
+    public function createdByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+}
