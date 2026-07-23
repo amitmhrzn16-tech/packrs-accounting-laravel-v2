@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Plus, Trash2, ArrowDownUp, Search, Eye, History } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
-import { formatCurrency, formatDate } from '@/lib/utils';
+import { formatCurrency, formatDate, formatDateBS } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -403,7 +403,10 @@ export default function TransactionsPage() {
                 <tbody>
                   {pageRows.map((t) => (
                     <tr key={t.id} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
+                      <td className="py-3 px-3 text-muted-foreground">
+                        <div>{formatDate(t.date)}</div>
+                        <div className="text-[11px] text-muted-foreground/70">{formatDateBS(t.date)} BS</div>
+                      </td>
                       <td className="py-3 px-3 font-medium">{t.particulars}</td>
                       <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
                       <td className="py-3 px-3 capitalize text-muted-foreground">{t.payment_method}</td>
@@ -457,7 +460,9 @@ export default function TransactionsPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="break-words font-medium">{t.particulars}</p>
-                      <p className="text-xs text-muted-foreground">{formatDate(t.date)}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {formatDate(t.date)} · {formatDateBS(t.date)} BS
+                      </p>
                     </div>
                     <p
                       className={`shrink-0 text-right font-semibold tabular-nums ${
@@ -628,7 +633,7 @@ export default function TransactionsPage() {
           </DialogHeader>
           {viewTx && (
             <div className="space-y-2 text-sm">
-              <DetailRow label="Date" value={formatDate(viewTx.date)} />
+              <DetailRow label="Date" value={`${formatDate(viewTx.date)} · ${formatDateBS(viewTx.date)} BS`} />
               <DetailRow label="Type" value={<Badge variant={viewTx.type === 'income' ? 'default' : 'destructive'}>{viewTx.type}</Badge>} />
               <DetailRow label="Particulars" value={viewTx.particulars || '—'} />
               <DetailRow label="Category" value={categoryName(viewTx.category) || '—'} />

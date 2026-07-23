@@ -150,8 +150,20 @@ export default function VendorsPage() {
   const canEdit = can('vendors', 'edit');
   const canDelete = can('vendors', 'delete');
   const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [vendorLabel, setVendorLabel] = useState('Vendors / Clients');
   const [codTotal, setCodTotal] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    if (!companyId) return;
+    api
+      .get(`/companies/${companyId}`)
+      .then((r) => {
+        const data = r.data?.data ?? r.data;
+        if (data?.vendor_label) setVendorLabel(data.vendor_label);
+      })
+      .catch(() => {});
+  }, [companyId]);
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -505,7 +517,7 @@ export default function VendorsPage() {
     <div className="space-y-6">
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Vendors / Clients</h1>
+          <h1 className="text-2xl font-bold">{vendorLabel}</h1>
           <p className="text-sm text-muted-foreground">
             Manage vendors and clients for COD deliveries and cashouts
           </p>

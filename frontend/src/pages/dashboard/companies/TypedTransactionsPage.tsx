@@ -7,7 +7,7 @@ import AttachmentsInput, { uploadPendingAttachments } from '@/components/Attachm
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
-import { formatCurrency, formatDate } from '@/lib/utils';
+import { formatCurrency, formatDate, formatDateBS } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Combobox } from '@/components/ui/combobox';
@@ -565,7 +565,10 @@ export default function TypedTransactionsPage({ type }: Props) {
                           />
                         </td>
                       )}
-                      <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
+                      <td className="py-3 px-3 text-muted-foreground">
+                        <div>{formatDate(t.date)}</div>
+                        <div className="text-[11px] text-muted-foreground/70">{formatDateBS(t.date)} BS</div>
+                      </td>
                       <td className="py-3 px-3 font-medium">{t.particulars}</td>
                       <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
                       <td className="py-3 px-3 text-muted-foreground">{t.staff?.name ?? '—'}</td>
@@ -602,7 +605,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                             onChanged={loadData}
                             onEdit={() => openEdit(t)}
                             details={[
-                              { label: 'Date', value: formatDate(t.date) },
+                              { label: 'Date', value: `${formatDate(t.date)} · ${formatDateBS(t.date)} BS` },
                               { label: 'Amount', value: formatCurrency(Number(t.amount)) },
                               { label: 'Category', value: categoryName(t.category) || '—' },
                               { label: 'Method', value: t.payment_method },
@@ -664,7 +667,9 @@ export default function TypedTransactionsPage({ type }: Props) {
                         )}
                         <div className="min-w-0">
                           <p className="break-words font-medium">{t.particulars}</p>
-                          <p className="text-xs text-muted-foreground">{formatDate(t.date)}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatDate(t.date)} · {formatDateBS(t.date)} BS
+                          </p>
                         </div>
                       </div>
                       <p
@@ -773,6 +778,9 @@ export default function TypedTransactionsPage({ type }: Props) {
                   onChange={(e) => setForm({ ...form, date: e.target.value })}
                   required
                 />
+                {form.date && (
+                  <p className="text-xs text-muted-foreground">{formatDateBS(form.date)} BS</p>
+                )}
               </div>
               <div className="space-y-2">
                 <Label>Amount</Label>
