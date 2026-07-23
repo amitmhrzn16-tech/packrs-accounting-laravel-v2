@@ -94,6 +94,7 @@ export default function PayablesPage() {
   const emptyLiability = {
     type: 'payable' as 'loan_borrowed' | 'payable',
     counterparty: '',
+    payment_method: 'cash',
     amount: '',
     date: new Date().toISOString().slice(0, 10),
     due_date: '',
@@ -112,6 +113,7 @@ export default function PayablesPage() {
       await api.post(`/companies/${companyId}/liabilities`, {
         type: form.type,
         counterparty: form.counterparty,
+        payment_method: form.type === 'loan_borrowed' ? form.payment_method : null,
         amount: Number(form.amount),
         date: form.date,
         due_date: form.due_date || null,
@@ -124,6 +126,41 @@ export default function PayablesPage() {
       await loadData();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const [repayFor, setRepayFor] = useState<{ id: string; label: string } | null>(null);
+  const [repayForm, setRepayForm] = useState({
+    paid_amount: '',
+    paid_date: new Date().toISOString().slice(0, 10),
+    paid_payment_method: 'cash',
+  });
+
+  function openRepay(row: PayableRow) {
+    setRepayForm({
+      paid_amount: String(row.amount),
+      paid_date: new Date().toISOString().slice(0, 10),
+      paid_payment_method: 'cash',
+    });
+    setRepayFor({ id: row.id.split(':')[1], label: `${row.sourceLabel} — ${row.vendor}` });
+  }
+
+  async function settleLiability() {
+    if (!repayFor) return;
+    setSaving(true);
+    try {
+      await api.post(`/companies/${companyId}/liabilities/${repayFor.id}/repay`, {
+        paid_amount: Number(repayForm.paid_amount),
+        paid_date: repayForm.paid_date,
+        paid_payment_method: repayForm.paid_payment_method,
+      });
+      toast.success('Settled');
+      setRepayFor(null);
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to settle');
     } finally {
       setSaving(false);
     }
@@ -530,6 +567,10 @@ export default function PayablesPage() {
                               { label: 'Created by', value: r.createdBy },
                             ]}
                           />
+                        ) : r.source === 'liability' && canManageLiabilities ? (
+                          <Button size="sm" variant="outline" onClick={() => openRepay(r)}>
+                            Settle
+                          </Button>
                         ) : (
                           <span className="text-xs text-muted-foreground">Review on source page</span>
                         )}
@@ -587,6 +628,10 @@ export default function PayablesPage() {
                           { label: 'Created by', value: r.createdBy },
                         ]}
                       />
+                    ) : r.source === 'liability' && canManageLiabilities ? (
+                      <Button size="sm" variant="outline" onClick={() => openRepay(r)}>
+                        Settle
+                      </Button>
                     ) : (
                       <span className="text-xs text-muted-foreground">Review on source page</span>
                     )}
@@ -680,6 +725,20 @@ export default function PayablesPage() {
                 </div>
               )}
             </div>
+            {form.type === 'loan_borrowed' && (
+              <div className="space-y-1">
+                <Label>Received into</Label>
+                <PaymentMethodSelect
+                  companyId={companyId}
+                  value={form.payment_method}
+                  onChange={(v) => setForm({ ...form, payment_method: v })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  The bank/cash the loan lands in — its balance goes up, and the loan posts to the
+                  ledger (Dr Bank / Cr Loans Payable).
+                </p>
+              </div>
+            )}
             <div className="space-y-1">
               <Label>Description (optional)</Label>
               <Textarea
@@ -699,6 +758,56 @@ export default function PayablesPage() {
               </Button>
               <Button onClick={saveLiability} disabled={saving}>
                 {saving ? 'Saving…' : 'Save'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!repayFor} onOpenChange={(o) => !o && setRepayFor(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Settle — {repayFor?.label}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Amount paid</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={repayForm.paid_amount}
+                  onChange={(e) => setRepayForm({ ...repayForm, paid_amount: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Paid on</Label>
+                <Input
+                  type="date"
+                  value={repayForm.paid_date}
+                  onChange={(e) => setRepayForm({ ...repayForm, paid_date: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label>Paid from</Label>
+              <PaymentMethodSelect
+                companyId={companyId}
+                value={repayForm.paid_payment_method}
+                onChange={(v) => setRepayForm({ ...repayForm, paid_payment_method: v })}
+              />
+              <p className="text-xs text-muted-foreground">
+                Reduces this bank/cash balance. Loans also post a reversing ledger entry (Dr Loans
+                Payable / Cr Bank).
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="outline" onClick={() => setRepayFor(null)} disabled={saving}>
+                Cancel
+              </Button>
+              <Button onClick={settleLiability} disabled={saving}>
+                {saving ? 'Saving…' : 'Settle'}
               </Button>
             </div>
           </div>
