@@ -51,6 +51,7 @@ class UpdateCompanySettingsRequest extends FormRequest
             'payroll_default_bonuses' => ['sometimes', 'nullable', 'array'],
             'payroll_default_bonuses.*.label' => ['required_with:payroll_default_bonuses', 'string', 'max:100'],
             'payroll_default_bonuses.*.amount' => ['required_with:payroll_default_bonuses', 'numeric', 'min:0'],
+            'rider_parcel_rate' => ['sometimes', 'nullable', 'numeric', 'min:0'],
         ];
     }
 }

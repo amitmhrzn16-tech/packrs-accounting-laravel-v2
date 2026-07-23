@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Bike, Download, TrendingUp } from 'lucide-react';
+import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
 import { Card } from '@/components/ui/card';
@@ -125,6 +126,44 @@ export default function HrReportsPage() {
       cancelled = true;
     };
   }, [companyId, startDate, endDate, rate]);
+
+  // Seed the per-parcel rate from the company's saved default (once on mount).
+  useEffect(() => {
+    if (!companyId) return;
+    api
+      .get(`/companies/${companyId}`)
+      .then((r) => {
+        const saved = r.data?.rider_parcel_rate;
+        if (saved != null) setRate(String(Number(saved)));
+      })
+      .catch(() => {});
+  }, [companyId]);
+
+  async function saveDefaultRate() {
+    try {
+      await api.put(`/companies/${companyId}`, { rider_parcel_rate: Number(rate) || 0 });
+      toast.success('Default parcel rate saved');
+    } catch {
+      toast.error('Failed to save default rate');
+    }
+  }
+
+  function exportPerformanceCSV() {
+    const header = ['Rank', 'Rider', 'Delivered', 'Earnings', 'Expenses', 'Salary', 'Net'];
+    const lines = (perf?.data ?? []).map((r, i) =>
+      [i + 1, r.name, r.delivered, r.earnings, r.expenses, r.salary, r.net]
+        .map((v) => `"${String(v).replace(/"/g, '""')}"`)
+        .join(','),
+    );
+    const csv = [header.join(','), ...lines].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rider-performance-${startDate}_to_${endDate}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   const filteredRows = useMemo(() => {
     if (!attendance) return [];
@@ -328,6 +367,18 @@ export default function HrReportsPage() {
                 className="h-9 w-24 rounded-md border px-2"
               />
             </label>
+            <Button type="button" variant="outline" size="sm" onClick={saveDefaultRate}>
+              Save as default
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={exportPerformanceCSV}
+              disabled={!perf || perf.data.length === 0}
+            >
+              <Download className="mr-1 h-3.5 w-3.5" /> Export CSV
+            </Button>
             {perf && (
               <span className="text-xs text-gray-500">
                 Net = (delivered × {formatCurrency(perf.rate)}) − rider expenses − rider salary

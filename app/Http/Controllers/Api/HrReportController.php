@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Attendance;
+use App\Models\Company;
 use App\Models\LeaveRequest;
 use App\Models\SalaryPayment;
 use App\Models\Staff;
@@ -39,7 +40,9 @@ class HrReportController extends Controller
 
         $start = $validated['start_date'] ?? Carbon::today()->startOfMonth()->toDateString();
         $end = $validated['end_date'] ?? Carbon::today()->endOfMonth()->toDateString();
-        $rate = (float) ($validated['rate'] ?? 100);
+        // Explicit ?rate wins; otherwise fall back to the company's saved default.
+        $companyRate = optional(Company::find($companyId))->rider_parcel_rate;
+        $rate = (float) ($validated['rate'] ?? $companyRate ?? 100);
 
         $riders = Staff::where('company_id', $companyId)
             ->where('position', 'rider')

@@ -38,10 +38,12 @@ class Company extends Model
         'payroll_default_deductions',
         'payroll_default_bonuses',
         'notification_email',
+        'rider_parcel_rate',
     ];
 
     protected $casts = [
         'opening_balance' => 'decimal:2',
+        'rider_parcel_rate' => 'decimal:2',
         'is_archived' => 'boolean',
         'is_vat_registered' => 'boolean',
         'fiscal_year_start_month' => 'integer',
