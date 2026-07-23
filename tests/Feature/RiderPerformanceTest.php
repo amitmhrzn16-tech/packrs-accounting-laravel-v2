@@ -73,4 +73,38 @@ class RiderPerformanceTest extends TestCase
         $this->assertEqualsWithDelta(8000, $row['salary'], 0.01);
         $this->assertEqualsWithDelta(1500 - 500 - 8000, $row['net'], 0.01); // -7000
     }
+
+    public function test_uses_company_saved_rate_when_no_rate_param(): void
+    {
+        $this->seed([CurrencySeeder::class, PermissionSeeder::class]);
+
+        $user = User::create([
+            'name' => 'Admin', 'email' => 'rp2@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'super_admin', 'password_changed_at' => now(),
+        ]);
+        $npr = Currency::where('code', 'NPR')->firstOrFail();
+        $company = Company::create([
+            'name' => 'Perf Co 2', 'base_currency_id' => $npr->id, 'currency' => 'NPR',
+            'fiscal_year_start_month' => 4, 'created_by_id' => $user->id,
+            'rider_parcel_rate' => 150,
+        ]);
+        CompanyUser::create(['company_id' => $company->id, 'user_id' => $user->id, 'role' => 'company_admin']);
+        CompanyModule::create(['company_id' => $company->id, 'module_key' => 'payroll', 'enabled' => true, 'enabled_at' => now()]);
+
+        $rider = Staff::create([
+            'company_id' => $company->id, 'name' => 'Sita Rider',
+            'position' => 'rider', 'salary' => 0, 'is_active' => true, 'created_by' => $user->id,
+        ]);
+        DailyCollection::create(['company_id' => $company->id, 'staff_id' => $rider->id, 'date' => '2026-07-05', 'delivery_count' => 4, 'status' => 'approved']);
+
+        Sanctum::actingAs($user);
+
+        // No rate param → falls back to the company's saved rate of 150.
+        $res = $this->getJson("/api/companies/{$company->id}/hr/rider-performance?start_date=2026-07-01&end_date=2026-07-31");
+        $res->assertOk();
+        $this->assertEqualsWithDelta(150, $res->json('rate'), 0.01);
+        $row = collect($res->json('data'))->firstWhere('staff_id', $rider->id);
+        $this->assertEqualsWithDelta(600, $row['earnings'], 0.01); // 4 × 150
+    }
 }
