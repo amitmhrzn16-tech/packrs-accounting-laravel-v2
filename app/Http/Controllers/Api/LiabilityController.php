@@ -3,17 +3,32 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Account;
+use App\Models\Company;
 use App\Models\LiabilityEntry;
+use App\Services\Accounting\JournalLineDraft;
+use App\Services\Accounting\PaymentMethodAccountMapper;
+use App\Services\Accounting\PostingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 
 /**
- * Loans borrowed and general payables — liabilities the company owes, tracked
- * manually. Outstanding entries are surfaced on the Payables page. This is a
- * tracking register and does not post to the GL.
+ * Loans borrowed and general payables — liabilities the company owes.
+ * Outstanding entries surface on the Payables page. Loans are wired to the
+ * ledger: borrowing posts Dr Bank / Cr Loans Payable and repayment reverses
+ * it (best-effort — skipped if the company has no chart of accounts). Loan
+ * cash and repayments also flow through PaymentBalanceService so the
+ * bank/cash balance reflects them.
  */
 class LiabilityController extends Controller
 {
+    public function __construct(
+        private readonly PostingService $posting,
+        private readonly PaymentMethodAccountMapper $mapper,
+    ) {}
+
     public function index(Request $request, string $companyId): JsonResponse
     {
         if (! $request->user()->hasCompanyAccess($companyId)) {
@@ -57,6 +72,7 @@ class LiabilityController extends Controller
         $data = $request->validate([
             'type' => 'required|in:loan_borrowed,payable',
             'counterparty' => 'required|string|max:255',
+            'payment_method' => 'nullable|string|max:100',
             'amount' => 'required|numeric|min:0.01',
             'date' => 'required|date_format:Y-m-d',
             'due_date' => 'nullable|date_format:Y-m-d',
@@ -70,7 +86,12 @@ class LiabilityController extends Controller
 
         $entry = LiabilityEntry::create($data);
 
-        return response()->json($entry->load('createdByUser:id,name'), 201);
+        // Loans post to the ledger: Dr Bank/Cash, Cr Loans Payable.
+        if ($entry->type === 'loan_borrowed' && ! empty($entry->payment_method)) {
+            $this->postLoanBorrow($companyId, $entry, $request->user());
+        }
+
+        return response()->json($entry->fresh('createdByUser:id,name'), 201);
     }
 
     public function update(Request $request, string $companyId, string $id): JsonResponse
@@ -130,7 +151,101 @@ class LiabilityController extends Controller
             'paid_payment_method' => $data['paid_payment_method'] ?? null,
         ]);
 
+        // Repaying a loan reverses it in the ledger: Dr Loans Payable, Cr Bank/Cash.
+        if ($entry->type === 'loan_borrowed' && ! empty($entry->paid_payment_method)) {
+            $this->postLoanRepay($companyId, $entry->fresh(), $request->user());
+        }
+
         return response()->json($entry->fresh('createdByUser:id,name'));
+    }
+
+    /**
+     * Find-or-create the "Loans Payable" liability account (2150).
+     */
+    private function loansPayableAccount(Company $company): Account
+    {
+        $existing = Account::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->where('type', 'liability')
+            ->where('name_en', 'Loans Payable')
+            ->first();
+        if ($existing) {
+            return $existing;
+        }
+
+        $parent = Account::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->where('code', '2100')
+            ->first();
+
+        return Account::create([
+            'company_id' => $company->id,
+            'code' => '2150',
+            'name_en' => 'Loans Payable',
+            'type' => 'liability',
+            'subtype' => 'current_liability',
+            'normal_balance' => 'credit',
+            'parent_id' => $parent?->id,
+            'currency_id' => $company->base_currency_id,
+            'is_active' => true,
+            'is_system' => false,
+        ]);
+    }
+
+    private function postLoanBorrow(string $companyId, LiabilityEntry $entry, $user): void
+    {
+        try {
+            $company = Company::findOrFail($companyId);
+            $bank = $this->mapper->forPayment($company, $entry->payment_method);
+            $loan = $this->loansPayableAccount($company);
+            $amount = (string) $entry->amount;
+
+            $je = $this->posting->post(
+                company: $company,
+                entryDate: Carbon::parse($entry->date),
+                currencyId: $company->base_currency_id,
+                exchangeRate: '1',
+                lines: [
+                    new JournalLineDraft(accountId: $bank->id, debit: $amount, credit: '0'),
+                    new JournalLineDraft(accountId: $loan->id, debit: '0', credit: $amount),
+                ],
+                memo: "Loan borrowed — {$entry->counterparty}",
+                sourceType: 'liability_entry',
+                sourceId: null,
+                createdBy: $user,
+            );
+            $entry->update(['journal_entry_id' => $je->id]);
+        } catch (\Throwable $e) {
+            Log::warning('Loan GL posting skipped', ['id' => $entry->id, 'error' => $e->getMessage()]);
+        }
+    }
+
+    private function postLoanRepay(string $companyId, LiabilityEntry $entry, $user): void
+    {
+        try {
+            $company = Company::findOrFail($companyId);
+            $bank = $this->mapper->forPayment($company, $entry->paid_payment_method);
+            $loan = $this->loansPayableAccount($company);
+            $amount = (string) $entry->paid_amount;
+
+            $je = $this->posting->post(
+                company: $company,
+                entryDate: Carbon::parse($entry->paid_date),
+                currencyId: $company->base_currency_id,
+                exchangeRate: '1',
+                lines: [
+                    new JournalLineDraft(accountId: $loan->id, debit: $amount, credit: '0'),
+                    new JournalLineDraft(accountId: $bank->id, debit: '0', credit: $amount),
+                ],
+                memo: "Loan repayment — {$entry->counterparty}",
+                sourceType: 'liability_entry',
+                sourceId: null,
+                createdBy: $user,
+            );
+            $entry->update(['repay_journal_entry_id' => $je->id]);
+        } catch (\Throwable $e) {
+            Log::warning('Loan repayment GL posting skipped', ['id' => $entry->id, 'error' => $e->getMessage()]);
+        }
     }
 
     public function destroy(Request $request, string $companyId, string $id): JsonResponse
