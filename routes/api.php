@@ -479,6 +479,17 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::post('/creditors/{id}/cancel', [\App\Http\Controllers\Api\CreditorController::class, 'cancel'])->middleware('feature:vendors,edit');
             });
 
+            // === Loans borrowed & payables (liabilities the company owes) ===
+            Route::middleware('throttle:api-read')->group(function () {
+                Route::get('/liabilities', [\App\Http\Controllers\Api\LiabilityController::class, 'index'])->middleware('feature:payables,view');
+            });
+            Route::middleware('throttle:api-write')->group(function () {
+                Route::post('/liabilities', [\App\Http\Controllers\Api\LiabilityController::class, 'store'])->middleware('feature:payables,add');
+                Route::put('/liabilities/{id}', [\App\Http\Controllers\Api\LiabilityController::class, 'update'])->middleware('feature:payables,edit');
+                Route::delete('/liabilities/{id}', [\App\Http\Controllers\Api\LiabilityController::class, 'destroy'])->middleware('feature:payables,delete');
+                Route::post('/liabilities/{id}/repay', [\App\Http\Controllers\Api\LiabilityController::class, 'repay'])->middleware('feature:payables,edit');
+            });
+
             // === ar module (Sales / Invoices) ===
             Route::middleware('module:ar')->group(function () {
                 Route::middleware('throttle:api-read')->group(function () {
