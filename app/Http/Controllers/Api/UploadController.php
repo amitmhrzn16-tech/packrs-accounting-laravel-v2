@@ -132,21 +132,20 @@ class UploadController extends Controller
         if ($attachment->disk && $attachment->path) {
             $disk = Storage::disk($attachment->disk);
 
-            // Open the stream ourselves and validate it — Storage::response()
-            // hands a possibly-null stream (throw=>false swallows read errors,
-            // e.g. a file php-fpm can't read) to fpassthru(), which 500s. A
-            // missing/unreadable file becomes a clean 404 instead.
-            $stream = null;
+            // Serve from the absolute path via BinaryFileResponse: it reads the
+            // REAL file size (no Content-Length mismatch — a stale file_size vs
+            // the bytes on disk was 500ing), supports Range requests for the
+            // browser's PDF viewer, and never streams a null handle. A
+            // missing/unreadable file is a clean 404, not a 500.
+            $absolute = null;
             try {
-                if ($disk->exists($attachment->path)) {
-                    $stream = $disk->readStream($attachment->path);
-                }
+                $absolute = $disk->path($attachment->path);
             } catch (\Throwable $e) {
-                $stream = null;
+                $absolute = null;
             }
 
-            if (! is_resource($stream)) {
-                Log::warning('Attachment file unreadable', [
+            if (! $absolute || ! is_file($absolute) || ! is_readable($absolute)) {
+                Log::warning('Attachment file missing or unreadable', [
                     'id' => $attachment->id,
                     'disk' => $attachment->disk,
                     'path' => $attachment->path,
@@ -154,27 +153,17 @@ class UploadController extends Controller
                 abort(404);
             }
 
-            // Sanitise the download name to ASCII with no quotes/path separators
+            // Sanitise the display name to ASCII with no quotes/path separators
             // so the Content-Disposition header can't throw or be malformed.
             $name = basename(str_replace('\\', '/', (string) $attachment->file_name));
             $name = trim(str_replace(['"', "\r", "\n"], '', (string) preg_replace('/[^\x20-\x7E]/', '_', $name)));
             $name = $name !== '' ? $name : 'attachment';
 
-            $headers = [
+            return response()->file($absolute, [
                 'Content-Type' => $attachment->file_type ?: 'application/octet-stream',
                 'Content-Disposition' => 'inline; filename="' . $name . '"',
                 'X-Content-Type-Options' => 'nosniff',
-            ];
-            if ($attachment->file_size) {
-                $headers['Content-Length'] = (string) $attachment->file_size;
-            }
-
-            return response()->stream(function () use ($stream) {
-                fpassthru($stream);
-                if (is_resource($stream)) {
-                    fclose($stream);
-                }
-            }, 200, $headers);
+            ]);
         }
 
         if ($attachment->url) {
