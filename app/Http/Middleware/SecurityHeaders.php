@@ -19,10 +19,17 @@ class SecurityHeaders
 
         if (app()->environment('production')) {
             $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
-            $response->headers->set(
-                'Content-Security-Policy',
-                "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-            );
+
+            // Raw attachment downloads (a PDF/image opened in the browser's
+            // built-in viewer) must NOT carry the strict app CSP: that viewer
+            // relies on inline styles and data: fonts/images, which
+            // default-src 'self' blocks, so the file fails to render.
+            if (! $request->routeIs('attachments.download')) {
+                $response->headers->set(
+                    'Content-Security-Policy',
+                    "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+                );
+            }
         }
 
         return $response;
