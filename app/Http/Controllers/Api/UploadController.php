@@ -135,9 +135,14 @@ class UploadController extends Controller
                 abort(404);
             }
 
+            // Strip any path separators from the stored name — Symfony's
+            // Content-Disposition builder throws on a filename containing "/"
+            // or "\", which would 500 the download.
+            $name = basename(str_replace('\\', '/', (string) $attachment->file_name)) ?: 'attachment';
+
             return $disk->response(
                 $attachment->path,
-                $attachment->file_name ?: 'attachment',
+                $name,
                 ['Content-Type' => $attachment->file_type ?: 'application/octet-stream'],
                 'inline',
             );
