@@ -39,6 +39,7 @@ class Company extends Model
         'payroll_default_bonuses',
         'notification_email',
         'rider_parcel_rate',
+        'vendor_label',
     ];
 
     protected $casts = [

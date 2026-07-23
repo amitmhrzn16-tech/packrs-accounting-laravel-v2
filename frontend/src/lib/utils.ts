@@ -1,5 +1,6 @@
 import { type ClassValue, clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { ADToBS } from 'bikram-sambat-js';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -80,4 +81,29 @@ export function formatDate(dateStr: string | Date): string {
 export function formatDateInput(date: string | Date): string {
   const d = new Date(date);
   return d.toISOString().split('T')[0];
+}
+
+const NEPALI_MONTHS = [
+  'Baishakh', 'Jestha', 'Ashadh', 'Shrawan', 'Bhadra', 'Ashwin',
+  'Kartik', 'Mangsir', 'Poush', 'Magh', 'Falgun', 'Chaitra',
+];
+
+/**
+ * Bikram Sambat (Nepali miti) for a Gregorian date, e.g. "Shrawan 7, 2083".
+ * Returns '' for empty/out-of-range dates (the converter supports ~1944–2033 AD).
+ */
+export function formatDateBS(dateStr: string | Date | null | undefined): string {
+  if (!dateStr) return '';
+  try {
+    const iso =
+      typeof dateStr === 'string'
+        ? dateStr.slice(0, 10)
+        : new Date(dateStr).toISOString().slice(0, 10);
+    const bs = ADToBS(iso); // "2083-04-07"
+    const [y, m, d] = bs.split('-').map(Number);
+    if (!y || !m || !d) return '';
+    return `${NEPALI_MONTHS[m - 1]} ${d}, ${y}`;
+  } catch {
+    return '';
+  }
 }

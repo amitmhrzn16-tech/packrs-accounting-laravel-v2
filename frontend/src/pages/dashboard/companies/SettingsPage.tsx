@@ -174,6 +174,7 @@ export default function SettingsPage() {
     slack_webhook_url: '',
     notification_email: '',
     slack_modules: defaultSlackModules(),
+    vendor_label: '',
   });
   const [testingSlack, setTestingSlack] = useState(false);
 
@@ -207,6 +208,7 @@ export default function SettingsPage() {
         slack_webhook_url: data.slack_webhook_url || '',
         notification_email: data.notification_email || '',
         slack_modules: { ...defaultSlackModules(), ...(data.slack_modules ?? {}) },
+        vendor_label: data.vendor_label || '',
       });
       setDeductions(
         Array.isArray(data.payroll_default_deductions)
@@ -252,6 +254,7 @@ export default function SettingsPage() {
         slack_webhook_url: form.slack_webhook_url || null,
         slack_modules: form.slack_modules,
         notification_email: form.notification_email || null,
+        vendor_label: form.vendor_label || null,
         payroll_default_deductions: deductions
           .filter((d) => d.label.trim())
           .map((d) => ({ label: d.label, amount: parseFloat(d.amount) || 0 })),
@@ -344,6 +347,20 @@ export default function SettingsPage() {
                       onChange={(e) => setForm({ ...form, legal_name: e.target.value })}
                       placeholder="Optional"
                     />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label>Vendors label</Label>
+                    <Input
+                      value={form.vendor_label}
+                      onChange={(e) => setForm({ ...form, vendor_label: e.target.value })}
+                      placeholder="Vendors / Clients"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      What to call the vendors area for this company (e.g. "Suppliers" for retail,
+                      "Clients" for courier). Drives the sidebar menu and page title. Blank = default.
+                    </p>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
