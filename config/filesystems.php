@@ -36,6 +36,16 @@ return [
             'serve' => true,
             'throw' => false,
             'report' => false,
+            // Write files/dirs group+world readable. Without this Flysystem
+            // writes private files 0600, so php-fpm (www-data) can't read a
+            // file created by the deploy user (e.g. attachments:secure-legacy)
+            // and the download stream fails. The disk is not web-served, so
+            // access stays gated by the signed URL — these bits only let the
+            // PHP process itself read what it wrote.
+            'permissions' => [
+                'file' => ['public' => 0644, 'private' => 0644],
+                'dir' => ['public' => 0755, 'private' => 0755],
+            ],
         ],
 
         'public' => [

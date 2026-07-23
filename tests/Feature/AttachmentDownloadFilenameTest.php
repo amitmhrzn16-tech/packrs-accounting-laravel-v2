@@ -52,6 +52,34 @@ class AttachmentDownloadFilenameTest extends TestCase
         $this->get($att->resolveDownloadUrl())->assertOk();
     }
 
+    public function test_missing_file_is_404_not_500(): void
+    {
+        $this->seed([CurrencySeeder::class, PermissionSeeder::class]);
+        Storage::fake('local');
+
+        $user = User::create([
+            'name' => 'A', 'email' => 'miss@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'company_admin', 'password_changed_at' => now(),
+        ]);
+        $npr = Currency::where('code', 'NPR')->firstOrFail();
+        $company = Company::create([
+            'name' => 'C', 'base_currency_id' => $npr->id, 'currency' => 'NPR',
+            'fiscal_year_start_month' => 4, 'created_by_id' => $user->id,
+        ]);
+        CompanyUser::create(['company_id' => $company->id, 'user_id' => $user->id, 'role' => 'company_admin']);
+
+        // Row points at a file that isn't on disk.
+        $att = Attachment::create([
+            'entity_type' => 'x', 'entity_id' => '1', 'company_id' => $company->id,
+            'disk' => 'local', 'path' => 'attachments/gone.pdf',
+            'file_name' => 'gone.pdf', 'file_type' => 'application/pdf', 'file_size' => 3,
+            'created_by_id' => $user->id,
+        ]);
+
+        $this->get($att->resolveDownloadUrl())->assertNotFound();
+    }
+
     public static function filenames(): array
     {
         return [
