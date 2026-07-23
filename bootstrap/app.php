@@ -96,8 +96,11 @@ return Application::configure(basePath: dirname(__DIR__))
             Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip())
         );
 
+        // Reports are heavier than plain reads, but the master dashboard loads
+        // one per company, so 10/min throttled multi-company users. 60/min per
+        // user leaves ample headroom while still bounding abuse.
         RateLimiter::for('reports', fn (Request $request) =>
-            Limit::perMinute(10)->by(optional($request->user())->id ?: $request->ip())
+            Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip())
         );
     })
     ->create();
