@@ -126,6 +126,11 @@ jobs:
             # — a hiccup here must never abort the deploy.
             php artisan attachments:secure-legacy || true
 
+            # Files written by this deploy user (e.g. by secure-legacy) default
+            # to 0600, which php-fpm (www-data) can't read — attachment
+            # downloads then 500. Make private storage readable by the web user.
+            chmod -R u+rwX,go+rX storage/app/private 2>/dev/null || true
+
             php artisan optimize:clear
             php artisan config:cache
             php artisan view:cache

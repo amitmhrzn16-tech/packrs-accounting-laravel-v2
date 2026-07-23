@@ -133,6 +133,18 @@ export default function TransactionsPage() {
     [transactions, page, perPage],
   );
 
+  // Totals over the whole filtered set (not just the current page).
+  const totals = useMemo(() => {
+    let income = 0;
+    let expense = 0;
+    for (const t of transactions) {
+      const amt = Number(t.amount ?? 0);
+      if (t.type === 'income') income += amt;
+      else if (t.type === 'expense') expense += amt;
+    }
+    return { income, expense, net: income - expense, count: transactions.length };
+  }, [transactions]);
+
   async function loadData() {
     try {
       setIsLoading(true);
@@ -364,6 +376,36 @@ export default function TransactionsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Totals bar (whole filtered set) */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-lg border bg-card p-3">
+          <p className="text-xs text-muted-foreground">Total Income</p>
+          <p className="mt-1 text-lg font-bold tabular-nums text-emerald-600">
+            {formatCurrency(totals.income)}
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-3">
+          <p className="text-xs text-muted-foreground">Total Expenses</p>
+          <p className="mt-1 text-lg font-bold tabular-nums text-red-600">
+            {formatCurrency(totals.expense)}
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-3">
+          <p className="text-xs text-muted-foreground">Net</p>
+          <p
+            className={`mt-1 text-lg font-bold tabular-nums ${
+              totals.net >= 0 ? 'text-emerald-600' : 'text-red-600'
+            }`}
+          >
+            {formatCurrency(totals.net)}
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-3">
+          <p className="text-xs text-muted-foreground">Entries</p>
+          <p className="mt-1 text-lg font-bold tabular-nums">{totals.count}</p>
+        </div>
+      </div>
 
       {/* List */}
       <Card>

@@ -9,6 +9,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -131,21 +132,49 @@ class UploadController extends Controller
         if ($attachment->disk && $attachment->path) {
             $disk = Storage::disk($attachment->disk);
 
-            if (! $disk->exists($attachment->path)) {
+            // Open the stream ourselves and validate it — Storage::response()
+            // hands a possibly-null stream (throw=>false swallows read errors,
+            // e.g. a file php-fpm can't read) to fpassthru(), which 500s. A
+            // missing/unreadable file becomes a clean 404 instead.
+            $stream = null;
+            try {
+                if ($disk->exists($attachment->path)) {
+                    $stream = $disk->readStream($attachment->path);
+                }
+            } catch (\Throwable $e) {
+                $stream = null;
+            }
+
+            if (! is_resource($stream)) {
+                Log::warning('Attachment file unreadable', [
+                    'id' => $attachment->id,
+                    'disk' => $attachment->disk,
+                    'path' => $attachment->path,
+                ]);
                 abort(404);
             }
 
-            // Strip any path separators from the stored name — Symfony's
-            // Content-Disposition builder throws on a filename containing "/"
-            // or "\", which would 500 the download.
-            $name = basename(str_replace('\\', '/', (string) $attachment->file_name)) ?: 'attachment';
+            // Sanitise the download name to ASCII with no quotes/path separators
+            // so the Content-Disposition header can't throw or be malformed.
+            $name = basename(str_replace('\\', '/', (string) $attachment->file_name));
+            $name = trim(str_replace(['"', "\r", "\n"], '', (string) preg_replace('/[^\x20-\x7E]/', '_', $name)));
+            $name = $name !== '' ? $name : 'attachment';
 
-            return $disk->response(
-                $attachment->path,
-                $name,
-                ['Content-Type' => $attachment->file_type ?: 'application/octet-stream'],
-                'inline',
-            );
+            $headers = [
+                'Content-Type' => $attachment->file_type ?: 'application/octet-stream',
+                'Content-Disposition' => 'inline; filename="' . $name . '"',
+                'X-Content-Type-Options' => 'nosniff',
+            ];
+            if ($attachment->file_size) {
+                $headers['Content-Length'] = (string) $attachment->file_size;
+            }
+
+            return response()->stream(function () use ($stream) {
+                fpassthru($stream);
+                if (is_resource($stream)) {
+                    fclose($stream);
+                }
+            }, 200, $headers);
         }
 
         if ($attachment->url) {
