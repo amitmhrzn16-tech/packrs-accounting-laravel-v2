@@ -253,6 +253,19 @@ export default function StaffReportPage() {
       .sort((a, b) => b.totalIn - a.totalIn || b.delivered - a.delivered);
   }, [riders, collections, range]);
 
+  // Advances per staff — given within range, and total still outstanding.
+  const advancesByStaff = useMemo(() => {
+    const map = new Map<string, { given: number; outstanding: number }>();
+    for (const a of advances) {
+      const sid = String(a.staff_id);
+      const slot = map.get(sid) ?? { given: 0, outstanding: 0 };
+      if (inRange(a.date, range.start, range.end)) slot.given += Number(a.amount ?? 0);
+      slot.outstanding += Number(a.remaining ?? 0);
+      map.set(sid, slot);
+    }
+    return map;
+  }, [advances, range]);
+
   // ─── Staff (non-rider) performance ───────────────────────────────
   const staffPerf = useMemo(() => {
     const map = new Map<string, {
@@ -530,6 +543,8 @@ export default function StaffReportPage() {
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Expenses</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Salary</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Advances</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Outstanding</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status mix</th>
                   </tr>
                 </thead>
@@ -549,6 +564,8 @@ export default function StaffReportPage() {
                       <td className="py-2 px-3 text-right tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.expenses ?? 0)}</td>
                       <td className="py-2 px-3 text-right tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.salary ?? 0)}</td>
                       <td className={`py-2 px-3 text-right tabular-nums font-semibold ${(riderPerf[r.staff.id]?.net ?? 0) < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{formatCurrency(riderPerf[r.staff.id]?.net ?? 0)}</td>
+                      <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(advancesByStaff.get(r.staff.id)?.given ?? 0)}</td>
+                      <td className={`py-2 px-3 text-right tabular-nums ${(advancesByStaff.get(r.staff.id)?.outstanding ?? 0) > 0 ? 'text-amber-700 font-semibold' : 'text-muted-foreground'}`}>{formatCurrency(advancesByStaff.get(r.staff.id)?.outstanding ?? 0)}</td>
                       <td className="py-2 px-3 text-xs">
                         {r.approved > 0 && <Badge className="mr-1">{r.approved} ok</Badge>}
                         {r.pending > 0 && <Badge variant="secondary" className="mr-1">{r.pending} pen</Badge>}
@@ -583,6 +600,8 @@ export default function StaffReportPage() {
                     <span>Expenses: <span className="tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.expenses ?? 0)}</span></span>
                     <span>Salary: <span className="tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.salary ?? 0)}</span></span>
                     <span>Net: <span className={`tabular-nums font-semibold ${(riderPerf[r.staff.id]?.net ?? 0) < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{formatCurrency(riderPerf[r.staff.id]?.net ?? 0)}</span></span>
+                    <span>Advances: <span className="tabular-nums">{formatCurrency(advancesByStaff.get(r.staff.id)?.given ?? 0)}</span></span>
+                    <span>Outstanding: <span className={`tabular-nums ${(advancesByStaff.get(r.staff.id)?.outstanding ?? 0) > 0 ? 'text-amber-700 font-semibold' : ''}`}>{formatCurrency(advancesByStaff.get(r.staff.id)?.outstanding ?? 0)}</span></span>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-1 border-t pt-2 text-xs">
                     <span className="mr-1 text-muted-foreground">Status mix:</span>
