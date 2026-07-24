@@ -94,6 +94,7 @@ export default function TypedTransactionsPage({ type }: Props) {
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
   const [vehicleList, setVehicleList] = useState<VehicleOption[]>([]);
   const [staffFilter, setStaffFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
@@ -203,7 +204,7 @@ export default function TypedTransactionsPage({ type }: Props) {
 
   useEffect(() => {
     loadData();
-  }, [companyId, type, debouncedSearch, staffFilter, startDate, endDate]);
+  }, [companyId, type, debouncedSearch, staffFilter, categoryFilter, startDate, endDate]);
 
   async function loadData() {
     try {
@@ -211,6 +212,7 @@ export default function TypedTransactionsPage({ type }: Props) {
       const params: Record<string, string> = { type };
       if (debouncedSearch) params.search = debouncedSearch;
       if (staffFilter !== 'all') params.staff_id = staffFilter;
+      if (categoryFilter !== 'all') params.category_id = categoryFilter;
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
       const [txRows, catRows, staffRows, assetRows] = await Promise.all([
@@ -475,7 +477,7 @@ export default function TypedTransactionsPage({ type }: Props) {
 
       <Card>
         <CardContent className="pt-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="relative md:col-span-2">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
@@ -492,6 +494,15 @@ export default function TypedTransactionsPage({ type }: Props) {
               options={[
                 { value: 'all', label: 'All Staff / Riders' },
                 ...staffList.map((s) => ({ value: String(s.id), label: s.name })),
+              ]}
+            />
+            <Combobox
+              value={categoryFilter}
+              onChange={setCategoryFilter}
+              placeholder="Category..."
+              options={[
+                { value: 'all', label: 'All Categories' },
+                ...categories.map((c) => ({ value: String(c.id), label: c.name })),
               ]}
             />
           </div>
