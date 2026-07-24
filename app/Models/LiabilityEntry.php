@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class LiabilityEntry extends Model
 {
@@ -41,5 +42,10 @@ class LiabilityEntry extends Model
     public function createdByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function repayments(): HasMany
+    {
+        return $this->hasMany(LiabilityRepayment::class, 'liability_entry_id');
     }
 }

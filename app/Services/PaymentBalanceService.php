@@ -186,11 +186,12 @@ class PaymentBalanceService
             ->where('payment_method', $methodKey)
             ->sum('amount');
 
-        $liabilityRepaid = (float) DB::table('liability_entries')
+        // Each (partial) repayment takes cash out of the method it was paid
+        // from — read the child rows so a split settlement debits each channel.
+        $liabilityRepaid = (float) DB::table('liability_repayments')
             ->where('company_id', $companyId)
-            ->where('status', 'paid')
-            ->where('paid_payment_method', $methodKey)
-            ->sum('paid_amount');
+            ->where('payment_method', $methodKey)
+            ->sum('amount');
 
         $approved = (float) $pm->opening_balance + $income + $codCollection + $dailyCashIn + $contraIn + $loanIn
             - $expense - $dailyCashOut - $codCompleted - $advances - $salary - $contraOut - $liabilityRepaid;
