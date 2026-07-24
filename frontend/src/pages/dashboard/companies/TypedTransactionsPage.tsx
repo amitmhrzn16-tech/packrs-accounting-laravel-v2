@@ -416,6 +416,22 @@ export default function TypedTransactionsPage({ type }: Props) {
   const approvedCount = transactions.filter((t) => t.status === 'approved').length;
   const pendingCount = transactions.filter((t) => (t.status ?? 'pending') === 'pending').length;
 
+  // Breakdown of the currently-loaded (filtered) entries by category, largest
+  // first — resolves the name from the embedded category, falling back to the
+  // loaded categories list by id.
+  const byCategory = useMemo(() => {
+    const catById = new Map(categories.map((c) => [String(c.id), c.name]));
+    const map = new Map<string, { name: string; amount: number; count: number }>();
+    for (const t of transactions) {
+      const name = categoryName(t.category) || catById.get(String(t.category_id)) || 'Uncategorised';
+      const slot = map.get(name) ?? { name, amount: 0, count: 0 };
+      slot.amount += Number(t.amount ?? 0);
+      slot.count += 1;
+      map.set(name, slot);
+    }
+    return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
+  }, [transactions, categories]);
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
@@ -567,6 +583,44 @@ export default function TypedTransactionsPage({ type }: Props) {
           </div>
         </CardContent>
       </Card>
+
+      {!isLoading && byCategory.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">By category</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2">
+              {byCategory.map((c) => {
+                const share = total > 0 ? c.amount / total : 0;
+                return (
+                  <div key={c.name} className="space-y-1">
+                    <div className="flex items-center justify-between gap-3 text-sm">
+                      <span className="min-w-0 truncate font-medium capitalize">{c.name}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {formatCurrency(c.amount)}
+                        <span className="ml-2 text-xs text-muted-foreground">
+                          {(share * 100).toFixed(1)}% · {c.count}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={`h-full rounded-full ${isIncome ? 'bg-emerald-500' : 'bg-red-500'}`}
+                        style={{ width: `${Math.max(share * 100, 1)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="flex items-center justify-between border-t pt-2 text-sm font-semibold">
+                <span>Total</span>
+                <span className="tabular-nums">{formatCurrency(total)}</span>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>
