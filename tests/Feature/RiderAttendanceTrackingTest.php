@@ -112,14 +112,29 @@ class RiderAttendanceTrackingTest extends TestCase
     {
         $resp = $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => [
             ['lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8],
-            // Poor accuracy fix — recorded but no distance credit.
+            // Poor accuracy fix — dropped entirely (not recorded, no credit).
             ['lat' => 27.7180, 'lng' => 85.3250, 'accuracy' => 500],
-            // Teleport (~hundreds of km) — glitch, no credit.
+            // Teleport (~hundreds of km) — glitch, no distance credit.
             ['lat' => 28.5000, 'lng' => 84.0000, 'accuracy' => 5],
         ]]);
 
         $resp->assertOk();
         $this->assertEqualsWithDelta(0.0, (float) $resp->json('distance_km'), 0.001);
+    }
+
+    public function test_low_accuracy_fix_is_dropped_and_does_not_move_marker(): void
+    {
+        $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => [
+            ['lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8],   // good fix
+            ['lat' => 27.9000, 'lng' => 85.5000, 'accuracy' => 800], // noisy fix, far away — must be dropped
+        ]])->assertOk();
+
+        // Only the accurate fix is stored; the live marker stays on it, not the
+        // noisy one.
+        $this->assertDatabaseCount('rider_location_pings', 1);
+        $att = \App\Models\Attendance::where('staff_id', $this->staff->id)->firstOrFail();
+        $this->assertEqualsWithDelta(27.7172, (float) $att->last_lat, 0.0001);
+        $this->assertEqualsWithDelta(85.3240, (float) $att->last_lng, 0.0001);
     }
 
     public function test_admin_live_locations_feed_lists_active_riders(): void
