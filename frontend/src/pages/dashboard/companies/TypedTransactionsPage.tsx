@@ -167,6 +167,40 @@ export default function TypedTransactionsPage({ type }: Props) {
   const [form, setForm] = useState(emptyForm);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
 
+  // "Settle a loan/payable" mode — expense-only. When on, the entry is
+  // recorded as a repayment against an outstanding liability (reducing its
+  // balance and drawing down the chosen payment method) instead of a P&L
+  // expense, so cash isn't deducted twice.
+  const canSettleLoan = type === 'expense';
+  const [settleLoan, setSettleLoan] = useState(false);
+  const [loans, setLoans] = useState<any[]>([]);
+  const [settleLoanId, setSettleLoanId] = useState('');
+  const selectedLoan = loans.find((l) => String(l.id) === settleLoanId);
+  const loanOutstanding = selectedLoan
+    ? Number(selectedLoan.amount) - Number(selectedLoan.paid_amount ?? 0)
+    : 0;
+
+  async function loadLoans() {
+    try {
+      const rows = await fetchAllPages<any>(`/companies/${companyId}/liabilities`, {
+        status: 'outstanding',
+        per_page: '100',
+      });
+      setLoans(rows);
+    } catch {
+      setLoans([]);
+    }
+  }
+
+  function onSelectLoan(id: string) {
+    setSettleLoanId(id);
+    const l = loans.find((x) => String(x.id) === id);
+    if (l) {
+      const outstanding = Number(l.amount) - Number(l.paid_amount ?? 0);
+      setForm((f) => ({ ...f, amount: outstanding > 0 ? String(outstanding) : '' }));
+    }
+  }
+
   useEffect(() => {
     loadData();
   }, [companyId, type, debouncedSearch, staffFilter, startDate, endDate]);
@@ -208,11 +242,16 @@ export default function TypedTransactionsPage({ type }: Props) {
     setEditingId(null);
     setForm({ ...emptyForm, date: today() });
     setPendingFiles([]);
+    setSettleLoan(false);
+    setSettleLoanId('');
     setModalOpen(true);
+    if (canSettleLoan) loadLoans();
   }
 
   function openEdit(t: Transaction) {
     setEditingId(t.id);
+    setSettleLoan(false);
+    setSettleLoanId('');
     setForm({
       amount: String(t.amount),
       date: t.date?.split('T')[0] ?? today(),
@@ -229,6 +268,40 @@ export default function TypedTransactionsPage({ type }: Props) {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+
+    // Loan/payable settlement path: record a repayment, not an expense.
+    if (settleLoan) {
+      const amt = parseFloat(form.amount);
+      if (!settleLoanId) {
+        toast.error('Select a loan or payable to settle');
+        return;
+      }
+      if (!amt || amt <= 0) {
+        toast.error('Enter an amount to pay');
+        return;
+      }
+      if (amt > loanOutstanding + 0.001) {
+        toast.error(`Amount exceeds the ${formatCurrency(loanOutstanding)} still outstanding`);
+        return;
+      }
+      try {
+        setSaving(true);
+        await api.post(`/companies/${companyId}/liabilities/${settleLoanId}/repay`, {
+          paid_amount: amt,
+          paid_date: form.date,
+          paid_payment_method: form.payment_method,
+        });
+        toast.success('Loan payment recorded');
+        setModalOpen(false);
+        await Promise.all([loadData(), loadLoans()]);
+      } catch (err: any) {
+        toast.error(err?.response?.data?.message || 'Failed to record payment');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     if (!form.amount || !form.category_id) {
       toast.error('Amount and category are required');
       return;
@@ -769,6 +842,50 @@ export default function TypedTransactionsPage({ type }: Props) {
             </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-4">
+            {canSettleLoan && !editingId && (
+              <div className="rounded-md border border-dashed p-3 space-y-3">
+                <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded border-input"
+                    checked={settleLoan}
+                    onChange={(e) => {
+                      setSettleLoan(e.target.checked);
+                      if (!e.target.checked) setSettleLoanId('');
+                    }}
+                  />
+                  Settle a loan / payable instead
+                </label>
+                {settleLoan && (
+                  <div className="space-y-2">
+                    <Label>Loan / payable to settle</Label>
+                    <Select value={settleLoanId} onValueChange={onSelectLoan}>
+                      <SelectTrigger>
+                        <SelectValue placeholder={loans.length ? 'Select an outstanding entry' : 'No outstanding loans/payables'} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {loans.map((l) => {
+                          const out = Number(l.amount) - Number(l.paid_amount ?? 0);
+                          return (
+                            <SelectItem key={l.id} value={String(l.id)}>
+                              {l.counterparty} — {formatCurrency(out)} outstanding
+                              {l.type === 'loan_borrowed' ? ' (loan)' : ' (payable)'}
+                            </SelectItem>
+                          );
+                        })}
+                      </SelectContent>
+                    </Select>
+                    {selectedLoan && (
+                      <p className="text-xs text-muted-foreground">
+                        {formatCurrency(loanOutstanding)} still outstanding. The amount below is
+                        paid from the selected method and reduces this balance — it is not
+                        counted as an expense.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label>Date</Label>
@@ -794,32 +911,36 @@ export default function TypedTransactionsPage({ type }: Props) {
                 />
               </div>
             </div>
+            {!settleLoan && (
+              <div className="space-y-2">
+                <Label>Category</Label>
+                <Select
+                  value={form.category_id}
+                  onValueChange={(v) => setForm({ ...form, category_id: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {categories.map((c) => (
+                      <SelectItem key={c.id} value={String(c.id)}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="space-y-2">
-              <Label>Category</Label>
-              <Select
-                value={form.category_id}
-                onValueChange={(v) => setForm({ ...form, category_id: v })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select category" />
-                </SelectTrigger>
-                <SelectContent>
-                  {categories.map((c) => (
-                    <SelectItem key={c.id} value={String(c.id)}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Payment Method</Label>
+              <Label>{settleLoan ? 'Paid from' : 'Payment Method'}</Label>
               <PaymentMethodSelect
                 companyId={companyId}
                 value={form.payment_method}
                 onChange={(v) => setForm({ ...form, payment_method: v })}
               />
             </div>
+            {!settleLoan && (
+            <>
             <div className="space-y-2">
               <Label>Particulars</Label>
               <Textarea
@@ -878,6 +999,8 @@ export default function TypedTransactionsPage({ type }: Props) {
               pendingFiles={pendingFiles}
               onPendingChange={setPendingFiles}
             />
+            </>
+            )}
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -888,7 +1011,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                 Cancel
               </Button>
               <Button type="submit" disabled={saving}>
-                {saving ? 'Saving...' : editingId ? 'Update' : 'Create'}
+                {saving ? 'Saving...' : settleLoan ? 'Record payment' : editingId ? 'Update' : 'Create'}
               </Button>
             </div>
           </form>

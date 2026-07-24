@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Account;
 use App\Models\Company;
 use App\Models\LiabilityEntry;
+use App\Models\LiabilityRepayment;
 use App\Services\Accounting\JournalLineDraft;
 use App\Services\Accounting\PaymentMethodAccountMapper;
 use App\Services\Accounting\PostingService;
@@ -123,8 +124,12 @@ class LiabilityController extends Controller
     }
 
     /**
-     * Mark a liability settled (repaid). Records the payment side for the record;
-     * cash movements are recorded separately in the ledger.
+     * Record a repayment against a liability. Payments may be partial: the
+     * amount is capped at what's still outstanding, accumulates onto the
+     * entry's paid_amount, and the entry only flips to "paid" once fully
+     * settled. Each payment is stored as its own liability_repayments row (so
+     * a repayment split across cash/bank attributes each part correctly) and,
+     * for loans, posts Dr Loans Payable / Cr Bank-Cash to the ledger.
      */
     public function repay(Request $request, string $companyId, string $id): JsonResponse
     {
@@ -138,22 +143,43 @@ class LiabilityController extends Controller
             return response()->json(['message' => 'Only outstanding entries can be settled.'], 422);
         }
 
+        $alreadyPaid = round((float) ($entry->paid_amount ?? 0), 2);
+        $outstanding = round((float) $entry->amount - $alreadyPaid, 2);
+
+        if ($outstanding <= 0) {
+            return response()->json(['message' => 'This entry is already fully settled.'], 422);
+        }
+
         $data = $request->validate([
-            'paid_amount' => 'required|numeric|min:0.01',
+            'paid_amount' => 'required|numeric|min:0.01|max:' . $outstanding,
             'paid_date' => 'required|date_format:Y-m-d',
             'paid_payment_method' => 'nullable|string|max:100',
         ]);
 
+        $thisPayment = round((float) $data['paid_amount'], 2);
+        $newPaid = round($alreadyPaid + $thisPayment, 2);
+        $fullySettled = $newPaid >= round((float) $entry->amount, 2);
+
+        $repayment = LiabilityRepayment::create([
+            'company_id' => $companyId,
+            'liability_entry_id' => $entry->id,
+            'amount' => $thisPayment,
+            'paid_date' => $data['paid_date'],
+            'payment_method' => $data['paid_payment_method'] ?? null,
+            'created_by' => $request->user()->id,
+        ]);
+
         $entry->update([
-            'status' => 'paid',
-            'paid_amount' => $data['paid_amount'],
+            'status' => $fullySettled ? 'paid' : 'outstanding',
+            'paid_amount' => $newPaid,
             'paid_date' => $data['paid_date'],
             'paid_payment_method' => $data['paid_payment_method'] ?? null,
         ]);
 
-        // Repaying a loan reverses it in the ledger: Dr Loans Payable, Cr Bank/Cash.
-        if ($entry->type === 'loan_borrowed' && ! empty($entry->paid_payment_method)) {
-            $this->postLoanRepay($companyId, $entry->fresh(), $request->user());
+        // Repaying a loan reverses that portion in the ledger: Dr Loans Payable,
+        // Cr Bank/Cash — for this payment's amount only.
+        if ($entry->type === 'loan_borrowed' && ! empty($repayment->payment_method)) {
+            $this->postLoanRepay($companyId, $entry->fresh(), $request->user(), $repayment);
         }
 
         return response()->json($entry->fresh('createdByUser:id,name'));
@@ -220,17 +246,17 @@ class LiabilityController extends Controller
         }
     }
 
-    private function postLoanRepay(string $companyId, LiabilityEntry $entry, $user): void
+    private function postLoanRepay(string $companyId, LiabilityEntry $entry, $user, LiabilityRepayment $repayment): void
     {
         try {
             $company = Company::findOrFail($companyId);
-            $bank = $this->mapper->forPayment($company, $entry->paid_payment_method);
+            $bank = $this->mapper->forPayment($company, $repayment->payment_method);
             $loan = $this->loansPayableAccount($company);
-            $amount = (string) $entry->paid_amount;
+            $amount = (string) $repayment->amount;
 
             $je = $this->posting->post(
                 company: $company,
-                entryDate: Carbon::parse($entry->paid_date),
+                entryDate: Carbon::parse($repayment->paid_date),
                 currencyId: $company->base_currency_id,
                 exchangeRate: '1',
                 lines: [
@@ -242,6 +268,7 @@ class LiabilityController extends Controller
                 sourceId: null,
                 createdBy: $user,
             );
+            $repayment->update(['journal_entry_id' => $je->id]);
             $entry->update(['repay_journal_entry_id' => $je->id]);
         } catch (\Throwable $e) {
             Log::warning('Loan repayment GL posting skipped', ['id' => $entry->id, 'error' => $e->getMessage()]);

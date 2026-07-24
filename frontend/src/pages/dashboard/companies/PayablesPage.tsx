@@ -41,6 +41,8 @@ interface PayableRow {
   category: string;
   paymentMethod: string;
   amount: number;
+  /** Amount already repaid (liabilities only) — outstanding = amount − paidAmount. */
+  paidAmount?: number;
   status: string;
   createdBy: string;
   module: string;
@@ -131,7 +133,7 @@ export default function PayablesPage() {
     }
   }
 
-  const [repayFor, setRepayFor] = useState<{ id: string; label: string } | null>(null);
+  const [repayFor, setRepayFor] = useState<{ id: string; label: string; outstanding: number } | null>(null);
   const [repayForm, setRepayForm] = useState({
     paid_amount: '',
     paid_date: new Date().toISOString().slice(0, 10),
@@ -139,12 +141,13 @@ export default function PayablesPage() {
   });
 
   function openRepay(row: PayableRow) {
+    const outstanding = Math.max(0, row.amount - (row.paidAmount ?? 0));
     setRepayForm({
-      paid_amount: String(row.amount),
+      paid_amount: String(outstanding),
       paid_date: new Date().toISOString().slice(0, 10),
       paid_payment_method: 'cash',
     });
-    setRepayFor({ id: row.id.split(':')[1], label: `${row.sourceLabel} — ${row.vendor}` });
+    setRepayFor({ id: row.id.split(':')[1], label: `${row.sourceLabel} — ${row.vendor}`, outstanding });
   }
 
   async function settleLiability() {
@@ -225,6 +228,7 @@ export default function PayablesPage() {
           category: li.type === 'loan_borrowed' ? 'Loan' : 'Payable',
           paymentMethod: '—',
           amount: Number(li.amount ?? 0),
+          paidAmount: Number(li.paid_amount ?? 0),
           status: li.due_date ? `due ${formatDate(li.due_date)}` : 'outstanding',
           createdBy: li.created_by_user?.name ?? '',
           module: 'payables',
@@ -770,6 +774,12 @@ export default function PayablesPage() {
             <DialogTitle>Settle — {repayFor?.label}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3">
+            {repayFor && (
+              <p className="text-sm text-muted-foreground">
+                {formatCurrency(repayFor.outstanding)} outstanding. Pay part or all — the balance
+                stays open until fully settled.
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label>Amount paid</Label>
@@ -777,6 +787,7 @@ export default function PayablesPage() {
                   type="number"
                   step="0.01"
                   min="0"
+                  max={repayFor?.outstanding}
                   value={repayForm.paid_amount}
                   onChange={(e) => setRepayForm({ ...repayForm, paid_amount: e.target.value })}
                 />
