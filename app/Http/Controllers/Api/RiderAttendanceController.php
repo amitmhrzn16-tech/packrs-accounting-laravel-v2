@@ -128,16 +128,24 @@ class RiderAttendanceController extends Controller
             $lat = (float) $p['lat'];
             $lng = (float) $p['lng'];
             $accuracy = isset($p['accuracy']) ? (float) $p['accuracy'] : null;
+
+            // Drop low-accuracy fixes entirely. A 500m+ fix (wifi/cell, indoors)
+            // would jump the live marker and the trail to a wrong location —
+            // it was already excluded from the odometer, but not from the
+            // displayed position/route, which read raw fixes. Null accuracy
+            // (some native fixes report none) is trusted.
+            if ($accuracy !== null && $accuracy > self::MAX_ACCURACY_M) {
+                continue;
+            }
+
             $recordedAt = ! empty($p['recorded_at']) ? Carbon::parse($p['recorded_at']) : $now;
 
             $seg = 0.0;
             if ($lastLat !== null && $lastLng !== null) {
                 $hop = GeoDistance::haversineKm($lastLat, $lastLng, $lat, $lng);
-                // Credit the leg only for a decent fix and a believable hop —
-                // this keeps stationary GPS jitter and teleport glitches out of
-                // the odometer.
-                $goodFix = $accuracy === null || $accuracy <= self::MAX_ACCURACY_M;
-                if ($goodFix && $hop <= self::MAX_SEGMENT_KM) {
+                // Ignore an implausible teleport in the odometer (but still let
+                // position advance so tracking recovers after a real gap).
+                if ($hop <= self::MAX_SEGMENT_KM) {
                     $seg = $hop;
                 }
             }
