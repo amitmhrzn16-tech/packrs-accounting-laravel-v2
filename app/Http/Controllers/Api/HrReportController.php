@@ -22,8 +22,9 @@ class HrReportController extends Controller
      *   earnings = delivered parcels (approved daily_collections.delivery_count) × rate
      *   net      = earnings − rider expenses (approved expense txns) − rider salary
      *
-     * `rate` defaults to 100/parcel; salary is matched by month ("YYYY-MM")
-     * within the range. Rows are ranked by net descending.
+     * `rate` defaults to 100/parcel; salary is matched by pay period overlap
+     * with the range (month string as a legacy fallback). Rows ranked by net
+     * descending.
      */
     public function riderPerformance(Request $request, string $companyId): JsonResponse
     {
@@ -69,11 +70,27 @@ class HrReportController extends Controller
             ->groupBy('staff_id')
             ->pluck('total', 'staff_id');
 
-        // Rider salary — non-cancelled runs whose month falls in the range.
+        // Rider salary — non-cancelled runs whose pay PERIOD overlaps the range.
+        // Matching only the "YYYY-MM" month string missed (or misdated) any
+        // salary whose period straddles into the window but whose month label
+        // differs, so an edited/period-based run wouldn't show. Falls back to
+        // the legacy `month` field for rows without a period. Mirrors the salary
+        // ledger board's matching below.
+        $startMonth = substr($start, 0, 7);
+        $endMonth = substr($end, 0, 7);
         $salaries = DB::table('salary_payments')
             ->where('company_id', $companyId)
             ->where('status', '!=', 'cancelled')
-            ->whereBetween('month', [substr($start, 0, 7), substr($end, 0, 7)])
+            ->where(function ($q) use ($start, $end, $startMonth, $endMonth) {
+                $q->where(function ($q2) use ($start, $end) {
+                    $q2->whereNotNull('period_start')
+                        ->where('period_start', '<=', $end)
+                        ->where('period_end', '>=', $start);
+                })->orWhere(function ($q2) use ($startMonth, $endMonth) {
+                    $q2->whereNull('period_start')
+                        ->whereBetween('month', [$startMonth, $endMonth]);
+                });
+            })
             ->select('staff_id', DB::raw('SUM(net_amount) as total'))
             ->groupBy('staff_id')
             ->pluck('total', 'staff_id');
