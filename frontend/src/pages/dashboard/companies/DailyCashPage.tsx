@@ -103,6 +103,10 @@ export default function DailyCashPage() {
     status: 'all',
   });
   const [rangeMode, setRangeMode] = useState(false);
+  // Category is filtered client-side (entries can carry per-line categories, so
+  // there's no single server column to filter on) — kept out of `filters` so it
+  // doesn't trigger a refetch.
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
 
@@ -112,11 +116,30 @@ export default function DailyCashPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [filters, perPage]);
+  }, [filters, categoryFilter, perPage]);
+
+  // Every category present in the loaded entries (row-level or per-line).
+  function rowCategories(d: DailyCash): string[] {
+    if (Array.isArray(d.lines) && d.lines.length > 0) {
+      return d.lines.map((l) => String(l.category ?? d.category ?? 'uncategorised'));
+    }
+    return [String(d.category ?? 'uncategorised')];
+  }
+
+  const categoryOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of entries) rowCategories(d).forEach((c) => set.add(c));
+    return Array.from(set).sort();
+  }, [entries]);
+
+  const visibleEntries = useMemo(() => {
+    if (categoryFilter === 'all') return entries;
+    return entries.filter((d) => rowCategories(d).includes(categoryFilter));
+  }, [entries, categoryFilter]);
 
   const pageRows = useMemo(
-    () => entries.slice((page - 1) * perPage, page * perPage),
-    [entries, page, perPage],
+    () => visibleEntries.slice((page - 1) * perPage, page * perPage),
+    [visibleEntries, page, perPage],
   );
 
   // Per-row breakdown by payment method (derived from line items, falling
@@ -138,18 +161,18 @@ export default function DailyCashPage() {
   // Columns shown follow the methods that actually appear in the data.
   const methodColumns = useMemo(() => {
     const set = new Set<string>();
-    for (const d of entries) Object.keys(rowMethodTotals(d)).forEach((m) => set.add(m));
+    for (const d of visibleEntries) Object.keys(rowMethodTotals(d)).forEach((m) => set.add(m));
     return Array.from(set).sort();
-  }, [entries]);
+  }, [visibleEntries]);
 
   const totalsByMethod = useMemo(() => {
     const totals: Record<string, number> = {};
-    for (const d of entries) {
+    for (const d of visibleEntries) {
       const t = rowMethodTotals(d);
       for (const [m, v] of Object.entries(t)) totals[m] = (totals[m] ?? 0) + v;
     }
     return totals;
-  }, [entries]);
+  }, [visibleEntries]);
 
   function methodLabel(key: string): string {
     return key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ');
@@ -389,6 +412,18 @@ export default function DailyCashPage() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="space-y-2">
+              <Label>Category</Label>
+              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All categories</SelectItem>
+                  {categoryOptions.map((c) => (
+                    <SelectItem key={c} value={c}>{methodLabel(c)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -404,7 +439,7 @@ export default function DailyCashPage() {
             <div className="space-y-2">
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
-          ) : entries.length === 0 ? (
+          ) : visibleEntries.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">No entries</p>
           ) : (
             <>
@@ -496,7 +531,7 @@ export default function DailyCashPage() {
                 <tfoot>
                   <tr className="border-t-2 bg-muted/40 font-semibold">
                     <td className="py-3 px-3" colSpan={3}>
-                      Total — {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+                      Total — {visibleEntries.length} {visibleEntries.length === 1 ? 'entry' : 'entries'}
                     </td>
                     {methodColumns.map((m) => (
                       <td key={m} className="py-3 px-3 text-right tabular-nums">
@@ -504,7 +539,7 @@ export default function DailyCashPage() {
                       </td>
                     ))}
                     <td className="py-3 px-3 text-right">
-                      {formatCurrency(entries.reduce((s, d) => s + Number(d.amount ?? 0), 0))}
+                      {formatCurrency(visibleEntries.reduce((s, d) => s + Number(d.amount ?? 0), 0))}
                     </td>
                     <td className="py-3 px-3" colSpan={2} />
                   </tr>
@@ -581,10 +616,10 @@ export default function DailyCashPage() {
               <div className="rounded-lg border-t-2 bg-muted/40 p-3 text-sm font-semibold">
                 <div className="flex items-start justify-between gap-3">
                   <span>
-                    Total — {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+                    Total — {visibleEntries.length} {visibleEntries.length === 1 ? 'entry' : 'entries'}
                   </span>
                   <span className="shrink-0 text-right tabular-nums">
-                    {formatCurrency(entries.reduce((s, d) => s + Number(d.amount ?? 0), 0))}
+                    {formatCurrency(visibleEntries.reduce((s, d) => s + Number(d.amount ?? 0), 0))}
                   </span>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -600,7 +635,7 @@ export default function DailyCashPage() {
             <Pagination
               page={page}
               perPage={perPage}
-              total={entries.length}
+              total={visibleEntries.length}
               onPageChange={setPage}
               onPerPageChange={setPerPage}
             />
