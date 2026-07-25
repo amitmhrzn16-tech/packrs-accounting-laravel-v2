@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
+import { usePaymentMethods } from '@/hooks/usePaymentMethods';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -106,7 +107,17 @@ export default function ContraEntriesPage() {
   const canViewBankRecon = can('bank_recon', 'view');
   const [entries, setEntries] = useState<ContraEntry[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
-  const [methods, setMethods] = useState<PaymentMethodOption[]>(DEFAULT_METHODS);
+  // Payment methods come from the shared Settings → Payment Methods source
+  // (same as every other module) so Contra stays in sync with what's added
+  // there. `methods` = active (shown in the selects); `allMethods` also
+  // includes deactivated ones so historical entries still render a label.
+  const { active: hookMethods, methods: allMethodsRaw } = usePaymentMethods(companyId);
+  const methods: PaymentMethodOption[] = hookMethods.length
+    ? hookMethods.map((m) => ({ key: m.key, label: m.label }))
+    : DEFAULT_METHODS;
+  const allMethods: PaymentMethodOption[] = allMethodsRaw.length
+    ? allMethodsRaw.map((m) => ({ key: m.key, label: m.label }))
+    : DEFAULT_METHODS;
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -185,31 +196,17 @@ export default function ContraEntriesPage() {
       // ledgers — surfacing them here as synthetic rows created phantom
       // pools ("Rider collection", "Vendor (COD cashout)") that have no real
       // balance and confused the Account Movement Summary.
-      const [entryRows, accRows, methodsRes] = await Promise.all([
+      const [entryRows, accRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/contra-entries`, dateParams),
         canViewBankRecon
           ? fetchAllPages<any>(`/companies/${companyId}/bank-accounts`)
           : skipArr,
-        api.get(`/companies/${companyId}/payment-methods`).catch(() => null),
       ]);
 
       const merged: ContraEntry[] = [...entryRows];
       merged.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
       setEntries(merged);
       setAccounts(accRows);
-      if (methodsRes) {
-        const raw = methodsRes.data?.data ?? methodsRes.data;
-        const list: PaymentMethodOption[] = Array.isArray(raw)
-          ? raw
-              .filter((m: any) => m?.is_active !== false)
-              .map((m: any) => ({ key: String(m.key), label: String(m.label ?? m.key) }))
-          : [];
-        const merged = [...DEFAULT_METHODS];
-        for (const m of list) {
-          if (!merged.find((x) => x.key === m.key)) merged.push(m);
-        }
-        setMethods(merged);
-      }
     } catch {
       toast.error('Failed to load contra entries');
     } finally {
@@ -518,8 +515,8 @@ export default function ContraEntriesPage() {
       {(() => {
         const movement = new Map<string, { label: string; inflow: number; outflow: number }>();
         for (const e of filteredEntries) {
-          const from = endpointLabel(e.from_method, e.from_account, methods);
-          const to = endpointLabel(e.to_method, e.to_account, methods);
+          const from = endpointLabel(e.from_method, e.from_account, allMethods);
+          const to = endpointLabel(e.to_method, e.to_account, allMethods);
           if (from && from !== '—') {
             const cur = movement.get(from) ?? { label: from, inflow: 0, outflow: 0 };
             cur.outflow += Number(e.amount);
@@ -613,11 +610,11 @@ export default function ContraEntriesPage() {
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-2 text-xs">
                           <span className="rounded bg-red-50 px-2 py-1 text-red-700">
-                            {endpointLabel(entry.from_method, entry.from_account, methods)}
+                            {endpointLabel(entry.from_method, entry.from_account, allMethods)}
                           </span>
                           <ArrowRight className="h-3 w-3 text-muted-foreground" />
                           <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-700">
-                            {endpointLabel(entry.to_method, entry.to_account, methods)}
+                            {endpointLabel(entry.to_method, entry.to_account, allMethods)}
                           </span>
                         </div>
                       </td>
@@ -655,11 +652,11 @@ export default function ContraEntriesPage() {
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                     <span className="rounded bg-red-50 px-2 py-1 text-red-700">
-                      {endpointLabel(entry.from_method, entry.from_account, methods)}
+                      {endpointLabel(entry.from_method, entry.from_account, allMethods)}
                     </span>
                     <ArrowRight className="h-3 w-3 text-muted-foreground" />
                     <span className="rounded bg-emerald-50 px-2 py-1 text-emerald-700">
-                      {endpointLabel(entry.to_method, entry.to_account, methods)}
+                      {endpointLabel(entry.to_method, entry.to_account, allMethods)}
                     </span>
                   </div>
                   {entry.notes && (

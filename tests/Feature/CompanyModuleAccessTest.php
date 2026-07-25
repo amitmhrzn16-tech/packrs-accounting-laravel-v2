@@ -92,6 +92,29 @@ class CompanyModuleAccessTest extends TestCase
             ->assertStatus(422);
     }
 
+    public function test_company_admin_can_toggle_modules(): void
+    {
+        // A plain company_admin (not super_admin) manages their own company's modules.
+        $admin = User::create([
+            'name' => 'Co Admin', 'email' => 'mod-admin@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'company_admin', 'password_changed_at' => now(),
+        ]);
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $admin->id,
+            'role' => 'company_admin',
+        ]);
+        Sanctum::actingAs($admin);
+
+        $this->getJson("/api/companies/{$this->company->id}/modules")->assertOk();
+        $this->putJson("/api/companies/{$this->company->id}/modules/inventory", ['enabled' => true])
+            ->assertOk();
+        $this->assertDatabaseHas('company_modules', [
+            'company_id' => $this->company->id, 'module_key' => 'inventory', 'enabled' => true,
+        ]);
+    }
+
     public function test_unknown_module_is_rejected(): void
     {
         $this->putJson("/api/companies/{$this->company->id}/modules/not_a_module", ['enabled' => true])
