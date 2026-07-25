@@ -137,6 +137,44 @@ class RiderAttendanceTrackingTest extends TestCase
         $this->assertEqualsWithDelta(85.3240, (float) $att->last_lng, 0.0001);
     }
 
+    public function test_check_in_opens_shift_and_check_out_closes_it(): void
+    {
+        // Check in — shift opens, tracking active.
+        $this->asRider()->postJson('/api/rider/attendance/check-in', [
+            'lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8,
+        ])->assertOk()
+            ->assertJsonPath('checked_in', true)
+            ->assertJsonPath('checked_out', false)
+            ->assertJsonPath('tracking', true);
+
+        // Fixes accumulate while on shift.
+        $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => [
+            ['lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8],
+            ['lat' => 27.7205, 'lng' => 85.3280, 'accuracy' => 10],
+        ]])->assertOk()->assertJsonPath('accepted', 2);
+
+        // Check out — shift closes, tracking stops.
+        $this->asRider()->postJson('/api/rider/attendance/check-out')
+            ->assertOk()
+            ->assertJsonPath('checked_out', true)
+            ->assertJsonPath('tracking', false);
+
+        $this->assertDatabaseHas('attendances', [
+            'staff_id' => $this->staff->id,
+            'status' => 'present',
+        ]);
+        $att = \App\Models\Attendance::where('staff_id', $this->staff->id)->firstOrFail();
+        $this->assertNotNull($att->checked_out_at);
+        $this->assertNotNull($att->check_out);
+
+        // A late fix after check-out is ignored (marker/distance frozen).
+        $kmBefore = (float) $att->distance_km;
+        $this->asRider()->postJson('/api/rider/attendance/location', [
+            'lat' => 27.9000, 'lng' => 85.5000, 'accuracy' => 8,
+        ])->assertOk()->assertJsonPath('accepted', 0);
+        $this->assertEqualsWithDelta($kmBefore, (float) $att->fresh()->distance_km, 0.001);
+    }
+
     public function test_admin_live_locations_feed_lists_active_riders(): void
     {
         // Rider streams a couple of fixes.

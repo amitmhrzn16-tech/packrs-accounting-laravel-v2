@@ -41,11 +41,13 @@ interface Callbacks {
 
 const FLUSH_MS = 30_000; // backstop flush
 const DEBOUNCE_MS = 1_500; // coalesce a burst of fixes, then send promptly
+const HEARTBEAT_MS = 45_000; // force a fix even when stationary so the trail stays fresh
 
 let nativeWatcherId: string | null = null;
 let webWatchId: number | null = null;
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 let flushDebounce: ReturnType<typeof setTimeout> | null = null;
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let buffer: Fix[] = [];
 let cbs: Callbacks = {};
 
@@ -130,7 +132,7 @@ export async function startTracking(callbacks: Callbacks = {}): Promise<void> {
           backgroundMessage: 'Sharing your location with dispatch while you are logged in.',
           requestPermissions: true,
           stale: false,
-          distanceFilter: 25,
+          distanceFilter: 15,
         },
         (location, error) => {
           if (error) {
@@ -151,6 +153,11 @@ export async function startTracking(callbacks: Callbacks = {}): Promise<void> {
   }
 
   flushTimer = setInterval(() => void flush(), FLUSH_MS);
+
+  // Heartbeat: the native watcher only fires on movement (distanceFilter) and a
+  // web watch can go quiet indoors, so a stationary rider would drop off the
+  // map. Force a foreground fix on a timer to keep the position fresh.
+  heartbeatTimer = setInterval(() => void primeFirstFix(), HEARTBEAT_MS);
 
   // Prime an immediate fix so the rider appears on the admin map within a couple
   // of seconds, rather than waiting for the first watch callback / flush tick.
@@ -182,9 +189,43 @@ export async function stopTracking(): Promise<void> {
     clearInterval(flushTimer);
     flushTimer = null;
   }
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
   if (flushDebounce) {
     clearTimeout(flushDebounce);
     flushDebounce = null;
   }
   await flush(); // final drain
+}
+
+/**
+ * Start the shift: stamp check-in (with the current location) server-side, then
+ * begin streaming fixes. Returns the fresh tracking summary.
+ */
+export async function checkIn(callbacks: Callbacks = {}): Promise<TrackingSummary | null> {
+  const fix = await getCurrentFix();
+  let summary: TrackingSummary | null = null;
+  try {
+    const res = await api.post('/rider/attendance/check-in', {
+      lat: fix?.lat ?? null,
+      lng: fix?.lng ?? null,
+      accuracy: fix?.accuracy ?? null,
+    });
+    summary = res.data as TrackingSummary;
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Check-in failed';
+    callbacks.onError?.(msg);
+    throw err;
+  }
+  await startTracking(callbacks);
+  return summary;
+}
+
+/** End the shift: stop streaming, then stamp check-out server-side. */
+export async function checkOut(): Promise<TrackingSummary | null> {
+  await stopTracking();
+  const res = await api.post('/rider/attendance/check-out', {});
+  return res.data as TrackingSummary;
 }

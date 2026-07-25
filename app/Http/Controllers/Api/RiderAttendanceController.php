@@ -55,6 +55,12 @@ class RiderAttendanceController extends Controller
 
         $att = $this->ensureTodayAttendance($staff);
 
+        // Shift already closed for the day — ignore any late/stray fixes so a
+        // checked-out rider's marker and distance don't keep moving.
+        if ($att->checked_out_at !== null) {
+            return response()->json($this->summary($att) + ['accepted' => 0]);
+        }
+
         $points = ! empty($data['pings'])
             ? $data['pings']
             : [[
@@ -80,6 +86,73 @@ class RiderAttendanceController extends Controller
 
         $today = Carbon::today()->toDateString();
         $att = Attendance::where('staff_id', $staff->id)->whereDate('date', $today)->first();
+
+        return response()->json($this->summary($att));
+    }
+
+    /**
+     * Start the shift: open (or re-open) today's attendance and stamp the
+     * check-in time/location. The app then begins streaming fixes. Idempotent —
+     * a second call while already checked in just refreshes the location.
+     */
+    public function checkIn(Request $request): JsonResponse
+    {
+        $staff = $this->staffOrFail();
+        if (! $staff) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        $data = $request->validate([
+            'lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'lng' => ['nullable', 'numeric', 'between:-180,180'],
+            'accuracy' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        $att = $this->ensureTodayAttendance($staff);
+        $now = now();
+        if (! $att->checked_in_at) {
+            $att->checked_in_at = $now;
+        }
+        if (! $att->check_in) {
+            $att->check_in = $now->format('H:i');
+        }
+        if (isset($data['lat'], $data['lng'])) {
+            $att->check_in_lat = $data['lat'];
+            $att->check_in_lng = $data['lng'];
+        }
+        // Re-opening a shift the rider had checked out of earlier today.
+        $att->checked_out_at = null;
+        $att->check_out = null;
+        $att->status = 'present';
+        $att->save();
+
+        return response()->json($this->summary($att));
+    }
+
+    /**
+     * End the shift: stamp check-out and compute hours. The app stops streaming
+     * fixes; any that still trickle in are ignored until the next check-in.
+     */
+    public function checkOut(Request $request): JsonResponse
+    {
+        $staff = $this->staffOrFail();
+        if (! $staff) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        $today = Carbon::today()->toDateString();
+        $att = Attendance::where('staff_id', $staff->id)->whereDate('date', $today)->first();
+        if (! $att) {
+            return response()->json(['message' => 'You have not checked in today.'], 422);
+        }
+
+        $now = now();
+        $att->checked_out_at = $now;
+        $att->check_out = $now->format('H:i');
+        if ($att->checked_in_at) {
+            $att->hours = round(Carbon::parse($att->checked_in_at)->diffInMinutes($now) / 60, 2);
+        }
+        $att->save();
 
         return response()->json($this->summary($att));
     }
@@ -189,6 +262,10 @@ class RiderAttendanceController extends Controller
         if (! $att) {
             return [
                 'tracking' => false,
+                'checked_in' => false,
+                'checked_out' => false,
+                'check_in' => null,
+                'check_out' => null,
                 'distance_km' => 0,
                 'last_lat' => null,
                 'last_lng' => null,
@@ -197,9 +274,17 @@ class RiderAttendanceController extends Controller
             ];
         }
 
+        $checkedIn = $att->checked_in_at !== null;
+        $checkedOut = $att->checked_out_at !== null;
+
         return [
             'attendance_id' => $att->id,
-            'tracking' => $att->last_location_at !== null,
+            // Actively streaming only while checked in and not yet checked out.
+            'tracking' => $checkedIn && ! $checkedOut,
+            'checked_in' => $checkedIn,
+            'checked_out' => $checkedOut,
+            'check_in' => $att->check_in,
+            'check_out' => $att->check_out,
             'distance_km' => (float) $att->distance_km,
             'last_lat' => $att->last_lat !== null ? (float) $att->last_lat : null,
             'last_lng' => $att->last_lng !== null ? (float) $att->last_lng : null,

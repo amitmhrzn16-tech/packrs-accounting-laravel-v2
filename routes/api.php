@@ -125,9 +125,12 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     Route::get('/rider/advance-payments', [RiderSelfController::class, 'advances']);
     Route::get('/rider/attendance', [AttendanceController::class, 'riderIndex']);
 
-    // Rider live GPS tracking (auto — no manual check-in/out). The first fix of
-    // the day auto-opens attendance; distance accumulates onto that row.
+    // Rider live GPS tracking. Check-in opens the shift and starts the app
+    // streaming fixes; check-out closes it. Fixes accumulate distance onto the
+    // day's row and are ignored once checked out.
     Route::get('/rider/attendance/today', [RiderAttendanceController::class, 'today']);
+    Route::post('/rider/attendance/check-in', [RiderAttendanceController::class, 'checkIn']);
+    Route::post('/rider/attendance/check-out', [RiderAttendanceController::class, 'checkOut']);
     Route::post('/rider/attendance/location', [RiderAttendanceController::class, 'ping']);
 
     // Riders need to attach proof (cash count photos, deposit slips) when
