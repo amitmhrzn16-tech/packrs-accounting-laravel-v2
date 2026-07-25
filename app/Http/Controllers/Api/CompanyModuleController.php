@@ -24,13 +24,25 @@ class CompanyModuleController extends Controller
             ->get()
             ->keyBy('module_key');
 
-        $modules = collect(CompanyModule::allKeys())->map(fn (string $key) => [
-            'key' => $key,
-            'is_core' => in_array($key, CompanyModule::CORE_MODULES, true),
-            'enabled' => in_array($key, CompanyModule::CORE_MODULES, true) || ($existing[$key]?->enabled ?? false),
-            'enabled_at' => $existing[$key]?->enabled_at,
-            'settings' => $existing[$key]?->settings,
-        ]);
+        // ->get() rather than [$key]: sidebar features have no row until someone
+        // toggles them, and Collection's offsetGet raises on a missing key.
+        $modules = collect(CompanyModule::allKeys())->map(function (string $key) use ($existing) {
+            $row = $existing->get($key);
+
+            return [
+                'key' => $key,
+                'is_core' => in_array($key, CompanyModule::CORE_MODULES, true),
+                // Mirrors Company::hasModule(): core always on, sidebar features
+                // on unless explicitly disabled, accounting modules off by default.
+                'enabled' => match (true) {
+                    in_array($key, CompanyModule::CORE_MODULES, true) => true,
+                    in_array($key, CompanyModule::FEATURE_MODULES, true) => $row?->enabled ?? true,
+                    default => $row?->enabled ?? false,
+                },
+                'enabled_at' => $row?->enabled_at,
+                'settings' => $row?->settings,
+            ];
+        });
 
         return response()->json([
             'data' => $modules->values(),

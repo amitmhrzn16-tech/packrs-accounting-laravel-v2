@@ -63,6 +63,10 @@ class CompanyProvisioningService
      * not specify an explicit module set. A personal company only needs
      * banking (for reconciliation); income, expense, transactions and contra
      * entries all run on the core GL, and payroll is irrelevant.
+     *
+     * Only accounting modules are listed. Sidebar features (vendors, hr, …)
+     * are opt-out — see Company::hasModule() — so they're on for every new
+     * company without being named here.
      */
     public static function defaultModulesForTemplate(string $templateKey): array
     {
@@ -183,7 +187,9 @@ class CompanyProvisioningService
 
     public function applyModules(Company $company, array $enabledModules, ?User $by): void
     {
-        foreach (CompanyModule::OPTIONAL_MODULES as $key) {
+        // Accounting modules are opt-in, so an explicit row is written either
+        // way — absent means "not subscribed".
+        foreach (CompanyModule::ACCOUNTING_MODULES as $key) {
             $enabled = in_array($key, $enabledModules, true);
             CompanyModule::updateOrCreate(
                 ['company_id' => $company->id, 'module_key' => $key],
@@ -192,6 +198,19 @@ class CompanyProvisioningService
                     'enabled_at' => $enabled ? now() : null,
                     'enabled_by' => $enabled ? $by?->id : null,
                 ],
+            );
+        }
+
+        // Sidebar features are opt-out: leaving a key unlisted must NOT write a
+        // disabled row, or every new company would provision with an empty
+        // sidebar. Only write rows for ones the caller explicitly named.
+        foreach (CompanyModule::FEATURE_MODULES as $key) {
+            if (! in_array($key, $enabledModules, true)) {
+                continue;
+            }
+            CompanyModule::updateOrCreate(
+                ['company_id' => $company->id, 'module_key' => $key],
+                ['enabled' => true, 'enabled_at' => now(), 'enabled_by' => $by?->id],
             );
         }
 
