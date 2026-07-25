@@ -14,6 +14,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import api, { fetchAllPages } from '@/lib/api';
+import { usePaymentMethods } from '@/hooks/usePaymentMethods';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -102,7 +103,9 @@ function inRange(d: string, start: string, end: string): boolean {
   return (!start || day >= start) && (!end || day <= end);
 }
 
-function methodLabel(m: string): string {
+// Fallback for legacy/non-payment-method keys (transfer sources, etc.) and
+// before the live payment-method list has loaded.
+function fallbackMethodLabel(m: string): string {
   if (!m) return '—';
   if (m === 'rider_collection') return 'Rider collection';
   if (m === 'vendor_cashout') return 'Vendor (COD cashout)';
@@ -111,6 +114,13 @@ function methodLabel(m: string): string {
 
 export default function StaffReportPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const { methods: paymentMethods } = usePaymentMethods(companyId);
+  const methodLabelMap = useMemo(
+    () => Object.fromEntries(paymentMethods.map((m) => [m.key, m.label])),
+    [paymentMethods],
+  );
+  // Live Settings label first, then the legacy fallback.
+  const methodLabel = (m: string) => methodLabelMap[m] ?? fallbackMethodLabel(m);
   const [range, setRange] = useState({ start: firstOfMonth(), end: today() });
   const [loading, setLoading] = useState(true);
   const [staff, setStaff] = useState<Staff[]>([]);

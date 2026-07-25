@@ -62,6 +62,20 @@ export function usePaymentMethods(companyId: string | undefined) {
 
   const active = useMemo(() => methods.filter((m) => m.is_active !== false), [methods]);
 
+  /**
+   * Resolve a stored payment-method key to its live Settings label. Falls back
+   * to a title-cased key for legacy/unknown values (e.g. 'rider_collection').
+   * Use this everywhere a raw `payment_method` string would otherwise render,
+   * so renaming a method in Settings reflects across all modules.
+   */
+  const labelFor = useMemo(() => {
+    const map = new Map(methods.map((m) => [m.key, m.label]));
+    return (key?: string | null): string => {
+      if (!key) return '—';
+      return map.get(key) ?? key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ');
+    };
+  }, [methods]);
+
   function refresh() {
     if (!companyId) return Promise.resolve([] as PaymentMethodOption[]);
     cache.delete(companyId);
@@ -71,5 +85,5 @@ export function usePaymentMethods(companyId: string | undefined) {
     });
   }
 
-  return { methods, active, loading, refresh };
+  return { methods, active, loading, refresh, labelFor };
 }
