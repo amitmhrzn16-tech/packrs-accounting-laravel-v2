@@ -8,6 +8,7 @@ use App\Services\PaymentBalanceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class PaymentMethodController extends Controller
 {
@@ -32,12 +33,14 @@ class PaymentMethodController extends Controller
         }
 
         $methods = PaymentMethod::where('company_id', $companyId)
+            ->with('bankAccount:id,account_name,bank_name,account_number')
             ->orderBy('label')
             ->get();
 
         if ($methods->isEmpty()) {
             $this->seedDefaultsFor($companyId);
             $methods = PaymentMethod::where('company_id', $companyId)
+                ->with('bankAccount:id,account_name,bank_name,account_number')
                 ->orderBy('label')
                 ->get();
         }
@@ -107,6 +110,8 @@ class PaymentMethodController extends Controller
             'label' => ['required', 'string', 'max:100'],
             'opening_balance' => ['nullable', 'numeric'],
             'is_active' => ['nullable', 'boolean'],
+            // Optionally link this channel to a real bank account (same company).
+            'bank_account_id' => ['nullable', 'string', Rule::exists('bank_accounts', 'id')->where('company_id', $companyId)],
         ]);
 
         // Prevent creating a second payment method with the same label —
@@ -134,11 +139,12 @@ class PaymentMethodController extends Controller
             'company_id' => $companyId,
             'key' => $key,
             'label' => $data['label'],
+            'bank_account_id' => $data['bank_account_id'] ?? null,
             'opening_balance' => $data['opening_balance'] ?? 0,
             'is_active' => $data['is_active'] ?? true,
         ]);
 
-        return response()->json($method, 201);
+        return response()->json($method->load('bankAccount:id,account_name,bank_name,account_number'), 201);
     }
 
     public function update(Request $request, string $companyId, string $id): JsonResponse
@@ -151,6 +157,7 @@ class PaymentMethodController extends Controller
             'label' => ['sometimes', 'required', 'string', 'max:100'],
             'opening_balance' => ['sometimes', 'nullable', 'numeric'],
             'is_active' => ['sometimes', 'boolean'],
+            'bank_account_id' => ['sometimes', 'nullable', 'string', Rule::exists('bank_accounts', 'id')->where('company_id', $companyId)],
         ]);
 
         if (array_key_exists('label', $data)) {
@@ -168,7 +175,7 @@ class PaymentMethodController extends Controller
 
         $method->update($data);
 
-        return response()->json($method);
+        return response()->json($method->load('bankAccount:id,account_name,bank_name,account_number'));
     }
 
     public function destroy(Request $request, string $companyId, string $id): JsonResponse

@@ -10,6 +10,7 @@ class PaymentMethod extends Model
         'company_id',
         'key',
         'label',
+        'bank_account_id',
         'opening_balance',
         'is_active',
     ];
@@ -22,5 +23,11 @@ class PaymentMethod extends Model
     public function company()
     {
         return $this->belongsTo(Company::class);
+    }
+
+    /** The real bank account this channel maps to, if any. */
+    public function bankAccount()
+    {
+        return $this->belongsTo(BankAccount::class);
     }
 }
