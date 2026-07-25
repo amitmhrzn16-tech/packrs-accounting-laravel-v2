@@ -83,6 +83,9 @@ class CompanyUserController extends Controller
             foreach (CompanyFeature::all() as $m) {
                 $all[$m] = CompanyFeature::ACTIONS;
             }
+            foreach (CompanyModule::ADMIN_MODULES as $m) {
+                $all[$m] = CompanyFeature::ACTIONS;
+            }
             return response()->json([
                 'modules' => $this->stripDisabledModules($all, $companyId),
                 'is_super_admin' => true,
@@ -106,6 +109,15 @@ class CompanyUserController extends Controller
             foreach ($modules as $key => $actions) {
                 $modules[$key] = array_values(array_intersect($actions, $allowed));
                 if (empty($modules[$key])) unset($modules[$key]);
+            }
+        }
+
+        // Admin-only entries (complaints, audit log, deleted entries) aren't
+        // granted per user — a company_admin gets them by role. Added here so
+        // the company toggle below can take them away again.
+        if ($cu && $cu->role === 'company_admin') {
+            foreach (CompanyModule::ADMIN_MODULES as $m) {
+                $modules[$m] = CompanyFeature::ACTIONS;
             }
         }
 

@@ -281,13 +281,21 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/intercompany/{id}', [IntercompanyController::class, 'update'])->middleware(['throttle:api-write', 'feature:intercompany,edit']);
                 Route::delete('/intercompany/{id}', [IntercompanyController::class, 'destroy'])->middleware(['throttle:api-write', 'feature:intercompany,delete']);
                 Route::get('/transactions/{transactionId}/comments', [CommentController::class, 'index']);
+                // /entry-logs is shared infrastructure — the per-entry history
+                // dialog on every transaction reads it — so it is deliberately
+                // NOT gated by module:audit_log. Only /facets is exclusive to
+                // the Audit Log page. Turning the module off removes the page
+                // from the sidebar (via /my-features); it doesn't blind the
+                // per-entry history everywhere else.
                 Route::get('/entry-logs', [EntryLogController::class, 'index']);
-                Route::get('/entry-logs/facets', [EntryLogController::class, 'facets']);
+                Route::get('/entry-logs/facets', [EntryLogController::class, 'facets'])->middleware('module:audit_log');
                 // Deleted Entries — admin-only audit view + best-effort restore.
-                Route::get('/deleted-entries', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'index']);
-                Route::get('/deleted-entries/modules', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'modules']);
-                Route::patch('/deleted-entries/{logId}/reason', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'updateReason']);
-                Route::post('/deleted-entries/{logId}/restore', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'restore']);
+                Route::middleware('module:deleted_entries')->group(function () {
+                    Route::get('/deleted-entries', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'index']);
+                    Route::get('/deleted-entries/modules', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'modules']);
+                    Route::patch('/deleted-entries/{logId}/reason', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'updateReason']);
+                    Route::post('/deleted-entries/{logId}/restore', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'restore']);
+                });
             });
             // Payment methods (admin CRUD) — listing open to anyone with company access
             Route::get('/payment-methods', [PaymentMethodController::class, 'index'])->middleware('throttle:api-read');
@@ -396,12 +404,14 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 });
 
                 // === Complaints (staff/rider lodge → admin only sees) ===
-                Route::middleware('throttle:api-read')->group(function () {
-                    Route::get('/complaints', [ComplaintController::class, 'index']);
-                });
-                Route::middleware('throttle:api-write')->group(function () {
-                    Route::post('/complaints/{id}/review', [ComplaintController::class, 'review']);
-                    Route::delete('/complaints/{id}', [ComplaintController::class, 'destroy']);
+                Route::middleware('module:complaints')->group(function () {
+                    Route::middleware('throttle:api-read')->group(function () {
+                        Route::get('/complaints', [ComplaintController::class, 'index']);
+                    });
+                    Route::middleware('throttle:api-write')->group(function () {
+                        Route::post('/complaints/{id}/review', [ComplaintController::class, 'review']);
+                        Route::delete('/complaints/{id}', [ComplaintController::class, 'destroy']);
+                    });
                 });
 
                 // === Attendance change requests (lock-override workflow) ===

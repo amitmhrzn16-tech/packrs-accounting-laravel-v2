@@ -245,4 +245,63 @@ class CompanyModuleAccessTest extends TestCase
         $this->putJson("{$base}/modules/fixed_assets", ['enabled' => true])->assertOk();
         $this->assertArrayHasKey('fixed_assets', $this->getJson("{$base}/my-features")->json('modules'));
     }
+
+    /**
+     * Complaints / Audit Log / Deleted Entries are admin-only sidebar entries
+     * with no per-user grant, so they need their own company toggle. They
+     * default on, disappear from /my-features when switched off, and their
+     * routes 404.
+     */
+    public function test_admin_only_entries_are_toggleable(): void
+    {
+        $base = "/api/companies/{$this->company->id}";
+
+        $modules = $this->getJson("{$base}/my-features")->json('modules');
+        foreach (CompanyModule::ADMIN_MODULES as $key) {
+            $this->assertArrayHasKey($key, $modules, "'{$key}' should default on.");
+        }
+
+        // Complaints sits inside the module:payroll route group, so payroll has
+        // to be on before the complaints toggle is the thing being observed.
+        $this->putJson("{$base}/modules/payroll", ['enabled' => true])->assertOk();
+
+        $this->getJson("{$base}/complaints")->assertOk();
+        $this->putJson("{$base}/modules/complaints", ['enabled' => false])->assertOk();
+
+        $this->getJson("{$base}/complaints")->assertNotFound();
+        $this->assertArrayNotHasKey('complaints', $this->getJson("{$base}/my-features")->json('modules'));
+
+        $this->putJson("{$base}/modules/deleted_entries", ['enabled' => false])->assertOk();
+        $this->getJson("{$base}/deleted-entries")->assertNotFound();
+    }
+
+    /**
+     * /entry-logs backs the per-entry history dialog shown on every
+     * transaction, so disabling the Audit Log module must not blind it. Only
+     * the page-specific facets endpoint is gated.
+     */
+    public function test_disabling_audit_log_keeps_per_entry_history_working(): void
+    {
+        $base = "/api/companies/{$this->company->id}";
+
+        $this->putJson("{$base}/modules/audit_log", ['enabled' => false])->assertOk();
+
+        $this->getJson("{$base}/entry-logs")->assertOk();
+        $this->getJson("{$base}/entry-logs/facets")->assertNotFound();
+        $this->assertArrayNotHasKey('audit_log', $this->getJson("{$base}/my-features")->json('modules'));
+    }
+
+    /**
+     * Every sidebar destination must map to a company toggle. This is the
+     * check that catches "you forgot one" — the sidebar's own feature keys,
+     * enumerated from the two registries the frontend mirrors.
+     */
+    public function test_no_sidebar_entry_lacks_a_toggle(): void
+    {
+        $sidebarKeys = array_merge(CompanyFeature::GRANTABLE, CompanyModule::ADMIN_MODULES);
+        $missing = array_diff($sidebarKeys, CompanyModule::allKeys());
+
+        $this->assertSame([], array_values($missing),
+            'Sidebar entries with no company toggle: '.implode(', ', $missing));
+    }
 }

@@ -61,6 +61,12 @@ interface SidebarLink {
   label: string;
   icon: LucideIcon;
   feature: string;
+  /**
+   * Admin-only entries: visible to admins only, and additionally hidden when
+   * the company switches the module off. `feature` holds the module key so the
+   * same /my-features payload drives both.
+   */
+  adminOnly?: boolean;
 }
 
 interface SidebarGroup {
@@ -94,10 +100,10 @@ export function Sidebar({ companyId, companyName, vendorLabel, mobileOpen = fals
     { to: '/dashboard/account', label: 'My Account', icon: UserCog },
   ];
 
-  // Items can use feature: 'admin_only' as a sentinel that bypasses
-  // the per-module gate and just requires admin role. Lets the same
-  // visibility filter handle both regular and admin-only children
-  // inside groups, instead of a separate push-after-filter path.
+  // Items can set adminOnly to require the admin role on top of the company
+  // module toggle. Lets the same visibility filter handle both regular and
+  // admin-only children inside groups, instead of a separate
+  // push-after-filter path.
   const isAdmin = user?.role === 'super_admin' || user?.role === 'company_admin';
 
   const allCompanyItems: SidebarItem[] = companyId
@@ -132,7 +138,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, mobileOpen = fals
             { to: `/dashboard/companies/${companyId}/staff-report`, label: 'Staff Report', icon: UserCheck, feature: 'staff' },
             { to: `/dashboard/companies/${companyId}/salary`, label: 'Salary Payments', icon: Banknote, feature: 'salary' },
             { to: `/dashboard/companies/${companyId}/advances`, label: 'Advances', icon: HandCoins, feature: 'advances' },
-            { to: `/dashboard/companies/${companyId}/complaints`, label: 'Complaints', icon: MessageSquareWarning, feature: 'admin_only' },
+            { to: `/dashboard/companies/${companyId}/complaints`, label: 'Complaints', icon: MessageSquareWarning, feature: 'complaints', adminOnly: true },
           ],
         },
         {
@@ -171,18 +177,19 @@ export function Sidebar({ companyId, companyName, vendorLabel, mobileOpen = fals
           label: 'System',
           icon: Settings,
           children: [
-            { to: `/dashboard/companies/${companyId}/audit-log`, label: 'Audit Log', icon: ClipboardList, feature: 'admin_only' },
-            { to: `/dashboard/companies/${companyId}/deleted-entries`, label: 'Deleted Entries', icon: Trash2, feature: 'admin_only' },
+            { to: `/dashboard/companies/${companyId}/audit-log`, label: 'Audit Log', icon: ClipboardList, feature: 'audit_log', adminOnly: true },
+            { to: `/dashboard/companies/${companyId}/deleted-entries`, label: 'Deleted Entries', icon: Trash2, feature: 'deleted_entries', adminOnly: true },
             { to: `/dashboard/companies/${companyId}/settings`, label: 'Settings', icon: Settings, feature: 'settings' },
           ],
         },
       ]
     : [];
 
-  // Visibility: 'admin_only' sentinel skips the feature gate but still
-  // requires admin role. Groups survive if any child is visible.
+  // Visibility: admin-only entries need the admin role AND the company module
+  // switched on; everything else is driven by the feature grant alone. Groups
+  // survive if any child is visible.
   const isLinkVisible = (l: SidebarLink) =>
-    l.feature === 'admin_only' ? isAdmin : hasFeature(l.feature);
+    l.adminOnly ? isAdmin && hasFeature(l.feature) : hasFeature(l.feature);
 
   const companyItems: SidebarItem[] = allCompanyItems.flatMap<SidebarItem>((item) => {
     if (item.kind === 'link') {
