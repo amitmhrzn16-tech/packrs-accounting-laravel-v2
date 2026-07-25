@@ -130,10 +130,28 @@ class Company extends Model
         return $this->hasMany(CompanyModule::class);
     }
 
+    /**
+     * Two different defaults, deliberately:
+     *
+     *  - Accounting modules (ar, ap, banking, payroll, …) are opt-IN. A missing
+     *    row means the company never subscribed, so the module is off.
+     *  - Sidebar features (vendors, hr, dms_sync, …) are opt-OUT. They shipped
+     *    switched on for everyone long before they became toggleable, so only
+     *    an explicit `enabled = false` row turns one off. A missing row means
+     *    on — which also keeps companies created outside the full provisioning
+     *    path (imports, factories, older seeds) from losing their sidebar.
+     */
     public function hasModule(string $key): bool
     {
         if (in_array($key, CompanyModule::CORE_MODULES, true)) {
             return true;
+        }
+
+        if (in_array($key, CompanyModule::FEATURE_MODULES, true)) {
+            return ! $this->modules()
+                ->where('module_key', $key)
+                ->where('enabled', false)
+                ->exists();
         }
 
         return $this->modules()

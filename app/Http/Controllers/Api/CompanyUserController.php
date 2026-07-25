@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Company;
+use App\Models\CompanyModule;
 use App\Models\CompanyRole;
 use App\Models\CompanyUser;
 use App\Models\CompanyUserModule;
@@ -81,7 +83,10 @@ class CompanyUserController extends Controller
             foreach (CompanyFeature::all() as $m) {
                 $all[$m] = CompanyFeature::ACTIONS;
             }
-            return response()->json(['modules' => $all, 'is_super_admin' => true]);
+            return response()->json([
+                'modules' => $this->stripDisabledModules($all, $companyId),
+                'is_super_admin' => true,
+            ]);
         }
 
         $grants = CompanyUserModule::where('company_id', $companyId)
@@ -104,11 +109,51 @@ class CompanyUserController extends Controller
             }
         }
 
+        $modules = $this->stripDisabledModules($modules, $companyId);
+
         foreach (CompanyFeature::ALWAYS_ON as $m) {
             $modules[$m] = CompanyFeature::ACTIONS;
         }
 
         return response()->json(['modules' => $modules, 'is_super_admin' => false]);
+    }
+
+    /**
+     * Drop features the company has switched off in Settings → Modules. The
+     * sidebar renders straight off this payload, so a disabled module vanishes
+     * for everyone — super admins included, matching EnsureFeatureAccess.
+     *
+     * Defers to Company::hasModule() so both defaults are honoured: sidebar
+     * features are opt-out, accounting modules (fixed_assets is both a module
+     * and a sidebar link) are opt-in. Without the latter, a company with
+     * fixed_assets off would still show an Assets link that 404s.
+     *
+     * Applied before the ALWAYS_ON keys are added back, so dashboard/settings
+     * survive regardless and nobody can lock themselves out of the tab that
+     * turns modules back on.
+     */
+    private function stripDisabledModules(array $modules, string $companyId): array
+    {
+        $toggleable = array_intersect(array_keys($modules), CompanyModule::OPTIONAL_MODULES);
+        if (empty($toggleable)) {
+            return $modules;
+        }
+
+        $company = app()->bound('currentCompany')
+            ? app('currentCompany')
+            : Company::find($companyId);
+
+        if (! $company) {
+            return $modules;
+        }
+
+        foreach ($toggleable as $key) {
+            if (! $company->hasModule($key)) {
+                unset($modules[$key]);
+            }
+        }
+
+        return $modules;
     }
 
     public function store(Request $request, string $companyId): JsonResponse

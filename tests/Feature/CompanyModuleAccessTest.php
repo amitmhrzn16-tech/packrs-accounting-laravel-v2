@@ -8,6 +8,7 @@ use App\Models\CompanyUser;
 use App\Models\Currency;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
+use App\Support\CompanyFeature;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -137,5 +138,111 @@ class CompanyModuleAccessTest extends TestCase
 
         $this->putJson("{$base}/modules/banking", ['enabled' => false])->assertOk();
         $this->getJson("{$base}/bank-accounts")->assertNotFound();
+    }
+
+    /**
+     * Every sidebar feature must have a company toggle — that's the whole point
+     * of FEATURE_MODULES. Guards against someone adding a feature to
+     * CompanyFeature::GRANTABLE and forgetting the module registry.
+     */
+    public function test_every_grantable_feature_has_a_company_toggle(): void
+    {
+        $missing = array_diff(CompanyFeature::GRANTABLE, CompanyModule::allKeys());
+        $this->assertSame([], array_values($missing),
+            'Sidebar features with no company-level toggle: '.implode(', ', $missing));
+
+        // Always-on features must NOT be toggleable, or you could hide the
+        // Settings tab that turns things back on.
+        foreach (CompanyFeature::ALWAYS_ON as $key) {
+            $this->assertNotContains($key, CompanyModule::allKeys(),
+                "Always-on feature '{$key}' must not be disableable.");
+        }
+
+        $this->assertSame(array_unique(CompanyModule::allKeys()), CompanyModule::allKeys(),
+            'Duplicate module keys in the registry.');
+    }
+
+    /**
+     * A sidebar feature toggled off is gone for everyone — the routes 404 and
+     * it disappears from /my-features (which the sidebar renders from), even
+     * for a super_admin who otherwise bypasses every per-user grant.
+     */
+    public function test_disabling_a_sidebar_feature_hides_it_from_routes_and_sidebar(): void
+    {
+        $base = "/api/companies/{$this->company->id}";
+
+        // Provisioned with the logistics template → sidebar features are on.
+        $this->getJson("{$base}/vendors")->assertOk();
+        $this->assertArrayHasKey('vendors', $this->getJson("{$base}/my-features")->json('modules'));
+
+        $this->putJson("{$base}/modules/vendors", ['enabled' => false])->assertOk();
+
+        $this->getJson("{$base}/vendors")->assertNotFound();
+        $this->assertArrayNotHasKey('vendors', $this->getJson("{$base}/my-features")->json('modules'));
+
+        $this->putJson("{$base}/modules/vendors", ['enabled' => true])->assertOk();
+        $this->getJson("{$base}/vendors")->assertOk();
+    }
+
+    /**
+     * Disabling modules must never strip dashboard/settings, or an admin could
+     * lock themselves out of the tab that re-enables everything.
+     */
+    public function test_always_on_features_survive_module_toggles(): void
+    {
+        $base = "/api/companies/{$this->company->id}";
+
+        foreach (CompanyModule::FEATURE_MODULES as $key) {
+            $this->putJson("{$base}/modules/{$key}", ['enabled' => false])->assertOk();
+        }
+
+        $modules = $this->getJson("{$base}/my-features")->json('modules');
+        foreach (CompanyFeature::ALWAYS_ON as $key) {
+            $this->assertArrayHasKey($key, $modules);
+        }
+
+        // And the Modules tab itself is still reachable to undo the damage.
+        $this->getJson("{$base}/modules")->assertOk();
+    }
+
+    /**
+     * Sidebar features are opt-out. A company provisioned with no optional
+     * modules at all still reports every sidebar feature as on, so making them
+     * toggleable can't retroactively empty anyone's sidebar.
+     */
+    public function test_feature_modules_default_on_without_any_rows(): void
+    {
+        // setUp() provisioned with an explicit empty module list.
+        $this->assertDatabaseMissing('company_modules', [
+            'company_id' => $this->company->id, 'module_key' => 'vendors',
+        ]);
+
+        $modules = collect($this->getJson("/api/companies/{$this->company->id}/modules")->json('data'))
+            ->keyBy('key');
+
+        foreach (CompanyModule::FEATURE_MODULES as $key) {
+            $this->assertTrue($modules[$key]['enabled'] ?? false,
+                "Feature module '{$key}' should default on when no row exists.");
+        }
+
+        // Accounting modules keep the old opt-in default.
+        $this->assertFalse($modules['inventory']['enabled']);
+    }
+
+    /**
+     * fixed_assets is both an accounting module and a sidebar link. Its routes
+     * were already gated by module:fixed_assets, but /my-features used to list
+     * it regardless — leaving an Assets link in the sidebar that 404s. The
+     * sidebar payload must track the module state too.
+     */
+    public function test_accounting_module_that_is_also_a_sidebar_link_is_hidden_when_off(): void
+    {
+        $base = "/api/companies/{$this->company->id}";
+
+        // Opt-in and unprovisioned → off.
+        $this->assertArrayNotHasKey('fixed_assets', $this->getJson("{$base}/my-features")->json('modules'));
+
+        $this->putJson("{$base}/modules/fixed_assets", ['enabled' => true])->assertOk();
+        $this->assertArrayHasKey('fixed_assets', $this->getJson("{$base}/my-features")->json('modules'));
     }
 }

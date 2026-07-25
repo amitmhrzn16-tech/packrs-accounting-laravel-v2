@@ -704,19 +704,96 @@ const COMPANY_MODULE_LABELS: Record<string, string> = {
   inventory: 'Inventory',
   banking: 'Banking & Reconciliation',
   payroll: 'Payroll',
-  fixed_assets: 'Fixed Assets',
+  fixed_assets: 'Assets',
   rbac: 'Roles & Permissions',
+  // Sidebar features — labels mirror company-features.ts / CompanyFeature::LABELS.
+  income: 'Income',
+  expenses: 'Expenses',
+  transactions: 'Transactions',
+  payables: 'Payables',
+  staff: 'Staff & Riders',
+  hr: 'HR Dashboard',
+  attendance: 'Attendance & Leaves',
+  salary: 'Salary Payments',
+  advances: 'Advances',
+  daily_cash: 'Daily Cash',
+  vendors: 'Vendors / Clients',
+  cod_cashout: 'COD Cashout',
+  intercompany: 'Intercompany',
+  contra: 'Contra Entries',
+  bank_recon: 'Bank Reconciliation',
+  reconciliation: 'Legacy Reconciliation',
+  cash_reconciliation: 'Cash Reconciliation',
+  reports: 'Reports',
+  dms_sync: 'DMS Sync',
 };
 
 const COMPANY_MODULE_DESCRIPTIONS: Record<string, string> = {
   ar: 'Customer invoices and receipts.',
   ap: 'Vendor bills and payments.',
   inventory: 'Items, stock, and warehouses.',
-  banking: 'Bank accounts, statement import, reconciliation, and COD cashouts.',
-  payroll: 'Staff salaries and payroll runs.',
+  banking: 'Bank accounts and statement import.',
+  payroll: 'Underlying payroll engine for salaries and daily cash.',
   fixed_assets: 'Asset register and depreciation.',
   rbac: 'Custom company roles and granular permissions.',
+  income: 'Income entries and categories.',
+  expenses: 'Expense entries and categories.',
+  transactions: 'The combined all-transactions ledger view.',
+  payables: 'Payables, loans, and creditor settlement.',
+  staff: 'Staff and rider records, plus the staff report.',
+  hr: 'HR overview dashboard.',
+  attendance: 'Attendance, live locations, leave and change requests, HR reports.',
+  salary: 'Salary payments and payroll summary.',
+  advances: 'Staff advances and recovery.',
+  daily_cash: 'Daily cash submissions and approvals.',
+  vendors: 'Vendor / client directory and creditors.',
+  cod_cashout: 'COD collection and cashout runs.',
+  intercompany: 'Transfers between your companies.',
+  contra: 'Contra entries between payment methods.',
+  bank_recon: 'Match bank statement lines against entries.',
+  reconciliation: 'The older reconciliation screen. Off for most companies.',
+  cash_reconciliation: 'Count cash on hand against the ledger.',
+  reports: 'Reports, P&L, logistics reports, and the attachments library.',
+  dms_sync: 'Pull parcel data from the delivery management system.',
 };
+
+/**
+ * How the optional modules are grouped in the UI. Anything not listed falls
+ * into "Other" so a newly added module key still shows up rather than silently
+ * going missing.
+ */
+const MODULE_GROUPS: { title: string; hint: string; keys: string[] }[] = [
+  {
+    title: 'Day-to-day entries',
+    hint: 'The screens most people use daily.',
+    keys: ['income', 'expenses', 'transactions', 'payables', 'daily_cash', 'contra', 'intercompany'],
+  },
+  {
+    title: 'People & HR',
+    hint: 'Staff, riders, attendance, and pay.',
+    keys: ['staff', 'hr', 'attendance', 'salary', 'advances'],
+  },
+  {
+    title: 'Operations',
+    hint: 'Logistics and partner-facing modules.',
+    keys: ['vendors', 'cod_cashout', 'dms_sync'],
+  },
+  {
+    title: 'Banking & reconciliation',
+    hint: 'Matching money against the ledger.',
+    keys: ['banking', 'bank_recon', 'cash_reconciliation', 'reconciliation'],
+  },
+  {
+    title: 'Reporting & assets',
+    hint: 'Output and long-lived records.',
+    keys: ['reports', 'fixed_assets', 'inventory'],
+  },
+  {
+    title: 'Accounting & access',
+    hint: 'Ledger-level modules and permissions.',
+    keys: ['ar', 'ap', 'rbac'],
+  },
+];
 
 interface ModuleRow {
   key: string;
@@ -767,6 +844,55 @@ function ModulesTab({ companyId }: { companyId: string }) {
   const optional = modules.filter((m) => !m.is_core);
   const core = modules.filter((m) => m.is_core);
 
+  // Bucket the optional modules by MODULE_GROUPS, sweeping anything unlisted
+  // into a trailing "Other" group so a new backend key is never dropped.
+  const grouped = (() => {
+    const byKey = new Map(optional.map((m) => [m.key, m]));
+    const claimed = new Set<string>();
+    const groups = MODULE_GROUPS.map((g) => {
+      const rows = g.keys.flatMap((k) => {
+        const row = byKey.get(k);
+        if (!row) return [];
+        claimed.add(k);
+        return [row];
+      });
+      return { ...g, rows };
+    }).filter((g) => g.rows.length > 0);
+
+    const leftovers = optional.filter((m) => !claimed.has(m.key));
+    if (leftovers.length > 0) {
+      groups.push({ title: 'Other', hint: '', keys: [], rows: leftovers });
+    }
+    return groups;
+  })();
+
+  const enabledCount = optional.filter((m) => m.enabled).length;
+
+  function renderRow(m: ModuleRow) {
+    return (
+      <label
+        key={m.key}
+        className="flex cursor-pointer items-start gap-3 rounded border bg-background px-3 py-2.5 hover:bg-muted/50"
+      >
+        <input
+          type="checkbox"
+          className="mt-0.5 h-4 w-4"
+          checked={m.enabled}
+          disabled={savingKey === m.key}
+          onChange={(e) => toggle(m.key, e.target.checked)}
+        />
+        <span className="min-w-0">
+          <span className="block text-sm font-medium">{COMPANY_MODULE_LABELS[m.key] ?? m.key}</span>
+          {COMPANY_MODULE_DESCRIPTIONS[m.key] && (
+            <span className="block text-xs text-muted-foreground">
+              {COMPANY_MODULE_DESCRIPTIONS[m.key]}
+            </span>
+          )}
+        </span>
+      </label>
+    );
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -774,8 +900,8 @@ function ModulesTab({ companyId }: { companyId: string }) {
           <SettingsIcon className="h-4 w-4" /> Company Modules
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          Turn features on or off for this company. Disabling a module hides its pages and blocks its
-          API. Core modules are always active.
+          Turn features on or off for this company. Disabling a module hides it from the sidebar for
+          everyone and blocks its API. Core modules are always active.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -783,30 +909,19 @@ function ModulesTab({ companyId }: { companyId: string }) {
           <p className="text-sm text-muted-foreground">Loading modules…</p>
         ) : (
           <>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {optional.map((m) => (
-                <label
-                  key={m.key}
-                  className="flex cursor-pointer items-start gap-3 rounded border bg-background px-3 py-2.5 hover:bg-muted/50"
-                >
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 h-4 w-4"
-                    checked={m.enabled}
-                    disabled={savingKey === m.key}
-                    onChange={(e) => toggle(m.key, e.target.checked)}
-                  />
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium">{COMPANY_MODULE_LABELS[m.key] ?? m.key}</span>
-                    {COMPANY_MODULE_DESCRIPTIONS[m.key] && (
-                      <span className="block text-xs text-muted-foreground">
-                        {COMPANY_MODULE_DESCRIPTIONS[m.key]}
-                      </span>
-                    )}
-                  </span>
-                </label>
-              ))}
-            </div>
+            <p className="text-xs text-muted-foreground">
+              {enabledCount} of {optional.length} optional modules enabled.
+            </p>
+
+            {grouped.map((g) => (
+              <div key={g.title}>
+                <div className="mb-1.5">
+                  <p className="text-xs font-medium">{g.title}</p>
+                  {g.hint && <p className="text-xs text-muted-foreground">{g.hint}</p>}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{g.rows.map(renderRow)}</div>
+              </div>
+            ))}
 
             {core.length > 0 && (
               <div>

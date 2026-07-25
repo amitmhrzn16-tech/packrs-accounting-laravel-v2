@@ -2,9 +2,11 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\CompanyModule;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Gate a route by a per-user CompanyFeature grant.
@@ -14,8 +16,17 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  *   Route::get(...)->middleware('feature:reports:view');
  *
  * Must run AFTER `company.access` so the current user and companyId are known.
- * super_admin always bypasses. If no explicit action is supplied, it is inferred
- * from the HTTP method: GET→view, POST→add, PUT/PATCH→edit, DELETE→delete.
+ * If no explicit action is supplied, it is inferred from the HTTP method:
+ * GET→view, POST→add, PUT/PATCH→edit, DELETE→delete.
+ *
+ * Two independent gates, checked in this order:
+ *
+ *  1. Company-level — is the module switched on for this company at all
+ *     (Settings → Modules)? Nobody bypasses this, super_admin included: a
+ *     module the company has turned off doesn't exist for anyone. Answers 404
+ *     to match the `module:` middleware, so a disabled module is indistinct
+ *     from one that was never built.
+ *  2. Per-user — does this user hold the grant? super_admin bypasses.
  */
 class EnsureFeatureAccess
 {
@@ -31,6 +42,10 @@ class EnsureFeatureAccess
             throw new AccessDeniedHttpException('Company context missing.');
         }
 
+        if (! self::moduleEnabledForCompany($moduleKey)) {
+            throw new NotFoundHttpException("The '{$moduleKey}' module is not enabled for this company.");
+        }
+
         $action ??= self::inferAction($request->getMethod());
 
         if (! $user->hasFeatureAccess($companyId, $moduleKey, $action)) {
@@ -40,6 +55,24 @@ class EnsureFeatureAccess
         }
 
         return $next($request);
+    }
+
+    /**
+     * Features with no company-level toggle (dashboard, settings, and anything
+     * not in the module registry) are always considered on — only keys that
+     * appear in Settings → Modules can be switched off.
+     */
+    private static function moduleEnabledForCompany(string $moduleKey): bool
+    {
+        if (! in_array($moduleKey, CompanyModule::FEATURE_MODULES, true)) {
+            return true;
+        }
+
+        if (! app()->bound('currentCompany')) {
+            return true;
+        }
+
+        return app('currentCompany')->hasModule($moduleKey);
     }
 
     private static function inferAction(string $method): string
