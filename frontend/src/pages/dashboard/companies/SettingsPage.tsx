@@ -1903,22 +1903,39 @@ function CategoryList({
   );
 }
 
+interface BankAccountOption {
+  id: string;
+  account_name?: string;
+  bank_name?: string;
+  account_number?: string;
+}
+
 interface PaymentMethodRow {
   id: string;
   key: string;
   label: string;
   opening_balance: number;
   is_active: boolean;
+  bank_account_id?: string | null;
+  bank_account?: BankAccountOption | null;
+}
+
+/** "Nabil Bank · Main Current" style label for a linked bank account. */
+function bankLabel(b?: BankAccountOption | null): string {
+  if (!b) return '';
+  return [b.bank_name, b.account_name || b.account_number].filter(Boolean).join(' · ');
 }
 
 function PaymentMethodsTab({ companyId }: { companyId: string }) {
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<PaymentMethodRow[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
   const [label, setLabel] = useState('');
   const [openingBalance, setOpeningBalance] = useState('0');
+  const [bankAccountId, setBankAccountId] = useState('');
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState({ label: '', opening_balance: '0', is_active: true });
+  const [editForm, setEditForm] = useState({ label: '', opening_balance: '0', is_active: true, bank_account_id: '' });
 
   useEffect(() => {
     load();
@@ -1927,9 +1944,14 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
   async function load() {
     try {
       setLoading(true);
-      const res = await api.get(`/companies/${companyId}/payment-methods`);
-      const p = res.data?.data ?? res.data;
+      const [pmRes, baRes] = await Promise.all([
+        api.get(`/companies/${companyId}/payment-methods`),
+        api.get(`/companies/${companyId}/bank-accounts`).catch(() => ({ data: [] })),
+      ]);
+      const p = pmRes.data?.data ?? pmRes.data;
       setRows(Array.isArray(p) ? p : []);
+      const b = baRes.data?.data ?? baRes.data;
+      setBankAccounts(Array.isArray(b) ? b : []);
     } catch {
       toast.error('Failed to load payment methods');
     } finally {
@@ -1945,10 +1967,12 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
       await api.post(`/companies/${companyId}/payment-methods`, {
         label: label.trim(),
         opening_balance: parseFloat(openingBalance) || 0,
+        bank_account_id: bankAccountId || null,
       });
       toast.success('Payment method added');
       setLabel('');
       setOpeningBalance('0');
+      setBankAccountId('');
       await load();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to add');
@@ -1974,6 +1998,7 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
       label: m.label,
       opening_balance: String(m.opening_balance ?? 0),
       is_active: m.is_active,
+      bank_account_id: m.bank_account_id ?? '',
     });
   }
 
@@ -1984,6 +2009,7 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
         label: editForm.label.trim(),
         opening_balance: parseFloat(editForm.opening_balance) || 0,
         is_active: editForm.is_active,
+        bank_account_id: editForm.bank_account_id || null,
       });
       toast.success('Updated');
       setEditingId(null);
@@ -2001,7 +2027,7 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <form onSubmit={handleAdd} className="grid grid-cols-[1fr_180px_auto] gap-2">
+        <form onSubmit={handleAdd} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_150px_1fr_auto]">
           <Input
             value={label}
             onChange={(e) => setLabel(e.target.value)}
@@ -2014,6 +2040,19 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
             onChange={(e) => setOpeningBalance(e.target.value)}
             placeholder="Opening balance"
           />
+          <select
+            value={bankAccountId}
+            onChange={(e) => setBankAccountId(e.target.value)}
+            className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+            title="Link to a bank account (optional)"
+          >
+            <option value="">No bank link</option>
+            {bankAccounts.map((b) => (
+              <option key={b.id} value={b.id}>
+                {bankLabel(b)}
+              </option>
+            ))}
+          </select>
           <Button type="submit" disabled={saving || !label.trim()}>
             <Plus className="mr-1 h-3.5 w-3.5" /> Add
           </Button>
@@ -2037,6 +2076,7 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
                 <tr className="border-b text-left text-xs text-muted-foreground">
                   <th className="py-2 px-3 font-semibold">Method</th>
                   <th className="py-2 px-3 font-semibold text-right">Opening Balance</th>
+                  <th className="py-2 px-3 font-semibold">Bank Account</th>
                   <th className="py-2 px-3 font-semibold">Active</th>
                   <th className="py-2 px-3 font-semibold text-right">Actions</th>
                 </tr>
@@ -2061,6 +2101,20 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
                           }
                           className="text-right"
                         />
+                      </td>
+                      <td className="py-2 px-3">
+                        <select
+                          value={editForm.bank_account_id}
+                          onChange={(e) => setEditForm({ ...editForm, bank_account_id: e.target.value })}
+                          className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
+                        >
+                          <option value="">No bank link</option>
+                          {bankAccounts.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {bankLabel(b)}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td className="py-2 px-3">
                         <input
@@ -2093,6 +2147,9 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
                           minimumFractionDigits: 2,
                           maximumFractionDigits: 2,
                         })}
+                      </td>
+                      <td className="py-3 px-3 text-muted-foreground">
+                        {m.bank_account ? bankLabel(m.bank_account) : <span className="text-xs">—</span>}
                       </td>
                       <td className="py-3 px-3">
                         <Badge variant={m.is_active ? 'default' : 'outline'}>
@@ -2142,6 +2199,21 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
                       className="text-right"
                     />
                   </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Bank Account</Label>
+                    <select
+                      value={editForm.bank_account_id}
+                      onChange={(e) => setEditForm({ ...editForm, bank_account_id: e.target.value })}
+                      className="h-10 w-full rounded-md border border-input bg-background px-2 text-sm"
+                    >
+                      <option value="">No bank link</option>
+                      {bankAccounts.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {bankLabel(b)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <label className="flex items-center gap-2 text-sm">
                     <input
                       type="checkbox"
@@ -2186,6 +2258,7 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
                         {m.is_active ? 'Active' : 'Inactive'}
                       </Badge>
                     </span>
+                    {m.bank_account && <span>Bank: {bankLabel(m.bank_account)}</span>}
                   </div>
                   <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
                     <Button size="sm" variant="ghost" onClick={() => openEdit(m)}>

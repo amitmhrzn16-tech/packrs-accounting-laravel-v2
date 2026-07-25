@@ -10,6 +10,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { formatCurrency, formatDate, formatDateBS } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
+import { usePaymentMethods } from '@/hooks/usePaymentMethods';
 import { Combobox } from '@/components/ui/combobox';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -83,6 +84,7 @@ const today = () => new Date().toISOString().split('T')[0];
 export default function TypedTransactionsPage({ type }: Props) {
   const { companyId } = useParams<{ companyId: string }>();
   const moduleKey = type === 'income' ? 'income' : 'expenses';
+  const { labelFor: pmLabel } = usePaymentMethods(companyId);
   const { can } = useCompanyFeatures(companyId);
   const canAdd = can(moduleKey, 'add');
   const canEdit = can(moduleKey, 'edit');
@@ -711,7 +713,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                       <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
                       <td className="py-3 px-3 text-muted-foreground">{t.staff?.name ?? '—'}</td>
                       <td className="py-3 px-3 capitalize text-muted-foreground">
-                        <Badge variant="outline" className="capitalize">{t.payment_method}</Badge>
+                        <Badge variant="outline" className="capitalize">{pmLabel(t.payment_method)}</Badge>
                       </td>
                       <td className={`py-3 px-3 text-right font-semibold ${isIncome ? 'text-emerald-600' : 'text-red-600'}`}>
                         {formatCurrency(Number(t.amount))}
@@ -746,7 +748,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                               { label: 'Date', value: `${formatDate(t.date)} · ${formatDateBS(t.date)} BS` },
                               { label: 'Amount', value: formatCurrency(Number(t.amount)) },
                               { label: 'Category', value: categoryName(t.category) || '—' },
-                              { label: 'Method', value: t.payment_method },
+                              { label: 'Method', value: pmLabel(t.payment_method) },
                               { label: 'Reference', value: t.reference || '—' },
                             ]}
                           />
@@ -823,7 +825,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                       <span>Category: {categoryName(t.category) || '—'}</span>
                       <span>Staff: {t.staff?.name ?? '—'}</span>
                       <Badge variant="outline" className="capitalize">
-                        {t.payment_method}
+                        {pmLabel(t.payment_method)}
                       </Badge>
                       <Badge
                         variant={
@@ -854,7 +856,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                           { label: 'Date', value: formatDate(t.date) },
                           { label: 'Amount', value: formatCurrency(Number(t.amount)) },
                           { label: 'Category', value: categoryName(t.category) || '—' },
-                          { label: 'Method', value: t.payment_method },
+                          { label: 'Method', value: pmLabel(t.payment_method) },
                           { label: 'Reference', value: t.reference || '—' },
                         ]}
                       />
