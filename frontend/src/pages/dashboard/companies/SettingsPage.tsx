@@ -150,6 +150,9 @@ export default function SettingsPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { user: currentUser } = useAuth();
   const isSuperAdmin = currentUser?.role === 'super_admin';
+  // Company admins can manage their own company's modules (enable/disable),
+  // matching the backend which authorises isAdmin() for /modules.
+  const isAdmin = isSuperAdmin || currentUser?.role === 'company_admin';
   const { has: hasFeature } = useCompanyFeatures(companyId);
   const bankReconAvailable = hasFeature('bank_recon');
   const [company, setCompany] = useState<CompanySettings | null>(null);
@@ -318,7 +321,7 @@ export default function SettingsPage() {
           <TabsTrigger value="payment-methods">Payment Methods</TabsTrigger>
           {bankReconAvailable && <TabsTrigger value="banking">Banking</TabsTrigger>}
           {isSuperAdmin && <TabsTrigger value="integrations">Integrations</TabsTrigger>}
-          {isSuperAdmin && <TabsTrigger value="modules">Modules</TabsTrigger>}
+          {isAdmin && <TabsTrigger value="modules">Modules</TabsTrigger>}
           {isSuperAdmin && <TabsTrigger value="permissions">Permissions</TabsTrigger>}
         </TabsList>
 
@@ -652,8 +655,8 @@ export default function SettingsPage() {
           </TabsContent>
         )}
 
-        {/* Modules (super_admin only) — enable/disable which modules the company can access */}
-        {isSuperAdmin && (
+        {/* Modules — enable/disable which modules the company can access (admins) */}
+        {isAdmin && (
           <TabsContent value="modules">
             <ModulesTab companyId={companyId!} />
           </TabsContent>

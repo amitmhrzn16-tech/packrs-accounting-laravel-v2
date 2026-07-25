@@ -1,11 +1,6 @@
 {
-<<<<<<< Updated upstream
-  "_heic2any-Ce5izPla.js": {
-    "file": "assets/heic2any-Ce5izPla.js",
-=======
-  "_heic2any-CqLZPARz.js": {
-    "file": "assets/heic2any-CqLZPARz.js",
->>>>>>> Stashed changes
+  "_heic2any-B8EN86N4.js": {
+    "file": "assets/heic2any-B8EN86N4.js",
     "name": "heic2any",
     "isDynamicEntry": true,
     "imports": [
@@ -13,20 +8,12 @@
     ]
   },
   "index.html": {
-<<<<<<< Updated upstream
-    "file": "assets/index-BZA14Z27.js",
-=======
-    "file": "assets/index-CTa0pJfN.js",
->>>>>>> Stashed changes
+    "file": "assets/index-ClPvpW-B.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "dynamicImports": [
-<<<<<<< Updated upstream
-      "_heic2any-Ce5izPla.js"
-=======
-      "_heic2any-CqLZPARz.js"
->>>>>>> Stashed changes
+      "_heic2any-B8EN86N4.js"
     ],
     "css": [
       "assets/index-CXAZnhtI.css"

@@ -13,7 +13,7 @@ class CompanyModuleController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
-        if (! $user || (! $user->isSuperAdmin() && ! $user->can('settings.module.view'))) {
+        if (! $user || (! $user->isAdmin() && ! $user->can('settings.module.view'))) {
             abort(403);
         }
 
@@ -40,7 +40,7 @@ class CompanyModuleController extends Controller
     public function update(Request $request, string $companyId, string $moduleKey): JsonResponse
     {
         $user = $request->user();
-        if (! $user || (! $user->isSuperAdmin() && ! $user->can('settings.module.toggle'))) {
+        if (! $user || (! $user->isAdmin() && ! $user->can('settings.module.toggle'))) {
             abort(403);
         }
 
