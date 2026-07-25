@@ -92,23 +92,35 @@ export default function RiderLayout() {
     }
   }, [sidebarOpen]);
 
-  // Auto location tracking: while a rider is logged in, stream GPS fixes to the
-  // backend (background on the APK, foreground-only on web). No manual
-  // check-in/out — the first fix of the day opens attendance server-side.
+  // Location tracking is gated on check-in. If the rider is already checked in
+  // (and hasn't checked out), resume streaming automatically — this restarts
+  // background tracking after an app restart mid-shift. Checking in/out is done
+  // from the Attendance page; this only resumes an in-progress shift.
   useEffect(() => {
     if (!user?.is_staff_account) return;
+    let cancelled = false;
     let warned = false;
-    void startTracking({
-      onError: (msg) => {
-        // A denied/unavailable permission is the usual reason a rider never
-        // shows up on the admin map — tell them once so they can enable it.
-        if (!warned) {
-          warned = true;
-          toast.error(`Location off — enable location so dispatch can see you. (${msg})`);
+    (async () => {
+      try {
+        const res = await api.get('/rider/attendance/today', { _skipAuthRedirect: true } as never);
+        if (cancelled) return;
+        const t = res.data ?? {};
+        if (t.checked_in && !t.checked_out) {
+          void startTracking({
+            onError: (msg) => {
+              if (!warned) {
+                warned = true;
+                toast.error(`Location off — enable location so dispatch can see you. (${msg})`);
+              }
+            },
+          });
         }
-      },
-    });
+      } catch {
+        /* ignore — the Attendance page will let them check in */
+      }
+    })();
     return () => {
+      cancelled = true;
       void stopTracking();
     };
   }, [user?.is_staff_account]);

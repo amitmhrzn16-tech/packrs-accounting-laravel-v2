@@ -1,10 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarCheck, CheckCircle2, XCircle, Clock, Navigation } from 'lucide-react';
+import { CalendarCheck, CheckCircle2, XCircle, Clock, Navigation, LogIn, LogOut } from 'lucide-react';
+import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatDate } from '@/lib/utils';
+import { checkIn as trackCheckIn, checkOut as trackCheckOut } from '@/lib/riderTracking';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { StatCard } from '@/components/dashboard/StatCard';
+
+interface TodayStatus {
+  tracking?: boolean;
+  checked_in?: boolean;
+  checked_out?: boolean;
+  check_in?: string | null;
+  check_out?: string | null;
+  distance_km?: number;
+}
 
 interface AttendanceRow {
   id: string;
@@ -32,7 +44,18 @@ export default function RiderAttendancePage() {
   const [rows, setRows] = useState<AttendanceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [todayKm, setTodayKm] = useState(0);
-  const [tracking, setTracking] = useState(false);
+  const [today, setToday] = useState<TodayStatus>({});
+  const [busy, setBusy] = useState(false);
+
+  async function refreshToday() {
+    try {
+      const t = await api.get('/rider/attendance/today');
+      setToday(t.data ?? {});
+      setTodayKm(Number(t.data?.distance_km ?? 0));
+    } catch {
+      /* ignore */
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -41,15 +64,7 @@ export default function RiderAttendancePage() {
         const res = await api.get('/rider/attendance', { params: { per_page: 100 } });
         if (cancelled) return;
         setRows(res.data?.data ?? []);
-        try {
-          const t = await api.get('/rider/attendance/today');
-          if (!cancelled) {
-            setTodayKm(Number(t.data?.distance_km ?? 0));
-            setTracking(!!t.data?.tracking);
-          }
-        } catch {
-          /* ignore */
-        }
+        await refreshToday();
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -58,6 +73,34 @@ export default function RiderAttendancePage() {
       cancelled = true;
     };
   }, []);
+
+  async function handleCheckIn() {
+    setBusy(true);
+    try {
+      await trackCheckIn({
+        onError: (msg) => toast.error(`Location off — enable it so dispatch can see you. (${msg})`),
+      });
+      toast.success('Checked in — location tracking started');
+      await refreshToday();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Check-in failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCheckOut() {
+    setBusy(true);
+    try {
+      await trackCheckOut();
+      toast.success('Checked out — tracking stopped');
+      await refreshToday();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Check-out failed');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const summary = useMemo(() => {
     const monthKey = new Date().toISOString().slice(0, 7);
@@ -75,37 +118,59 @@ export default function RiderAttendancePage() {
       <div>
         <h1 className="text-2xl font-bold">My Attendance</h1>
         <p className="text-sm text-muted-foreground">
-          Your location is tracked automatically while you&apos;re logged in.
+          Check in to start your shift — your route is then tracked until you check out.
         </p>
       </div>
 
-      {/* Passive location tracking status (auto — no check-in/out) */}
+      {/* Shift check-in / check-out + live tracking status */}
       <Card>
         <CardContent className="p-4 sm:p-6">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <span
                 className={`flex h-9 w-9 items-center justify-center rounded-full ${
-                  tracking ? 'bg-emerald-100 text-emerald-600' : 'bg-muted text-muted-foreground'
+                  today.tracking ? 'bg-emerald-100 text-emerald-600' : 'bg-muted text-muted-foreground'
                 }`}
               >
                 <Navigation className="h-4 w-4" />
               </span>
               <div>
                 <p className="font-semibold">
-                  {tracking ? 'Location tracking active' : 'Location tracking'}
+                  {today.tracking
+                    ? 'On shift — location tracking active'
+                    : today.checked_out
+                      ? 'Shift ended for today'
+                      : 'Not checked in'}
                 </p>
                 <p className="text-sm text-muted-foreground">
-                  Your route is tracked automatically while you&apos;re logged in.
+                  {today.checked_in && today.check_in && (
+                    <>Checked in {today.check_in}</>
+                  )}
+                  {today.checked_out && today.check_out && (
+                    <> · Checked out {today.check_out}</>
+                  )}
+                  {!today.checked_in && 'Check in to start sharing your location with dispatch.'}
                 </p>
               </div>
             </div>
-            <div className="text-right">
-              <p className="text-2xl font-bold tabular-nums">
-                {todayKm.toFixed(2)}
-                <span className="text-sm font-normal text-muted-foreground"> km</span>
-              </p>
-              <p className="text-xs text-muted-foreground">today</p>
+            <div className="flex items-center gap-4">
+              <div className="text-right">
+                <p className="text-2xl font-bold tabular-nums">
+                  {todayKm.toFixed(2)}
+                  <span className="text-sm font-normal text-muted-foreground"> km</span>
+                </p>
+                <p className="text-xs text-muted-foreground">today</p>
+              </div>
+              {today.tracking ? (
+                <Button variant="outline" onClick={handleCheckOut} disabled={busy}>
+                  <LogOut className="mr-2 h-4 w-4" /> Check out
+                </Button>
+              ) : (
+                <Button onClick={handleCheckIn} disabled={busy}>
+                  <LogIn className="mr-2 h-4 w-4" />
+                  {today.checked_out ? 'Check in again' : 'Check in'}
+                </Button>
+              )}
             </div>
           </div>
         </CardContent>

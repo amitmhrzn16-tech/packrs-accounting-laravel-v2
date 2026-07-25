@@ -406,6 +406,54 @@ export default function LiveLocationsPage() {
                 }
               />
             </div>
+
+            {/* Pin logs — the raw GPS fixes behind the trail */}
+            {trail.points.length > 0 && (
+              <div className="mt-4 border-t pt-3">
+                <p className="mb-2 text-sm font-semibold">
+                  Pin logs <span className="text-muted-foreground">({trail.points.length})</span>
+                </p>
+                <div className="max-h-64 overflow-y-auto rounded-md border">
+                  <table className="w-full text-xs">
+                    <thead className="sticky top-0 bg-muted/60">
+                      <tr className="border-b">
+                        <th className="px-2 py-1.5 text-left font-semibold text-muted-foreground">Time</th>
+                        <th className="px-2 py-1.5 text-left font-semibold text-muted-foreground">Coordinates</th>
+                        <th className="px-2 py-1.5 text-right font-semibold text-muted-foreground">Acc.</th>
+                        <th className="px-2 py-1.5 text-right font-semibold text-muted-foreground">Leg</th>
+                        <th className="px-2 py-1.5 text-center font-semibold text-muted-foreground">Map</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...trail.points].reverse().map((p, i) => (
+                        <tr key={i} className="border-b last:border-0 hover:bg-muted/40">
+                          <td className="px-2 py-1.5 tabular-nums">{fmtTime(p.recorded_at)}</td>
+                          <td className="px-2 py-1.5 tabular-nums text-muted-foreground">
+                            {p.lat.toFixed(5)}, {p.lng.toFixed(5)}
+                          </td>
+                          <td className="px-2 py-1.5 text-right tabular-nums text-muted-foreground">
+                            {p.accuracy != null ? `${Math.round(p.accuracy)}m` : '—'}
+                          </td>
+                          <td className="px-2 py-1.5 text-right tabular-nums text-muted-foreground">
+                            {p.segment_km > 0 ? `${(p.segment_km * 1000).toFixed(0)}m` : '—'}
+                          </td>
+                          <td className="px-2 py-1.5 text-center">
+                            <a
+                              href={`https://www.google.com/maps?q=${p.lat},${p.lng}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-blue-600 underline"
+                            >
+                              open
+                            </a>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}
