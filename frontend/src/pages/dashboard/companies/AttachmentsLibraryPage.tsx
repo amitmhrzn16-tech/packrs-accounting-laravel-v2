@@ -5,6 +5,7 @@ import api, { resolveFileUrl } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { StatCard } from '@/components/dashboard/StatCard';
 import {
@@ -48,6 +49,8 @@ export default function AttachmentsLibraryPage() {
   const [totals, setTotals] = useState<LibResponse['totals']>({ unique_files: 0, linked_entries: 0, total_amount: 0 });
   const [search, setSearch] = useState('');
   const [moduleFilter, setModuleFilter] = useState('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
     if (!companyId) return;
@@ -55,7 +58,10 @@ export default function AttachmentsLibraryPage() {
     (async () => {
       try {
         setLoading(true);
-        const res = await api.get<LibResponse>(`/companies/${companyId}/attachments/library`);
+        const params: Record<string, string> = {};
+        if (startDate) params.start_date = startDate;
+        if (endDate) params.end_date = endDate;
+        const res = await api.get<LibResponse>(`/companies/${companyId}/attachments/library`, { params });
         if (cancelled) return;
         setItems(res.data?.data ?? []);
         setTotals(res.data?.totals ?? { unique_files: 0, linked_entries: 0, total_amount: 0 });
@@ -66,7 +72,7 @@ export default function AttachmentsLibraryPage() {
     return () => {
       cancelled = true;
     };
-  }, [companyId]);
+  }, [companyId, startDate, endDate]);
 
   const modules = useMemo(() => {
     const set = new Set<string>();
@@ -127,6 +133,39 @@ export default function AttachmentsLibraryPage() {
                 ))}
               </SelectContent>
             </Select>
+          </div>
+
+          {/* Date range — by upload date */}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium text-muted-foreground">Uploaded</span>
+            <Input
+              type="date"
+              className="h-9 w-auto"
+              value={startDate}
+              max={endDate || undefined}
+              onChange={(e) => setStartDate(e.target.value)}
+            />
+            <span className="text-sm text-muted-foreground">to</span>
+            <Input
+              type="date"
+              className="h-9 w-auto"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => setEndDate(e.target.value)}
+            />
+            {(startDate || endDate) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setStartDate('');
+                  setEndDate('');
+                }}
+              >
+                Clear
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>
