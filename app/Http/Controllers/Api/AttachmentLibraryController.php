@@ -45,7 +45,14 @@ class AttachmentLibraryController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
+        $validated = $request->validate([
+            'start_date' => 'nullable|date_format:Y-m-d',
+            'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
+        ]);
+
         $attachments = Attachment::where('company_id', $companyId)
+            ->when(! empty($validated['start_date']), fn ($q) => $q->whereDate('created_at', '>=', $validated['start_date']))
+            ->when(! empty($validated['end_date']), fn ($q) => $q->whereDate('created_at', '<=', $validated['end_date']))
             ->orderByDesc('created_at')
             ->get();
 
