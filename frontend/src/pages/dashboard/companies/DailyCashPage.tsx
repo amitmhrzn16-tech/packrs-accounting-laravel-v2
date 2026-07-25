@@ -8,6 +8,7 @@ import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
+import { usePaymentMethods } from '@/hooks/usePaymentMethods';
 import { RiderCollectionsBanner } from '@/components/dashboard/RiderCollectionsBanner';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -87,6 +88,11 @@ const emptyForm = {
 
 export default function DailyCashPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const { methods: paymentMethods } = usePaymentMethods(companyId);
+  const methodLabels = useMemo(
+    () => Object.fromEntries(paymentMethods.map((m) => [m.key, m.label])),
+    [paymentMethods],
+  );
   const [entries, setEntries] = useState<DailyCash[]>([]);
   const [staffList, setStaffList] = useState<Staff[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -175,7 +181,9 @@ export default function DailyCashPage() {
   }, [visibleEntries]);
 
   function methodLabel(key: string): string {
-    return key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ');
+    // Prefer the live label configured in Settings → Payment Methods; fall
+    // back to a title-cased key for legacy/unknown values.
+    return methodLabels[key] ?? key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ');
   }
 
   async function loadData() {

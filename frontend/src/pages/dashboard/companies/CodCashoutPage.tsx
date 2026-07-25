@@ -8,6 +8,7 @@ import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
+import { usePaymentMethods } from '@/hooks/usePaymentMethods';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -84,6 +85,7 @@ interface StaffOption {
 
 export default function CodCashoutPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const { labelFor: pmLabel } = usePaymentMethods(companyId);
   const [cashouts, setCashouts] = useState<CodCashout[]>([]);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
@@ -603,7 +605,7 @@ export default function CodCashoutPage() {
                         </td>
                         <td className="py-3 px-3">
                           <Badge variant="outline" className="capitalize">
-                            {c.payment_method || '—'}
+                            {pmLabel(c.payment_method)}
                           </Badge>
                         </td>
                         <td className="py-3 px-3 text-right">
@@ -625,7 +627,7 @@ export default function CodCashoutPage() {
                                 { label: 'COD Payment', value: formatCurrency(Number(c.total_cod_payment)) },
                                 { label: 'Charges', value: formatCurrency(charges) },
                                 { label: 'Net Cashout', value: formatCurrency(Number(c.cashout_amount)) },
-                                { label: 'Method', value: c.payment_method || '—' },
+                                { label: 'Method', value: pmLabel(c.payment_method) },
                                 { label: 'Reference', value: c.reference_no || '—' },
                                 { label: 'Description', value: c.description || '—' },
                               ]}
@@ -708,7 +710,7 @@ export default function CodCashoutPage() {
                       <span className="flex items-center gap-1">
                         Method:{' '}
                         <Badge variant="outline" className="capitalize">
-                          {c.payment_method || '—'}
+                          {pmLabel(c.payment_method)}
                         </Badge>
                       </span>
                     </div>
@@ -730,7 +732,7 @@ export default function CodCashoutPage() {
                           { label: 'COD Payment', value: formatCurrency(Number(c.total_cod_payment)) },
                           { label: 'Charges', value: formatCurrency(charges) },
                           { label: 'Net Cashout', value: formatCurrency(Number(c.cashout_amount)) },
-                          { label: 'Method', value: c.payment_method || '—' },
+                          { label: 'Method', value: pmLabel(c.payment_method) },
                           { label: 'Reference', value: c.reference_no || '—' },
                           { label: 'Description', value: c.description || '—' },
                         ]}
