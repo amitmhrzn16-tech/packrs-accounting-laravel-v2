@@ -156,7 +156,6 @@ export default function RiderAttendancePage() {
                       <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Date</th>
                       <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                       <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Check In</th>
-                      <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Check Out</th>
                       <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Hours</th>
                       <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Km</th>
                       <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Paid</th>
@@ -169,7 +168,6 @@ export default function RiderAttendancePage() {
                         <td className="py-2 px-3 text-muted-foreground">{formatDate(r.date)}</td>
                         <td className="py-2 px-3">{statusBadge(r.status)}</td>
                         <td className="py-2 px-3 text-muted-foreground">{r.check_in ?? '—'}</td>
-                        <td className="py-2 px-3 text-muted-foreground">{r.check_out ?? '—'}</td>
                         <td className="py-2 px-3 text-right tabular-nums">
                           {r.hours != null ? Number(r.hours).toFixed(2) : '—'}
                         </td>
@@ -197,7 +195,6 @@ export default function RiderAttendancePage() {
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       <span>Check In: {r.check_in ?? '—'}</span>
-                      <span>Check Out: {r.check_out ?? '—'}</span>
                       <span className="tabular-nums">Hours: {r.hours != null ? Number(r.hours).toFixed(2) : '—'}</span>
                       <span className="tabular-nums">Km: {r.distance_km != null && Number(r.distance_km) > 0 ? Number(r.distance_km).toFixed(2) : '—'}</span>
                       <span className="tabular-nums">Paid: {r.paid_factor != null ? Number(r.paid_factor).toFixed(2) : '—'}</span>
