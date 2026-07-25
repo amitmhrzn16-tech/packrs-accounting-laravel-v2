@@ -34,6 +34,7 @@ class CompanyFeature
         'reports',
         'dms_sync',
         'fixed_assets',
+        'inventory',
     ];
 
     public const LABELS = [
@@ -58,6 +59,7 @@ class CompanyFeature
         'reports' => 'Reports',
         'dms_sync' => 'DMS Sync',
         'fixed_assets' => 'Assets',
+        'inventory' => 'Inventory',
         'settings' => 'Settings',
     ];
 

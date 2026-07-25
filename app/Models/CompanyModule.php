@@ -61,10 +61,31 @@ class CompanyModule extends Model
         'dms_sync',
     ];
 
-    /** Accounting modules first, then the sidebar features. */
+    /**
+     * Admin-only sidebar entries. These are gated by role rather than by a
+     * per-user grant (they're deliberately not in CompanyFeature::GRANTABLE —
+     * making them grantable would drop them for every company_admin who has no
+     * explicit grant), but a company should still be able to switch them off.
+     *
+     * Opt-out like FEATURE_MODULES: on unless explicitly disabled.
+     */
+    public const ADMIN_MODULES = [
+        'complaints',
+        'audit_log',
+        'deleted_entries',
+    ];
+
+    /** Accounting modules first, then sidebar features, then admin-only entries. */
     public const OPTIONAL_MODULES = [
         ...self::ACCOUNTING_MODULES,
         ...self::FEATURE_MODULES,
+        ...self::ADMIN_MODULES,
+    ];
+
+    /** Every key that defaults to on unless a disabled row exists. */
+    public const OPT_OUT_MODULES = [
+        ...self::FEATURE_MODULES,
+        ...self::ADMIN_MODULES,
     ];
 
     protected $fillable = [

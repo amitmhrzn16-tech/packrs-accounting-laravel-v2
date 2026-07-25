@@ -16,8 +16,18 @@ class StoreItemRequest extends FormRequest
     {
         $companyId = app('currentCompany')->id ?? null;
 
+        // Shared by store and update. On update the row being edited has to be
+        // ignored, or saving an item without renaming its code fails its own
+        // uniqueness check.
+        $itemId = $this->route('itemId');
+
         return [
-            'code' => ['required', 'string', 'max:40', Rule::unique('items', 'code')->where('company_id', $companyId)],
+            'code' => [
+                'required', 'string', 'max:40',
+                Rule::unique('items', 'code')
+                    ->where('company_id', $companyId)
+                    ->ignore($itemId),
+            ],
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
             'type' => ['required', Rule::in(['inventory', 'non_inventory', 'service'])],

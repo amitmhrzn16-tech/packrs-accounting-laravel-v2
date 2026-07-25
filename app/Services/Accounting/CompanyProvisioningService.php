@@ -201,10 +201,10 @@ class CompanyProvisioningService
             );
         }
 
-        // Sidebar features are opt-out: leaving a key unlisted must NOT write a
-        // disabled row, or every new company would provision with an empty
-        // sidebar. Only write rows for ones the caller explicitly named.
-        foreach (CompanyModule::FEATURE_MODULES as $key) {
+        // Sidebar features and admin entries are opt-out: leaving a key unlisted
+        // must NOT write a disabled row, or every new company would provision
+        // with an empty sidebar. Only write rows for ones explicitly named.
+        foreach (CompanyModule::OPT_OUT_MODULES as $key) {
             if (! in_array($key, $enabledModules, true)) {
                 continue;
             }
