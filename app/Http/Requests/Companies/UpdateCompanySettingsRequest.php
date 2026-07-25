@@ -45,12 +45,14 @@ class UpdateCompanySettingsRequest extends FormRequest
             'slack_modules' => ['sometimes', 'nullable', 'array'],
             'slack_modules.*' => ['boolean'],
             'notification_email' => ['sometimes', 'nullable', 'email', 'max:255'],
+            'vendor_label' => ['sometimes', 'nullable', 'string', 'max:50'],
             'payroll_default_deductions' => ['sometimes', 'nullable', 'array'],
             'payroll_default_deductions.*.label' => ['required_with:payroll_default_deductions', 'string', 'max:100'],
             'payroll_default_deductions.*.amount' => ['required_with:payroll_default_deductions', 'numeric', 'min:0'],
             'payroll_default_bonuses' => ['sometimes', 'nullable', 'array'],
             'payroll_default_bonuses.*.label' => ['required_with:payroll_default_bonuses', 'string', 'max:100'],
             'payroll_default_bonuses.*.amount' => ['required_with:payroll_default_bonuses', 'numeric', 'min:0'],
+            'rider_parcel_rate' => ['sometimes', 'nullable', 'numeric', 'min:0'],
         ];
     }
 }

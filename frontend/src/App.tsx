@@ -27,6 +27,7 @@ import AuditLogPage from '@/pages/dashboard/companies/AuditLogPage';
 import ReportsPage from '@/pages/dashboard/companies/ReportsPage';
 import ProfitLossPage from '@/pages/dashboard/companies/ProfitLossPage';
 import LogisticsReportsPage from '@/pages/dashboard/companies/LogisticsReportsPage';
+import AttachmentsLibraryPage from '@/pages/dashboard/companies/AttachmentsLibraryPage';
 import SettingsPage from '@/pages/dashboard/companies/SettingsPage';
 import UsersPage from '@/pages/dashboard/UsersPage';
 import AccountPage from '@/pages/dashboard/AccountPage';
@@ -107,6 +108,7 @@ export default function App() {
           <Route path="companies/:companyId/reports" element={<ReportsPage />} />
           <Route path="companies/:companyId/profit-loss" element={<ProfitLossPage />} />
           <Route path="companies/:companyId/logistics-reports" element={<LogisticsReportsPage />} />
+          <Route path="companies/:companyId/attachments" element={<AttachmentsLibraryPage />} />
           <Route path="companies/:companyId/settings" element={<SettingsPage />} />
 
           <Route path="companies/:companyId/income" element={<TypedTransactionsPage type="income" />} />

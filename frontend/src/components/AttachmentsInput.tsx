@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Paperclip, Upload, Loader2, File as FileIcon, Image as ImageIcon, X, ExternalLink } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { resolveFileUrl } from '@/lib/api';
+import { convertHeicList, isHeic, IMAGE_UPLOAD_ACCEPT } from '@/lib/heic';
 
 interface Attachment {
   id: number;
@@ -18,11 +19,12 @@ interface Props {
   onPendingChange: (files: File[]) => void;
 }
 
-const ACCEPT = '.pdf,image/*';
+const ACCEPT = IMAGE_UPLOAD_ACCEPT;
 
 export default function AttachmentsInput({ entityType, entityId, pendingFiles, onPendingChange }: Props) {
   const [existing, setExisting] = useState<Attachment[]>([]);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [converting, setConverting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -45,11 +47,18 @@ export default function AttachmentsInput({ entityType, entityId, pendingFiles, o
     }
   }
 
-  function handlePick(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handlePick(e: React.ChangeEvent<HTMLInputElement>) {
     const picked = Array.from(e.target.files ?? []);
-    if (picked.length === 0) return;
-    onPendingChange([...pendingFiles, ...picked]);
     e.target.value = '';
+    if (picked.length === 0) return;
+    const hasHeic = picked.some(isHeic);
+    if (hasHeic) setConverting(true);
+    try {
+      const normalised = await convertHeicList(picked);
+      onPendingChange([...pendingFiles, ...normalised]);
+    } finally {
+      setConverting(false);
+    }
   }
 
   function removePending(idx: number) {
@@ -94,9 +103,18 @@ export default function AttachmentsInput({ entityType, entityId, pendingFiles, o
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted/50"
+          disabled={converting}
+          className="flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted/50 disabled:opacity-50"
         >
-          <Upload className="h-3.5 w-3.5" /> Attach file
+          {converting ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Converting…
+            </>
+          ) : (
+            <>
+              <Upload className="h-3.5 w-3.5" /> Attach file
+            </>
+          )}
         </button>
       </div>
 

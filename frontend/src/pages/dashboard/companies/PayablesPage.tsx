@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { ClipboardCheck, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { fetchAllPages } from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
@@ -18,6 +18,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 
@@ -26,7 +28,8 @@ type PayableSource =
   | 'bill'
   | 'scheduled_payment'
   | 'advance_payment'
-  | 'salary_payment';
+  | 'salary_payment'
+  | 'liability';
 
 interface PayableRow {
   id: string;
@@ -38,6 +41,8 @@ interface PayableRow {
   category: string;
   paymentMethod: string;
   amount: number;
+  /** Amount already repaid (liabilities only) — outstanding = amount − paidAmount. */
+  paidAmount?: number;
   status: string;
   createdBy: string;
   module: string;
@@ -51,6 +56,7 @@ const SOURCE_LABELS: Record<PayableSource, string> = {
   scheduled_payment: 'Scheduled',
   advance_payment: 'Advance',
   salary_payment: 'Salary',
+  liability: 'Loan / Payable',
 };
 
 const SOURCE_TONES: Record<PayableSource, string> = {
@@ -59,6 +65,7 @@ const SOURCE_TONES: Record<PayableSource, string> = {
   scheduled_payment: 'bg-purple-100 text-purple-900 border-purple-200',
   advance_payment: 'bg-pink-100 text-pink-900 border-pink-200',
   salary_payment: 'bg-emerald-100 text-emerald-900 border-emerald-200',
+  liability: 'bg-rose-100 text-rose-900 border-rose-200',
 };
 
 // Bills + scheduled payments don't use the pending/approved/rejected
@@ -83,6 +90,85 @@ export default function PayablesPage() {
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
 
+  const canManageLiabilities = can('payables', 'add');
+  const [addOpen, setAddOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const emptyLiability = {
+    type: 'payable' as 'loan_borrowed' | 'payable',
+    counterparty: '',
+    payment_method: 'cash',
+    amount: '',
+    date: new Date().toISOString().slice(0, 10),
+    due_date: '',
+    interest_rate: '',
+    description: '',
+  };
+  const [form, setForm] = useState(emptyLiability);
+
+  async function saveLiability() {
+    if (!form.counterparty || !form.amount) {
+      toast.error('Counterparty and amount are required');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.post(`/companies/${companyId}/liabilities`, {
+        type: form.type,
+        counterparty: form.counterparty,
+        payment_method: form.type === 'loan_borrowed' ? form.payment_method : null,
+        amount: Number(form.amount),
+        date: form.date,
+        due_date: form.due_date || null,
+        interest_rate: form.type === 'loan_borrowed' && form.interest_rate ? Number(form.interest_rate) : null,
+        description: form.description || null,
+      });
+      toast.success(form.type === 'loan_borrowed' ? 'Loan recorded' : 'Payable added');
+      setAddOpen(false);
+      setForm(emptyLiability);
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const [repayFor, setRepayFor] = useState<{ id: string; label: string; outstanding: number } | null>(null);
+  const [repayForm, setRepayForm] = useState({
+    paid_amount: '',
+    paid_date: new Date().toISOString().slice(0, 10),
+    paid_payment_method: 'cash',
+  });
+
+  function openRepay(row: PayableRow) {
+    const outstanding = Math.max(0, row.amount - (row.paidAmount ?? 0));
+    setRepayForm({
+      paid_amount: String(outstanding),
+      paid_date: new Date().toISOString().slice(0, 10),
+      paid_payment_method: 'cash',
+    });
+    setRepayFor({ id: row.id.split(':')[1], label: `${row.sourceLabel} — ${row.vendor}`, outstanding });
+  }
+
+  async function settleLiability() {
+    if (!repayFor) return;
+    setSaving(true);
+    try {
+      await api.post(`/companies/${companyId}/liabilities/${repayFor.id}/repay`, {
+        paid_amount: Number(repayForm.paid_amount),
+        paid_date: repayForm.paid_date,
+        paid_payment_method: repayForm.paid_payment_method,
+      });
+      toast.success('Settled');
+      setRepayFor(null);
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to settle');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   useEffect(() => {
     if (!companyId) return;
     loadData();
@@ -101,7 +187,7 @@ export default function PayablesPage() {
       if (startDate) dateParams.start_date = startDate;
       if (endDate) dateParams.end_date = endDate;
 
-      const [txns, bills, scheduled, advances, salaries] = await Promise.all([
+      const [txns, bills, scheduled, advances, salaries, liabilities] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, {
           ...dateParams,
           type: 'expense',
@@ -123,9 +209,31 @@ export default function PayablesPage() {
               status: 'pending',
             }).catch(() => [] as any[])
           : Promise.resolve([] as any[]),
+        fetchAllPages<any>(`/companies/${companyId}/liabilities`, {
+          ...dateParams,
+          status: 'outstanding',
+        }).catch(() => [] as any[]),
       ]);
 
       const merged: PayableRow[] = [];
+
+      for (const li of liabilities) {
+        merged.push({
+          id: `liability:${li.id}`,
+          source: 'liability',
+          sourceLabel: li.type === 'loan_borrowed' ? 'Loan borrowed' : 'Payable',
+          date: li.date,
+          description: li.description || (li.type === 'loan_borrowed' ? 'Loan borrowed' : 'Payable'),
+          vendor: li.counterparty || '—',
+          category: li.type === 'loan_borrowed' ? 'Loan' : 'Payable',
+          paymentMethod: '—',
+          amount: Number(li.amount ?? 0),
+          paidAmount: Number(li.paid_amount ?? 0),
+          status: li.due_date ? `due ${formatDate(li.due_date)}` : 'outstanding',
+          createdBy: li.created_by_user?.name ?? '',
+          module: 'payables',
+        });
+      }
 
       for (const t of txns) {
         merged.push({
@@ -272,12 +380,24 @@ export default function PayablesPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Payables</h1>
-        <p className="text-sm text-muted-foreground">
-          Expense entries awaiting approval — pending transactions, open bills, scheduled
-          payments, advances, and salary payments.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Payables</h1>
+          <p className="text-sm text-muted-foreground">
+            Money the company owes — pending expenses, open bills, scheduled payments, advances,
+            salaries, plus loans borrowed and payables you add here.
+          </p>
+        </div>
+        {canManageLiabilities && (
+          <Button
+            onClick={() => {
+              setForm({ ...emptyLiability, date: new Date().toISOString().slice(0, 10) });
+              setAddOpen(true);
+            }}
+          >
+            + Add loan / payable
+          </Button>
+        )}
       </div>
 
       <Card>
@@ -451,6 +571,10 @@ export default function PayablesPage() {
                               { label: 'Created by', value: r.createdBy },
                             ]}
                           />
+                        ) : r.source === 'liability' && canManageLiabilities ? (
+                          <Button size="sm" variant="outline" onClick={() => openRepay(r)}>
+                            Settle
+                          </Button>
                         ) : (
                           <span className="text-xs text-muted-foreground">Review on source page</span>
                         )}
@@ -508,6 +632,10 @@ export default function PayablesPage() {
                           { label: 'Created by', value: r.createdBy },
                         ]}
                       />
+                    ) : r.source === 'liability' && canManageLiabilities ? (
+                      <Button size="sm" variant="outline" onClick={() => openRepay(r)}>
+                        Settle
+                      </Button>
                     ) : (
                       <span className="text-xs text-muted-foreground">Review on source page</span>
                     )}
@@ -527,6 +655,175 @@ export default function PayablesPage() {
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add loan borrowed / payable</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Type</Label>
+                <Select
+                  value={form.type}
+                  onValueChange={(v) => setForm({ ...form, type: v as 'loan_borrowed' | 'payable' })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="payable">Payable (money owed)</SelectItem>
+                    <SelectItem value="loan_borrowed">Loan borrowed</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label>{form.type === 'loan_borrowed' ? 'Lender' : 'Owed to'}</Label>
+                <Input
+                  value={form.counterparty}
+                  onChange={(e) => setForm({ ...form, counterparty: e.target.value })}
+                  placeholder={form.type === 'loan_borrowed' ? 'e.g. Nabil Bank' : 'e.g. Landlord'}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Amount</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={form.amount}
+                  onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>{form.type === 'loan_borrowed' ? 'Borrowed on' : 'Date'}</Label>
+                <Input
+                  type="date"
+                  value={form.date}
+                  onChange={(e) => setForm({ ...form, date: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Due date (optional)</Label>
+                <Input
+                  type="date"
+                  value={form.due_date}
+                  onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+                />
+              </div>
+              {form.type === 'loan_borrowed' && (
+                <div className="space-y-1">
+                  <Label>Interest rate % (optional)</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={form.interest_rate}
+                    onChange={(e) => setForm({ ...form, interest_rate: e.target.value })}
+                  />
+                </div>
+              )}
+            </div>
+            {form.type === 'loan_borrowed' && (
+              <div className="space-y-1">
+                <Label>Received into</Label>
+                <PaymentMethodSelect
+                  companyId={companyId}
+                  value={form.payment_method}
+                  onChange={(v) => setForm({ ...form, payment_method: v })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  The bank/cash the loan lands in — its balance goes up, and the loan posts to the
+                  ledger (Dr Bank / Cr Loans Payable).
+                </p>
+              </div>
+            )}
+            <div className="space-y-1">
+              <Label>Description (optional)</Label>
+              <Textarea
+                rows={2}
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                placeholder="Notes"
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              This records the obligation on Payables. It does not post a cash movement to the
+              ledger — record the actual cash in/out separately.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="outline" onClick={() => setAddOpen(false)} disabled={saving}>
+                Cancel
+              </Button>
+              <Button onClick={saveLiability} disabled={saving}>
+                {saving ? 'Saving…' : 'Save'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!repayFor} onOpenChange={(o) => !o && setRepayFor(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Settle — {repayFor?.label}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            {repayFor && (
+              <p className="text-sm text-muted-foreground">
+                {formatCurrency(repayFor.outstanding)} outstanding. Pay part or all — the balance
+                stays open until fully settled.
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Amount paid</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max={repayFor?.outstanding}
+                  value={repayForm.paid_amount}
+                  onChange={(e) => setRepayForm({ ...repayForm, paid_amount: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Paid on</Label>
+                <Input
+                  type="date"
+                  value={repayForm.paid_date}
+                  onChange={(e) => setRepayForm({ ...repayForm, paid_date: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label>Paid from</Label>
+              <PaymentMethodSelect
+                companyId={companyId}
+                value={repayForm.paid_payment_method}
+                onChange={(v) => setRepayForm({ ...repayForm, paid_payment_method: v })}
+              />
+              <p className="text-xs text-muted-foreground">
+                Reduces this bank/cash balance. Loans also post a reversing ledger entry (Dr Loans
+                Payable / Cr Bank).
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="outline" onClick={() => setRepayFor(null)} disabled={saving}>
+                Cancel
+              </Button>
+              <Button onClick={settleLiability} disabled={saving}>
+                {saving ? 'Saving…' : 'Settle'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

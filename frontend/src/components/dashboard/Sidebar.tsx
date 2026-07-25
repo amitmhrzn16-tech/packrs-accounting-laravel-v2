@@ -38,6 +38,7 @@ import {
   Box,
   Trash2,
   ClipboardCheck,
+  Paperclip,
   ChevronDown,
   ChevronRight,
   type LucideIcon,
@@ -47,6 +48,8 @@ import { cn } from '@/lib/utils';
 interface SidebarProps {
   companyId?: string;
   companyName?: string;
+  /** Per-company label for the vendors/clients area (falls back to "Vendors / Clients"). */
+  vendorLabel?: string;
   /** Mobile drawer open state (ignored on lg+ where the sidebar is a fixed rail). */
   mobileOpen?: boolean;
   /** Close the mobile drawer (e.g. tapping the X). */
@@ -71,7 +74,8 @@ interface SidebarGroup {
 
 type SidebarItem = ({ kind: 'link' } & SidebarLink) | SidebarGroup;
 
-export function Sidebar({ companyId, companyName, mobileOpen = false, onClose }: SidebarProps) {
+export function Sidebar({ companyId, companyName, vendorLabel, mobileOpen = false, onClose }: SidebarProps) {
+  const vendorsLabel = vendorLabel || 'Vendors / Clients';
   const location = useLocation();
   const pathname = location.pathname;
   const collapsedPref = useSidebarCollapsed();
@@ -145,7 +149,7 @@ export function Sidebar({ companyId, companyName, mobileOpen = false, onClose }:
             { to: `/dashboard/companies/${companyId}/reconciliation`, label: 'Legacy Reconciliation', icon: FileSpreadsheet, feature: 'reconciliation' },
           ],
         },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/vendors`, label: 'Vendors / Clients', icon: Store, feature: 'vendors' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/vendors`, label: vendorsLabel, icon: Store, feature: 'vendors' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck, feature: 'cod_cashout' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/assets`, label: 'Assets', icon: Box, feature: 'fixed_assets' },
         {
@@ -157,6 +161,7 @@ export function Sidebar({ companyId, companyName, mobileOpen = false, onClose }:
             { to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText, feature: 'reports' },
             { to: `/dashboard/companies/${companyId}/profit-loss`, label: 'Profit & Loss', icon: TrendingUp, feature: 'reports' },
             { to: `/dashboard/companies/${companyId}/logistics-reports`, label: 'Logistics Reports', icon: Truck, feature: 'reports' },
+            { to: `/dashboard/companies/${companyId}/attachments`, label: 'Attachments', icon: Paperclip, feature: 'reports' },
           ],
         },
         { kind: 'link', to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },

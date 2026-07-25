@@ -220,6 +220,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
 
             // === Accounting / General Ledger ===
             Route::middleware('throttle:api-read')->group(function () {
+                Route::get('/attachments/library', [\App\Http\Controllers\Api\AttachmentLibraryController::class, 'index']);
                 Route::get('/accounts', [AccountController::class, 'index']);
                 Route::get('/accounts/tree', [AccountController::class, 'tree']);
                 Route::get('/accounts/{accountId}', [AccountController::class, 'show']);
@@ -380,6 +381,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/live-locations', [LiveLocationController::class, 'index'])->middleware('feature:attendance,view');
                     Route::get('/live-locations/{staffId}/trail', [LiveLocationController::class, 'trail'])->middleware('feature:attendance,view');
                     Route::get('/hr/overview', [HrReportController::class, 'overview'])->middleware('feature:hr,view');
+                    Route::get('/hr/rider-performance', [HrReportController::class, 'riderPerformance'])->middleware('feature:hr,view');
                     Route::get('/hr/leave-summary', [HrReportController::class, 'leaveSummary'])->middleware('feature:attendance,view');
                     Route::get('/hr/payroll-vs-attendance', [HrReportController::class, 'payrollVsAttendance'])->middleware('feature:attendance,view');
                     Route::get('/salary-payments/attendance-payable', [SalaryPaymentController::class, 'attendancePayable'])->middleware('feature:salary,view');
@@ -414,6 +416,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             Route::middleware('module:banking')->group(function () {
                 Route::middleware('throttle:api-read')->group(function () {
                     Route::get('/bank-accounts', [BankAccountController::class, 'index'])->middleware('feature:bank_recon,view');
+                    Route::get('/bank-accounts/{id}', [BankAccountController::class, 'show'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-reconciliation', [BankReconciliationController::class, 'index'])->middleware('feature:bank_recon,view');
                     Route::get('/cod-cashouts', [CodCashoutController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/cod-flow', [CodCashoutController::class, 'flow'])->middleware('feature:cod_cashout,view');
@@ -421,6 +424,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 });
                 Route::middleware('throttle:api-write')->group(function () {
                     Route::post('/bank-accounts', [BankAccountController::class, 'store'])->middleware('feature:bank_recon,add');
+                    Route::put('/bank-accounts/{id}', [BankAccountController::class, 'update'])->middleware('feature:bank_recon,edit');
+                    Route::delete('/bank-accounts/{id}', [BankAccountController::class, 'destroy'])->middleware('feature:bank_recon,delete');
                     Route::post('/bank-reconciliation/import', [BankReconciliationController::class, 'import'])->middleware('feature:bank_recon,add');
                     Route::post('/bank-reconciliation/{id}/convert', [BankReconciliationController::class, 'convert'])->middleware('feature:bank_recon,edit');
                     Route::post('/bank-reconciliation/remove-duplicates', [BankReconciliationController::class, 'removeDuplicates'])->middleware('feature:bank_recon,delete');
@@ -473,6 +478,17 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::delete('/creditors/{id}', [\App\Http\Controllers\Api\CreditorController::class, 'destroy'])->middleware('feature:vendors,delete');
                 Route::post('/creditors/{id}/collect', [\App\Http\Controllers\Api\CreditorController::class, 'collect'])->middleware('feature:vendors,edit');
                 Route::post('/creditors/{id}/cancel', [\App\Http\Controllers\Api\CreditorController::class, 'cancel'])->middleware('feature:vendors,edit');
+            });
+
+            // === Loans borrowed & payables (liabilities the company owes) ===
+            Route::middleware('throttle:api-read')->group(function () {
+                Route::get('/liabilities', [\App\Http\Controllers\Api\LiabilityController::class, 'index'])->middleware('feature:payables,view');
+            });
+            Route::middleware('throttle:api-write')->group(function () {
+                Route::post('/liabilities', [\App\Http\Controllers\Api\LiabilityController::class, 'store'])->middleware('feature:payables,add');
+                Route::put('/liabilities/{id}', [\App\Http\Controllers\Api\LiabilityController::class, 'update'])->middleware('feature:payables,edit');
+                Route::delete('/liabilities/{id}', [\App\Http\Controllers\Api\LiabilityController::class, 'destroy'])->middleware('feature:payables,delete');
+                Route::post('/liabilities/{id}/repay', [\App\Http\Controllers\Api\LiabilityController::class, 'repay'])->middleware('feature:payables,edit');
             });
 
             // === ar module (Sales / Invoices) ===

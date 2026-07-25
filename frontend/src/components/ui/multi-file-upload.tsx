@@ -13,6 +13,7 @@ import {
   Trash2,
   Plus,
 } from "lucide-react";
+import { convertHeicToJpeg, isHeic } from "@/lib/heic";
 
 // ─── Types ──────────────────────────────────────────────────
 
@@ -58,7 +59,7 @@ export function MultiFileUpload({
   onPendingChange,
   maxFiles = 10,
   maxSizeMB = 10,
-  accept = ".pdf,.jpg,.jpeg,.png,.webp",
+  accept = ".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif",
   label = "Attachments",
   compact = false,
 }: MultiFileUploadProps) {
@@ -113,7 +114,9 @@ export function MultiFileUpload({
 
     setUploading(true);
 
-    for (const file of filesToUpload) {
+    for (const rawFile of filesToUpload) {
+      // iPhone HEIC → JPEG in the browser (server can't decode HEIC).
+      const file = isHeic(rawFile) ? await convertHeicToJpeg(rawFile) : rawFile;
       if (file.size > maxSizeMB * 1024 * 1024) {
         setError(`"${file.name}" is too large (max ${maxSizeMB}MB). Skipped.`);
         continue;

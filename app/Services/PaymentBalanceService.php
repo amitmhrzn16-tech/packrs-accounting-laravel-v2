@@ -176,8 +176,25 @@ class PaymentBalanceService
             ->where('from_method', $methodKey)
             ->sum('amount');
 
-        $approved = (float) $pm->opening_balance + $income + $codCollection + $dailyCashIn + $contraIn
-            - $expense - $dailyCashOut - $codCompleted - $advances - $salary - $contraOut;
+        // Loans borrowed land cash IN the received-into method; loan/payable
+        // repayments take cash OUT of the paid-from method. Cancelled loans
+        // never moved money.
+        $loanIn = (float) DB::table('liability_entries')
+            ->where('company_id', $companyId)
+            ->where('type', 'loan_borrowed')
+            ->where('status', '!=', 'cancelled')
+            ->where('payment_method', $methodKey)
+            ->sum('amount');
+
+        // Each (partial) repayment takes cash out of the method it was paid
+        // from — read the child rows so a split settlement debits each channel.
+        $liabilityRepaid = (float) DB::table('liability_repayments')
+            ->where('company_id', $companyId)
+            ->where('payment_method', $methodKey)
+            ->sum('amount');
+
+        $approved = (float) $pm->opening_balance + $income + $codCollection + $dailyCashIn + $contraIn + $loanIn
+            - $expense - $dailyCashOut - $codCompleted - $advances - $salary - $contraOut - $liabilityRepaid;
 
         return [
             'approved_balance' => round($approved, 2),

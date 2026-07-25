@@ -7,7 +7,7 @@ import AttachmentsInput, { uploadPendingAttachments } from '@/components/Attachm
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
-import { formatCurrency, formatDate } from '@/lib/utils';
+import { formatCurrency, formatDate, formatDateBS } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Combobox } from '@/components/ui/combobox';
@@ -94,6 +94,7 @@ export default function TypedTransactionsPage({ type }: Props) {
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
   const [vehicleList, setVehicleList] = useState<VehicleOption[]>([]);
   const [staffFilter, setStaffFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
@@ -104,6 +105,8 @@ export default function TypedTransactionsPage({ type }: Props) {
   // refetch/reset pagination after the user pauses typing (avoids a full
   // refetch + page reset on every keystroke, and the request races it caused).
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
@@ -119,7 +122,7 @@ export default function TypedTransactionsPage({ type }: Props) {
 
   useEffect(() => {
     setPage(1);
-  }, [companyId, type, debouncedSearch, perPage]);
+  }, [companyId, type, debouncedSearch, perPage, startDate, endDate]);
 
   const pageRows = useMemo(
     () => transactions.slice((page - 1) * perPage, page * perPage),
@@ -165,9 +168,43 @@ export default function TypedTransactionsPage({ type }: Props) {
   const [form, setForm] = useState(emptyForm);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
 
+  // "Settle a loan/payable" mode — expense-only. When on, the entry is
+  // recorded as a repayment against an outstanding liability (reducing its
+  // balance and drawing down the chosen payment method) instead of a P&L
+  // expense, so cash isn't deducted twice.
+  const canSettleLoan = type === 'expense';
+  const [settleLoan, setSettleLoan] = useState(false);
+  const [loans, setLoans] = useState<any[]>([]);
+  const [settleLoanId, setSettleLoanId] = useState('');
+  const selectedLoan = loans.find((l) => String(l.id) === settleLoanId);
+  const loanOutstanding = selectedLoan
+    ? Number(selectedLoan.amount) - Number(selectedLoan.paid_amount ?? 0)
+    : 0;
+
+  async function loadLoans() {
+    try {
+      const rows = await fetchAllPages<any>(`/companies/${companyId}/liabilities`, {
+        status: 'outstanding',
+        per_page: '100',
+      });
+      setLoans(rows);
+    } catch {
+      setLoans([]);
+    }
+  }
+
+  function onSelectLoan(id: string) {
+    setSettleLoanId(id);
+    const l = loans.find((x) => String(x.id) === id);
+    if (l) {
+      const outstanding = Number(l.amount) - Number(l.paid_amount ?? 0);
+      setForm((f) => ({ ...f, amount: outstanding > 0 ? String(outstanding) : '' }));
+    }
+  }
+
   useEffect(() => {
     loadData();
-  }, [companyId, type, debouncedSearch, staffFilter]);
+  }, [companyId, type, debouncedSearch, staffFilter, categoryFilter, startDate, endDate]);
 
   async function loadData() {
     try {
@@ -175,6 +212,9 @@ export default function TypedTransactionsPage({ type }: Props) {
       const params: Record<string, string> = { type };
       if (debouncedSearch) params.search = debouncedSearch;
       if (staffFilter !== 'all') params.staff_id = staffFilter;
+      if (categoryFilter !== 'all') params.category_id = categoryFilter;
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
       const [txRows, catRows, staffRows, assetRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, params),
         fetchAllPages<any>(`/companies/${companyId}/categories`, { type }),
@@ -204,11 +244,16 @@ export default function TypedTransactionsPage({ type }: Props) {
     setEditingId(null);
     setForm({ ...emptyForm, date: today() });
     setPendingFiles([]);
+    setSettleLoan(false);
+    setSettleLoanId('');
     setModalOpen(true);
+    if (canSettleLoan) loadLoans();
   }
 
   function openEdit(t: Transaction) {
     setEditingId(t.id);
+    setSettleLoan(false);
+    setSettleLoanId('');
     setForm({
       amount: String(t.amount),
       date: t.date?.split('T')[0] ?? today(),
@@ -225,6 +270,40 @@ export default function TypedTransactionsPage({ type }: Props) {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+
+    // Loan/payable settlement path: record a repayment, not an expense.
+    if (settleLoan) {
+      const amt = parseFloat(form.amount);
+      if (!settleLoanId) {
+        toast.error('Select a loan or payable to settle');
+        return;
+      }
+      if (!amt || amt <= 0) {
+        toast.error('Enter an amount to pay');
+        return;
+      }
+      if (amt > loanOutstanding + 0.001) {
+        toast.error(`Amount exceeds the ${formatCurrency(loanOutstanding)} still outstanding`);
+        return;
+      }
+      try {
+        setSaving(true);
+        await api.post(`/companies/${companyId}/liabilities/${settleLoanId}/repay`, {
+          paid_amount: amt,
+          paid_date: form.date,
+          paid_payment_method: form.payment_method,
+        });
+        toast.success('Loan payment recorded');
+        setModalOpen(false);
+        await Promise.all([loadData(), loadLoans()]);
+      } catch (err: any) {
+        toast.error(err?.response?.data?.message || 'Failed to record payment');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     if (!form.amount || !form.category_id) {
       toast.error('Amount and category are required');
       return;
@@ -337,6 +416,22 @@ export default function TypedTransactionsPage({ type }: Props) {
   const approvedCount = transactions.filter((t) => t.status === 'approved').length;
   const pendingCount = transactions.filter((t) => (t.status ?? 'pending') === 'pending').length;
 
+  // Breakdown of the currently-loaded (filtered) entries by category, largest
+  // first — resolves the name from the embedded category, falling back to the
+  // loaded categories list by id.
+  const byCategory = useMemo(() => {
+    const catById = new Map(categories.map((c) => [String(c.id), c.name]));
+    const map = new Map<string, { name: string; amount: number; count: number }>();
+    for (const t of transactions) {
+      const name = categoryName(t.category) || catById.get(String(t.category_id)) || 'Uncategorised';
+      const slot = map.get(name) ?? { name, amount: 0, count: 0 };
+      slot.amount += Number(t.amount ?? 0);
+      slot.count += 1;
+      map.set(name, slot);
+    }
+    return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
+  }, [transactions, categories]);
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
@@ -398,7 +493,7 @@ export default function TypedTransactionsPage({ type }: Props) {
 
       <Card>
         <CardContent className="pt-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="relative md:col-span-2">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
@@ -417,19 +512,130 @@ export default function TypedTransactionsPage({ type }: Props) {
                 ...staffList.map((s) => ({ value: String(s.id), label: s.name })),
               ]}
             />
+            <Combobox
+              value={categoryFilter}
+              onChange={setCategoryFilter}
+              placeholder="Category..."
+              options={[
+                { value: 'all', label: 'All Categories' },
+                ...categories.map((c) => ({ value: String(c.id), label: c.name })),
+              ]}
+            />
+          </div>
+
+          {/* Date range filter */}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium text-muted-foreground">Date</span>
+            <Input
+              type="date"
+              className="h-9 w-auto"
+              value={startDate}
+              max={endDate || undefined}
+              onChange={(e) => setStartDate(e.target.value)}
+            />
+            <span className="text-sm text-muted-foreground">to</span>
+            <Input
+              type="date"
+              className="h-9 w-auto"
+              value={endDate}
+              min={startDate || undefined}
+              onChange={(e) => setEndDate(e.target.value)}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const d = today();
+                setStartDate(d);
+                setEndDate(d);
+              }}
+            >
+              Today
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const now = new Date();
+                const fmt = (x: Date) =>
+                  `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+                setStartDate(fmt(new Date(now.getFullYear(), now.getMonth(), 1)));
+                setEndDate(fmt(new Date(now.getFullYear(), now.getMonth() + 1, 0)));
+              }}
+            >
+              This month
+            </Button>
+            {(startDate || endDate) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setStartDate('');
+                  setEndDate('');
+                }}
+              >
+                Clear
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>
 
+      {!isLoading && byCategory.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">By category</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2">
+              {byCategory.map((c) => {
+                const share = total > 0 ? c.amount / total : 0;
+                return (
+                  <div key={c.name} className="space-y-1">
+                    <div className="flex items-center justify-between gap-3 text-sm">
+                      <span className="min-w-0 truncate font-medium capitalize">{c.name}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {formatCurrency(c.amount)}
+                        <span className="ml-2 text-xs text-muted-foreground">
+                          {(share * 100).toFixed(1)}% · {c.count}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                      <div
+                        className={`h-full rounded-full ${isIncome ? 'bg-emerald-500' : 'bg-red-500'}`}
+                        style={{ width: `${Math.max(share * 100, 1)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="flex items-center justify-between border-t pt-2 text-sm font-semibold">
+                <span>Total</span>
+                <span className="tabular-nums">{formatCurrency(total)}</span>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex flex-wrap items-center gap-2 text-base">
             {isIncome ? (
               <TrendingUp className="h-4 w-4 text-emerald-500" />
             ) : (
               <TrendingDown className="h-4 w-4 text-red-500" />
             )}
             {isIncome ? 'Income' : 'Expense'} Entries
+            {(startDate || endDate) && (
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                {startDate || '…'} → {endDate || '…'}
+              </span>
+            )}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -439,7 +645,9 @@ export default function TypedTransactionsPage({ type }: Props) {
             </div>
           ) : transactions.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
-              No {type} entries yet
+              {startDate || endDate
+                ? `No ${type} entries for the selected date range`
+                : `No ${type} entries yet`}
             </p>
           ) : (
             <>
@@ -495,7 +703,10 @@ export default function TypedTransactionsPage({ type }: Props) {
                           />
                         </td>
                       )}
-                      <td className="py-3 px-3 text-muted-foreground">{formatDate(t.date)}</td>
+                      <td className="py-3 px-3 text-muted-foreground">
+                        <div>{formatDate(t.date)}</div>
+                        <div className="text-[11px] text-muted-foreground/70">{formatDateBS(t.date)} BS</div>
+                      </td>
                       <td className="py-3 px-3 font-medium">{t.particulars}</td>
                       <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
                       <td className="py-3 px-3 text-muted-foreground">{t.staff?.name ?? '—'}</td>
@@ -532,7 +743,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                             onChanged={loadData}
                             onEdit={() => openEdit(t)}
                             details={[
-                              { label: 'Date', value: formatDate(t.date) },
+                              { label: 'Date', value: `${formatDate(t.date)} · ${formatDateBS(t.date)} BS` },
                               { label: 'Amount', value: formatCurrency(Number(t.amount)) },
                               { label: 'Category', value: categoryName(t.category) || '—' },
                               { label: 'Method', value: t.payment_method },
@@ -594,7 +805,9 @@ export default function TypedTransactionsPage({ type }: Props) {
                         )}
                         <div className="min-w-0">
                           <p className="break-words font-medium">{t.particulars}</p>
-                          <p className="text-xs text-muted-foreground">{formatDate(t.date)}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatDate(t.date)} · {formatDateBS(t.date)} BS
+                          </p>
                         </div>
                       </div>
                       <p
@@ -694,6 +907,50 @@ export default function TypedTransactionsPage({ type }: Props) {
             </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-4">
+            {canSettleLoan && !editingId && (
+              <div className="rounded-md border border-dashed p-3 space-y-3">
+                <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 rounded border-input"
+                    checked={settleLoan}
+                    onChange={(e) => {
+                      setSettleLoan(e.target.checked);
+                      if (!e.target.checked) setSettleLoanId('');
+                    }}
+                  />
+                  Settle a loan / payable instead
+                </label>
+                {settleLoan && (
+                  <div className="space-y-2">
+                    <Label>Loan / payable to settle</Label>
+                    <Select value={settleLoanId} onValueChange={onSelectLoan}>
+                      <SelectTrigger>
+                        <SelectValue placeholder={loans.length ? 'Select an outstanding entry' : 'No outstanding loans/payables'} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {loans.map((l) => {
+                          const out = Number(l.amount) - Number(l.paid_amount ?? 0);
+                          return (
+                            <SelectItem key={l.id} value={String(l.id)}>
+                              {l.counterparty} — {formatCurrency(out)} outstanding
+                              {l.type === 'loan_borrowed' ? ' (loan)' : ' (payable)'}
+                            </SelectItem>
+                          );
+                        })}
+                      </SelectContent>
+                    </Select>
+                    {selectedLoan && (
+                      <p className="text-xs text-muted-foreground">
+                        {formatCurrency(loanOutstanding)} still outstanding. The amount below is
+                        paid from the selected method and reduces this balance — it is not
+                        counted as an expense.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label>Date</Label>
@@ -703,6 +960,9 @@ export default function TypedTransactionsPage({ type }: Props) {
                   onChange={(e) => setForm({ ...form, date: e.target.value })}
                   required
                 />
+                {form.date && (
+                  <p className="text-xs text-muted-foreground">{formatDateBS(form.date)} BS</p>
+                )}
               </div>
               <div className="space-y-2">
                 <Label>Amount</Label>
@@ -716,32 +976,36 @@ export default function TypedTransactionsPage({ type }: Props) {
                 />
               </div>
             </div>
+            {!settleLoan && (
+              <div className="space-y-2">
+                <Label>Category</Label>
+                <Select
+                  value={form.category_id}
+                  onValueChange={(v) => setForm({ ...form, category_id: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {categories.map((c) => (
+                      <SelectItem key={c.id} value={String(c.id)}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="space-y-2">
-              <Label>Category</Label>
-              <Select
-                value={form.category_id}
-                onValueChange={(v) => setForm({ ...form, category_id: v })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select category" />
-                </SelectTrigger>
-                <SelectContent>
-                  {categories.map((c) => (
-                    <SelectItem key={c.id} value={String(c.id)}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>Payment Method</Label>
+              <Label>{settleLoan ? 'Paid from' : 'Payment Method'}</Label>
               <PaymentMethodSelect
                 companyId={companyId}
                 value={form.payment_method}
                 onChange={(v) => setForm({ ...form, payment_method: v })}
               />
             </div>
+            {!settleLoan && (
+            <>
             <div className="space-y-2">
               <Label>Particulars</Label>
               <Textarea
@@ -800,6 +1064,8 @@ export default function TypedTransactionsPage({ type }: Props) {
               pendingFiles={pendingFiles}
               onPendingChange={setPendingFiles}
             />
+            </>
+            )}
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -810,7 +1076,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                 Cancel
               </Button>
               <Button type="submit" disabled={saving}>
-                {saving ? 'Saving...' : editingId ? 'Update' : 'Create'}
+                {saving ? 'Saving...' : settleLoan ? 'Record payment' : editingId ? 'Update' : 'Create'}
               </Button>
             </div>
           </form>

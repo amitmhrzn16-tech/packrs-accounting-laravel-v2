@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Paperclip, Upload, Loader2, File as FileIcon, Image as ImageIcon, X } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { resolveFileUrl } from '@/lib/api';
+import { convertHeicToJpeg, isHeic, IMAGE_UPLOAD_ACCEPT } from '@/lib/heic';
 
 interface Attachment {
   id: number;
@@ -60,9 +61,10 @@ export default function AttachmentManager({ entityType, entityId, compact }: Pro
     e.target.value = '';
   }
 
-  async function upload(file: File) {
+  async function upload(rawFile: File) {
     try {
       setUploading(true);
+      const file = isHeic(rawFile) ? await convertHeicToJpeg(rawFile) : rawFile;
       const formData = new FormData();
       formData.append('file', file);
       formData.append('entity_type', entityType);
@@ -118,7 +120,7 @@ export default function AttachmentManager({ entityType, entityId, compact }: Pro
               <input
                 ref={inputRef}
                 type="file"
-                accept=".pdf,image/*"
+                accept={IMAGE_UPLOAD_ACCEPT}
                 onChange={handlePick}
                 disabled={uploading}
                 className="hidden"
@@ -154,7 +156,7 @@ export default function AttachmentManager({ entityType, entityId, compact }: Pro
         <input
           ref={inputRef}
           type="file"
-          accept=".pdf,image/*"
+          accept={IMAGE_UPLOAD_ACCEPT}
           onChange={handlePick}
           disabled={uploading}
           className="hidden"

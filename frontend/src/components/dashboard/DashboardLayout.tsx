@@ -14,6 +14,7 @@ export default function DashboardLayout() {
   const { pathname } = useLocation();
   const { user } = useAuth();
   const [companyName, setCompanyName] = useState<string | undefined>(undefined);
+  const [vendorLabel, setVendorLabel] = useState<string | undefined>(undefined);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   // Close the mobile drawer whenever the route changes.
@@ -33,9 +34,13 @@ export default function DashboardLayout() {
         if (cancelled) return;
         const data = res.data?.data ?? res.data;
         setCompanyName(data?.name);
+        setVendorLabel(data?.vendor_label || undefined);
       })
       .catch(() => {
-        if (!cancelled) setCompanyName(undefined);
+        if (!cancelled) {
+          setCompanyName(undefined);
+          setVendorLabel(undefined);
+        }
       });
     return () => {
       cancelled = true;
@@ -47,6 +52,7 @@ export default function DashboardLayout() {
       <Sidebar
         companyId={companyId}
         companyName={companyName}
+        vendorLabel={vendorLabel}
         mobileOpen={mobileOpen}
         onClose={() => setMobileOpen(false)}
       />

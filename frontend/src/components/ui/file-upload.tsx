@@ -2,6 +2,7 @@
 
 import { useState, useRef } from "react";
 import { Paperclip, X, Upload, FileText, Image as ImageIcon } from "lucide-react";
+import { convertHeicToJpeg, isHeic } from "@/lib/heic";
 
 interface FileUploadProps {
   onFileUploaded: (url: string, fileName: string) => void;
@@ -15,7 +16,7 @@ interface FileUploadProps {
 export function FileUpload({
   onFileUploaded,
   label = "Attach Receipt / Document",
-  accept = ".pdf,.jpg,.jpeg,.png,.webp",
+  accept = ".pdf,.jpg,.jpeg,.png,.webp,.heic,.heif",
   maxSizeMB = 10,
   currentUrl,
   onClear,
@@ -26,20 +27,23 @@ export function FileUpload({
   const inputRef = useRef<HTMLInputElement>(null);
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const picked = e.target.files?.[0];
+    if (!picked) return;
 
     setError("");
-
-    if (file.size > maxSizeMB * 1024 * 1024) {
-      setError(`File too large. Max ${maxSizeMB}MB`);
-      return;
-    }
-
     setUploading(true);
-    setFileName(file.name);
 
     try {
+      // iPhone HEIC → JPEG in the browser (server can't decode HEIC).
+      const file = isHeic(picked) ? await convertHeicToJpeg(picked) : picked;
+
+      if (file.size > maxSizeMB * 1024 * 1024) {
+        setError(`File too large. Max ${maxSizeMB}MB`);
+        setUploading(false);
+        return;
+      }
+      setFileName(file.name);
+
       const formData = new FormData();
       formData.append("file", file);
 

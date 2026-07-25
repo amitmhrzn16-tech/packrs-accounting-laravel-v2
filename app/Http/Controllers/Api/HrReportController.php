@@ -4,15 +4,129 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Attendance;
+use App\Models\Company;
 use App\Models\LeaveRequest;
 use App\Models\SalaryPayment;
 use App\Models\Staff;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class HrReportController extends Controller
 {
+    /**
+     * Rider performance leaderboard for a date range.
+     *
+     * Per rider (position = 'rider', active):
+     *   earnings = delivered parcels (approved daily_collections.delivery_count) × rate
+     *   net      = earnings − rider expenses (approved expense txns) − rider salary
+     *
+     * `rate` defaults to 100/parcel; salary is matched by pay period overlap
+     * with the range (month string as a legacy fallback). Rows ranked by net
+     * descending.
+     */
+    public function riderPerformance(Request $request, string $companyId): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! $user->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'start_date' => 'nullable|date_format:Y-m-d',
+            'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
+            'rate' => 'nullable|numeric|min:0',
+        ]);
+
+        $start = $validated['start_date'] ?? Carbon::today()->startOfMonth()->toDateString();
+        $end = $validated['end_date'] ?? Carbon::today()->endOfMonth()->toDateString();
+        // Explicit ?rate wins; otherwise fall back to the company's saved default.
+        $companyRate = optional(Company::find($companyId))->rider_parcel_rate;
+        $rate = (float) ($validated['rate'] ?? $companyRate ?? 100);
+
+        $riders = Staff::where('company_id', $companyId)
+            ->where('position', 'rider')
+            ->where('is_active', true)
+            ->get(['id', 'name']);
+
+        // Delivered parcels — only approved collections represent real deliveries.
+        $delivered = DB::table('daily_collections')
+            ->where('company_id', $companyId)
+            ->where('status', 'approved')
+            ->whereBetween('date', [$start, $end])
+            ->select('staff_id', DB::raw('SUM(delivery_count) as delivered'))
+            ->groupBy('staff_id')
+            ->pluck('delivered', 'staff_id');
+
+        // Rider expenses — approved expense transactions tagged to the rider.
+        $expenses = DB::table('transactions')
+            ->where('company_id', $companyId)
+            ->where('type', 'expense')
+            ->where('status', 'approved')
+            ->whereNotNull('staff_id')
+            ->whereBetween('date', [$start, $end])
+            ->select('staff_id', DB::raw('SUM(amount) as total'))
+            ->groupBy('staff_id')
+            ->pluck('total', 'staff_id');
+
+        // Rider salary — non-cancelled runs whose pay PERIOD overlaps the range.
+        // Matching only the "YYYY-MM" month string missed (or misdated) any
+        // salary whose period straddles into the window but whose month label
+        // differs, so an edited/period-based run wouldn't show. Falls back to
+        // the legacy `month` field for rows without a period. Mirrors the salary
+        // ledger board's matching below.
+        $startMonth = substr($start, 0, 7);
+        $endMonth = substr($end, 0, 7);
+        $salaries = DB::table('salary_payments')
+            ->where('company_id', $companyId)
+            ->where('status', '!=', 'cancelled')
+            ->where(function ($q) use ($start, $end, $startMonth, $endMonth) {
+                $q->where(function ($q2) use ($start, $end) {
+                    $q2->whereNotNull('period_start')
+                        ->where('period_start', '<=', $end)
+                        ->where('period_end', '>=', $start);
+                })->orWhere(function ($q2) use ($startMonth, $endMonth) {
+                    $q2->whereNull('period_start')
+                        ->whereBetween('month', [$startMonth, $endMonth]);
+                });
+            })
+            ->select('staff_id', DB::raw('SUM(net_amount) as total'))
+            ->groupBy('staff_id')
+            ->pluck('total', 'staff_id');
+
+        $rows = $riders->map(function ($r) use ($delivered, $expenses, $salaries, $rate) {
+            $d = (int) ($delivered[$r->id] ?? 0);
+            $earn = round($d * $rate, 2);
+            $exp = round((float) ($expenses[$r->id] ?? 0), 2);
+            $sal = round((float) ($salaries[$r->id] ?? 0), 2);
+
+            return [
+                'staff_id' => $r->id,
+                'name' => $r->name,
+                'delivered' => $d,
+                'earnings' => $earn,
+                'expenses' => $exp,
+                'salary' => $sal,
+                'net' => round($earn - $exp - $sal, 2),
+            ];
+        })->sortByDesc('net')->values();
+
+        return response()->json([
+            'data' => $rows,
+            'rate' => $rate,
+            'start_date' => $start,
+            'end_date' => $end,
+            'totals' => [
+                'delivered' => (int) $rows->sum('delivered'),
+                'earnings' => round($rows->sum('earnings'), 2),
+                'expenses' => round($rows->sum('expenses'), 2),
+                'salary' => round($rows->sum('salary'), 2),
+                'net' => round($rows->sum('net'), 2),
+            ],
+        ]);
+    }
+
     /**
      * HR overview tiles for the dashboard.
      * { headcount, active, riders, on_leave_today, present_today, pending_leaves, payroll_month_total }

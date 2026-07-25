@@ -13,7 +13,7 @@ import {
   HandCoins,
   TrendingUp,
 } from 'lucide-react';
-import { fetchAllPages } from '@/lib/api';
+import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -120,6 +120,14 @@ export default function StaffReportPage() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [contra, setContra] = useState<ContraEntry[]>([]);
   const [missedDate, setMissedDate] = useState(today());
+  // Per-rider earnings/expenses/salary/net from the HR rider-performance
+  // endpoint (the authoritative calc, incl. period-overlap salary matching).
+  // Range-reactive because the endpoint scopes server-side. Degrades quietly
+  // to {} if HR isn't enabled / the caller lacks the permission.
+  const [riderPerf, setRiderPerf] = useState<
+    Record<string, { earnings: number; expenses: number; salary: number; net: number; delivered: number }>
+  >({});
+  const [riderRate, setRiderRate] = useState<number | null>(null);
 
   useEffect(() => {
     if (!companyId) return;
@@ -150,6 +158,39 @@ export default function StaffReportPage() {
       cancelled = true;
     };
   }, [companyId]);
+
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.get(`/companies/${companyId}/hr/rider-performance`, {
+          params: { start_date: range.start, end_date: range.end },
+        });
+        if (cancelled) return;
+        const map: Record<string, { earnings: number; expenses: number; salary: number; net: number; delivered: number }> = {};
+        for (const row of res.data?.data ?? []) {
+          map[String(row.staff_id)] = {
+            earnings: Number(row.earnings ?? 0),
+            expenses: Number(row.expenses ?? 0),
+            salary: Number(row.salary ?? 0),
+            net: Number(row.net ?? 0),
+            delivered: Number(row.delivered ?? 0),
+          };
+        }
+        setRiderPerf(map);
+        setRiderRate(res.data?.rate != null ? Number(res.data.rate) : null);
+      } catch {
+        if (!cancelled) {
+          setRiderPerf({});
+          setRiderRate(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, range.start, range.end]);
 
   const activeStaff = useMemo(
     () => staff.filter((s) => (s as any).is_active !== false && s.status !== 'inactive'),
@@ -211,6 +252,19 @@ export default function StaffReportPage() {
       .map((r) => ({ ...r, totalIn: r.cashIn + r.fonepayIn }))
       .sort((a, b) => b.totalIn - a.totalIn || b.delivered - a.delivered);
   }, [riders, collections, range]);
+
+  // Advances per staff — given within range, and total still outstanding.
+  const advancesByStaff = useMemo(() => {
+    const map = new Map<string, { given: number; outstanding: number }>();
+    for (const a of advances) {
+      const sid = String(a.staff_id);
+      const slot = map.get(sid) ?? { given: 0, outstanding: 0 };
+      if (inRange(a.date, range.start, range.end)) slot.given += Number(a.amount ?? 0);
+      slot.outstanding += Number(a.remaining ?? 0);
+      map.set(sid, slot);
+    }
+    return map;
+  }, [advances, range]);
 
   // ─── Staff (non-rider) performance ───────────────────────────────
   const staffPerf = useMemo(() => {
@@ -460,6 +514,12 @@ export default function StaffReportPage() {
           <CardTitle className="flex items-center gap-2 text-base">
             <Trophy className="h-4 w-4 text-amber-500" /> Rider Performance Leaderboard
           </CardTitle>
+          {riderRate != null && (
+            <p className="text-xs text-muted-foreground">
+              Earnings = delivered × {formatCurrency(riderRate)}/parcel. Net = earnings − rider
+              expenses − salary (over the selected range).
+            </p>
+          )}
         </CardHeader>
         <CardContent>
           {riderRows.length === 0 ? (
@@ -479,6 +539,12 @@ export default function StaffReportPage() {
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Cash</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay QR</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Total In</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Earnings</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Expenses</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Salary</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Advances</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Outstanding</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status mix</th>
                   </tr>
                 </thead>
@@ -494,6 +560,12 @@ export default function StaffReportPage() {
                       <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(r.cashIn)}</td>
                       <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(r.fonepayIn)}</td>
                       <td className="py-2 px-3 text-right tabular-nums font-semibold">{formatCurrency(r.totalIn)}</td>
+                      <td className="py-2 px-3 text-right tabular-nums text-emerald-700">{formatCurrency(riderPerf[r.staff.id]?.earnings ?? 0)}</td>
+                      <td className="py-2 px-3 text-right tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.expenses ?? 0)}</td>
+                      <td className="py-2 px-3 text-right tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.salary ?? 0)}</td>
+                      <td className={`py-2 px-3 text-right tabular-nums font-semibold ${(riderPerf[r.staff.id]?.net ?? 0) < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{formatCurrency(riderPerf[r.staff.id]?.net ?? 0)}</td>
+                      <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(advancesByStaff.get(r.staff.id)?.given ?? 0)}</td>
+                      <td className={`py-2 px-3 text-right tabular-nums ${(advancesByStaff.get(r.staff.id)?.outstanding ?? 0) > 0 ? 'text-amber-700 font-semibold' : 'text-muted-foreground'}`}>{formatCurrency(advancesByStaff.get(r.staff.id)?.outstanding ?? 0)}</td>
                       <td className="py-2 px-3 text-xs">
                         {r.approved > 0 && <Badge className="mr-1">{r.approved} ok</Badge>}
                         {r.pending > 0 && <Badge variant="secondary" className="mr-1">{r.pending} pen</Badge>}
@@ -522,6 +594,14 @@ export default function StaffReportPage() {
                     <span>Returned: <span className="tabular-nums text-red-700">{r.returned}</span></span>
                     <span>Cash: <span className="tabular-nums">{formatCurrency(r.cashIn)}</span></span>
                     <span>Fonepay QR: <span className="tabular-nums">{formatCurrency(r.fonepayIn)}</span></span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-2 text-xs text-muted-foreground">
+                    <span>Earnings: <span className="tabular-nums text-emerald-700">{formatCurrency(riderPerf[r.staff.id]?.earnings ?? 0)}</span></span>
+                    <span>Expenses: <span className="tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.expenses ?? 0)}</span></span>
+                    <span>Salary: <span className="tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.salary ?? 0)}</span></span>
+                    <span>Net: <span className={`tabular-nums font-semibold ${(riderPerf[r.staff.id]?.net ?? 0) < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{formatCurrency(riderPerf[r.staff.id]?.net ?? 0)}</span></span>
+                    <span>Advances: <span className="tabular-nums">{formatCurrency(advancesByStaff.get(r.staff.id)?.given ?? 0)}</span></span>
+                    <span>Outstanding: <span className={`tabular-nums ${(advancesByStaff.get(r.staff.id)?.outstanding ?? 0) > 0 ? 'text-amber-700 font-semibold' : ''}`}>{formatCurrency(advancesByStaff.get(r.staff.id)?.outstanding ?? 0)}</span></span>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-1 border-t pt-2 text-xs">
                     <span className="mr-1 text-muted-foreground">Status mix:</span>

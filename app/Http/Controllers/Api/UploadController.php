@@ -9,6 +9,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -43,6 +44,9 @@ class UploadController extends Controller
         }
 
         $file = $request->file('file');
+        // Hash the bytes before storing so the attachments library can collapse
+        // the same image attached to several entries into one thumbnail.
+        $contentHash = @hash_file('sha256', $file->getRealPath()) ?: null;
         // Never trust the client filename for the stored path — random name,
         // extension derived from the validated upload.
         $storedName = Str::uuid() . '.' . strtolower($file->getClientOriginalExtension() ?: $file->extension());
@@ -58,6 +62,7 @@ class UploadController extends Controller
             'file_name' => $file->getClientOriginalName(),
             'file_size' => $file->getSize(),
             'file_type' => $file->getMimeType(),
+            'content_hash' => $contentHash,
             'created_by_id' => $user?->id,
             'created_by_staff_id' => $user ? null : ($staff?->id),
         ]);
@@ -131,16 +136,38 @@ class UploadController extends Controller
         if ($attachment->disk && $attachment->path) {
             $disk = Storage::disk($attachment->disk);
 
-            if (! $disk->exists($attachment->path)) {
+            // Serve from the absolute path via BinaryFileResponse: it reads the
+            // REAL file size (no Content-Length mismatch — a stale file_size vs
+            // the bytes on disk was 500ing), supports Range requests for the
+            // browser's PDF viewer, and never streams a null handle. A
+            // missing/unreadable file is a clean 404, not a 500.
+            $absolute = null;
+            try {
+                $absolute = $disk->path($attachment->path);
+            } catch (\Throwable $e) {
+                $absolute = null;
+            }
+
+            if (! $absolute || ! is_file($absolute) || ! is_readable($absolute)) {
+                Log::warning('Attachment file missing or unreadable', [
+                    'id' => $attachment->id,
+                    'disk' => $attachment->disk,
+                    'path' => $attachment->path,
+                ]);
                 abort(404);
             }
 
-            return $disk->response(
-                $attachment->path,
-                $attachment->file_name ?: 'attachment',
-                ['Content-Type' => $attachment->file_type ?: 'application/octet-stream'],
-                'inline',
-            );
+            // Sanitise the display name to ASCII with no quotes/path separators
+            // so the Content-Disposition header can't throw or be malformed.
+            $name = basename(str_replace('\\', '/', (string) $attachment->file_name));
+            $name = trim(str_replace(['"', "\r", "\n"], '', (string) preg_replace('/[^\x20-\x7E]/', '_', $name)));
+            $name = $name !== '' ? $name : 'attachment';
+
+            return response()->file($absolute, [
+                'Content-Type' => $attachment->file_type ?: 'application/octet-stream',
+                'Content-Disposition' => 'inline; filename="' . $name . '"',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
         }
 
         if ($attachment->url) {
@@ -167,18 +194,25 @@ class UploadController extends Controller
      * Generic and injection-safe: the entity_type must look like a table name
      * and actually be a table with a company_id column.
      */
+    /** entity_type strings that don't match their backing table name. */
+    private const ENTITY_TABLE_ALIASES = [
+        'daily_cash' => 'daily_cash_payments',
+    ];
+
     private function resolveEntityCompany(?string $entityType, ?string $entityId): ?string
     {
         if (! $entityType || ! $entityId || ! preg_match('/^[a-z][a-z0-9_]*$/', $entityType)) {
             return null;
         }
 
+        $table = self::ENTITY_TABLE_ALIASES[$entityType] ?? $entityType;
+
         try {
-            if (! Schema::hasTable($entityType) || ! Schema::hasColumn($entityType, 'company_id')) {
+            if (! Schema::hasTable($table) || ! Schema::hasColumn($table, 'company_id')) {
                 return null;
             }
 
-            return DB::table($entityType)->where('id', $entityId)->value('company_id');
+            return DB::table($table)->where('id', $entityId)->value('company_id');
         } catch (\Throwable $e) {
             return null;
         }
