@@ -1,11 +1,22 @@
 {
+  "_heic2any-CTA9aK0S.js": {
+    "file": "assets/heic2any-CTA9aK0S.js",
+    "name": "heic2any",
+    "isDynamicEntry": true,
+    "imports": [
+      "index.html"
+    ]
+  },
   "index.html": {
-    "file": "assets/index-DJEZ5pSS.js",
+    "file": "assets/index-BbQOtFbd.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
+    "dynamicImports": [
+      "_heic2any-CTA9aK0S.js"
+    ],
     "css": [
-      "assets/index-DPh4JV_M.css"
+      "assets/index-DzkFzaUq.css"
     ]
   }
 }

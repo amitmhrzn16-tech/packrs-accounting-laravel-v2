@@ -220,6 +220,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
 
             // === Accounting / General Ledger ===
             Route::middleware('throttle:api-read')->group(function () {
+                Route::get('/attachments/library', [\App\Http\Controllers\Api\AttachmentLibraryController::class, 'index']);
                 Route::get('/accounts', [AccountController::class, 'index']);
                 Route::get('/accounts/tree', [AccountController::class, 'tree']);
                 Route::get('/accounts/{accountId}', [AccountController::class, 'show']);

@@ -18,11 +18,35 @@ interface Props {
   onPendingChange: (files: File[]) => void;
 }
 
-const ACCEPT = '.pdf,image/*';
+const ACCEPT = '.pdf,.heic,.heif,image/*';
+
+/**
+ * iPhones hand over HEIC/HEIF, which browsers can't display and the server
+ * (GD, no libheif) can't convert. Convert to JPEG in the browser before upload
+ * so every stored image is viewable everywhere. The heic2any WASM is imported
+ * lazily so it only loads when someone actually attaches a HEIC.
+ */
+async function normaliseHeic(file: File): Promise<File> {
+  const isHeic =
+    /image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
+  if (!isHeic) return file;
+  try {
+    const heic2any = (await import('heic2any')).default;
+    const out = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.9 });
+    const blob = Array.isArray(out) ? out[0] : out;
+    const newName = file.name.replace(/\.hei[cf]$/i, '.jpg') || 'image.jpg';
+    return new File([blob], newName, { type: 'image/jpeg', lastModified: Date.now() });
+  } catch {
+    // Conversion failed — keep the original so the attachment isn't lost.
+    toast.error(`Couldn't convert ${file.name} to JPEG; attaching original`);
+    return file;
+  }
+}
 
 export default function AttachmentsInput({ entityType, entityId, pendingFiles, onPendingChange }: Props) {
   const [existing, setExisting] = useState<Attachment[]>([]);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [converting, setConverting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -45,11 +69,18 @@ export default function AttachmentsInput({ entityType, entityId, pendingFiles, o
     }
   }
 
-  function handlePick(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handlePick(e: React.ChangeEvent<HTMLInputElement>) {
     const picked = Array.from(e.target.files ?? []);
-    if (picked.length === 0) return;
-    onPendingChange([...pendingFiles, ...picked]);
     e.target.value = '';
+    if (picked.length === 0) return;
+    const hasHeic = picked.some((f) => /image\/hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name));
+    if (hasHeic) setConverting(true);
+    try {
+      const normalised = await Promise.all(picked.map(normaliseHeic));
+      onPendingChange([...pendingFiles, ...normalised]);
+    } finally {
+      setConverting(false);
+    }
   }
 
   function removePending(idx: number) {
@@ -94,9 +125,18 @@ export default function AttachmentsInput({ entityType, entityId, pendingFiles, o
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted/50"
+          disabled={converting}
+          className="flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted/50 disabled:opacity-50"
         >
-          <Upload className="h-3.5 w-3.5" /> Attach file
+          {converting ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Converting…
+            </>
+          ) : (
+            <>
+              <Upload className="h-3.5 w-3.5" /> Attach file
+            </>
+          )}
         </button>
       </div>
 
