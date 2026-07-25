@@ -36,7 +36,7 @@ class CompanyModuleController extends Controller
                 // on unless explicitly disabled, accounting modules off by default.
                 'enabled' => match (true) {
                     in_array($key, CompanyModule::CORE_MODULES, true) => true,
-                    in_array($key, CompanyModule::FEATURE_MODULES, true) => $row?->enabled ?? true,
+                    in_array($key, CompanyModule::OPT_OUT_MODULES, true) => $row?->enabled ?? true,
                     default => $row?->enabled ?? false,
                 },
                 'enabled_at' => $row?->enabled_at,

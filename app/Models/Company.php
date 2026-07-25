@@ -135,11 +135,12 @@ class Company extends Model
      *
      *  - Accounting modules (ar, ap, banking, payroll, …) are opt-IN. A missing
      *    row means the company never subscribed, so the module is off.
-     *  - Sidebar features (vendors, hr, dms_sync, …) are opt-OUT. They shipped
-     *    switched on for everyone long before they became toggleable, so only
-     *    an explicit `enabled = false` row turns one off. A missing row means
-     *    on — which also keeps companies created outside the full provisioning
-     *    path (imports, factories, older seeds) from losing their sidebar.
+     *  - Sidebar features and admin-only entries (vendors, hr, dms_sync,
+     *    complaints, audit_log, …) are opt-OUT. They shipped switched on for
+     *    everyone long before they became toggleable, so only an explicit
+     *    `enabled = false` row turns one off. A missing row means on — which
+     *    also keeps companies created outside the full provisioning path
+     *    (imports, factories, older seeds) from losing their sidebar.
      */
     public function hasModule(string $key): bool
     {
@@ -147,7 +148,7 @@ class Company extends Model
             return true;
         }
 
-        if (in_array($key, CompanyModule::FEATURE_MODULES, true)) {
+        if (in_array($key, CompanyModule::OPT_OUT_MODULES, true)) {
             return ! $this->modules()
                 ->where('module_key', $key)
                 ->where('enabled', false)

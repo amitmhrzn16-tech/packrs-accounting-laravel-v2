@@ -64,7 +64,7 @@ class EnsureFeatureAccess
      */
     private static function moduleEnabledForCompany(string $moduleKey): bool
     {
-        if (! in_array($moduleKey, CompanyModule::FEATURE_MODULES, true)) {
+        if (! in_array($moduleKey, CompanyModule::OPT_OUT_MODULES, true)) {
             return true;
         }
 
