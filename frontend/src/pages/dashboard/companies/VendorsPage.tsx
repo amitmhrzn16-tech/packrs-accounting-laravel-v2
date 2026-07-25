@@ -11,6 +11,7 @@ import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
+import { convertHeicToJpeg, isHeic } from '@/lib/heic';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -441,8 +442,9 @@ export default function VendorsPage() {
       const scheduleId = res.data?.id;
       if (scheduleId && scheduleFiles.length > 0) {
         let uploaded = 0;
-        for (const file of scheduleFiles) {
+        for (const rawFile of scheduleFiles) {
           try {
+            const file = isHeic(rawFile) ? await convertHeicToJpeg(rawFile) : rawFile;
             const fd = new FormData();
             fd.append('file', file);
             fd.append('entity_type', 'scheduled_payments');
@@ -452,7 +454,7 @@ export default function VendorsPage() {
             });
             uploaded++;
           } catch {
-            toast.error(`Failed to upload ${file.name}`);
+            toast.error(`Failed to upload ${rawFile.name}`);
           }
         }
         if (uploaded > 0) toast.success(`${uploaded} attachment(s) uploaded`);
