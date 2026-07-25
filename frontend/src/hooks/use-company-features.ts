@@ -40,11 +40,21 @@ export function useCompanyFeatures(companyId: string | undefined) {
     };
   }, [companyId]);
 
+  /**
+   * A module must be present in the payload before anything is allowed —
+   * super admins included. The server omits modules the company has switched
+   * off in Settings → Modules, so short-circuiting on isSuperAdmin here would
+   * put disabled modules back in the sidebar for exactly the people most
+   * likely to be looking at it.
+   *
+   * Super admins still bypass the per-action grants: for any module they can
+   * see, every action is theirs.
+   */
   function can(module: string, action: ModuleAction = 'view'): boolean {
-    if (isSuperAdmin) return true;
     if (!modules) return false;
     const acts = modules[module];
-    return Array.isArray(acts) && acts.includes(action);
+    if (!Array.isArray(acts)) return false;
+    return isSuperAdmin || acts.includes(action);
   }
 
   // Back-compat for callers using `has(key)` — treats it as `view`.
