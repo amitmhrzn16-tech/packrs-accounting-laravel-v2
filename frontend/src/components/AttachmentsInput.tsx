@@ -17,11 +17,17 @@ interface Props {
   entityId?: string | number | null;
   pendingFiles: File[];
   onPendingChange: (files: File[]) => void;
+  /**
+   * Endpoint prefix. Admin/User pages use the default ('' → /attachments,
+   * /upload). Rider (staff-guard) pages must pass '/rider' so requests hit the
+   * staff-authenticated routes instead of the User-only ones.
+   */
+  apiBase?: string;
 }
 
 const ACCEPT = IMAGE_UPLOAD_ACCEPT;
 
-export default function AttachmentsInput({ entityType, entityId, pendingFiles, onPendingChange }: Props) {
+export default function AttachmentsInput({ entityType, entityId, pendingFiles, onPendingChange, apiBase = '' }: Props) {
   const [existing, setExisting] = useState<Attachment[]>([]);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [converting, setConverting] = useState(false);
@@ -37,7 +43,7 @@ export default function AttachmentsInput({ entityType, entityId, pendingFiles, o
 
   async function loadExisting() {
     try {
-      const res = await api.get('/attachments', {
+      const res = await api.get(`${apiBase}/attachments`, {
         params: { entity_type: entityType, entity_id: entityId },
       });
       const payload = res.data?.data ?? res.data;
@@ -69,7 +75,7 @@ export default function AttachmentsInput({ entityType, entityId, pendingFiles, o
     if (!confirm('Remove this attachment?')) return;
     try {
       setDeletingId(id);
-      await api.delete(`/attachments/${id}`);
+      await api.delete(`${apiBase}/attachments/${id}`);
       setExisting((prev) => prev.filter((f) => f.id !== id));
       toast.success('Attachment removed');
     } catch (err: any) {
@@ -205,6 +211,7 @@ export async function uploadPendingAttachments(
   entityType: string,
   entityId: string | number,
   files: File[],
+  apiBase = '',
 ): Promise<void> {
   if (files.length === 0) return;
   for (const file of files) {
@@ -212,7 +219,7 @@ export async function uploadPendingAttachments(
     fd.append('file', file);
     fd.append('entity_type', entityType);
     fd.append('entity_id', String(entityId));
-    await api.post('/upload', fd, {
+    await api.post(`${apiBase}/upload`, fd, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   }

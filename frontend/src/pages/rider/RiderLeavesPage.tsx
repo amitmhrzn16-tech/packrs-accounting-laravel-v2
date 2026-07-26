@@ -106,7 +106,7 @@ export default function RiderLeavesPage() {
       const savedId = res.data?.id;
       if (savedId && pendingFiles.length > 0) {
         try {
-          await uploadPendingAttachments('leave_requests', savedId, pendingFiles);
+          await uploadPendingAttachments('leave_requests', savedId, pendingFiles, '/rider');
         } catch {
           toast.error('Submitted but some attachments failed to upload');
         }
@@ -326,6 +326,7 @@ export default function RiderLeavesPage() {
               <Label>Attachments</Label>
               <AttachmentsInput
                 entityType="leave_requests"
+                apiBase="/rider"
                 entityId={null}
                 pendingFiles={pendingFiles}
                 onPendingChange={setPendingFiles}

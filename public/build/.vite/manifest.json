@@ -1,6 +1,6 @@
 {
-  "_heic2any-ClVJnSQl.js": {
-    "file": "assets/heic2any-ClVJnSQl.js",
+  "_heic2any-6PHONGsm.js": {
+    "file": "assets/heic2any-6PHONGsm.js",
     "name": "heic2any",
     "isDynamicEntry": true,
     "imports": [
@@ -8,12 +8,12 @@
     ]
   },
   "index.html": {
-    "file": "assets/index-CDLOJ1Jv.js",
+    "file": "assets/index-CJg9r3Z3.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "dynamicImports": [
-      "_heic2any-ClVJnSQl.js"
+      "_heic2any-6PHONGsm.js"
     ],
     "css": [
       "assets/index-CMcmiAVT.css"

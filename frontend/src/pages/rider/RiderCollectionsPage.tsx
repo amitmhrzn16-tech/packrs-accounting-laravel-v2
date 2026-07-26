@@ -117,7 +117,7 @@ export default function RiderCollectionsPage() {
       const savedId = res.data?.id;
       if (savedId && pendingFiles.length > 0) {
         try {
-          await uploadPendingAttachments('daily_collections', savedId, pendingFiles);
+          await uploadPendingAttachments('daily_collections', savedId, pendingFiles, '/rider');
         } catch {
           toast.error('Submitted but some attachments failed to upload');
         }
@@ -417,6 +417,7 @@ export default function RiderCollectionsPage() {
               <Label>Attachments</Label>
               <AttachmentsInput
                 entityType="daily_collections"
+                apiBase="/rider"
                 entityId={null}
                 pendingFiles={pendingFiles}
                 onPendingChange={setPendingFiles}

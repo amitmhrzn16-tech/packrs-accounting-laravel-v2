@@ -37,6 +37,15 @@ class UploadController extends Controller
 
         $companyId = $this->resolveEntityCompany($validated['entity_type'] ?? null, $validated['entity_id'] ?? null);
 
+        // A rider (staff) belongs to exactly one company. Stamp it whenever the
+        // entity lookup can't resolve a company (e.g. an entity table without a
+        // company_id column, or a legacy entity_type) — otherwise the attachment
+        // has company_id = null and admins, who can only reach a staff-created
+        // attachment via its company, get a 403 and can't load it.
+        if (! $companyId && $staff) {
+            $companyId = $staff->company_id;
+        }
+
         // A user uploading against a known company must belong to it; this stops
         // one tenant attaching files onto another tenant's records.
         if ($companyId && $user && ! $user->hasCompanyAccess($companyId) && $user->role !== 'super_admin') {
