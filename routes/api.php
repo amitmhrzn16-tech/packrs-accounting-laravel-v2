@@ -133,11 +133,14 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     Route::post('/rider/attendance/check-out', [RiderAttendanceController::class, 'checkOut']);
     Route::post('/rider/attendance/location', [RiderAttendanceController::class, 'ping']);
 
-    // Riders need to attach proof (cash count photos, deposit slips) when
-    // submitting daily collections + leave requests, so we expose the same
-    // upload/list endpoints scoped to the staff guard.
-    Route::post('/upload', [UploadController::class, 'upload'])->middleware('throttle:api-write');
-    Route::get('/attachments', [UploadController::class, 'attachments'])->middleware('throttle:api-read');
+    // Riders attach proof (cash-count photos, deposit slips) when submitting
+    // daily collections + leave requests. These use DISTINCT /rider/* paths:
+    // the User-only /upload and /attachments routes (auth:sanctum, sanctum.user)
+    // are registered later and would otherwise shadow these, 401-ing staff
+    // tokens. Same controller — UploadController::resolveActor() handles staff.
+    Route::post('/rider/upload', [UploadController::class, 'upload'])->middleware('throttle:api-write');
+    Route::get('/rider/attachments', [UploadController::class, 'attachments'])->middleware('throttle:api-read');
+    Route::delete('/rider/attachments/{id}', [UploadController::class, 'destroy'])->middleware('throttle:api-write');
 });
 
 // ===== PROTECTED ROUTES =====
