@@ -72,8 +72,8 @@ export default function DmsSyncPage() {
       setSaving(true);
       await api.put(`/companies/${companyId}/dms-sync/config`, {
         dms_base_url: config.dms_base_url || '',
-        dms_login_path: config.dms_login_path || '/api/login',
-        dms_fetch_path: config.dms_fetch_path || '/api/deliveries',
+        dms_login_path: config.dms_login_path || '/dmsadmin/login',
+        dms_fetch_path: config.dms_fetch_path || '/dmsadmin/package/deliveries',
         dms_username: config.dms_username || '',
         // Blank means "keep the saved one" — the server can't send it back for
         // us to round-trip, so an empty field must not clear it.
@@ -190,7 +190,7 @@ export default function DmsSyncPage() {
                   <Label htmlFor="dms_login_path">Login path</Label>
                   <Input
                     id="dms_login_path"
-                    placeholder="/api/login"
+                    placeholder="/dmsadmin/login"
                     value={config.dms_login_path || ''}
                     onChange={(e) => setConfig({ ...config, dms_login_path: e.target.value })}
                     disabled={saving}
@@ -200,16 +200,16 @@ export default function DmsSyncPage() {
                   <Label htmlFor="dms_fetch_path">Deliveries path</Label>
                   <Input
                     id="dms_fetch_path"
-                    placeholder="/api/deliveries"
+                    placeholder="/dmsadmin/package/deliveries"
                     value={config.dms_fetch_path || ''}
                     onChange={(e) => setConfig({ ...config, dms_fetch_path: e.target.value })}
                     disabled={saving}
                   />
                 </div>
                 <p className="col-span-2 text-xs text-muted-foreground">
-                  Appended to the base URL. Login is POSTed as{' '}
-                  <code>{'{username, password}'}</code>; deliveries are fetched with the date and
-                  branch. Change these if your DMS uses different routes.
+                  Appended to the base URL. The sync signs in through the DMS login form (carrying
+                  its CSRF token) and reads the Deliveries report filtered to the sync date. Change
+                  these only if the DMS moves those pages.
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-3">

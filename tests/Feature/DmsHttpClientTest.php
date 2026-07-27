@@ -45,6 +45,11 @@ class DmsHttpClientTest extends TestCase
         $this->config = DmsSyncConfig::create([
             'company_id' => $company->id,
             'dms_base_url' => 'https://dms.example.test',
+            // Stated explicitly: the shared defaults now point at the live DMS's
+            // CodeIgniter admin panel, which ScrapingDmsClient drives. This
+            // client is the JSON-API driver, so it carries API-shaped paths.
+            'dms_login_path' => '/api/login',
+            'dms_fetch_path' => '/api/deliveries',
             'dms_username' => 'packrs',
             'dms_password' => 's3cret',
             'branch_id' => '1',

@@ -46,6 +46,14 @@ return [
     // stop the app contacting the DMS host at all.
     'dms' => [
         'live_sync' => env('DMS_LIVE_SYNC_ENABLED', true),
+
+        // 'scraping' (default) drives the CodeIgniter admin panel through its
+        // login form and reads the Deliveries table. 'http' expects a JSON API.
+        'client' => env('DMS_CLIENT', 'scraping'),
+
+        // Hourly scheduled sync. Runs only for companies with sync_enabled and
+        // a configured credential; set false to leave sync manual-only.
+        'schedule_enabled' => env('DMS_SCHEDULE_ENABLED', true),
     ],
 
 ];
