@@ -30,8 +30,18 @@ class CompanyController extends Controller
     {
         $companies = $request->user()
             ->companies()
-            ->with('creator:id,name,email', 'baseCurrency:id,code,symbol')
+            ->with('creator:id,name,email', 'baseCurrency:id,code,symbol', 'modules')
             ->paginate(15);
+
+        // Which modules each company has on, so callers that fan out across
+        // companies can skip endpoints that would 404 on a disabled module
+        // instead of firing them and swallowing the error.
+        $companies->getCollection()->transform(function (Company $company) {
+            $company->setAttribute('enabled_modules', $company->enabledModuleKeys());
+            $company->unsetRelation('modules');
+
+            return $company;
+        });
 
         return response()->json($companies);
     }

@@ -40,6 +40,8 @@ interface Company {
   name: string;
   currency: string;
   pan_vat?: string | null;
+  /** Module keys this company has switched on (Settings → Modules). */
+  enabled_modules?: string[];
 }
 
 interface CompanyStats {
@@ -148,7 +150,14 @@ export default function CompanySwitcher() {
                   end_date: new Date().toISOString().split('T')[0],
                 },
               }),
-              api.get(`/companies/${c.id}/cod-cashouts`).catch(() => null),
+              // COD Cashout is a toggleable module: requesting it for a company
+              // that has it off is a guaranteed 404 the browser logs whether or
+              // not we catch it. Skip rather than fire-and-swallow. Companies
+              // from an older payload have no enabled_modules — treat that as
+              // "try it", matching the previous behaviour.
+              c.enabled_modules && !c.enabled_modules.includes('cod_cashout')
+                ? Promise.resolve(null)
+                : api.get(`/companies/${c.id}/cod-cashouts`).catch(() => null),
             ]);
 
             if (statsRes.status === 'fulfilled') {

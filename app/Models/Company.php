@@ -160,4 +160,36 @@ class Company extends Model
             ->where('enabled', true)
             ->exists();
     }
+
+    /**
+     * Every module key that's on for this company, resolved in PHP off the
+     * loaded `modules` relation so a list of companies costs one query rather
+     * than one per company per key.
+     *
+     * Exposed on the company list payload so the client can avoid firing
+     * requests at module-gated endpoints that are guaranteed to 404.
+     *
+     * @return array<int, string>
+     */
+    public function enabledModuleKeys(): array
+    {
+        $rows = $this->relationLoaded('modules') ? $this->modules : $this->modules()->get();
+        $byKey = $rows->keyBy('module_key');
+
+        return array_values(array_filter(
+            CompanyModule::allKeys(),
+            function (string $key) use ($byKey) {
+                if (in_array($key, CompanyModule::CORE_MODULES, true)) {
+                    return true;
+                }
+                $row = $byKey->get($key);
+
+                // Mirrors hasModule(): opt-out keys are on unless explicitly
+                // disabled, everything else is off until explicitly enabled.
+                return in_array($key, CompanyModule::OPT_OUT_MODULES, true)
+                    ? ! ($row && ! $row->enabled)
+                    : (bool) ($row?->enabled);
+            },
+        ));
+    }
 }
