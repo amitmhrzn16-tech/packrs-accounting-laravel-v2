@@ -136,8 +136,14 @@ class StockMovementService
             $locked->save();
 
             if ($postJournal && $locked->isInventory()) {
-                $movement->journal_entry_id = $this->postStockJournal($company, $locked, $movement, $qtyDelta, $unitCost, $date, $by);
-                $movement->save();
+                // null when there's nothing to post (no inventory account
+                // configured, or a zero-value movement) — assigning it blindly
+                // used to write journal_entry_id = 0 and trip the FK.
+                $entryId = $this->postStockJournal($company, $locked, $movement, $qtyDelta, $unitCost, $date, $by);
+                if ($entryId !== null) {
+                    $movement->journal_entry_id = $entryId;
+                    $movement->save();
+                }
             }
 
             return $movement;
@@ -158,13 +164,13 @@ class StockMovementService
         BigDecimal $unitCost,
         CarbonInterface $date,
         ?User $by,
-    ): int {
+    ): ?int {
         $inventory = $item->inventory_account_id
             ? Account::withoutGlobalScope('company')->find($item->inventory_account_id)
             : Account::withoutGlobalScope('company')->where('company_id', $company->id)->where('code', '1170')->first();
 
         if (! $inventory) {
-            return 0; // no inventory account configured; skip JE
+            return null; // no inventory account configured; skip JE
         }
 
         $cogs = $item->cogs_account_id
@@ -175,7 +181,7 @@ class StockMovementService
 
         $amount = $qtyDelta->multipliedBy($unitCost)->abs()->toScale(self::SCALE, RoundingMode::HALF_UP);
         if ($amount->isZero()) {
-            return 0;
+            return null;
         }
 
         $entry = $qtyDelta->isPositive()

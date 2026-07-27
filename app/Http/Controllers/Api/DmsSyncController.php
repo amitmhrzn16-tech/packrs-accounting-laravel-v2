@@ -75,9 +75,9 @@ class DmsSyncController extends Controller
      * Trigger manual sync
      * Placeholder - just create a log entry with status 'manual_triggered'
      */
-    public function runSync($companyId)
+    public function runSync(Request $request, $companyId)
     {
-        $company = Company::findOrFail($companyId);
+        Company::findOrFail($companyId);
 
         $config = DmsSyncConfig::where('company_id', $companyId)->first();
 
@@ -87,14 +87,16 @@ class DmsSyncController extends Controller
             ], 422);
         }
 
-        $log = DmsSyncLog::create([
-            'config_id' => $config->id,
-            'sync_type' => 'manual',
-            'status' => 'manual_triggered',
-            'sync_date' => now()->toDateString(),
-            'started_at' => now(),
+        $validated = $request->validate([
+            'date' => ['nullable', 'date_format:Y-m-d'],
         ]);
+        $date = $validated['date'] ?? now()->toDateString();
 
-        return response()->json($log, 201);
+        $log = app(\App\Services\Dms\DmsSyncService::class)->sync($config, $date, 'manual');
+
+        return response()->json(
+            $log->load('dmsSyncedTransactions'),
+            $log->status === 'failed' ? 502 : 201,
+        );
     }
 }
