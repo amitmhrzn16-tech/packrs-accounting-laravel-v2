@@ -14,3 +14,18 @@ Artisan::command('inspire', function () {
 Schedule::command('marketing:sync-cod-cashouts')
     ->everyFifteenMinutes()
     ->withoutOverlapping();
+
+// Pull DMS deliveries and reconcile them against rider daily collections.
+//
+// Hourly rather than daily: re-syncing a date is idempotent (the service
+// rewrites that date's rows), so the day's figures stay current as deliveries
+// land instead of only being right after midnight.
+//
+// The run is a headless login + paged HTML fetch against the DMS, so
+// withoutOverlapping matters — a slow DMS must not stack runs on top of each
+// other. Skipped entirely unless DMS_SCHEDULE_ENABLED and DMS_LIVE_SYNC_ENABLED
+// are both on, and the command itself no-ops when no company is configured.
+Schedule::command('dms:sync')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));

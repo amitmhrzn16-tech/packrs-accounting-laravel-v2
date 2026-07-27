@@ -43,12 +43,12 @@ class DmsSyncConfig extends Model
 
     public function loginPath(): string
     {
-        return '/'.ltrim($this->dms_login_path ?: '/api/login', '/');
+        return '/'.ltrim($this->dms_login_path ?: '/dmsadmin/login', '/');
     }
 
     public function fetchPath(): string
     {
-        return '/'.ltrim($this->dms_fetch_path ?: '/api/deliveries', '/');
+        return '/'.ltrim($this->dms_fetch_path ?: '/dmsadmin/package/deliveries', '/');
     }
 
     public function company(): BelongsTo
