@@ -8,6 +8,7 @@ import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
+import { Combobox } from '@/components/ui/combobox';
 import { usePaymentMethods } from '@/hooks/usePaymentMethods';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
@@ -434,15 +435,16 @@ export default function CodCashoutPage() {
         <CardContent className="flex flex-wrap items-end gap-3 py-4">
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Vendor</Label>
-            <Select value={vendorFilter} onValueChange={setVendorFilter}>
-              <SelectTrigger className="w-56"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All vendors</SelectItem>
-                {vendors.map((v) => (
-                  <SelectItem key={v.id} value={v.name}>{v.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Combobox
+              value={vendorFilter}
+              onChange={setVendorFilter}
+              placeholder="Search vendor…"
+              className="w-56"
+              options={[
+                { value: 'all', label: 'All vendors' },
+                ...vendors.map((v) => ({ value: v.name, label: v.name })),
+              ]}
+            />
           </div>
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Rider</Label>
@@ -808,27 +810,17 @@ export default function CodCashoutPage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label>Vendor / Client</Label>
-                <Select
+                <Combobox
                   value={form.vendor_name}
-                  onValueChange={(v) => setForm({ ...form, vendor_name: v })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select vendor / client" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {vendors.length === 0 ? (
-                      <div className="px-3 py-2 text-xs text-muted-foreground">
-                        No vendors/clients — add them in Vendors / Clients first.
-                      </div>
-                    ) : (
-                      vendors.map((v) => (
-                        <SelectItem key={v.id} value={v.name}>
-                          {v.name}
-                        </SelectItem>
-                      ))
-                    )}
-                  </SelectContent>
-                </Select>
+                  onChange={(v) => setForm({ ...form, vendor_name: v })}
+                  placeholder="Search vendor / client…"
+                  options={vendors.map((v) => ({ value: v.name, label: v.name }))}
+                />
+                {vendors.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    No vendors/clients — add them in Vendors / Clients first.
+                  </p>
+                )}
               </div>
               <div className="space-y-2">
                 <Label>Date</Label>
