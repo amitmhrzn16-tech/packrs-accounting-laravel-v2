@@ -11,7 +11,10 @@ use Illuminate\Http\Request;
 class DmsSyncController extends Controller
 {
     /**
-     * Get DMS sync config for company
+     * Get DMS sync config for company.
+     *
+     * The password is never returned — the model hides it, and `has_password`
+     * is all the UI needs to show "saved" versus "not set".
      */
     public function config($companyId)
     {
@@ -19,30 +22,54 @@ class DmsSyncController extends Controller
 
         $config = DmsSyncConfig::where('company_id', $companyId)->first();
 
-        return response()->json($config ?? []);
+        if (! $config) {
+            return response()->json([]);
+        }
+
+        return response()->json($this->present($config));
     }
 
     /**
-     * Create or update DMS sync config
+     * Create or update DMS sync config.
+     *
+     * The password is optional on update: the client can't read the stored one
+     * back, so an empty field means "leave it alone" rather than "clear it".
      */
     public function updateConfig(Request $request, $companyId)
     {
         $company = Company::findOrFail($companyId);
 
+        $existing = DmsSyncConfig::where('company_id', $companyId)->first();
+
         $validated = $request->validate([
             'dms_base_url' => 'required|url',
+            'dms_login_path' => 'nullable|string|max:255',
+            'dms_fetch_path' => 'nullable|string|max:255',
             'dms_username' => 'required|string',
-            'dms_password' => 'required|string',
+            'dms_password' => [$existing ? 'nullable' : 'required', 'string'],
             'branch_id' => 'required|string',
+            'branch_name' => 'nullable|string|max:255',
             'sync_enabled' => 'required|boolean',
         ]);
+
+        if (blank($validated['dms_password'] ?? null)) {
+            unset($validated['dms_password']);
+        }
 
         $config = DmsSyncConfig::updateOrCreate(
             ['company_id' => $companyId],
             $validated
         );
 
-        return response()->json($config);
+        return response()->json($this->present($config));
+    }
+
+    /** Config as the client sees it: no credential, just whether one is set. */
+    private function present(DmsSyncConfig $config): array
+    {
+        return $config->toArray() + [
+            'has_password' => filled($config->getRawOriginal('dms_password')),
+        ];
     }
 
     /**
@@ -72,8 +99,9 @@ class DmsSyncController extends Controller
     }
 
     /**
-     * Trigger manual sync
-     * Placeholder - just create a log entry with status 'manual_triggered'
+     * Trigger a manual sync: log in to the DMS, pull the date's deliveries, and
+     * reconcile them. Returns the finished log so the page can report the real
+     * outcome rather than an optimistic "triggered".
      */
     public function runSync(Request $request, $companyId)
     {
@@ -87,12 +115,19 @@ class DmsSyncController extends Controller
             ], 422);
         }
 
-        // The DMS client-API endpoints aren't wired yet, so don't make a live
-        // call (it would fail against placeholders and needlessly hit the DMS
-        // host). Flip DMS_LIVE_SYNC_ENABLED once HttpDmsClient has the real API.
+        // The kill switch stays, but it now defaults ON: the endpoints are no
+        // longer hardcoded placeholders — they come from the company's config —
+        // so there's a real call to make. Set DMS_LIVE_SYNC_ENABLED=false to
+        // stop the app touching the DMS host at all.
         if (! config('services.dms.live_sync')) {
             return response()->json([
-                'message' => 'DMS live sync is not enabled yet — the DMS API integration is pending.',
+                'message' => 'DMS live sync is switched off (DMS_LIVE_SYNC_ENABLED=false).',
+            ], 422);
+        }
+
+        if (blank($config->getRawOriginal('dms_password'))) {
+            return response()->json([
+                'message' => 'DMS password is not set. Save the credentials before running a sync.',
             ], 422);
         }
 
@@ -103,9 +138,12 @@ class DmsSyncController extends Controller
 
         $log = app(\App\Services\Dms\DmsSyncService::class)->sync($config, $date, 'manual');
 
+        // A DMS that's unreachable or misconfigured is a recorded failure, not
+        // a gateway error: the log carries the reason and the page renders it
+        // like any other run.
         return response()->json(
             $log->load('dmsSyncedTransactions'),
-            $log->status === 'failed' ? 502 : 201,
+            $log->status === 'failed' ? 200 : 201,
         );
     }
 }

@@ -39,11 +39,13 @@ return [
         ],
     ],
 
-    // DMS sync stays OFF until the real client-API endpoints are wired into
-    // HttpDmsClient. While off, runSync makes no external call — so it can't
-    // fail against placeholder endpoints or hang PHP workers.
+    // DMS sync now defaults ON. It was held off while HttpDmsClient had
+    // hardcoded placeholder endpoints; those are per-company config now, so
+    // there's a real call to make. Timeouts are short (5s connect / 15s read)
+    // so a slow DMS can't hang a PHP worker. Set DMS_LIVE_SYNC_ENABLED=false to
+    // stop the app contacting the DMS host at all.
     'dms' => [
-        'live_sync' => env('DMS_LIVE_SYNC_ENABLED', false),
+        'live_sync' => env('DMS_LIVE_SYNC_ENABLED', true),
     ],
 
 ];
