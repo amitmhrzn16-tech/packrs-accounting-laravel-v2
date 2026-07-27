@@ -28,6 +28,8 @@ class HttpDmsClient implements DmsClient
 
         // TODO(dms-spec): confirm the real deliveries endpoint + query params.
         $response = Http::withToken($token)
+            ->connectTimeout(5)
+            ->timeout(15)
             ->acceptJson()
             ->get(rtrim($config->dms_base_url, '/') . '/api/deliveries', [
                 'date' => $date,
@@ -64,7 +66,7 @@ class HttpDmsClient implements DmsClient
      */
     private function authenticate(DmsSyncConfig $config): string
     {
-        $response = Http::acceptJson()->post(
+        $response = Http::connectTimeout(5)->timeout(10)->acceptJson()->post(
             rtrim($config->dms_base_url, '/') . '/api/login',
             ['username' => $config->dms_username, 'password' => $config->dms_password],
         );
