@@ -87,6 +87,15 @@ class DmsSyncController extends Controller
             ], 422);
         }
 
+        // The DMS client-API endpoints aren't wired yet, so don't make a live
+        // call (it would fail against placeholders and needlessly hit the DMS
+        // host). Flip DMS_LIVE_SYNC_ENABLED once HttpDmsClient has the real API.
+        if (! config('services.dms.live_sync')) {
+            return response()->json([
+                'message' => 'DMS live sync is not enabled yet — the DMS API integration is pending.',
+            ], 422);
+        }
+
         $validated = $request->validate([
             'date' => ['nullable', 'date_format:Y-m-d'],
         ]);
