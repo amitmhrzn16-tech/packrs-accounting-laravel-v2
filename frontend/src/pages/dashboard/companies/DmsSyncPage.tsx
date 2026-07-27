@@ -14,8 +14,16 @@ interface DmsConfig {
   id?: number;
   company_id?: number;
   dms_base_url?: string;
+  dms_login_path?: string;
+  dms_fetch_path?: string;
   dms_username?: string;
+  /**
+   * Write-only. The server never sends the stored password back, so this only
+   * ever holds what the user just typed; `has_password` says whether one is
+   * saved. Leaving it blank on save keeps the existing credential.
+   */
   dms_password?: string;
+  has_password?: boolean;
   branch_id?: string;
   sync_enabled?: boolean;
 }
@@ -64,7 +72,11 @@ export default function DmsSyncPage() {
       setSaving(true);
       await api.put(`/companies/${companyId}/dms-sync/config`, {
         dms_base_url: config.dms_base_url || '',
+        dms_login_path: config.dms_login_path || '/api/login',
+        dms_fetch_path: config.dms_fetch_path || '/api/deliveries',
         dms_username: config.dms_username || '',
+        // Blank means "keep the saved one" — the server can't send it back for
+        // us to round-trip, so an empty field must not clear it.
         dms_password: config.dms_password || '',
         branch_id: config.branch_id || '',
         sync_enabled: Boolean(config.sync_enabled),
@@ -81,8 +93,21 @@ export default function DmsSyncPage() {
   async function handleRunSync() {
     try {
       setRunning(true);
-      await api.post(`/companies/${companyId}/dms-sync/run`);
-      toast.success('Sync triggered');
+      // The sync runs inline and returns its finished log, so report what
+      // actually happened. An unreachable DMS comes back as a `failed` log with
+      // 200 rather than an exception.
+      const res = await api.post(`/companies/${companyId}/dms-sync/run`);
+      const log = res.data ?? {};
+      if (log.status === 'failed') {
+        toast.error(log.error_message || 'Sync failed');
+      } else {
+        const pulled = log.dms_synced_transactions?.length ?? 0;
+        toast.success(
+          pulled > 0
+            ? `Sync complete — ${pulled} deliver${pulled === 1 ? 'y' : 'ies'} pulled`
+            : 'Sync complete — nothing to pull for that date',
+        );
+      }
       await load();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to trigger sync');
@@ -147,12 +172,45 @@ export default function DmsSyncPage() {
                   <Input
                     id="dms_password"
                     type="password"
+                    placeholder={config.has_password ? 'Saved — leave blank to keep' : ''}
                     value={config.dms_password || ''}
                     onChange={(e) => setConfig({ ...config, dms_password: e.target.value })}
                     disabled={saving}
-                    required
+                    required={!config.has_password}
+                  />
+                  {config.has_password && (
+                    <p className="text-xs text-muted-foreground">
+                      Stored encrypted and never shown again. Type a new one only to change it.
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label htmlFor="dms_login_path">Login path</Label>
+                  <Input
+                    id="dms_login_path"
+                    placeholder="/api/login"
+                    value={config.dms_login_path || ''}
+                    onChange={(e) => setConfig({ ...config, dms_login_path: e.target.value })}
+                    disabled={saving}
                   />
                 </div>
+                <div className="space-y-2">
+                  <Label htmlFor="dms_fetch_path">Deliveries path</Label>
+                  <Input
+                    id="dms_fetch_path"
+                    placeholder="/api/deliveries"
+                    value={config.dms_fetch_path || ''}
+                    onChange={(e) => setConfig({ ...config, dms_fetch_path: e.target.value })}
+                    disabled={saving}
+                  />
+                </div>
+                <p className="col-span-2 text-xs text-muted-foreground">
+                  Appended to the base URL. Login is POSTed as{' '}
+                  <code>{'{username, password}'}</code>; deliveries are fetched with the date and
+                  branch. Change these if your DMS uses different routes.
+                </p>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-2">
