@@ -44,6 +44,8 @@ class NcmConfig extends Model
         'environment',
         'base_url',
         'orders_path',
+        'orders_from_param',
+        'orders_to_param',
         'order_detail_path',
         'statuses_path',
         'branches_path',
@@ -75,6 +77,17 @@ class NcmConfig extends Model
     public function ordersPath(): string
     {
         return '/'.ltrim($this->orders_path ?: 'api/v1/order', '/');
+    }
+
+    /** Query parameter names for the orders date range. */
+    public function ordersFromParam(): string
+    {
+        return trim((string) $this->orders_from_param) ?: 'from';
+    }
+
+    public function ordersToParam(): string
+    {
+        return trim((string) $this->orders_to_param) ?: 'to';
     }
 
     public function orderDetailPath(): string

@@ -30,22 +30,22 @@ class HttpNcmClient implements NcmClient
 {
     public function fetchOrders(NcmConfig $config, string $from, string $to): array
     {
+        // One parameter pair, not six. This used to send from/to, from_date/
+        // to_date and start_date/end_date together on the assumption that
+        // unknown query params are ignored — NCM's API is Django REST
+        // Framework, which is strict, and answered HTTP 400. The names are
+        // configurable so they can be corrected from the UI without a deploy.
         $response = $this->get($config, $config->ordersPath(), [
-            // NCM filters by date; the parameter name isn't contractual, so the
-            // usual spellings are all sent. Unknown query params are ignored by
-            // every implementation we've seen, and a server that rejects them
-            // surfaces as a clear non-2xx rather than silent wrong data.
-            'from' => $from,
-            'to' => $to,
-            'from_date' => $from,
-            'to_date' => $to,
-            'start_date' => $from,
-            'end_date' => $to,
+            $config->ordersFromParam() => $from,
+            $config->ordersToParam() => $to,
         ]);
 
         if (! $response->successful()) {
             throw new RuntimeException(
-                "NCM orders request failed: HTTP {$response->status()}. Check the base URL, orders path and API token."
+                "NCM orders request failed: HTTP {$response->status()}"
+                .$this->explain($response)
+                ." (path {$config->ordersPath()}, params "
+                ."{$config->ordersFromParam()}/{$config->ordersToParam()})."
             );
         }
 
@@ -109,7 +109,8 @@ class HttpNcmClient implements NcmClient
                 'status' => $response->status(),
                 'message' => $response->status() === 401 || $response->status() === 403
                     ? 'NCM rejected the API token. Check the token and that it matches the selected environment.'
-                    : "NCM returned HTTP {$response->status()} for {$config->branchesPath()}. Check the path.",
+                    : "NCM returned HTTP {$response->status()} for {$config->branchesPath()}"
+                        .$this->explain($response).'.',
                 'sample' => null,
             ];
         }
@@ -144,6 +145,46 @@ class HttpNcmClient implements NcmClient
         }
 
         return $response;
+    }
+
+    /**
+     * NCM's own explanation of a failure, so the message says what's actually
+     * wrong instead of "check the base URL, orders path and API token" — which
+     * is three guesses and no answer.
+     *
+     * Django REST Framework replies with {"detail": "..."} or per-field errors;
+     * both are worth showing. Falls back to a snippet of the raw body, since an
+     * HTML error page is itself a useful signal (usually a wrong path landing
+     * on a web route rather than the API).
+     */
+    private function explain(Response $response): string
+    {
+        $body = $response->json();
+
+        if (is_array($body)) {
+            if (! empty($body['detail']) && is_string($body['detail'])) {
+                return ' — '.mb_substr($body['detail'], 0, 300);
+            }
+            if (! empty($body['message']) && is_string($body['message'])) {
+                return ' — '.mb_substr($body['message'], 0, 300);
+            }
+
+            // Field errors: {"from": ["This field is required."]}
+            $parts = [];
+            foreach ($body as $field => $errors) {
+                if (is_string($field) && is_array($errors)) {
+                    $parts[] = $field.': '.implode(' ', array_filter($errors, 'is_string'));
+                }
+            }
+            if ($parts !== []) {
+                return ' — '.mb_substr(implode('; ', $parts), 0, 300);
+            }
+        }
+
+        $raw = trim(strip_tags((string) $response->body()));
+        $raw = trim(preg_replace('/\s+/u', ' ', $raw));
+
+        return $raw === '' ? '' : ' — '.mb_substr($raw, 0, 200);
     }
 
     private function request(NcmConfig $config, string $scheme): PendingRequest
