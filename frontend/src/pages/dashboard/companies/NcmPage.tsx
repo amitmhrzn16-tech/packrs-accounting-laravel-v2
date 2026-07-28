@@ -91,6 +91,9 @@ interface Summary {
     pending: number;
     reached: boolean;
     blocked: boolean;
+    /** 'ncm' = read from NCM's own COD Pending report; 'derived' = local guess. */
+    source?: 'ncm' | 'derived';
+    fetched_at?: string | null;
     auto_ticket: boolean;
     reason: string | null;
   } | null;
@@ -296,8 +299,14 @@ export default function NcmPage() {
   }
 
   const codPending = summary?.cod_pending ?? EMPTY_BUCKET;
-  /** Nothing has ever populated `released`, so money figures can't be trusted. */
-  const releaseFeedActive = summary?.release_feed?.active !== false;
+  /**
+   * NCM's own pending figure, when the COD position has been pulled. Until
+   * then the local derivation counts every delivered order, including COD
+   * already paid — on this account that was 13.7x the real number — so the
+   * amount is withheld rather than shown with a caveat.
+   */
+  const codFromNcm = summary?.cod_release?.source === 'ncm';
+  const releaseFeedActive = codFromNcm || summary?.release_feed?.active === true;
   const released = summary?.released ?? EMPTY_BUCKET;
   const inTransit = summary?.in_transit ?? EMPTY_BUCKET;
   const unknown = summary?.unknown ?? EMPTY_BUCKET;
@@ -337,9 +346,11 @@ export default function NcmPage() {
         {releaseFeedActive ? (
           <StatCard
             title="COD pending release"
-            value={formatCurrency(codPending.payable_amount)}
+            value={formatCurrency(
+              codFromNcm ? (summary?.cod_release?.pending ?? 0) : codPending.payable_amount,
+            )}
             icon={<Clock className="h-4 w-4 text-amber-500" />}
-            subtitle={`${codPending.orders} order(s) delivered, not paid out`}
+            subtitle={codFromNcm ? "NCM's outstanding COD, net of returns and charges" : `${codPending.orders} order(s) delivered, not paid out`}
           />
         ) : (
           <StatCard

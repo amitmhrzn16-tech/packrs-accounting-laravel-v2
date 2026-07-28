@@ -110,6 +110,171 @@ class PortalNcmClient implements NcmClient
         return $records;
     }
 
+    private const DEFAULT_PENDING = '/accounts/vendor/codPending';
+    private const DEFAULT_TRANSFERS = '/accounts/vendor/codtransfer';
+
+    /**
+     * NCM's own outstanding-COD figure.
+     *
+     * Authoritative in a way the locally-derived number never was: it nets
+     * returns and delivery charges off the COD, and excludes anything already
+     * transferred. Net can be negative per order — an RTV parcel still owes its
+     * delivery charge — so the total is a sum, not a sum of positives.
+     *
+     * Single page, no pagination: the report lists every outstanding order.
+     *
+     * @return array{orders:int, cod:float, returned:float, charge:float, net:float}
+     */
+    public function fetchPendingCod(NcmConfig $config): array
+    {
+        $base = rtrim($config->portal_base_url ?: self::DEFAULT_BASE, '/');
+        $client = $this->login($config, $base);
+
+        $res = $client->get($base.self::DEFAULT_PENDING);
+        if (! $res->successful()) {
+            throw new RuntimeException("NCM COD pending request failed: HTTP {$res->status()}.");
+        }
+
+        $table = $this->tableWithHeaders($res->body(), ['order id', 'cod', 'net']);
+        if ($table === null) {
+            throw new RuntimeException(
+                'Could not find the COD pending table in the NCM portal response — the layout may have changed.'
+            );
+        }
+
+        $totals = ['orders' => 0, 'cod' => 0.0, 'returned' => 0.0, 'charge' => 0.0, 'net' => 0.0];
+
+        foreach ($table as $cells) {
+            if (count($cells) < 5) {
+                continue;
+            }
+            $totals['orders']++;
+            $totals['cod'] += $this->number($cells[1]) ?? 0;
+            $totals['returned'] += $this->number($cells[2]) ?? 0;
+            $totals['charge'] += $this->number($cells[3]) ?? 0;
+            $totals['net'] += $this->number($cells[4]) ?? 0;
+        }
+
+        foreach (['cod', 'returned', 'charge', 'net'] as $k) {
+            $totals[$k] = round($totals[$k], 2);
+        }
+
+        return $totals;
+    }
+
+    /**
+     * NCM's COD settlement batches for a date range — what it has actually paid.
+     *
+     * @return array<int, array{cod_id:string, transfer_date:string, orders_count:int, amount:float}>
+     */
+    public function fetchCodTransfers(NcmConfig $config, ?string $from = null, ?string $to = null): array
+    {
+        $base = rtrim($config->portal_base_url ?: self::DEFAULT_BASE, '/');
+        $client = $this->login($config, $base);
+
+        $out = [];
+        $seen = [];
+
+        for ($page = 1; $page <= self::MAX_PAGES; $page++) {
+            $res = $client->get($base.self::DEFAULT_TRANSFERS, array_filter([
+                'from' => $from,
+                'to' => $to,
+                'page' => $page,
+            ], fn ($v) => $v !== null && $v !== ''));
+
+            if (! $res->successful()) {
+                throw new RuntimeException(
+                    "NCM COD transfers request failed: HTTP {$res->status()} on page {$page}."
+                );
+            }
+
+            $table = $this->tableWithHeaders($res->body(), ['cod id', 'transfer date', 'amount']);
+            if ($table === null) {
+                throw new RuntimeException(
+                    'Could not find the COD transfers table in the NCM portal response — the layout may have changed.'
+                );
+            }
+
+            $new = 0;
+            foreach ($table as $cells) {
+                if (count($cells) < 4) {
+                    continue;
+                }
+                $codId = $this->clean($cells[0]);
+                $date = $this->date($cells[1]);
+                if ($codId === null || $date === null || isset($seen[$codId])) {
+                    continue;
+                }
+                $seen[$codId] = true;
+                $new++;
+                $out[] = [
+                    'cod_id' => $codId,
+                    'transfer_date' => $date,
+                    'orders_count' => (int) ($this->number($cells[2]) ?? 0),
+                    'amount' => $this->number($cells[3]) ?? 0.0,
+                ];
+            }
+
+            // The portal repeats the last page rather than 404ing.
+            if ($new === 0) {
+                break;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Rows of the first table whose header row contains all the given needles.
+     * The pending page leads with an unrelated invoice-header table, so taking
+     * "the first table" would silently read the wrong one.
+     *
+     * @return array<int, array<int, string>>|null
+     */
+    private function tableWithHeaders(string $html, array $needles): ?array
+    {
+        $prev = libxml_use_internal_errors(true);
+        $doc = new \DOMDocument();
+        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+
+        if (! $loaded) {
+            return null;
+        }
+
+        $xpath = new \DOMXPath($doc);
+
+        foreach ($xpath->query('//table') as $table) {
+            $headers = [];
+            foreach ($xpath->query('.//thead//th', $table) as $th) {
+                $headers[] = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $th->textContent)));
+            }
+            $joined = implode('|', $headers);
+
+            foreach ($needles as $needle) {
+                if (! str_contains($joined, $needle)) {
+                    continue 2;
+                }
+            }
+
+            $rows = [];
+            foreach ($xpath->query('.//tbody/tr', $table) as $tr) {
+                $cells = [];
+                foreach ($xpath->query('./td', $tr) as $td) {
+                    $cells[] = trim(preg_replace('/\s+/u', ' ', $td->textContent));
+                }
+                if ($cells !== []) {
+                    $rows[] = $cells;
+                }
+            }
+
+            return $rows;
+        }
+
+        return null;
+    }
+
     /** Per-id reads work on the API; the portal list can't answer them. */
     public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
     {
@@ -302,7 +467,7 @@ class PortalNcmClient implements NcmClient
             return null;
         }
         // Portal renders d/m/Y.
-        foreach (['d/m/Y', 'Y-m-d', 'd-m-Y'] as $format) {
+        foreach (['d/m/Y', 'Y-m-d', 'd-m-Y', 'F j, Y', 'M j, Y'] as $format) {
             $parsed = \DateTimeImmutable::createFromFormat($format, $v);
             if ($parsed instanceof \DateTimeImmutable) {
                 return $parsed->format('Y-m-d');
