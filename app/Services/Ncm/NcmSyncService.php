@@ -443,6 +443,79 @@ class NcmSyncService
     }
 
     /**
+     * Walk undetailed COD settlements and mark the orders they paid for.
+     *
+     * A transfer row is only a batch total; its CSV export lists the orders.
+     * Marking those released is what finally moves money out of "pending" at
+     * order level, so the reconciliation has both halves.
+     *
+     * Bounded per run — one request per settlement and there are hundreds —
+     * oldest-undetailed first, so repeated runs walk the backlog.
+     *
+     * @return array{transfers:int, orders_released:int, failed:int}
+     */
+    public function syncTransferDetails(NcmConfig $config, int $limit = 25): array
+    {
+        if (! $this->client instanceof PortalNcmClient) {
+            throw new \RuntimeException('Transfer details come from the vendor portal.');
+        }
+
+        $counts = ['transfers' => 0, 'orders_released' => 0, 'failed' => 0];
+
+        $pending = NcmCodTransfer::where('company_id', $config->company_id)
+            ->whereNull('details_synced_at')
+            ->orderByDesc('transfer_date')
+            ->limit($limit)
+            ->get();
+
+        foreach ($pending as $transfer) {
+            $counts['transfers']++;
+
+            try {
+                $rows = $this->client->fetchTransferOrders($config, $transfer->cod_id);
+            } catch (\Throwable $e) {
+                $counts['failed']++;
+                Log::warning('NCM transfer detail failed', [
+                    'company_id' => $config->company_id,
+                    'cod_id' => $transfer->cod_id,
+                    'error' => $e->getMessage(),
+                ]);
+                continue;
+            }
+
+            $matched = 0;
+
+            foreach ($rows as $row) {
+                $order = NcmOrder::where('company_id', $config->company_id)
+                    ->where('ncm_order_id', $row['order_id'])
+                    ->first();
+
+                if (! $order) {
+                    // Settled an order we never pulled. Not an error — the
+                    // order history may not reach that far back.
+                    continue;
+                }
+
+                $order->update([
+                    'payment_bucket' => NcmOrder::BUCKET_RELEASED,
+                    // The settlement date is the day the money moved, and it is
+                    // what the COD-cashout reconciliation matches on.
+                    'released_at' => $order->released_at ?? $transfer->transfer_date,
+                ]);
+                $matched++;
+                $counts['orders_released']++;
+            }
+
+            $transfer->update([
+                'details_synced_at' => now(),
+                'orders_matched' => $matched,
+            ]);
+        }
+
+        return $counts;
+    }
+
+    /**
      * Is enough COD sitting unreleased to be worth asking NCM about?
      *
      * The guard matters more than the arithmetic. Until something populates the

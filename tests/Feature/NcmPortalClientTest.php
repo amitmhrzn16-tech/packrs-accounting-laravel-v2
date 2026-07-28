@@ -288,6 +288,48 @@ class NcmPortalClientTest extends TestCase
         app(PortalNcmClient::class)->fetchPendingCod($this->config());
     }
 
+    /**
+     * The per-settlement breakdown is offered as a print view and a CSV export.
+     * The CSV is used because it is already structured — no PDF or HTML
+     * parsing — and its columns are named rather than positional.
+     */
+    public function test_transfer_orders_are_read_from_the_csv_export(): void
+    {
+        $csv = "SN,Order ID,Customer Name,Weight,Description,Reference ID,COD,Charge,Net\n"
+            ."1,#23948982,Samjhana ji ,1.00,MEGYJUHU,MEGYJUHU,1300.00,170.00,1130.00\n"
+            ."2,#23949203,Ganga giri,3.60,3TVPIG8Q,3TVPIG8Q,6000.00,312.00,5688.00\n";
+
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/codExport/*' => Http::response($csv, 200),
+        ]);
+
+        $rows = app(PortalNcmClient::class)->fetchTransferOrders($this->config(), 'COD811485');
+
+        $this->assertCount(2, $rows);
+        // The '#' prefix is stripped so it matches the id the order list carries.
+        $this->assertSame('23948982', $rows[0]['order_id']);
+        $this->assertSame('MEGYJUHU', $rows[0]['reference']);
+        $this->assertSame(1300.0, $rows[0]['cod']);
+        $this->assertSame(1130.0, $rows[0]['net']);
+        $this->assertSame('23949203', $rows[1]['order_id']);
+    }
+
+    /** A lapsed session returns the login page with a 200 and text/html. */
+    public function test_html_instead_of_csv_is_reported_not_parsed(): void
+    {
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/codExport/*' =>
+                Http::response('<!doctype html><html><body>Sign in</body></html>', 200),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/returned a page rather than CSV/i');
+
+        app(PortalNcmClient::class)->fetchTransferOrders($this->config(), 'COD811485');
+    }
+
     public function test_portal_password_is_encrypted_at_rest(): void
     {
         $company = \App\Models\Company::factory()->create();
