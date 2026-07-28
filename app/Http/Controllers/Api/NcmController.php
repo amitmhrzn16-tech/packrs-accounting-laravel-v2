@@ -143,19 +143,15 @@ class NcmController extends Controller
         // pull a range from. What "sync" can do is re-read the orders we
         // already hold, one id at a time — the only order read NCM offers, and
         // how their own client works. New orders arrive by webhook.
-        $counts = $this->sync->refreshKnownOrders($config);
+        $log = $this->sync->refreshKnownOrders($config);
 
-        return response()->json([
-            'ok' => true,
+        return response()->json($log->toArray() + [
+            'ok' => $log->status !== 'failed',
             'mode' => 'refresh_known_orders',
-            'checked' => $counts['checked'],
-            'updated' => $counts['updated'],
-            'missing' => $counts['missing'],
-            'failed' => $counts['failed'],
-            'message' => $counts['checked'] === 0
+            'message' => $log->fetched_count === 0
                 ? 'No open orders to refresh yet. Orders arrive via the delivery-status webhook.'
-                : "Refreshed {$counts['updated']} of {$counts['checked']} open order(s).",
-        ]);
+                : "Refreshed {$log->updated_count} of {$log->fetched_count} open order(s).",
+        ], $log->status === 'failed' ? 422 : 200);
     }
 
     public function logs($companyId)

@@ -90,6 +90,65 @@ class NcmSyncTest extends TestCase
     }
 
     /**
+     * A refresh must leave a log row even when it does nothing. The page renders
+     * that list, so a silent run lets an older failure sit at the top looking
+     * like the current state — which is exactly how it read after the pull was
+     * replaced.
+     */
+    public function test_refresh_writes_a_log_even_with_nothing_to_do(): void
+    {
+        $this->fakeNcm([]);
+
+        $log = app(NcmSyncService::class)->refreshKnownOrders($this->config);
+
+        $this->assertSame('completed', $log->status);
+        $this->assertSame(0, $log->fetched_count);
+        $this->assertNotNull($log->completed_at);
+        $this->assertSame(1, \App\Models\NcmSyncLog::count());
+    }
+
+    /** A refresh that updates an order records what it touched. */
+    public function test_refresh_logs_what_it_updated(): void
+    {
+        \App\Models\NcmOrder::create([
+            'company_id' => $this->company->id,
+            'ncm_order_id' => 'NCM-R1',
+            'cod_amount' => 1000, 'delivery_charge' => 100, 'other_charges' => 0,
+            'payable_amount' => 900,
+            'ncm_status' => 'Pickup Complete',
+            'payment_bucket' => \App\Models\NcmOrder::BUCKET_IN_TRANSIT,
+            'match_status' => 'unmatched',
+        ]);
+
+        $this->app->instance(NcmClient::class, new class implements NcmClient {
+            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+            {
+                return new \App\Services\Ncm\NcmOrderRecord(
+                    orderId: $orderId, codAmount: 1000.0, deliveryCharge: 100.0,
+                    status: 'Delivered',
+                );
+            }
+
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array { return []; }
+
+            public function testConnection(NcmConfig $config): array
+            {
+                return ['ok' => true, 'status' => 200, 'message' => '', 'sample' => null];
+            }
+        });
+
+        $log = app(NcmSyncService::class)->refreshKnownOrders($this->config);
+
+        $this->assertSame('completed', $log->status);
+        $this->assertSame(1, $log->fetched_count);
+        $this->assertSame(1, $log->updated_count);
+        $this->assertSame(
+            \App\Models\NcmOrder::BUCKET_COD_PENDING,
+            \App\Models\NcmOrder::first()->payment_bucket,
+        );
+    }
+
+    /**
      * Test Connection exists to tell you whether the token and paths are right.
      * It shipped behind a live-calls flag that was off, so it answered "live
      * calls are disabled" instead of testing anything — the one answer it must
