@@ -21,6 +21,11 @@ export function useCompanyFeatures(companyId: string | undefined) {
     }
     let cancelled = false;
     setLoading(true);
+    // Drop the previous company's grants while the new ones are in flight, so
+    // `modules === null` reliably means "nothing known yet" — callers that key
+    // off it (e.g. the dashboard's data load) would otherwise act on the
+    // permissions of the company the user just switched away from.
+    setModules(null);
     api
       .get<MyFeaturesResponse>(`/companies/${companyId}/my-features`)
       .then((res) => {

@@ -156,7 +156,7 @@ function today() {
 
 export default function CompanyDashboard() {
   const { companyId } = useParams<{ companyId: string }>();
-  const { can } = useCompanyFeatures(companyId);
+  const { can, modules } = useCompanyFeatures(companyId);
   const [stats, setStats] = useState<Stats | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [chartData, setChartData] = useState<ChartEntry[]>([]);
@@ -171,9 +171,13 @@ export default function CompanyDashboard() {
   const [forecast, setForecast] = useState<CashFlowForecast | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Wait for /my-features before loading. Half the fetches below are gated on
+  // can(), which answers false until the grants land — firing this on mount
+  // skipped them permanently and left those cards stuck on their empty state.
   useEffect(() => {
+    if (!modules) return;
     loadAll();
-  }, [companyId]);
+  }, [companyId, modules]);
 
   async function loadAll() {
     setIsLoading(true);
