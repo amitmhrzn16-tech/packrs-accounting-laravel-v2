@@ -10,6 +10,8 @@ use App\Models\User;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use App\Services\Ncm\NcmClient;
+use App\Services\Ncm\NcmOrderRecord;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -52,6 +54,28 @@ class NcmWebhookTest extends TestCase
     private function url(?string $secret = null): string
     {
         return '/api/ncm/webhook/'.($secret ?? $this->config->webhook_secret);
+    }
+
+    private function fakeClient(?NcmOrderRecord $record): void
+    {
+        $this->app->instance(NcmClient::class, new class($record) implements NcmClient {
+            public function __construct(private ?NcmOrderRecord $record) {}
+
+            public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
+            {
+                return $this->record;
+            }
+
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array
+            {
+                return [];
+            }
+
+            public function testConnection(NcmConfig $config): array
+            {
+                return ['ok' => true, 'status' => 200, 'message' => '', 'sample' => null];
+            }
+        });
     }
 
     private function order(array $overrides = []): NcmOrder
@@ -173,14 +197,61 @@ class NcmWebhookTest extends TestCase
     }
 
     /**
-     * A retry can't conjure an order we've never seen, so acknowledge rather
-     * than bounce NCM into a retry loop — but leave a trace.
+     * NCM has no list endpoint, so the callback IS the intake — an unknown
+     * order has to be created here or it never exists at all. The by-id lookup
+     * fills in the money a status callback doesn't carry.
      */
-    public function test_unknown_order_is_acknowledged_not_retried(): void
+    public function test_unknown_order_is_created_and_enriched(): void
     {
-        $this->postJson($this->url(), ['order_id' => 'NOPE', 'status' => 'Delivered'])
+        $this->fakeClient(new NcmOrderRecord(
+            orderId: 'NCM-NEW',
+            customerName: 'Sita',
+            codAmount: 2000.0,
+            deliveryCharge: 150.0,
+            status: 'Pickup Complete',
+        ));
+
+        $this->postJson($this->url(), ['order_id' => 'NCM-NEW', 'status' => 'Delivered'])
             ->assertOk()
             ->assertJsonPath('ok', true);
+
+        $order = NcmOrder::where('ncm_order_id', 'NCM-NEW')->firstOrFail();
+        $this->assertSame($this->company->id, $order->company_id);
+        $this->assertSame('Sita', $order->customer_name);
+        $this->assertSame('2000.00', $order->cod_amount);
+        // Payable is COD net of charges.
+        $this->assertSame('1850.00', $order->payable_amount);
+        // The callback's status wins over the lookup's — it's the newer fact.
+        $this->assertSame('Delivered', $order->ncm_status);
+        $this->assertSame(NcmOrder::BUCKET_COD_PENDING, $order->payment_bucket);
+    }
+
+    /** If NCM can't be reached, keep the order rather than losing the event. */
+    public function test_unknown_order_is_still_recorded_when_enrichment_fails(): void
+    {
+        $this->app->instance(NcmClient::class, new class implements NcmClient {
+            public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
+            {
+                throw new \RuntimeException('NCM unreachable');
+            }
+
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array
+            {
+                return [];
+            }
+
+            public function testConnection(NcmConfig $config): array
+            {
+                return ['ok' => true, 'status' => 200, 'message' => '', 'sample' => null];
+            }
+        });
+
+        $this->postJson($this->url(), ['order_id' => 'NCM-STUB', 'status' => 'Delivered'])
+            ->assertOk();
+
+        $order = NcmOrder::where('ncm_order_id', 'NCM-STUB')->firstOrFail();
+        $this->assertSame('Delivered', $order->ncm_status);
+        $this->assertSame('0.00', $order->cod_amount);
     }
 
     public function test_a_malformed_payload_is_refused(): void

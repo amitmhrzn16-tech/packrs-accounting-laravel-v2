@@ -63,48 +63,95 @@ class HttpNcmClient implements NcmClient
 
         $records = [];
         foreach ($this->rows($response->json() ?? []) as $row) {
-            $orderId = $this->stringOrNull($this->pick($row, [
-                'orderid', 'order_id', 'id', 'ncm_order_id', 'order_no', 'tracking_id',
-            ]));
-
-            // An order with no identifier can't be stored idempotently or
-            // reconciled, so it is dropped rather than duplicated on every run.
-            if ($orderId === null) {
-                continue;
+            if ($record = $this->toRecord($row)) {
+                $records[] = $record;
             }
-
-            $records[] = new NcmOrderRecord(
-                orderId: $orderId,
-                vendorRef: $this->stringOrNull($this->pick($row, [
-                    'vendor_order_no', 'vendor_ref', 'vref', 'reference', 'order_ref', 'invoice_no',
-                ])),
-                customerName: $this->stringOrNull($this->pick($row, ['cname', 'customer_name', 'name', 'receiver_name'])),
-                customerPhone: $this->stringOrNull($this->pick($row, ['cphone', 'customer_phone', 'phone', 'contact', 'mobile'])),
-                customerAddress: $this->stringOrNull($this->pick($row, ['caddress', 'customer_address', 'address', 'destination'])),
-                pickupBranch: $this->stringOrNull($this->pick($row, ['pickup_branch', 'pbranch', 'from_branch', 'creation'])),
-                destinationBranch: $this->stringOrNull($this->pick($row, ['destination_branch', 'dbranch', 'to_branch', 'branch'])),
-                codAmount: $this->number($this->pick($row, [
-                    'cod_amount', 'cod_charge', 'cod', 'collect_amount', 'payment_amount', 'amount',
-                ])) ?? 0.0,
-                deliveryCharge: $this->number($this->pick($row, [
-                    'delivery_charge', 'delivery_fee', 'shipping_charge', 'charge',
-                ])) ?? 0.0,
-                otherCharges: $this->number($this->pick($row, [
-                    'other_charges', 'service_charge', 'additional_charge', 'vat',
-                ])) ?? 0.0,
-                status: $this->stringOrNull($this->pick($row, [
-                    'last_delivery_status', 'delivery_status', 'order_status', 'status', 'state',
-                ])),
-                orderDate: $this->date($this->pick($row, ['added_time', 'created_at', 'order_date', 'date'])),
-                deliveredAt: $this->date($this->pick($row, ['delivered_date', 'delivered_at', 'delivery_date'])),
-                releasedAt: $this->date($this->pick($row, [
-                    'payment_date', 'released_date', 'released_at', 'settlement_date', 'paid_date',
-                ])),
-                raw: $row,
-            );
         }
 
         return $records;
+    }
+
+    /**
+     * Fetch a single order by NCM's id.
+     *
+     * This is the only order read NCM actually offers — /api/v1/order takes
+     * ?id= and there is no list endpoint — so it backs both webhook enrichment
+     * and the refresh of orders already held.
+     *
+     * Returns null when NCM doesn't know the id, which is a normal answer
+     * rather than a failure; anything else throws so the caller can record it.
+     */
+    public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
+    {
+        $response = $this->get($config, $config->ordersPath(), ['id' => $orderId]);
+
+        if ($response->status() === 404) {
+            return null;
+        }
+
+        if (! $response->successful()) {
+            throw new RuntimeException(
+                "NCM order lookup failed for {$orderId}: HTTP {$response->status()}"
+                .$this->explain($response).'.'
+            );
+        }
+
+        $body = $response->json() ?? [];
+
+        // A detail endpoint may answer with the object itself or wrap it the
+        // same way the list shape does.
+        $rows = $this->rows($body);
+        $row = $rows[0] ?? (is_array($body) && ! array_is_list($body) ? $body : null);
+
+        return is_array($row) ? $this->toRecord($row, $orderId) : null;
+    }
+
+    /**
+     * Map one NCM row onto the shape the rest of the sync works against.
+     *
+     * @param array<string, mixed> $row
+     */
+    private function toRecord(array $row, ?string $fallbackId = null): ?NcmOrderRecord
+    {
+        $orderId = $this->stringOrNull($this->pick($row, [
+            'orderid', 'order_id', 'id', 'ncm_order_id', 'order_no', 'tracking_id',
+        ])) ?? $fallbackId;
+
+        // An order with no identifier can't be stored idempotently or
+        // reconciled, so it is dropped rather than duplicated on every run.
+        if ($orderId === null) {
+            return null;
+        }
+
+        return new NcmOrderRecord(
+            orderId: $orderId,
+            vendorRef: $this->stringOrNull($this->pick($row, [
+                'vendor_order_no', 'vendor_ref', 'vref', 'reference', 'order_ref', 'invoice_no',
+            ])),
+            customerName: $this->stringOrNull($this->pick($row, ['cname', 'customer_name', 'name', 'receiver_name'])),
+            customerPhone: $this->stringOrNull($this->pick($row, ['cphone', 'customer_phone', 'phone', 'contact', 'mobile'])),
+            customerAddress: $this->stringOrNull($this->pick($row, ['caddress', 'customer_address', 'address', 'destination'])),
+            pickupBranch: $this->stringOrNull($this->pick($row, ['pickup_branch', 'pbranch', 'from_branch', 'creation'])),
+            destinationBranch: $this->stringOrNull($this->pick($row, ['destination_branch', 'dbranch', 'to_branch', 'branch'])),
+            codAmount: $this->number($this->pick($row, [
+                'cod_amount', 'cod_charge', 'cod', 'collect_amount', 'payment_amount', 'amount',
+            ])) ?? 0.0,
+            deliveryCharge: $this->number($this->pick($row, [
+                'delivery_charge', 'delivery_fee', 'shipping_charge', 'charge',
+            ])) ?? 0.0,
+            otherCharges: $this->number($this->pick($row, [
+                'other_charges', 'service_charge', 'additional_charge', 'vat',
+            ])) ?? 0.0,
+            status: $this->stringOrNull($this->pick($row, [
+                'last_delivery_status', 'delivery_status', 'order_status', 'status', 'state',
+            ])),
+            orderDate: $this->date($this->pick($row, ['added_time', 'created_at', 'order_date', 'date'])),
+            deliveredAt: $this->date($this->pick($row, ['delivered_date', 'delivered_at', 'delivery_date'])),
+            releasedAt: $this->date($this->pick($row, [
+                'payment_date', 'released_date', 'released_at', 'settlement_date', 'paid_date',
+            ])),
+            raw: $row,
+        );
     }
 
     public function testConnection(NcmConfig $config): array

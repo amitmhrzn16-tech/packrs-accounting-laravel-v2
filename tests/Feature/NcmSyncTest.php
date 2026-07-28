@@ -55,6 +55,11 @@ class NcmSyncTest extends TestCase
         $this->app->instance(NcmClient::class, new class($records) implements NcmClient {
             public function __construct(private array $records) {}
 
+            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+            {
+                return null;
+            }
+
             public function fetchOrders(NcmConfig $config, string $from, string $to): array
             {
                 return $this->records;
@@ -100,6 +105,11 @@ class NcmSyncTest extends TestCase
         config(['services.ncm.live_sync' => true]);
 
         $this->app->instance(NcmClient::class, new class implements NcmClient {
+            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+            {
+                return null;
+            }
+
             public function fetchOrders(NcmConfig $config, string $from, string $to): array { return []; }
             public function testConnection(NcmConfig $config): array
             {
@@ -128,6 +138,11 @@ class NcmSyncTest extends TestCase
         config(['services.ncm.live_sync' => false]);
 
         $this->app->instance(NcmClient::class, new class implements NcmClient {
+            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+            {
+                return null;
+            }
+
             public function fetchOrders(NcmConfig $config, string $from, string $to): array { return []; }
             public function testConnection(NcmConfig $config): array
             {
@@ -304,6 +319,11 @@ class NcmSyncTest extends TestCase
     public function test_a_failing_fetch_is_recorded_on_the_log_rather_than_thrown(): void
     {
         $this->app->instance(NcmClient::class, new class implements NcmClient {
+            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+            {
+                return null;
+            }
+
             public function fetchOrders(NcmConfig $config, string $from, string $to): array
             {
                 throw new \RuntimeException('NCM orders request failed: HTTP 401.');
