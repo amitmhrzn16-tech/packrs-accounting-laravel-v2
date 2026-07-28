@@ -82,6 +82,8 @@ interface Summary {
     mismatched: { orders: number; payable_amount: number };
     no_cashout: { orders: number; payable_amount: number };
   };
+  /** Whether anything can move an order out of "pending release". */
+  release_feed?: { active: boolean; released_orders: number; warning: string | null };
 }
 
 interface NcmOrder {
@@ -373,6 +375,18 @@ export default function NcmPage() {
                 ? 'Last callback received ' + formatDate(config.webhook_last_received_at) + '.'
                 : 'No callback received yet.'}
             </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {summary?.release_feed && !summary.release_feed.active && (
+        <Card className="border-red-300 bg-red-50/40">
+          <CardContent className="flex items-start gap-3 pt-6 text-sm text-red-900">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <p className="font-medium">&ldquo;COD pending release&rdquo; is not a reconciled figure.</p>
+              <p className="mt-1">{summary.release_feed.warning}</p>
+            </div>
           </CardContent>
         </Card>
       )}

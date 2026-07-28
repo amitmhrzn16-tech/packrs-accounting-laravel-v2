@@ -90,6 +90,59 @@ class NcmSyncTest extends TestCase
     }
 
     /**
+     * "Sent to Vendor" is a return-to-vendor outcome — the parcel came back, so
+     * its COD is never collected. It matched no bucket and sat in `unknown`,
+     * silently excluded from every total.
+     */
+    public function test_sent_to_vendor_is_classified_as_cancelled(): void
+    {
+        $this->assertSame(
+            \App\Models\NcmOrder::BUCKET_CANCELLED,
+            app(NcmSyncService::class)->classify('Sent to Vendor', $this->config->statusMap()),
+        );
+    }
+
+    /**
+     * The headline number has to admit what it is. Scraped orders never carry a
+     * settlement status, so with no release ever recorded "pending release" is
+     * really "everything ever delivered" and overstates the truth by whatever
+     * NCM has already paid out.
+     */
+    public function test_summary_flags_that_no_release_feed_is_active(): void
+    {
+        \App\Models\NcmOrder::create([
+            'company_id' => $this->company->id, 'ncm_order_id' => 'D1',
+            'cod_amount' => 1000, 'delivery_charge' => 0, 'other_charges' => 0,
+            'payable_amount' => 1000, 'ncm_status' => 'Delivered',
+            'payment_bucket' => \App\Models\NcmOrder::BUCKET_COD_PENDING,
+            'match_status' => 'unmatched', 'order_date' => '2026-07-01',
+        ]);
+
+        $summary = app(NcmSyncService::class)->summary($this->company->id);
+
+        $this->assertFalse($summary['release_feed']['active']);
+        $this->assertSame(0, $summary['release_feed']['released_orders']);
+        $this->assertStringContainsString('overstates', $summary['release_feed']['warning']);
+    }
+
+    /** Once a release exists the warning goes away on its own. */
+    public function test_summary_stops_warning_once_a_release_is_recorded(): void
+    {
+        \App\Models\NcmOrder::create([
+            'company_id' => $this->company->id, 'ncm_order_id' => 'R1',
+            'cod_amount' => 500, 'delivery_charge' => 0, 'other_charges' => 0,
+            'payable_amount' => 500, 'ncm_status' => 'COD Released',
+            'payment_bucket' => \App\Models\NcmOrder::BUCKET_RELEASED,
+            'match_status' => 'unmatched', 'order_date' => '2026-07-01',
+        ]);
+
+        $summary = app(NcmSyncService::class)->summary($this->company->id);
+
+        $this->assertTrue($summary['release_feed']['active']);
+        $this->assertNull($summary['release_feed']['warning']);
+    }
+
+    /**
      * A refresh must leave a log row even when it does nothing. The page renders
      * that list, so a silent run lets an older failure sit at the top looking
      * like the current state — which is exactly how it read after the pull was
