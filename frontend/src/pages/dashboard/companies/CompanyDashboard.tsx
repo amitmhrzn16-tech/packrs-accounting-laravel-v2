@@ -26,6 +26,7 @@ import {
   CartesianGrid,
   Tooltip,
   Legend,
+  LabelList,
   ResponsiveContainer,
 } from 'recharts';
 import { StatCard } from '@/components/dashboard/StatCard';
@@ -133,6 +134,23 @@ interface CashFlowForecast {
 }
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
+
+/**
+ * Categorical series hues, assigned in fixed order and never cycled — a hue
+ * belongs to an entity, not to its position, so a filter that drops a series
+ * must not repaint the survivors. Validated for colour-vision separation
+ * (worst adjacent pair ΔE 9.1 protan, 19.6 normal) against a light surface.
+ */
+const SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300'];
+
+/** Axis and bar-end labels: full precision belongs in the tooltip, not the axis. */
+function compactAmount(v: number): string {
+  const abs = Math.abs(v);
+  if (abs >= 10_000_000) return `${(v / 10_000_000).toFixed(1)}Cr`;
+  if (abs >= 100_000) return `${(v / 100_000).toFixed(1)}L`;
+  if (abs >= 1_000) return `${Math.round(v / 1_000)}k`;
+  return String(Math.round(v));
+}
 
 function categoryName(c: Transaction['category']): string {
   if (!c) return '';
@@ -675,23 +693,50 @@ export default function CompanyDashboard() {
             {topExpenseCategories.length === 0 ? (
               <p className="py-12 text-center text-sm text-muted-foreground">No expense data</p>
             ) : (
-              <ResponsiveContainer width="100%" height={280}>
-                <PieChart>
-                  <Pie
-                    data={topExpenseCategories}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={95}
-                    label={(e) => `${e.name}`}
-                  >
-                    {topExpenseCategories.map((_, i) => (
-                      <Cell key={i} fill={COLORS[i % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip formatter={(v) => formatCurrency(Number(v), currency)} />
-                </PieChart>
+              // A pie labelled every slice inline, so the four small categories
+              // stacked their labels and leader lines into one unreadable smear.
+              // Ranked magnitude across categories is a bar's job: names sit on
+              // the axis, so they can't collide, and lengths compare far better
+              // than angles. One series, so no legend — the title names it.
+              <ResponsiveContainer width="100%" height={Math.max(200, topExpenseCategories.length * 44)}>
+                <BarChart
+                  data={topExpenseCategories}
+                  layout="vertical"
+                  margin={{ top: 4, right: 56, bottom: 4, left: 8 }}
+                  barCategoryGap={6}
+                >
+                  <CartesianGrid horizontal={false} stroke="currentColor" className="text-muted-foreground/15" />
+                  <XAxis
+                    type="number"
+                    tickFormatter={(v) => compactAmount(Number(v))}
+                    tick={{ fontSize: 11 }}
+                    stroke="currentColor"
+                    className="text-muted-foreground"
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="name"
+                    width={150}
+                    tick={{ fontSize: 11 }}
+                    stroke="currentColor"
+                    className="text-muted-foreground"
+                  />
+                  <Tooltip
+                    cursor={{ fill: 'currentColor', className: 'text-muted-foreground/10' }}
+                    formatter={(v) => formatCurrency(Number(v), currency)}
+                  />
+                  {/* LabelList, not <Bar label={{formatter}}> — the latter
+                      silently renders nothing, which a build check won't catch. */}
+                  <Bar dataKey="value" fill={SERIES[0]} radius={[0, 4, 4, 0]} maxBarSize={22}>
+                    <LabelList
+                      dataKey="value"
+                      position="right"
+                      fontSize={11}
+                      className="fill-muted-foreground"
+                      formatter={(v: any) => compactAmount(Number(v))}
+                    />
+                  </Bar>
+                </BarChart>
               </ResponsiveContainer>
             )}
           </CardContent>

@@ -20,6 +20,16 @@ import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { StatCard } from '@/components/dashboard/StatCard';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip as ChartTooltip,
+  LabelList,
+  ResponsiveContainer,
+} from 'recharts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -130,6 +140,22 @@ function sumItems(items: LineItem[]): number {
   return items.reduce((s, x) => s + (parseFloat(x.amount) || 0), 0);
 }
 
+/**
+ * Single categorical hue — each chart below plots one series, so identity is
+ * carried by the title rather than by colour, and no legend is needed. Taken
+ * from the validated categorical order rather than picked by eye.
+ */
+const SERIES_1 = '#2a78d6';
+
+/** Axis and bar-end labels; full precision stays in the tooltip. */
+function compactAmount(v: number): string {
+  const abs = Math.abs(v);
+  if (abs >= 10_000_000) return `${(v / 10_000_000).toFixed(1)}Cr`;
+  if (abs >= 100_000) return `${(v / 100_000).toFixed(1)}L`;
+  if (abs >= 1_000) return `${Math.round(v / 1_000)}k`;
+  return String(Math.round(v));
+}
+
 function netAmount(s: Salary): number {
   if (typeof s.net_amount === 'number') return Number(s.net_amount);
   if (typeof s.net_salary === 'number') return Number(s.net_salary);
@@ -149,6 +175,9 @@ export default function SalaryPage() {
   const canDelete = can('salary', 'delete');
   const canApprove = can('salary', 'approve');
   const [salaries, setSalaries] = useState<Salary[]>([]);
+  // The table is scoped to one month; a trend needs the whole history, so it is
+  // fetched separately rather than inferred from the filtered rows.
+  const [salaryHistory, setSalaryHistory] = useState<Salary[]>([]);
   const [staffList, setStaffList] = useState<Staff[]>([]);
   const [outstandingAdvances, setOutstandingAdvances] = useState<OutstandingAdvance[]>([]);
   const [advanceRecoveryPlan, setAdvanceRecoveryPlan] = useState<Record<string, number>>({});
@@ -244,13 +273,17 @@ export default function SalaryPage() {
       if (filters.month) params.month = filters.month;
       if (filters.staff_id !== 'all') params.staff_id = filters.staff_id;
 
-      const [salaryRows, staffRows, companyRes, advanceRows] = await Promise.all([
+      const [salaryRows, historyRows, staffRows, companyRes, advanceRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/salary-payments`, params),
+        // Unfiltered by month, so the trend covers the whole history rather than
+        // the one month the table happens to be showing.
+        fetchAllPages<any>(`/companies/${companyId}/salary-payments`).catch(() => [] as any[]),
         fetchAllPages<any>(`/companies/${companyId}/staff`),
         api.get(`/companies/${companyId}`).catch(() => null),
         fetchAllPages<OutstandingAdvance>(`/companies/${companyId}/advance-payments`).catch(() => [] as OutstandingAdvance[]),
       ]);
       setSalaries(salaryRows);
+      setSalaryHistory(historyRows);
       setStaffList(staffRows);
       setOutstandingAdvances(
         advanceRows.filter((a) => Number(a.remaining ?? 0) > 0 && a.status !== 'cancelled')
@@ -287,6 +320,41 @@ export default function SalaryPage() {
     [salaries]
   );
   const unpaidStaffCount = Math.max(0, staffList.length - paidStaffCount);
+
+  /**
+   * Net payroll per month, oldest to newest, last 12 months.
+   *
+   * Only `paid` rows count: pending and rejected ones aren't money that left
+   * the business, and including them would make the trend track intent rather
+   * than spend.
+   */
+  const monthlyPayroll = useMemo(() => {
+    const byMonth = new Map<string, number>();
+    for (const s of salaryHistory) {
+      if (s.status !== 'paid' || !s.month) continue;
+      byMonth.set(s.month, (byMonth.get(s.month) ?? 0) + netAmount(s));
+    }
+
+    return [...byMonth.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .slice(-12)
+      .map(([month, net]) => ({ month, net: Number(net.toFixed(2)) }));
+  }, [salaryHistory]);
+
+  /** Highest-paid staff over the whole history, top 8. */
+  const topEarners = useMemo(() => {
+    const byStaff = new Map<string, number>();
+    for (const s of salaryHistory) {
+      if (s.status !== 'paid') continue;
+      const name = s.staff_name || `Staff #${s.staff_id}`;
+      byStaff.set(name, (byStaff.get(name) ?? 0) + netAmount(s));
+    }
+
+    return [...byStaff.entries()]
+      .map(([name, net]) => ({ name, net: Number(net.toFixed(2)) }))
+      .sort((a, b) => b.net - a.net)
+      .slice(0, 8);
+  }, [salaryHistory]);
 
   function buildRecoveryPlan(staffId: string): Record<string, number> {
     if (!staffId) return {};
@@ -547,6 +615,111 @@ export default function SalaryPage() {
           icon={<CalendarDays className="h-4 w-4 text-purple-500" />}
         />
       </div>
+
+      {/* Payroll analytics — whole history, independent of the month filter
+          on the table below, so the trend doesn't collapse to a single bar. */}
+      {(monthlyPayroll.length > 1 || topEarners.length > 0) && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {monthlyPayroll.length > 1 && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Payroll by month</CardTitle>
+                <p className="text-xs text-muted-foreground">
+                  Net paid per month, last {monthlyPayroll.length}. Paid salaries only.
+                </p>
+              </CardHeader>
+              <CardContent>
+                <ResponsiveContainer width="100%" height={260}>
+                  <BarChart data={monthlyPayroll} margin={{ top: 12, right: 8, bottom: 4, left: 8 }}>
+                    <CartesianGrid
+                      vertical={false}
+                      stroke="currentColor"
+                      className="text-muted-foreground/15"
+                    />
+                    <XAxis
+                      dataKey="month"
+                      tick={{ fontSize: 11 }}
+                      stroke="currentColor"
+                      className="text-muted-foreground"
+                    />
+                    <YAxis
+                      tickFormatter={(v) => compactAmount(Number(v))}
+                      tick={{ fontSize: 11 }}
+                      width={52}
+                      stroke="currentColor"
+                      className="text-muted-foreground"
+                    />
+                    <ChartTooltip
+                      cursor={{ fill: 'currentColor', className: 'text-muted-foreground/10' }}
+                      formatter={(v) => [formatCurrency(Number(v)), 'Net paid']}
+                    />
+                    <Bar dataKey="net" fill={SERIES_1} radius={[4, 4, 0, 0]} maxBarSize={40} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </CardContent>
+            </Card>
+          )}
+
+          {topEarners.length > 0 && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Highest paid staff</CardTitle>
+                <p className="text-xs text-muted-foreground">
+                  Total net paid across all months. Top {topEarners.length}.
+                </p>
+              </CardHeader>
+              <CardContent>
+                <ResponsiveContainer width="100%" height={Math.max(200, topEarners.length * 34)}>
+                  <BarChart
+                    data={topEarners}
+                    layout="vertical"
+                    margin={{ top: 4, right: 56, bottom: 4, left: 8 }}
+                    barCategoryGap={6}
+                  >
+                    <CartesianGrid
+                      horizontal={false}
+                      stroke="currentColor"
+                      className="text-muted-foreground/15"
+                    />
+                    <XAxis
+                      type="number"
+                      tickFormatter={(v) => compactAmount(Number(v))}
+                      tick={{ fontSize: 11 }}
+                      stroke="currentColor"
+                      className="text-muted-foreground"
+                    />
+                    {/* Names on the axis, so they can never collide the way
+                        inline slice labels do. */}
+                    <YAxis
+                      type="category"
+                      dataKey="name"
+                      width={130}
+                      tick={{ fontSize: 11 }}
+                      stroke="currentColor"
+                      className="text-muted-foreground"
+                    />
+                    <ChartTooltip
+                      cursor={{ fill: 'currentColor', className: 'text-muted-foreground/10' }}
+                      formatter={(v) => [formatCurrency(Number(v)), 'Net paid']}
+                    />
+                    {/* LabelList, not <Bar label={{formatter}}> — the latter
+                        silently renders nothing, which a build check won't catch. */}
+                    <Bar dataKey="net" fill={SERIES_1} radius={[0, 4, 4, 0]} maxBarSize={20}>
+                      <LabelList
+                        dataKey="net"
+                        position="right"
+                        fontSize={11}
+                        className="fill-muted-foreground"
+                        formatter={(v: any) => compactAmount(Number(v))}
+                      />
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
 
       <Card>
         <CardContent className="pt-6">
