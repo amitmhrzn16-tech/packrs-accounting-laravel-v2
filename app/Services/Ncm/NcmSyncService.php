@@ -3,6 +3,7 @@
 namespace App\Services\Ncm;
 
 use App\Models\CodCashout;
+use App\Models\NcmCodTransfer;
 use App\Models\NcmConfig;
 use App\Models\NcmOrder;
 use App\Models\NcmSyncLog;
@@ -385,6 +386,63 @@ class NcmSyncService
     }
 
     /**
+     * Pull NCM's own pending figure and its settlement batches.
+     *
+     * This is the feed the reconciliation was missing. Until it runs, "pending"
+     * is derived from delivered orders and includes everything already paid —
+     * on the live account that was 13.7x the real number.
+     *
+     * @return array{pending:array, transfers_seen:int, transfers_new:int}
+     */
+    public function syncCodPosition(NcmConfig $config, ?string $from = null, ?string $to = null): array
+    {
+        if (! $this->client instanceof PortalNcmClient) {
+            throw new \RuntimeException(
+                'COD position comes from the vendor portal; the API client cannot read it. Set NCM_CLIENT=portal.'
+            );
+        }
+
+        $pending = $this->client->fetchPendingCod($config);
+
+        $config->forceFill([
+            'pending_cod_amount' => $pending['net'],
+            'pending_cod_orders' => $pending['orders'],
+            'pending_cod_fetched_at' => now(),
+        ])->save();
+
+        $transfers = $this->client->fetchCodTransfers($config, $from, $to);
+        $new = 0;
+
+        foreach ($transfers as $t) {
+            $existing = NcmCodTransfer::where('company_id', $config->company_id)
+                ->where('cod_id', $t['cod_id'])
+                ->first();
+
+            if ($existing) {
+                // Re-running a range refreshes in place, keeping any match.
+                $existing->update([
+                    'transfer_date' => $t['transfer_date'],
+                    'orders_count' => $t['orders_count'],
+                    'amount' => $t['amount'],
+                ]);
+                continue;
+            }
+
+            NcmCodTransfer::create([
+                'company_id' => $config->company_id,
+                'cod_id' => $t['cod_id'],
+                'transfer_date' => $t['transfer_date'],
+                'orders_count' => $t['orders_count'],
+                'amount' => $t['amount'],
+                'match_status' => 'unmatched',
+            ]);
+            $new++;
+        }
+
+        return ['pending' => $pending, 'transfers_seen' => count($transfers), 'transfers_new' => $new];
+    }
+
+    /**
      * Is enough COD sitting unreleased to be worth asking NCM about?
      *
      * The guard matters more than the arithmetic. Until something populates the
@@ -404,12 +462,19 @@ class NcmSyncService
     {
         $threshold = (float) ($config->cod_release_threshold ?: 0);
 
-        $pending = (float) NcmOrder::where('company_id', $config->company_id)
-            ->where('payment_bucket', NcmOrder::BUCKET_COD_PENDING)
-            ->sum('payable_amount');
+        // NCM's own figure when we have it: it nets returns and charges and
+        // excludes what has already been transferred. The locally-derived
+        // fallback is every order ever delivered, which is why it is only
+        // trusted when NCM's is absent — and flagged as blocked when it is.
+        $fromNcm = $config->pending_cod_fetched_at !== null;
 
-        $feed = $this->releaseFeedStatus($config->company_id);
-        $blocked = ! $feed['active'];
+        $pending = $fromNcm
+            ? (float) $config->pending_cod_amount
+            : (float) NcmOrder::where('company_id', $config->company_id)
+                ->where('payment_bucket', NcmOrder::BUCKET_COD_PENDING)
+                ->sum('payable_amount');
+
+        $blocked = ! $fromNcm;
 
         return [
             'threshold' => round($threshold, 2),
@@ -418,6 +483,8 @@ class NcmSyncService
             // `reached` must not be able to act on an unreliable figure.
             'reached' => ! $blocked && $threshold > 0 && $pending >= $threshold,
             'blocked' => $blocked,
+            'source' => $fromNcm ? 'ncm' : 'derived',
+            'fetched_at' => $config->pending_cod_fetched_at,
             'auto_ticket' => (bool) $config->cod_release_auto_ticket,
             'reason' => $blocked
                 ? 'Pending COD still includes everything NCM has already paid out, because no '
@@ -436,6 +503,9 @@ class NcmSyncService
         $released = NcmOrder::where('company_id', $companyId)
             ->where('payment_bucket', NcmOrder::BUCKET_RELEASED)
             ->count();
+
+        // A recorded COD transfer is a release, whatever the order statuses say.
+        $released += NcmCodTransfer::where('company_id', $companyId)->count();
 
         // The honest test is the data, not the configuration: a feed that is
         // set up but has never produced a release is indistinguishable, from

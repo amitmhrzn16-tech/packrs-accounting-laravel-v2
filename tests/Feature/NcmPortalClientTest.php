@@ -199,6 +199,95 @@ class NcmPortalClientTest extends TestCase
         app(PortalNcmClient::class)->fetchOrders($this->config(), '2026-07-01', '2026-07-01');
     }
 
+    /**
+     * The pending page leads with an unrelated invoice-header table, so taking
+     * "the first table" reads the wrong one. Rows are matched by header text.
+     *
+     * Net goes negative per order — an RTV parcel still owes its delivery
+     * charge — so the total is a sum, not a sum of positives.
+     */
+    public function test_pending_cod_is_summed_from_the_right_table(): void
+    {
+        $invoiceHeader = '<table><tbody><tr><td>NEPAL CAN GROUP</td><td>Pending Payment Invoice</td></tr></tbody></table>';
+        $pending = '<table><thead><tr><th>Order ID</th><th>COD</th><th>Returned</th><th>Charge</th><th>Net</th></tr></thead><tbody>'
+            .'<tr><td>#24065478</td><td>0.00</td><td>0</td><td>220.00</td><td>-220.00</td></tr>'
+            .'<tr><td>#24065479</td><td>1500.00</td><td>0</td><td>150.00</td><td>1350.00</td></tr>'
+            .'<tr><td>#23626106-RTV</td><td>3380.00</td><td>3380.00</td><td>144.50</td><td>-144.50</td></tr>'
+            .'</tbody></table>';
+
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/codPending*' =>
+                Http::response('<html><body>'.$invoiceHeader.$pending.'</body></html>', 200),
+        ]);
+
+        $totals = app(PortalNcmClient::class)->fetchPendingCod($this->config());
+
+        $this->assertSame(3, $totals['orders']);
+        $this->assertSame(4880.0, $totals['cod']);
+        $this->assertSame(514.5, $totals['charge']);
+        // -220 + 1350 - 144.50
+        $this->assertSame(985.5, $totals['net']);
+    }
+
+    /** COD transfers are the settlements NCM has actually paid. */
+    public function test_cod_transfers_are_read_and_paginated(): void
+    {
+        $page = fn (array $rows) => '<html><body><table><thead><tr>'
+            .'<th>COD ID</th><th>Transfer Date</th><th>Orders Count</th><th>Amount</th><th>Action</th>'
+            .'</tr></thead><tbody>'
+            .implode('', array_map(fn ($r) => "<tr><td>{$r[0]}</td><td>{$r[1]}</td><td>{$r[2]}</td><td>{$r[3]}</td><td>|</td></tr>", $rows))
+            .'</tbody></table></body></html>';
+
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/codtransfer*' => Http::sequence()
+                ->push($page([['COD811485', 'July 26, 2026', '122', '78448.00']]), 200)
+                ->push($page([['COD811484', 'July 26, 2026', '200', '158457.50']]), 200)
+                ->push($page([]), 200),
+        ]);
+
+        $rows = app(PortalNcmClient::class)->fetchCodTransfers($this->config(), '2026-07-01', '2026-07-31');
+
+        $this->assertCount(2, $rows);
+        $this->assertSame('COD811485', $rows[0]['cod_id']);
+        // "July 26, 2026" on the page, ISO in the record.
+        $this->assertSame('2026-07-26', $rows[0]['transfer_date']);
+        $this->assertSame(122, $rows[0]['orders_count']);
+        $this->assertSame(78448.0, $rows[0]['amount']);
+    }
+
+    /** Asking past the last page repeats it; that must not loop. */
+    public function test_repeated_transfer_pages_stop_the_walk(): void
+    {
+        $page = '<html><body><table><thead><tr>'
+            .'<th>COD ID</th><th>Transfer Date</th><th>Orders Count</th><th>Amount</th>'
+            .'</tr></thead><tbody><tr><td>COD1</td><td>July 1, 2026</td><td>5</td><td>100.00</td></tr>'
+            .'</tbody></table></body></html>';
+
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/codtransfer*' => Http::response($page, 200),
+        ]);
+
+        $this->assertCount(1, app(PortalNcmClient::class)->fetchCodTransfers($this->config()));
+    }
+
+    /** A layout change must fail loudly, not report zero owed. */
+    public function test_missing_pending_table_raises(): void
+    {
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/codPending*' =>
+                Http::response('<html><body><table><tbody><tr><td>redesigned</td></tr></tbody></table></body></html>', 200),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/could not find the COD pending table/i');
+
+        app(PortalNcmClient::class)->fetchPendingCod($this->config());
+    }
+
     public function test_portal_password_is_encrypted_at_rest(): void
     {
         $company = \App\Models\Company::factory()->create();

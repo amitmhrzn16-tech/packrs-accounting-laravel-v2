@@ -180,7 +180,21 @@ class NcmController extends Controller
 
         $log = $this->sync->sync($config, $from, $to);
 
-        return response()->json($log, $log->status === 'failed' ? 422 : 200);
+        // The order pull says what was delivered; the COD position says what
+        // NCM actually owes and has paid. Without the second, "pending" is
+        // every order ever delivered. Failure here doesn't fail the sync — the
+        // orders are still worth having.
+        $codPosition = null;
+        try {
+            $codPosition = $this->sync->syncCodPosition($config);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('NCM COD position refresh failed', [
+                'company_id' => $companyId, 'error' => $e->getMessage(),
+            ]);
+        }
+
+        return response()->json($log->toArray() + ['cod_position' => $codPosition],
+            $log->status === 'failed' ? 422 : 200);
     }
 
     public function logs($companyId)

@@ -172,38 +172,57 @@ class NcmSyncTest extends TestCase
         $this->assertStringContainsString('already paid out', $status['reason']);
     }
 
-    /** Once releases are flowing, the threshold behaves normally. */
-    public function test_threshold_is_reached_once_a_release_exists(): void
+    /**
+     * The threshold unblocks on NCM's own pending figure, not merely on a
+     * release existing. That figure nets returns and charges and excludes what
+     * has already been transferred; the locally-derived one is every order ever
+     * delivered, and on the live account was 13.7x too high.
+     */
+    public function test_threshold_uses_ncms_figure_once_fetched(): void
     {
         $this->config->update(['cod_release_threshold' => 500000]);
-        $this->pendingOrder(900000, 'P1');
-        \App\Models\NcmOrder::create([
-            'company_id' => $this->company->id, 'ncm_order_id' => 'R1',
-            'cod_amount' => 100, 'delivery_charge' => 0, 'other_charges' => 0,
-            'payable_amount' => 100, 'ncm_status' => 'COD Released',
-            'payment_bucket' => \App\Models\NcmOrder::BUCKET_RELEASED,
-            'match_status' => 'unmatched', 'order_date' => '2026-07-01',
-        ]);
+        $this->pendingOrder(900000, 'P1'); // the inflated local view
+
+        $this->config->forceFill([
+            'pending_cod_amount' => 487737.75, // what NCM actually says
+            'pending_cod_orders' => 578,
+            'pending_cod_fetched_at' => now(),
+        ])->save();
 
         $status = app(NcmSyncService::class)->codReleaseStatus($this->config->fresh());
 
         $this->assertFalse($status['blocked']);
-        $this->assertTrue($status['reached']);
-        $this->assertNull($status['reason']);
+        $this->assertSame('ncm', $status['source']);
+        // NCM's figure, not the 900k derived one.
+        $this->assertSame(487737.75, $status['pending']);
+        // And just under the threshold, so it must not fire.
+        $this->assertFalse($status['reached']);
     }
 
-    /** Below the threshold is not reached, even with a healthy feed. */
+    public function test_threshold_fires_on_ncms_figure_when_it_crosses(): void
+    {
+        $this->config->update(['cod_release_threshold' => 500000]);
+        $this->config->forceFill([
+            'pending_cod_amount' => 640000,
+            'pending_cod_orders' => 700,
+            'pending_cod_fetched_at' => now(),
+        ])->save();
+
+        $status = app(NcmSyncService::class)->codReleaseStatus($this->config->fresh());
+
+        $this->assertTrue($status['reached']);
+        $this->assertFalse($status['blocked']);
+    }
+
+    /** Below the threshold is not reached. */
     public function test_below_threshold_is_not_reached(): void
     {
         $this->config->update(['cod_release_threshold' => 500000]);
-        $this->pendingOrder(120000, 'P1');
-        \App\Models\NcmOrder::create([
-            'company_id' => $this->company->id, 'ncm_order_id' => 'R1',
-            'cod_amount' => 100, 'delivery_charge' => 0, 'other_charges' => 0,
-            'payable_amount' => 100, 'ncm_status' => 'COD Released',
-            'payment_bucket' => \App\Models\NcmOrder::BUCKET_RELEASED,
-            'match_status' => 'unmatched', 'order_date' => '2026-07-01',
-        ]);
+        $this->config->forceFill([
+            'pending_cod_amount' => 120000,
+            'pending_cod_orders' => 40,
+            'pending_cod_fetched_at' => now(),
+        ])->save();
 
         $status = app(NcmSyncService::class)->codReleaseStatus($this->config->fresh());
 
