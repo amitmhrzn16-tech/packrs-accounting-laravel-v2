@@ -117,8 +117,37 @@ class NcmSyncTest extends TestCase
         $this->assertTrue($res->json('ok'));
     }
 
-    /** The kill switch still works when explicitly set. */
-    public function test_kill_switch_blocks_live_calls_when_set(): void
+    /**
+     * The kill switch governs unattended traffic, not the diagnostic. With it
+     * off, Test Connection must still run — otherwise the flag is
+     * undiagnosable from the UI on a server whose .env pins it off — but it
+     * warns that nothing will actually sync.
+     */
+    public function test_kill_switch_does_not_block_the_diagnostic_but_warns(): void
+    {
+        config(['services.ncm.live_sync' => false]);
+
+        $this->app->instance(NcmClient::class, new class implements NcmClient {
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array { return []; }
+            public function testConnection(NcmConfig $config): array
+            {
+                return ['ok' => true, 'message' => 'Connected'];
+            }
+        });
+
+        \Laravel\Sanctum\Sanctum::actingAs($this->admin);
+        app()->instance('currentCompany', $this->company);
+        setPermissionsTeamId($this->company->id);
+
+        $res = $this->postJson("/api/companies/{$this->company->id}/ncm/test-connection");
+
+        $res->assertOk();
+        $this->assertTrue($res->json('ok'));
+        $this->assertStringContainsString('NCM_LIVE_SYNC_ENABLED=false', $res->json('warning'));
+    }
+
+    /** Syncing, unlike the diagnostic, stays behind the switch — with an actionable message. */
+    public function test_kill_switch_still_blocks_syncing(): void
     {
         config(['services.ncm.live_sync' => false]);
 
@@ -126,9 +155,10 @@ class NcmSyncTest extends TestCase
         app()->instance('currentCompany', $this->company);
         setPermissionsTeamId($this->company->id);
 
-        $this->postJson("/api/companies/{$this->company->id}/ncm/test-connection")
-            ->assertStatus(422)
-            ->assertJsonPath('message', 'NCM live calls are disabled (NCM_LIVE_SYNC_ENABLED=false).');
+        $res = $this->postJson("/api/companies/{$this->company->id}/ncm/sync");
+
+        $res->assertStatus(422);
+        $this->assertStringContainsString('NCM_LIVE_SYNC_ENABLED=true', $res->json('message'));
     }
 
     public function test_orders_are_stored_with_payable_net_of_charges(): void

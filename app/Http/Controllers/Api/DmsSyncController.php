@@ -121,7 +121,9 @@ class DmsSyncController extends Controller
         // stop the app touching the DMS host at all.
         if (! config('services.dms.live_sync')) {
             return response()->json([
-                'message' => 'DMS live sync is switched off (DMS_LIVE_SYNC_ENABLED=false).',
+                'message' => 'DMS live sync is switched off. Set DMS_LIVE_SYNC_ENABLED=true in the '
+                    .'server .env and redeploy (or run `php artisan config:cache`) to enable it. '
+                    .'This is a server environment setting, not a company module toggle.',
             ], 422);
         }
 
