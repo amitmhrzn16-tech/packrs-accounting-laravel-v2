@@ -94,6 +94,16 @@ Route::middleware([\App\Http\Middleware\MarketingApiTokenMiddleware::class, 'thr
     ->post('/marketing/vendors', [MarketingVendorController::class, 'upsert'])
     ->name('marketing.vendors.upsert');
 
+// ===== NCM DELIVERY-STATUS WEBHOOK =====
+// NCM publishes no bulk order-list endpoint, so order state arrives by callback
+// instead of being pulled. Unauthenticated by design at the middleware layer —
+// NCM sends no signature or header (its own reference handler accepts anything)
+// — so the per-company secret in the path IS the credential. Rate-limited, and
+// deliberately outside auth:sanctum: NCM has no session.
+Route::middleware('throttle:api-write')
+    ->post('/ncm/webhook/{secret}', [\App\Http\Controllers\Api\NcmWebhookController::class, 'handle'])
+    ->name('ncm.webhook');
+
 // ===== PRIVATE ATTACHMENT DOWNLOAD =====
 // Serves a private-disk attachment via a short-lived signed URL. The signature
 // is the capability (granted only to callers who could list the attachment),

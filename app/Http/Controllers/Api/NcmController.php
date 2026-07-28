@@ -237,6 +237,9 @@ class NcmController extends Controller
     {
         return $config->toArray() + [
             'has_token' => filled($config->getRawOriginal('api_token')),
+            // The callback URL to hand to NCM. It embeds the per-company secret,
+            // so it is itself a credential — see NcmWebhookController.
+            'webhook_url' => $config->webhookUrl(),
             'effective_base_url' => $config->baseUrl(),
             'effective_paths' => [
                 'orders' => $config->ordersPath(),

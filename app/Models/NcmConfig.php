@@ -50,6 +50,9 @@ class NcmConfig extends Model
         'statuses_path',
         'branches_path',
         'api_token',
+        'webhook_secret',
+        'webhook_registered_at',
+        'webhook_last_received_at',
         'vendor_email',
         'status_map',
         'sync_enabled',
@@ -77,6 +80,29 @@ class NcmConfig extends Model
     public function ordersPath(): string
     {
         return '/'.ltrim($this->orders_path ?: 'api/v1/order', '/');
+    }
+
+    protected static function booted(): void
+    {
+        // Every config gets a callback secret up front, so the URL is ready to
+        // hand to NCM without a separate "generate" step.
+        static::creating(function (self $config) {
+            $config->webhook_secret ??= \Illuminate\Support\Str::random(48);
+        });
+    }
+
+    /**
+     * Callback URL for NCM. The secret is part of the path because NCM sends no
+     * signature or auth header, so the URL itself is the credential — treat it
+     * like a password and rotate it if it leaks.
+     */
+    public function webhookUrl(): ?string
+    {
+        if (! $this->webhook_secret) {
+            return null;
+        }
+
+        return url("/api/ncm/webhook/{$this->webhook_secret}");
     }
 
     /** Query parameter names for the orders date range. */
