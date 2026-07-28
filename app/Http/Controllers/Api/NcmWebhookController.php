@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\NcmConfig;
 use App\Models\NcmOrder;
+use App\Services\Ncm\NcmClient;
 use App\Services\Ncm\NcmSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,7 +34,10 @@ use Illuminate\Support\Facades\Log;
  */
 class NcmWebhookController extends Controller
 {
-    public function __construct(private readonly NcmSyncService $sync) {}
+    public function __construct(
+        private readonly NcmSyncService $sync,
+        private readonly NcmClient $client,
+    ) {}
 
     public function handle(Request $request, string $secret): JsonResponse
     {
@@ -68,19 +72,19 @@ class NcmWebhookController extends Controller
             ->first();
 
         if (! $order) {
-            // An order we've never seen. Nothing to update, and retrying won't
-            // change that — log it so a gap is visible rather than silent, and
-            // acknowledge so NCM stops resending.
-            Log::info('NCM webhook for an unknown order', [
-                'company_id' => $config->company_id,
-                'ncm_order_id' => $orderId,
-                'status' => $status,
-            ]);
+            // First time we've heard of this order. Since NCM has no list
+            // endpoint, the callback IS the intake — dropping it would mean the
+            // order never exists here at all. Create it, and fill in the detail
+            // a status callback doesn't carry (COD, charges, customer) with the
+            // one read NCM does offer: a lookup by id.
+            $order = $this->createFromCallback($config, $orderId, $status);
 
-            return response()->json([
-                'ok' => true,
-                'message' => 'Acknowledged; order not held locally.',
-            ]);
+            if (! $order) {
+                return response()->json([
+                    'ok' => true,
+                    'message' => 'Acknowledged; order could not be recorded.',
+                ]);
+            }
         }
 
         $bucket = $this->sync->classify($status, $config->statusMap());
@@ -102,6 +106,63 @@ class NcmWebhookController extends Controller
         $order->save();
 
         return response()->json(['ok' => true, 'bucket' => $bucket]);
+    }
+
+    /**
+     * Record an order we're hearing about for the first time.
+     *
+     * Enriched via NCM's by-id lookup where possible. If that call fails — NCM
+     * down, token stale — a stub is still written from the callback alone, so
+     * the order and its status aren't lost; a later refresh fills in the money.
+     */
+    private function createFromCallback(NcmConfig $config, string $orderId, string $status): ?NcmOrder
+    {
+        $record = null;
+
+        try {
+            $record = $this->client->fetchOrder($config, $orderId);
+        } catch (\Throwable $e) {
+            Log::warning('NCM webhook enrichment failed; recording a stub', [
+                'company_id' => $config->company_id,
+                'ncm_order_id' => $orderId,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        try {
+            return NcmOrder::create([
+                'company_id' => $config->company_id,
+                'ncm_order_id' => $orderId,
+                'vendor_order_ref' => $record?->vendorRef,
+                'customer_name' => $record?->customerName,
+                'customer_phone' => $record?->customerPhone,
+                'customer_address' => $record?->customerAddress,
+                'pickup_branch' => $record?->pickupBranch,
+                'destination_branch' => $record?->destinationBranch,
+                'cod_amount' => $record?->codAmount ?? 0,
+                'delivery_charge' => $record?->deliveryCharge ?? 0,
+                'other_charges' => $record?->otherCharges ?? 0,
+                'payable_amount' => $record?->payableAmount() ?? 0,
+                // The callback's status wins: it's the newer fact.
+                'ncm_status' => $status,
+                'payment_bucket' => $this->sync->classify($status, $config->statusMap()),
+                'order_date' => $record?->orderDate,
+                'raw' => $record?->raw ?? [],
+                'match_status' => 'unmatched',
+            ]);
+        } catch (\Throwable $e) {
+            // A concurrent callback for the same order can lose the unique-key
+            // race; the winner already recorded it.
+            Log::info('NCM webhook could not create order', [
+                'company_id' => $config->company_id,
+                'ncm_order_id' => $orderId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return NcmOrder::where('company_id', $config->company_id)
+                ->where('ncm_order_id', $orderId)
+                ->first();
+        }
     }
 
     /**

@@ -7,6 +7,7 @@ use App\Models\NcmConfig;
 use App\Models\NcmOrder;
 use App\Models\NcmSyncLog;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Orchestrates an NCM pull for one company + date range:
@@ -105,6 +106,80 @@ class NcmSyncService
         }
 
         return $log->fresh();
+    }
+
+    /**
+     * Refresh orders we already hold, one id at a time.
+     *
+     * NCM has no list endpoint, so this is what "Sync now" can actually do:
+     * re-read each known order through /api/v1/order?id= and update its status,
+     * amounts and settlement dates. It mirrors how NCM's own client works —
+     * their scheduler walks "linked orders" in batches of ids it already knows.
+     *
+     * Orders arrive in the first place from the webhook; this fills in the
+     * detail a status callback doesn't carry, and catches anything a missed
+     * callback left stale.
+     *
+     * @return array{checked:int,updated:int,missing:int,failed:int}
+     */
+    public function refreshKnownOrders(NcmConfig $config, int $limit = 100): array
+    {
+        $counts = ['checked' => 0, 'updated' => 0, 'missing' => 0, 'failed' => 0];
+
+        $orders = NcmOrder::where('company_id', $config->company_id)
+            // Settled orders don't change again, so spend the budget on the
+            // ones that still can.
+            ->whereNotIn('payment_bucket', [NcmOrder::BUCKET_RELEASED, NcmOrder::BUCKET_CANCELLED])
+            ->orderBy('updated_at')
+            ->limit($limit)
+            ->get();
+
+        foreach ($orders as $order) {
+            $counts['checked']++;
+
+            try {
+                $record = $this->client->fetchOrder($config, $order->ncm_order_id);
+            } catch (\Throwable $e) {
+                // One bad id must not stop the batch.
+                $counts['failed']++;
+                Log::warning('NCM order refresh failed', [
+                    'company_id' => $config->company_id,
+                    'ncm_order_id' => $order->ncm_order_id,
+                    'error' => $e->getMessage(),
+                ]);
+                continue;
+            }
+
+            if (! $record) {
+                $counts['missing']++;
+                continue;
+            }
+
+            $order->update([
+                'vendor_order_ref' => $record->vendorRef ?? $order->vendor_order_ref,
+                'customer_name' => $record->customerName ?? $order->customer_name,
+                'customer_phone' => $record->customerPhone ?? $order->customer_phone,
+                'customer_address' => $record->customerAddress ?? $order->customer_address,
+                'pickup_branch' => $record->pickupBranch ?? $order->pickup_branch,
+                'destination_branch' => $record->destinationBranch ?? $order->destination_branch,
+                'cod_amount' => $record->codAmount,
+                'delivery_charge' => $record->deliveryCharge,
+                'other_charges' => $record->otherCharges,
+                'payable_amount' => $record->payableAmount(),
+                'ncm_status' => $record->status ?? $order->ncm_status,
+                'payment_bucket' => $this->classify($record->status ?? $order->ncm_status, $config->statusMap()),
+                'order_date' => $record->orderDate ?? $order->order_date,
+                // Settlement dates are stamped once — reconciliation matches on
+                // them, so a later read must not move them.
+                'delivered_at' => $order->delivered_at ?? $record->deliveredAt,
+                'released_at' => $order->released_at ?? $record->releasedAt,
+                'raw' => $record->raw,
+            ]);
+
+            $counts['updated']++;
+        }
+
+        return $counts;
     }
 
     /**

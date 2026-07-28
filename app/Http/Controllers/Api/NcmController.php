@@ -139,14 +139,23 @@ class NcmController extends Controller
             ], 422);
         }
 
-        // Default to the last 30 days: NCM holds COD for a while, so a
-        // same-day-only pull would keep re-opening already-settled batches.
-        $to = $validated['to'] ?? Carbon::today()->toDateString();
-        $from = $validated['from'] ?? Carbon::parse($to)->subDays(30)->toDateString();
+        // NCM has no endpoint that lists orders by date, so there is nothing to
+        // pull a range from. What "sync" can do is re-read the orders we
+        // already hold, one id at a time — the only order read NCM offers, and
+        // how their own client works. New orders arrive by webhook.
+        $counts = $this->sync->refreshKnownOrders($config);
 
-        $log = $this->sync->sync($config, $from, $to);
-
-        return response()->json($log, $log->status === 'failed' ? 422 : 200);
+        return response()->json([
+            'ok' => true,
+            'mode' => 'refresh_known_orders',
+            'checked' => $counts['checked'],
+            'updated' => $counts['updated'],
+            'missing' => $counts['missing'],
+            'failed' => $counts['failed'],
+            'message' => $counts['checked'] === 0
+                ? 'No open orders to refresh yet. Orders arrive via the delivery-status webhook.'
+                : "Refreshed {$counts['updated']} of {$counts['checked']} open order(s).",
+        ]);
     }
 
     public function logs($companyId)
