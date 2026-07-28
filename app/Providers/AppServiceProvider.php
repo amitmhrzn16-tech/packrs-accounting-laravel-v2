@@ -26,11 +26,18 @@ class AppServiceProvider extends ServiceProvider
                 : $this->app->make(\App\Services\Dms\ScrapingDmsClient::class),
         );
 
-        // Nepal Can Move vendor API. Same arrangement: one contract, a real
-        // HTTP client here, a fake bound in tests.
+        // Nepal Can Move. Same arrangement: one contract, a fake bound in tests.
+        //
+        // The portal client is the default because NCM's API has no bulk
+        // order-list endpoint — only the vendor portal lists orders, so it is
+        // the only thing that can answer "what happened last month". It
+        // delegates per-id reads and the connection test to the API client.
+        // NCM_CLIENT=http uses the API alone: per-id reads, no history.
         $this->app->bind(
             \App\Services\Ncm\NcmClient::class,
-            \App\Services\Ncm\HttpNcmClient::class,
+            fn () => config('services.ncm.client') === 'http'
+                ? $this->app->make(\App\Services\Ncm\HttpNcmClient::class)
+                : $this->app->make(\App\Services\Ncm\PortalNcmClient::class),
         );
     }
 

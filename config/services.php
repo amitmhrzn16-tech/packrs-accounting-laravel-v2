@@ -80,6 +80,11 @@ return [
         // batches days after delivery, so a same-day window would miss the
         // release event on orders already fetched.
         'lookback_days' => env('NCM_LOOKBACK_DAYS', 30),
+
+        // 'portal' (default) reads the order history from the vendor portal,
+        // which is the only place NCM lists orders. 'http' uses the API alone —
+        // per-id reads only, no history.
+        'client' => env('NCM_CLIENT', 'portal'),
     ],
 
 ];
