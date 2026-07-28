@@ -55,6 +55,8 @@ class NcmController extends Controller
             'environment' => 'required|in:demo,production',
             'base_url' => 'nullable|url',
             'orders_path' => 'nullable|string|max:255',
+            'orders_from_param' => 'nullable|string|max:64',
+            'orders_to_param' => 'nullable|string|max:64',
             'order_detail_path' => 'nullable|string|max:255',
             'statuses_path' => 'nullable|string|max:255',
             'branches_path' => 'nullable|string|max:255',

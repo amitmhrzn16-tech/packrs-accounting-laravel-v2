@@ -34,6 +34,9 @@ interface NcmConfig {
   environment?: 'demo' | 'production';
   base_url?: string;
   orders_path?: string;
+  /** Query parameter names for the orders date range (NCM's API is strict). */
+  orders_from_param?: string;
+  orders_to_param?: string;
   order_detail_path?: string;
   statuses_path?: string;
   branches_path?: string;
@@ -196,6 +199,8 @@ export default function NcmPage() {
         environment: config.environment || 'production',
         base_url: config.base_url || '',
         orders_path: config.orders_path || '',
+        orders_from_param: config.orders_from_param || '',
+        orders_to_param: config.orders_to_param || '',
         order_detail_path: config.order_detail_path || '',
         statuses_path: config.statuses_path || '',
         branches_path: config.branches_path || '',
@@ -619,6 +624,25 @@ export default function NcmPage() {
                     onChange={(e) => setConfig({ ...config, orders_path: e.target.value })}
                     placeholder={config.effective_paths?.orders || '/api/v1/order'}
                   />
+                </div>
+                <div className="space-y-2">
+                  <Label>Orders date params</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      value={config.orders_from_param ?? ''}
+                      onChange={(e) => setConfig({ ...config, orders_from_param: e.target.value })}
+                      placeholder="from"
+                    />
+                    <Input
+                      value={config.orders_to_param ?? ''}
+                      onChange={(e) => setConfig({ ...config, orders_to_param: e.target.value })}
+                      placeholder="to"
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Query names NCM expects for the date range. If a sync fails with HTTP 400, the
+                    error now quotes NCM's own reason — set these to the names it asks for.
+                  </p>
                 </div>
                 <div className="space-y-2">
                   <Label>Order detail path</Label>

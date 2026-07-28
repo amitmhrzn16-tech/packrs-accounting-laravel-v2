@@ -25,6 +25,90 @@ class NcmHttpClientTest extends TestCase
         ]);
     }
 
+    /**
+     * The live account answered HTTP 400 and the message was "check the base
+     * URL, orders path and API token" — three guesses and no answer, because
+     * NCM's own explanation was thrown away. DRF replies {"detail": "..."}.
+     */
+    public function test_api_error_detail_is_surfaced_in_the_message(): void
+    {
+        Http::fake(['*' => Http::response(['detail' => 'Invalid date format. Use YYYY-MM-DD.'], 400)]);
+
+        try {
+            app(HttpNcmClient::class)->fetchOrders($this->config(), '2026-07-01', '2026-07-31');
+            $this->fail('Expected a RuntimeException.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('HTTP 400', $e->getMessage());
+            $this->assertStringContainsString('Invalid date format', $e->getMessage());
+            // And which path/params were used, so the fix is obvious.
+            $this->assertStringContainsString('api/v1/order', $e->getMessage());
+        }
+    }
+
+    /** DRF per-field errors are just as useful as `detail`. */
+    public function test_field_errors_are_surfaced(): void
+    {
+        Http::fake(['*' => Http::response(['from' => ['This field is required.']], 400)]);
+
+        try {
+            app(HttpNcmClient::class)->fetchOrders($this->config(), '2026-07-01', '2026-07-31');
+            $this->fail('Expected a RuntimeException.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('from: This field is required.', $e->getMessage());
+        }
+    }
+
+    /**
+     * Six date parameters used to be sent at once on the assumption unknown
+     * ones are ignored. NCM is Django REST Framework and is strict about it —
+     * a plausible cause of the 400. Exactly one pair goes out now.
+     */
+    public function test_only_one_date_parameter_pair_is_sent(): void
+    {
+        Http::fake(['*' => Http::response(['data' => []], 200)]);
+
+        app(HttpNcmClient::class)->fetchOrders($this->config(), '2026-07-01', '2026-07-31');
+
+        Http::assertSent(function ($request) {
+            parse_str(parse_url($request->url(), PHP_URL_QUERY) ?? '', $q);
+            $this->assertSame(['from', 'to'], array_keys($q));
+            $this->assertSame('2026-07-01', $q['from']);
+            $this->assertSame('2026-07-31', $q['to']);
+
+            return true;
+        });
+    }
+
+    /** The names are configurable, so a wrong guess is fixable without a deploy. */
+    public function test_date_parameter_names_can_be_overridden(): void
+    {
+        Http::fake(['*' => Http::response(['data' => []], 200)]);
+
+        $config = $this->config();
+        $config->orders_from_param = 'start_date';
+        $config->orders_to_param = 'end_date';
+
+        app(HttpNcmClient::class)->fetchOrders($config, '2026-07-01', '2026-07-31');
+
+        Http::assertSent(function ($request) {
+            parse_str(parse_url($request->url(), PHP_URL_QUERY) ?? '', $q);
+            $this->assertSame(['start_date', 'end_date'], array_keys($q));
+
+            return true;
+        });
+    }
+
+    /** A wrong path often lands on an HTML page; that itself is the clue. */
+    public function test_html_error_body_is_summarised(): void
+    {
+        Http::fake(['*' => Http::response('<html><body><h1>404 Not Found</h1></body></html>', 404)]);
+
+        $result = app(HttpNcmClient::class)->testConnection($this->config());
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('404 Not Found', $result['message']);
+    }
+
     public function test_orders_are_read_from_a_wrapped_envelope(): void
     {
         Http::fake([
