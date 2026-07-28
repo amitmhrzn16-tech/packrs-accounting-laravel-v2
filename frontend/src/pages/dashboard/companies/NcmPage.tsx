@@ -51,6 +51,8 @@ interface NcmConfig {
   portal_email?: string;
   portal_password?: string;
   has_portal_password?: boolean;
+  cod_release_threshold?: number | string;
+  cod_release_auto_ticket?: boolean;
   /**
    * Callback URL to hand to NCM. Contains the per-company secret — NCM sends
    * no signature, so the URL itself is the credential.
@@ -84,6 +86,14 @@ interface Summary {
   };
   /** Whether anything can move an order out of "pending release". */
   release_feed?: { active: boolean; released_orders: number; warning: string | null };
+  cod_release?: {
+    threshold: number;
+    pending: number;
+    reached: boolean;
+    blocked: boolean;
+    auto_ticket: boolean;
+    reason: string | null;
+  } | null;
 }
 
 interface NcmOrder {
@@ -211,6 +221,8 @@ export default function NcmPage() {
         environment: config.environment || 'production',
         base_url: config.base_url || '',
         orders_path: config.orders_path || '',
+        cod_release_threshold: config.cod_release_threshold ?? 500000,
+        cod_release_auto_ticket: Boolean(config.cod_release_auto_ticket),
         portal_email: config.portal_email || '',
         portal_password: config.portal_password || '',
         orders_from_param: config.orders_from_param || '',
@@ -387,6 +399,27 @@ export default function NcmPage() {
               <p className="font-medium">&ldquo;COD pending release&rdquo; is not a reconciled figure.</p>
               <p className="mt-1">{summary.release_feed.warning}</p>
             </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {summary?.cod_release && !summary.cod_release.blocked && summary.cod_release.threshold > 0 && (
+        <Card className={summary.cod_release.reached ? 'border-amber-400 bg-amber-50/40' : undefined}>
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6 text-sm">
+            <div>
+              <p className="font-medium">
+                {summary.cod_release.reached
+                  ? 'COD release threshold reached'
+                  : 'COD below release threshold'}
+              </p>
+              <p className="text-muted-foreground">
+                {formatCurrency(summary.cod_release.pending)} pending of{' '}
+                {formatCurrency(summary.cod_release.threshold)}
+              </p>
+            </div>
+            {summary.cod_release.reached && (
+              <Badge variant="secondary">Worth requesting a release from NCM</Badge>
+            )}
           </CardContent>
         </Card>
       )}
@@ -721,6 +754,25 @@ export default function NcmPage() {
                       Stored encrypted and never shown again. Type a new one only to change it.
                     </p>
                   )}
+                </div>
+
+                <div className="col-span-2 space-y-2">
+                  <Label htmlFor="cod_release_threshold">COD release threshold</Label>
+                  <Input
+                    id="cod_release_threshold"
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={String(config.cod_release_threshold ?? '')}
+                    onChange={(e) =>
+                      setConfig({ ...config, cod_release_threshold: e.target.value })
+                    }
+                    placeholder="500000"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Flag when unreleased COD reaches this much. Not evaluated while releases are
+                    untracked — see the banner above.
+                  </p>
                 </div>
 
                 <div className="space-y-2">

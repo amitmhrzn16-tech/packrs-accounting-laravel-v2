@@ -378,6 +378,52 @@ class NcmSyncService
             // really "everything ever delivered", overstating the true amount by
             // whatever NCM has already paid out.
             'release_feed' => $this->releaseFeedStatus($companyId),
+            'cod_release' => ($cfg = NcmConfig::where('company_id', $companyId)->first())
+                ? $this->codReleaseStatus($cfg)
+                : null,
+        ];
+    }
+
+    /**
+     * Is enough COD sitting unreleased to be worth asking NCM about?
+     *
+     * The guard matters more than the arithmetic. Until something populates the
+     * released bucket, "pending" is every order ever delivered — it includes
+     * COD that NCM has already paid out, so it only ever grows and will cross
+     * any threshold eventually. Raising a release ticket off that number would
+     * be asking for money already received. So while the release feed is
+     * inactive this reports `blocked` and never `reached`, whatever the total
+     * says.
+     *
+     * @return array{
+     *   threshold:float, pending:float, reached:bool, blocked:bool,
+     *   auto_ticket:bool, reason:string|null
+     * }
+     */
+    public function codReleaseStatus(NcmConfig $config): array
+    {
+        $threshold = (float) ($config->cod_release_threshold ?: 0);
+
+        $pending = (float) NcmOrder::where('company_id', $config->company_id)
+            ->where('payment_bucket', NcmOrder::BUCKET_COD_PENDING)
+            ->sum('payable_amount');
+
+        $feed = $this->releaseFeedStatus($config->company_id);
+        $blocked = ! $feed['active'];
+
+        return [
+            'threshold' => round($threshold, 2),
+            'pending' => round($pending, 2),
+            // Deliberately false while blocked: a caller that only checks
+            // `reached` must not be able to act on an unreliable figure.
+            'reached' => ! $blocked && $threshold > 0 && $pending >= $threshold,
+            'blocked' => $blocked,
+            'auto_ticket' => (bool) $config->cod_release_auto_ticket,
+            'reason' => $blocked
+                ? 'Pending COD still includes everything NCM has already paid out, because no '
+                    .'release has ever been recorded. A release ticket raised on this figure would '
+                    .'be asking for money already received, so the threshold is not evaluated.'
+                : null,
         ];
     }
 

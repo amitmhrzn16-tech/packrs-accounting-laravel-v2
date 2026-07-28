@@ -142,6 +142,83 @@ class NcmSyncTest extends TestCase
         $this->assertNull($summary['release_feed']['warning']);
     }
 
+    private function pendingOrder(float $payable, string $id): void
+    {
+        \App\Models\NcmOrder::create([
+            'company_id' => $this->company->id, 'ncm_order_id' => $id,
+            'cod_amount' => $payable, 'delivery_charge' => 0, 'other_charges' => 0,
+            'payable_amount' => $payable, 'ncm_status' => 'Delivered',
+            'payment_bucket' => \App\Models\NcmOrder::BUCKET_COD_PENDING,
+            'match_status' => 'unmatched', 'order_date' => '2026-07-01',
+        ]);
+    }
+
+    /**
+     * The guard that matters: with no release ever recorded, "pending" is every
+     * order ever delivered and includes COD already paid out. A ticket raised on
+     * that would ask for money already received, so the threshold must not
+     * report `reached` no matter how large the total.
+     */
+    public function test_threshold_is_not_evaluated_while_no_release_has_been_seen(): void
+    {
+        $this->config->update(['cod_release_threshold' => 500000]);
+        $this->pendingOrder(900000, 'P1'); // well past the threshold
+
+        $status = app(NcmSyncService::class)->codReleaseStatus($this->config->fresh());
+
+        $this->assertTrue($status['blocked']);
+        $this->assertFalse($status['reached']);
+        $this->assertSame(900000.0, $status['pending']);
+        $this->assertStringContainsString('already paid out', $status['reason']);
+    }
+
+    /** Once releases are flowing, the threshold behaves normally. */
+    public function test_threshold_is_reached_once_a_release_exists(): void
+    {
+        $this->config->update(['cod_release_threshold' => 500000]);
+        $this->pendingOrder(900000, 'P1');
+        \App\Models\NcmOrder::create([
+            'company_id' => $this->company->id, 'ncm_order_id' => 'R1',
+            'cod_amount' => 100, 'delivery_charge' => 0, 'other_charges' => 0,
+            'payable_amount' => 100, 'ncm_status' => 'COD Released',
+            'payment_bucket' => \App\Models\NcmOrder::BUCKET_RELEASED,
+            'match_status' => 'unmatched', 'order_date' => '2026-07-01',
+        ]);
+
+        $status = app(NcmSyncService::class)->codReleaseStatus($this->config->fresh());
+
+        $this->assertFalse($status['blocked']);
+        $this->assertTrue($status['reached']);
+        $this->assertNull($status['reason']);
+    }
+
+    /** Below the threshold is not reached, even with a healthy feed. */
+    public function test_below_threshold_is_not_reached(): void
+    {
+        $this->config->update(['cod_release_threshold' => 500000]);
+        $this->pendingOrder(120000, 'P1');
+        \App\Models\NcmOrder::create([
+            'company_id' => $this->company->id, 'ncm_order_id' => 'R1',
+            'cod_amount' => 100, 'delivery_charge' => 0, 'other_charges' => 0,
+            'payable_amount' => 100, 'ncm_status' => 'COD Released',
+            'payment_bucket' => \App\Models\NcmOrder::BUCKET_RELEASED,
+            'match_status' => 'unmatched', 'order_date' => '2026-07-01',
+        ]);
+
+        $status = app(NcmSyncService::class)->codReleaseStatus($this->config->fresh());
+
+        $this->assertFalse($status['reached']);
+        $this->assertSame(500000.0, $status['threshold']);
+    }
+
+    /** Auto-ticketing is opt-in: a deploy must not switch it on. */
+    public function test_auto_ticket_is_off_by_default(): void
+    {
+        $this->assertFalse(
+            app(NcmSyncService::class)->codReleaseStatus($this->config->fresh())['auto_ticket']
+        );
+    }
+
     /**
      * A refresh must leave a log row even when it does nothing. The page renders
      * that list, so a silent run lets an older failure sit at the top looking
