@@ -45,6 +45,26 @@ class NcmHttpClientTest extends TestCase
         }
     }
 
+    /**
+     * The live account's actual reply. "ID parameter missing" means the path is
+     * a single-order lookup — NCM publishes no bulk list endpoint, so no
+     * combination of paths and date params makes a range pull work. The error
+     * has to say that instead of implying another setting to try.
+     */
+    public function test_single_order_endpoint_is_called_out_as_unfixable_by_config(): void
+    {
+        Http::fake(['*' => Http::response(['detail' => 'ID parameter missing'], 400)]);
+
+        try {
+            app(HttpNcmClient::class)->fetchOrders($this->config(), '2026-07-01', '2026-07-31');
+            $this->fail('Expected a RuntimeException.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('ID parameter missing', $e->getMessage());
+            $this->assertStringContainsString('single order id, not a date range', $e->getMessage());
+            $this->assertStringContainsString('no bulk order-list endpoint', $e->getMessage());
+        }
+    }
+
     /** DRF per-field errors are just as useful as `detail`. */
     public function test_field_errors_are_surfaced(): void
     {
