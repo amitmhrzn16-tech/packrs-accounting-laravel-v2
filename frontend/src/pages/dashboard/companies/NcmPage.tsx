@@ -47,6 +47,12 @@ interface NcmConfig {
    */
   api_token?: string;
   has_token?: boolean;
+  /**
+   * Callback URL to hand to NCM. Contains the per-company secret — NCM sends
+   * no signature, so the URL itself is the credential.
+   */
+  webhook_url?: string | null;
+  webhook_last_received_at?: string | null;
   vendor_email?: string;
   sync_enabled?: boolean;
   sync_frequency?: 'hourly' | 'daily';
@@ -326,6 +332,44 @@ export default function NcmPage() {
           subtitle={`${gapRows.length} settlement date(s)`}
         />
       </div>
+
+      {config.webhook_url && (
+        <Card className="border-primary/40">
+          <CardHeader>
+            <CardTitle className="text-base">Delivery status webhook</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              NCM has no endpoint that lists orders by date, so status and COD updates arrive here
+              instead. Give this URL to NCM and they will POST each change as it happens.
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 break-all rounded border bg-muted px-3 py-2 text-xs">
+                {config.webhook_url}
+              </code>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  navigator.clipboard?.writeText(config.webhook_url || '');
+                  toast.success('Webhook URL copied');
+                }}
+              >
+                Copy
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Treat this like a password: the secret in the path is what proves a callback is really
+              for this company. Anyone holding it can post status updates.
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {config.webhook_last_received_at
+                ? 'Last callback received ' + formatDate(config.webhook_last_received_at) + '.'
+                : 'No callback received yet.'}
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       {unknown.orders > 0 && (
         <Card className="border-amber-300 bg-amber-50/40">
