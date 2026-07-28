@@ -64,10 +64,16 @@ return [
     // confirmed the paths for your account. Credentials are per company, in
     // ncm_configs, not here: this file only holds the switches.
     'ncm' => [
-        'live_sync' => env('NCM_LIVE_SYNC_ENABLED', false),
+        // Defaults ON. It shipped off, which left "Test Connection" — the tool
+        // for finding out whether the token and paths are right — answering
+        // "live calls are disabled" instead of actually testing anything. The
+        // env var stays as a kill switch for stopping all outbound NCM traffic.
+        'live_sync' => env('NCM_LIVE_SYNC_ENABLED', true),
 
-        // Hourly scheduled pull. Runs only for companies with sync_enabled and
-        // a stored token; set false to leave the sync manual-only.
+        // Hourly scheduled pull. Deliberately still OFF by default: each run
+        // re-pulls a 30-day window, so turning it on before a token is known
+        // good would just fail hourly against NCM. Switch it on once Test
+        // Connection passes.
         'schedule_enabled' => env('NCM_SCHEDULE_ENABLED', false),
 
         // How far back each scheduled run re-pulls. NCM settles COD in

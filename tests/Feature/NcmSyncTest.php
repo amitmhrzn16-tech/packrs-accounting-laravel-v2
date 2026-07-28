@@ -84,6 +84,53 @@ class NcmSyncTest extends TestCase
         return app(NcmSyncService::class)->sync($this->config, '2026-07-01', '2026-07-31');
     }
 
+    /**
+     * Test Connection exists to tell you whether the token and paths are right.
+     * It shipped behind a live-calls flag that was off, so it answered "live
+     * calls are disabled" instead of testing anything — the one answer it must
+     * never give.
+     *
+     * The flag is set explicitly here rather than leaning on the config default:
+     * .env.example (which CI copies to .env) also sets it, so an ambient-default
+     * assertion would pass locally and fail in CI for reasons unrelated to the
+     * behaviour under test.
+     */
+    public function test_test_connection_reaches_the_client_when_live_calls_are_on(): void
+    {
+        config(['services.ncm.live_sync' => true]);
+
+        $this->app->instance(NcmClient::class, new class implements NcmClient {
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array { return []; }
+            public function testConnection(NcmConfig $config): array
+            {
+                return ['ok' => true, 'message' => 'Connected'];
+            }
+        });
+
+        \Laravel\Sanctum\Sanctum::actingAs($this->admin);
+        app()->instance('currentCompany', $this->company);
+        setPermissionsTeamId($this->company->id);
+
+        $res = $this->postJson("/api/companies/{$this->company->id}/ncm/test-connection");
+
+        $res->assertOk();
+        $this->assertTrue($res->json('ok'));
+    }
+
+    /** The kill switch still works when explicitly set. */
+    public function test_kill_switch_blocks_live_calls_when_set(): void
+    {
+        config(['services.ncm.live_sync' => false]);
+
+        \Laravel\Sanctum\Sanctum::actingAs($this->admin);
+        app()->instance('currentCompany', $this->company);
+        setPermissionsTeamId($this->company->id);
+
+        $this->postJson("/api/companies/{$this->company->id}/ncm/test-connection")
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'NCM live calls are disabled (NCM_LIVE_SYNC_ENABLED=false).');
+    }
+
     public function test_orders_are_stored_with_payable_net_of_charges(): void
     {
         $this->fakeNcm([$this->order()]);
