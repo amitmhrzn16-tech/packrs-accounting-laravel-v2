@@ -1,0 +1,221 @@
+<?php
+
+namespace App\Services\Ncm;
+
+use App\Models\NcmConfig;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+
+/**
+ * Real Nepal Can Move vendor-API client.
+ *
+ * The NCM contract could not be verified from the build environment, so this
+ * follows the same defensive shape as HttpDmsClient rather than pretending to
+ * a precision we don't have:
+ *
+ *  - every path comes from the company's config, with NCM's documented
+ *    defaults, so a corrected path is a settings change;
+ *  - auth sends `Authorization: Token <key>` (NCM's documented scheme) and
+ *    retries once as `Bearer` if that is rejected, so whichever the account
+ *    expects, the sync works;
+ *  - rows may arrive bare or wrapped in data/results/orders/records;
+ *  - each field is read through a list of candidate key names, so `cod_charge`
+ *    / `cod_amount` / `cod` all land in the same place.
+ *
+ * Short timeouts throughout: a slow NCM must not hold a PHP worker open.
+ */
+class HttpNcmClient implements NcmClient
+{
+    public function fetchOrders(NcmConfig $config, string $from, string $to): array
+    {
+        $response = $this->get($config, $config->ordersPath(), [
+            // NCM filters by date; the parameter name isn't contractual, so the
+            // usual spellings are all sent. Unknown query params are ignored by
+            // every implementation we've seen, and a server that rejects them
+            // surfaces as a clear non-2xx rather than silent wrong data.
+            'from' => $from,
+            'to' => $to,
+            'from_date' => $from,
+            'to_date' => $to,
+            'start_date' => $from,
+            'end_date' => $to,
+        ]);
+
+        if (! $response->successful()) {
+            throw new RuntimeException(
+                "NCM orders request failed: HTTP {$response->status()}. Check the base URL, orders path and API token."
+            );
+        }
+
+        $records = [];
+        foreach ($this->rows($response->json() ?? []) as $row) {
+            $orderId = $this->stringOrNull($this->pick($row, [
+                'orderid', 'order_id', 'id', 'ncm_order_id', 'order_no', 'tracking_id',
+            ]));
+
+            // An order with no identifier can't be stored idempotently or
+            // reconciled, so it is dropped rather than duplicated on every run.
+            if ($orderId === null) {
+                continue;
+            }
+
+            $records[] = new NcmOrderRecord(
+                orderId: $orderId,
+                vendorRef: $this->stringOrNull($this->pick($row, [
+                    'vendor_order_no', 'vendor_ref', 'vref', 'reference', 'order_ref', 'invoice_no',
+                ])),
+                customerName: $this->stringOrNull($this->pick($row, ['cname', 'customer_name', 'name', 'receiver_name'])),
+                customerPhone: $this->stringOrNull($this->pick($row, ['cphone', 'customer_phone', 'phone', 'contact', 'mobile'])),
+                customerAddress: $this->stringOrNull($this->pick($row, ['caddress', 'customer_address', 'address', 'destination'])),
+                pickupBranch: $this->stringOrNull($this->pick($row, ['pickup_branch', 'pbranch', 'from_branch', 'creation'])),
+                destinationBranch: $this->stringOrNull($this->pick($row, ['destination_branch', 'dbranch', 'to_branch', 'branch'])),
+                codAmount: $this->number($this->pick($row, [
+                    'cod_amount', 'cod_charge', 'cod', 'collect_amount', 'payment_amount', 'amount',
+                ])) ?? 0.0,
+                deliveryCharge: $this->number($this->pick($row, [
+                    'delivery_charge', 'delivery_fee', 'shipping_charge', 'charge',
+                ])) ?? 0.0,
+                otherCharges: $this->number($this->pick($row, [
+                    'other_charges', 'service_charge', 'additional_charge', 'vat',
+                ])) ?? 0.0,
+                status: $this->stringOrNull($this->pick($row, [
+                    'last_delivery_status', 'delivery_status', 'order_status', 'status', 'state',
+                ])),
+                orderDate: $this->date($this->pick($row, ['added_time', 'created_at', 'order_date', 'date'])),
+                deliveredAt: $this->date($this->pick($row, ['delivered_date', 'delivered_at', 'delivery_date'])),
+                releasedAt: $this->date($this->pick($row, [
+                    'payment_date', 'released_date', 'released_at', 'settlement_date', 'paid_date',
+                ])),
+                raw: $row,
+            );
+        }
+
+        return $records;
+    }
+
+    public function testConnection(NcmConfig $config): array
+    {
+        try {
+            $response = $this->get($config, $config->branchesPath());
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'status' => null, 'message' => $e->getMessage(), 'sample' => null];
+        }
+
+        if (! $response->successful()) {
+            return [
+                'ok' => false,
+                'status' => $response->status(),
+                'message' => $response->status() === 401 || $response->status() === 403
+                    ? 'NCM rejected the API token. Check the token and that it matches the selected environment.'
+                    : "NCM returned HTTP {$response->status()} for {$config->branchesPath()}. Check the path.",
+                'sample' => null,
+            ];
+        }
+
+        $rows = $this->rows($response->json() ?? []);
+
+        return [
+            'ok' => true,
+            'status' => $response->status(),
+            'message' => 'Connected to NCM. '.count($rows).' branch record(s) returned.',
+            'sample' => array_slice($rows, 0, 3),
+        ];
+    }
+
+    /**
+     * Authenticated GET. NCM documents `Authorization: Token <key>`; if that is
+     * rejected the same call is retried as `Bearer`, so an account issued a
+     * bearer-style key still syncs instead of failing with a bare 401.
+     */
+    private function get(NcmConfig $config, string $path, array $query = []): Response
+    {
+        if (! $config->api_token) {
+            throw new RuntimeException('NCM API token is not configured.');
+        }
+
+        $url = $config->baseUrl().$path;
+
+        $response = $this->request($config, 'Token')->get($url, $query);
+
+        if (in_array($response->status(), [401, 403], true)) {
+            $response = $this->request($config, 'Bearer')->get($url, $query);
+        }
+
+        return $response;
+    }
+
+    private function request(NcmConfig $config, string $scheme): PendingRequest
+    {
+        return Http::connectTimeout(5)
+            ->timeout(20)
+            ->acceptJson()
+            ->withHeaders(['Authorization' => $scheme.' '.$config->api_token]);
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private function rows(mixed $body): array
+    {
+        if (! is_array($body)) {
+            return [];
+        }
+        if (array_is_list($body)) {
+            return array_values(array_filter($body, 'is_array'));
+        }
+        foreach (['data', 'results', 'orders', 'records', 'rows', 'items', 'result'] as $key) {
+            if (isset($body[$key]) && is_array($body[$key])) {
+                return $this->rows($body[$key]);
+            }
+        }
+
+        return [];
+    }
+
+    private function pick(array $row, array $keys): mixed
+    {
+        foreach ($keys as $key) {
+            if (array_key_exists($key, $row) && $row[$key] !== null && $row[$key] !== '') {
+                return $row[$key];
+            }
+        }
+
+        return null;
+    }
+
+    /** Tolerates "1,234.50" and "Rs 1234.50". */
+    private function number(mixed $v): ?float
+    {
+        if ($v === null) {
+            return null;
+        }
+        $clean = preg_replace('/[^0-9.\-]/', '', (string) $v);
+
+        return is_numeric($clean) ? (float) $clean : null;
+    }
+
+    private function stringOrNull(mixed $v): ?string
+    {
+        if ($v === null || is_array($v)) {
+            return null;
+        }
+        $s = trim((string) $v);
+
+        return $s === '' ? null : $s;
+    }
+
+    /** Normalises whatever date format NCM sends into Y-m-d, or null. */
+    private function date(mixed $v): ?string
+    {
+        $s = $this->stringOrNull($v);
+        if ($s === null) {
+            return null;
+        }
+
+        try {
+            return \Illuminate\Support\Carbon::parse($s)->toDateString();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+}

@@ -1,0 +1,707 @@
+import { useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import {
+  Truck,
+  RefreshCcw,
+  Save,
+  Loader2,
+  PlugZap,
+  Wallet,
+  Clock,
+  CheckCircle2,
+  AlertTriangle,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import api from '@/lib/api';
+import { formatCurrency, formatDate } from '@/lib/utils';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { StatCard } from '@/components/dashboard/StatCard';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+
+interface NcmConfig {
+  id?: string;
+  environment?: 'demo' | 'production';
+  base_url?: string;
+  orders_path?: string;
+  order_detail_path?: string;
+  statuses_path?: string;
+  branches_path?: string;
+  /**
+   * Write-only. The server never sends the stored token back, so this only ever
+   * holds what the user just typed; `has_token` says whether one is saved.
+   * Leaving it blank on save keeps the existing token.
+   */
+  api_token?: string;
+  has_token?: boolean;
+  vendor_email?: string;
+  sync_enabled?: boolean;
+  sync_frequency?: 'hourly' | 'daily';
+  last_sync_at?: string | null;
+  effective_base_url?: string;
+  effective_paths?: Record<string, string>;
+}
+
+interface BucketTotals {
+  orders: number;
+  cod_amount: number;
+  payable_amount: number;
+}
+
+interface Summary {
+  in_transit: BucketTotals;
+  cod_pending: BucketTotals;
+  released: BucketTotals;
+  cancelled: BucketTotals;
+  unknown: BucketTotals;
+  reconciliation: {
+    matched: { orders: number; payable_amount: number };
+    mismatched: { orders: number; payable_amount: number };
+    no_cashout: { orders: number; payable_amount: number };
+  };
+}
+
+interface NcmOrder {
+  id: string;
+  ncm_order_id: string;
+  vendor_order_ref?: string | null;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  destination_branch?: string | null;
+  cod_amount: number | string;
+  delivery_charge: number | string;
+  payable_amount: number | string;
+  ncm_status?: string | null;
+  payment_bucket: string;
+  match_status: string;
+  order_date?: string | null;
+  released_at?: string | null;
+}
+
+interface ReconciliationRow {
+  date: string;
+  ncm_orders: number;
+  ncm_released: number;
+  cashout_count: number;
+  cashout_total: number;
+  gap: number;
+  status: 'matched' | 'mismatched' | 'no_cashout';
+}
+
+interface SyncLog {
+  id: string;
+  sync_type: string;
+  status: string;
+  from_date?: string | null;
+  to_date?: string | null;
+  fetched_count: number;
+  created_count: number;
+  updated_count: number;
+  matched_count: number;
+  error_message?: string | null;
+  started_at: string;
+}
+
+const BUCKET_LABELS: Record<string, string> = {
+  in_transit: 'In transit',
+  cod_pending: 'COD pending release',
+  released: 'Released',
+  cancelled: 'Cancelled / returned',
+  unknown: 'Unclassified',
+};
+
+const MATCH_LABELS: Record<string, string> = {
+  matched: 'Matched',
+  mismatched: 'Mismatched',
+  no_cashout: 'No cashout',
+  unmatched: 'Not reconciled',
+};
+
+const EMPTY_BUCKET: BucketTotals = { orders: 0, cod_amount: 0, payable_amount: 0 };
+
+function today() {
+  return new Date().toISOString().split('T')[0];
+}
+
+function daysAgo(n: number) {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return d.toISOString().split('T')[0];
+}
+
+export default function NcmPage() {
+  const { companyId } = useParams<{ companyId: string }>();
+  const { can, modules } = useCompanyFeatures(companyId);
+  const canEdit = can('ncm', 'edit');
+
+  const [config, setConfig] = useState<NcmConfig>({});
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [orders, setOrders] = useState<NcmOrder[]>([]);
+  const [reconciliation, setReconciliation] = useState<ReconciliationRow[]>([]);
+  const [logs, setLogs] = useState<SyncLog[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [range, setRange] = useState({ from: daysAgo(30), to: today() });
+  const [bucket, setBucket] = useState('all');
+
+  useEffect(() => {
+    if (!modules) return;
+    load();
+  }, [companyId, modules, range.from, range.to, bucket]);
+
+  async function load() {
+    try {
+      setIsLoading(true);
+      const params: Record<string, string> = { from: range.from, to: range.to };
+      const orderParams = bucket === 'all' ? params : { ...params, bucket };
+
+      const [cfgRes, summaryRes, ordersRes, reconRes, logsRes] = await Promise.all([
+        api.get(`/companies/${companyId}/ncm/config`),
+        api.get(`/companies/${companyId}/ncm/summary`, { params }),
+        api.get(`/companies/${companyId}/ncm/orders`, { params: orderParams }),
+        api.get(`/companies/${companyId}/ncm/reconciliation`, { params }),
+        api.get(`/companies/${companyId}/ncm/logs`),
+      ]);
+
+      const cfg = cfgRes.data?.data ?? cfgRes.data;
+      setConfig(cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {});
+      setSummary(summaryRes.data ?? null);
+      setOrders(ordersRes.data?.data ?? []);
+      setReconciliation(reconRes.data?.data ?? []);
+      setLogs(logsRes.data?.data ?? []);
+    } catch {
+      toast.error('Failed to load NCM data');
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  async function handleSaveConfig(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      setSaving(true);
+      await api.put(`/companies/${companyId}/ncm/config`, {
+        environment: config.environment || 'production',
+        base_url: config.base_url || '',
+        orders_path: config.orders_path || '',
+        order_detail_path: config.order_detail_path || '',
+        statuses_path: config.statuses_path || '',
+        branches_path: config.branches_path || '',
+        // Blank means "keep the saved one" — the server can't send it back for
+        // us to round-trip, so an empty field must not clear it.
+        api_token: config.api_token || '',
+        vendor_email: config.vendor_email || '',
+        sync_enabled: Boolean(config.sync_enabled),
+        sync_frequency: config.sync_frequency || 'hourly',
+      });
+      toast.success('NCM settings saved');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save NCM settings');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleTestConnection() {
+    try {
+      setTesting(true);
+      const res = await api.post(`/companies/${companyId}/ncm/test-connection`);
+      const result = res.data ?? {};
+      if (result.ok) {
+        toast.success(result.message || 'Connected to NCM');
+      } else {
+        toast.error(result.message || 'NCM rejected the connection');
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not reach NCM');
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function handleRunSync() {
+    try {
+      setRunning(true);
+      // The sync runs inline and returns its finished log, so report what
+      // actually happened rather than an optimistic "triggered".
+      const res = await api.post(`/companies/${companyId}/ncm/sync`, {
+        from: range.from,
+        to: range.to,
+      });
+      const log = res.data ?? {};
+      if (log.status === 'failed') {
+        toast.error(log.error_message || 'Sync failed');
+      } else {
+        toast.success(
+          `Sync complete — ${log.fetched_count ?? 0} order(s) pulled, ${log.created_count ?? 0} new`,
+        );
+      }
+      await load();
+    } catch (err: any) {
+      const data = err?.response?.data;
+      toast.error(data?.error_message || data?.message || 'Failed to run sync');
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  const codPending = summary?.cod_pending ?? EMPTY_BUCKET;
+  const released = summary?.released ?? EMPTY_BUCKET;
+  const inTransit = summary?.in_transit ?? EMPTY_BUCKET;
+  const unknown = summary?.unknown ?? EMPTY_BUCKET;
+  const gapRows = reconciliation.filter((r) => r.status !== 'matched');
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">NCM (Nepal Can Move)</h1>
+          <p className="text-sm text-muted-foreground">
+            Pull vendor orders and reconcile released COD against your cashouts
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {canEdit && (
+            <Button variant="outline" onClick={handleTestConnection} disabled={testing || !config.has_token}>
+              {testing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PlugZap className="mr-2 h-4 w-4" />}
+              {testing ? 'Testing...' : 'Test Connection'}
+            </Button>
+          )}
+          {canEdit && (
+            <Button onClick={handleRunSync} disabled={running || !config.sync_enabled || !config.has_token}>
+              {running ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCcw className="mr-2 h-4 w-4" />}
+              {running ? 'Syncing...' : 'Sync Now'}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard
+          title="COD pending release"
+          value={formatCurrency(codPending.payable_amount)}
+          icon={<Clock className="h-4 w-4 text-amber-500" />}
+          subtitle={`${codPending.orders} order(s) delivered, not paid out`}
+        />
+        <StatCard
+          title="Released by NCM"
+          value={formatCurrency(released.payable_amount)}
+          icon={<Wallet className="h-4 w-4 text-emerald-500" />}
+          subtitle={`${released.orders} order(s)`}
+        />
+        <StatCard
+          title="In transit"
+          value={formatCurrency(inTransit.cod_amount)}
+          icon={<Truck className="h-4 w-4 text-blue-500" />}
+          subtitle={`${inTransit.orders} order(s) not yet delivered`}
+        />
+        <StatCard
+          title="Unreconciled gap"
+          value={formatCurrency(gapRows.reduce((s, r) => s + Math.abs(r.gap), 0))}
+          icon={<AlertTriangle className="h-4 w-4 text-red-500" />}
+          subtitle={`${gapRows.length} settlement date(s)`}
+        />
+      </div>
+
+      {unknown.orders > 0 && (
+        <Card className="border-amber-300 bg-amber-50/40">
+          <CardContent className="flex items-start gap-3 pt-6 text-sm text-amber-900">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <p>
+              {unknown.orders} order(s) carry an NCM status this system doesn't recognise, so they are
+              excluded from the pending and released totals. Their raw status is shown in the table below —
+              add the wording to the status map to classify them.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardContent className="pt-6">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="space-y-2">
+              <Label>From</Label>
+              <Input
+                type="date"
+                value={range.from}
+                onChange={(e) => setRange({ ...range, from: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>To</Label>
+              <Input
+                type="date"
+                value={range.to}
+                min={range.from || undefined}
+                onChange={(e) => setRange({ ...range, to: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Bucket</Label>
+              <Select value={bucket} onValueChange={setBucket}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All orders</SelectItem>
+                  {Object.entries(BUCKET_LABELS).map(([key, label]) => (
+                    <SelectItem key={key} value={key}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Wallet className="h-4 w-4" /> COD reconciliation by settlement date
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="space-y-2">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-12 animate-pulse rounded bg-muted" />
+              ))}
+            </div>
+          ) : reconciliation.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              Nothing released by NCM in this range yet
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b">
+                    <th className="px-3 py-2 text-left font-semibold text-muted-foreground">Date</th>
+                    <th className="px-3 py-2 text-right font-semibold text-muted-foreground">Orders</th>
+                    <th className="px-3 py-2 text-right font-semibold text-muted-foreground">NCM released</th>
+                    <th className="px-3 py-2 text-right font-semibold text-muted-foreground">COD cashouts</th>
+                    <th className="px-3 py-2 text-right font-semibold text-muted-foreground">Gap</th>
+                    <th className="px-3 py-2 text-left font-semibold text-muted-foreground">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reconciliation.map((r) => (
+                    <tr key={r.date} className="border-b last:border-0 hover:bg-muted/40">
+                      <td className="px-3 py-3 font-medium">{formatDate(r.date)}</td>
+                      <td className="px-3 py-3 text-right tabular-nums">{r.ncm_orders}</td>
+                      <td className="px-3 py-3 text-right tabular-nums">{formatCurrency(r.ncm_released)}</td>
+                      <td className="px-3 py-3 text-right tabular-nums">
+                        {formatCurrency(r.cashout_total)}
+                        <span className="ml-1 text-xs text-muted-foreground">({r.cashout_count})</span>
+                      </td>
+                      <td
+                        className={`px-3 py-3 text-right font-semibold tabular-nums ${
+                          Math.abs(r.gap) < 0.01 ? 'text-muted-foreground' : 'text-red-600'
+                        }`}
+                      >
+                        {formatCurrency(r.gap)}
+                      </td>
+                      <td className="px-3 py-3">
+                        {r.status === 'matched' ? (
+                          <Badge variant="default">
+                            <CheckCircle2 className="mr-1 h-3 w-3" /> Matched
+                          </Badge>
+                        ) : r.status === 'no_cashout' ? (
+                          <Badge variant="secondary">No cashout recorded</Badge>
+                        ) : (
+                          <Badge variant="destructive">Mismatched</Badge>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Truck className="h-4 w-4" /> Orders
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="space-y-2">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-12 animate-pulse rounded bg-muted" />
+              ))}
+            </div>
+          ) : orders.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              No NCM orders pulled for this range
+            </p>
+          ) : (
+            <>
+              <div className="hidden overflow-x-auto sm:block">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b">
+                      <th className="px-3 py-2 text-left font-semibold text-muted-foreground">Order</th>
+                      <th className="px-3 py-2 text-left font-semibold text-muted-foreground">Customer</th>
+                      <th className="px-3 py-2 text-left font-semibold text-muted-foreground">Destination</th>
+                      <th className="px-3 py-2 text-right font-semibold text-muted-foreground">COD</th>
+                      <th className="px-3 py-2 text-right font-semibold text-muted-foreground">Charges</th>
+                      <th className="px-3 py-2 text-right font-semibold text-muted-foreground">Payable</th>
+                      <th className="px-3 py-2 text-left font-semibold text-muted-foreground">NCM status</th>
+                      <th className="px-3 py-2 text-left font-semibold text-muted-foreground">Bucket</th>
+                      <th className="px-3 py-2 text-left font-semibold text-muted-foreground">Reconciled</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {orders.map((o) => (
+                      <tr key={o.id} className="border-b last:border-0 hover:bg-muted/40">
+                        <td className="px-3 py-3">
+                          <div className="font-medium">{o.ncm_order_id}</div>
+                          {o.vendor_order_ref && (
+                            <div className="text-xs text-muted-foreground">{o.vendor_order_ref}</div>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          <div>{o.customer_name ?? '—'}</div>
+                          {o.customer_phone && (
+                            <div className="text-xs text-muted-foreground">{o.customer_phone}</div>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 text-muted-foreground">{o.destination_branch ?? '—'}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">
+                          {formatCurrency(Number(o.cod_amount))}
+                        </td>
+                        <td className="px-3 py-3 text-right tabular-nums text-red-600">
+                          {formatCurrency(Number(o.delivery_charge))}
+                        </td>
+                        <td className="px-3 py-3 text-right font-semibold tabular-nums">
+                          {formatCurrency(Number(o.payable_amount))}
+                        </td>
+                        <td className="px-3 py-3 text-muted-foreground">{o.ncm_status ?? '—'}</td>
+                        <td className="px-3 py-3">
+                          <Badge variant={o.payment_bucket === 'released' ? 'default' : 'secondary'}>
+                            {BUCKET_LABELS[o.payment_bucket] ?? o.payment_bucket}
+                          </Badge>
+                        </td>
+                        <td className="px-3 py-3 text-xs text-muted-foreground">
+                          {MATCH_LABELS[o.match_status] ?? o.match_status}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="space-y-3 sm:hidden">
+                {orders.map((o) => (
+                  <div key={o.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{o.ncm_order_id}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {o.customer_name ?? '—'} · {o.destination_branch ?? '—'}
+                        </p>
+                      </div>
+                      <p className="shrink-0 text-right font-semibold tabular-nums">
+                        {formatCurrency(Number(o.payable_amount))}
+                      </p>
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>COD: {formatCurrency(Number(o.cod_amount))}</span>
+                      <span className="text-red-600">
+                        Charges: {formatCurrency(Number(o.delivery_charge))}
+                      </span>
+                      <Badge variant={o.payment_bucket === 'released' ? 'default' : 'secondary'}>
+                        {BUCKET_LABELS[o.payment_bucket] ?? o.payment_bucket}
+                      </Badge>
+                      <span>{o.ncm_status ?? '—'}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      {canEdit && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Save className="h-4 w-4" /> NCM API settings
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleSaveConfig} className="space-y-4">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="space-y-2">
+                  <Label>Environment</Label>
+                  <Select
+                    value={config.environment || 'production'}
+                    onValueChange={(v) =>
+                      setConfig({ ...config, environment: v as 'demo' | 'production', base_url: '' })
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="demo">Demo (test data)</SelectItem>
+                      <SelectItem value="production">Production (live)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    Switching this resets the base URL to NCM's host for that environment.
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label>Vendor email (optional)</Label>
+                  <Input
+                    type="email"
+                    value={config.vendor_email ?? ''}
+                    onChange={(e) => setConfig({ ...config, vendor_email: e.target.value })}
+                    placeholder="vendor@example.com"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label>API token {config.has_token && <Badge variant="secondary">saved</Badge>}</Label>
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  value={config.api_token ?? ''}
+                  onChange={(e) => setConfig({ ...config, api_token: e.target.value })}
+                  placeholder={config.has_token ? 'Leave blank to keep the saved token' : 'Paste the NCM API token'}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Stored encrypted and never sent back to the browser.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="space-y-2">
+                  <Label>Base URL</Label>
+                  <Input
+                    value={config.base_url ?? ''}
+                    onChange={(e) => setConfig({ ...config, base_url: e.target.value })}
+                    placeholder={config.effective_base_url || 'https://portal.nepalcanmove.com'}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Orders path</Label>
+                  <Input
+                    value={config.orders_path ?? ''}
+                    onChange={(e) => setConfig({ ...config, orders_path: e.target.value })}
+                    placeholder={config.effective_paths?.orders || '/api/v1/order'}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Order detail path</Label>
+                  <Input
+                    value={config.order_detail_path ?? ''}
+                    onChange={(e) => setConfig({ ...config, order_detail_path: e.target.value })}
+                    placeholder={config.effective_paths?.order_detail || '/api/v1/order/get'}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Branch list path (used by Test Connection)</Label>
+                  <Input
+                    value={config.branches_path ?? ''}
+                    onChange={(e) => setConfig({ ...config, branches_path: e.target.value })}
+                    placeholder={config.effective_paths?.branches || '/api/v1/branchlist'}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="space-y-2">
+                  <Label>Scheduled sync</Label>
+                  <Select
+                    value={config.sync_enabled ? 'on' : 'off'}
+                    onValueChange={(v) => setConfig({ ...config, sync_enabled: v === 'on' })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="on">Enabled</SelectItem>
+                      <SelectItem value="off">Disabled (manual only)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Last sync</Label>
+                  <p className="pt-2 text-sm text-muted-foreground">
+                    {config.last_sync_at ? formatDate(config.last_sync_at) : 'Never'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <Button type="submit" disabled={saving}>
+                  {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                  {saving ? 'Saving...' : 'Save settings'}
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Sync history</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {logs.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">No syncs run yet</p>
+          ) : (
+            <div className="space-y-2">
+              {logs.slice(0, 10).map((log) => (
+                <div
+                  key={log.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium">
+                      {log.from_date ? formatDate(log.from_date) : '—'} →{' '}
+                      {log.to_date ? formatDate(log.to_date) : '—'}
+                      <span className="ml-2 text-xs text-muted-foreground">{log.sync_type}</span>
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {log.error_message
+                        ? log.error_message
+                        : `${log.fetched_count} fetched · ${log.created_count} new · ${log.updated_count} updated · ${log.matched_count} matched`}
+                    </p>
+                  </div>
+                  <Badge variant={log.status === 'completed' ? 'default' : log.status === 'failed' ? 'destructive' : 'secondary'}>
+                    {log.status}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

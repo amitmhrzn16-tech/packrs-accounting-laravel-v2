@@ -29,3 +29,17 @@ Schedule::command('dms:sync')
     ->hourly()
     ->withoutOverlapping(30)
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
+// Pull Nepal Can Move vendor orders and reconcile released COD against the
+// company's COD cashouts.
+//
+// Hourly with a 30-day lookback: re-pulling a range is idempotent (orders are
+// refreshed in place by NCM order id), and NCM releases COD days after
+// delivery, so a narrow window would never see the payment land.
+//
+// Off by default — both NCM_SCHEDULE_ENABLED and NCM_LIVE_SYNC_ENABLED must be
+// set before this contacts NCM at all.
+Schedule::command('ncm:sync')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->skip(fn () => ! config('services.ncm.schedule_enabled') || ! config('services.ncm.live_sync'));

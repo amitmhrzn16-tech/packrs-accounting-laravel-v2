@@ -1,0 +1,113 @@
+<?php
+
+namespace App\Models;
+
+use App\Casts\EncryptedLegacyString;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * Per-company Nepal Can Move vendor-API credentials and endpoint layout.
+ *
+ * Paths are stored rather than hardcoded: the NCM contract could not be
+ * verified when this was written, so a wrong path is fixed in Settings instead
+ * of in a release. The accessors below supply NCM's documented defaults.
+ */
+class NcmConfig extends Model
+{
+    use HasUuids;
+
+    public const ENV_DEMO = 'demo';
+    public const ENV_PRODUCTION = 'production';
+
+    public const BASE_URLS = [
+        self::ENV_DEMO => 'https://demo.nepalcanmove.com',
+        self::ENV_PRODUCTION => 'https://portal.nepalcanmove.com',
+    ];
+
+    /**
+     * Default keyword → bucket classification for NCM's free-text delivery
+     * status. Matched case-insensitively as substrings, first bucket wins in
+     * the order listed here.
+     */
+    public const DEFAULT_STATUS_MAP = [
+        'cancelled' => ['cancel', 'return', 'rto', 'reject', 'destroyed', 'lost'],
+        'released' => ['paid', 'released', 'settled', 'payment sent', 'cashout', 'transferred'],
+        'cod_pending' => ['delivered', 'completed', 'collected', 'received by customer'],
+        'in_transit' => ['pickup', 'picked', 'transit', 'sent for delivery', 'dispatch', 'arrived', 'pending', 'created'],
+    ];
+
+    protected $fillable = [
+        'company_id',
+        'environment',
+        'base_url',
+        'orders_path',
+        'order_detail_path',
+        'statuses_path',
+        'branches_path',
+        'api_token',
+        'vendor_email',
+        'status_map',
+        'sync_enabled',
+        'sync_frequency',
+        'last_sync_at',
+    ];
+
+    protected $casts = [
+        'sync_enabled' => 'boolean',
+        'status_map' => 'array',
+        'last_sync_at' => 'datetime',
+        'created_at' => 'datetime',
+        'updated_at' => 'datetime',
+        'api_token' => EncryptedLegacyString::class,
+    ];
+
+    /** The token must never reach the client, whatever route returns a config. */
+    protected $hidden = ['api_token'];
+
+    public function baseUrl(): string
+    {
+        return rtrim($this->base_url ?: (self::BASE_URLS[$this->environment] ?? self::BASE_URLS[self::ENV_PRODUCTION]), '/');
+    }
+
+    public function ordersPath(): string
+    {
+        return '/'.ltrim($this->orders_path ?: 'api/v1/order', '/');
+    }
+
+    public function orderDetailPath(): string
+    {
+        return '/'.ltrim($this->order_detail_path ?: 'api/v1/order/get', '/');
+    }
+
+    public function statusesPath(): string
+    {
+        return '/'.ltrim($this->statuses_path ?: 'api/v1/order/status', '/');
+    }
+
+    /** Cheapest authenticated GET we know of — used for "Test connection". */
+    public function branchesPath(): string
+    {
+        return '/'.ltrim($this->branches_path ?: 'api/v1/branchlist', '/');
+    }
+
+    /** @return array<string, string[]> */
+    public function statusMap(): array
+    {
+        $map = $this->status_map;
+
+        return is_array($map) && $map !== [] ? $map : self::DEFAULT_STATUS_MAP;
+    }
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
+    public function syncLogs(): HasMany
+    {
+        return $this->hasMany(NcmSyncLog::class, 'config_id');
+    }
+}

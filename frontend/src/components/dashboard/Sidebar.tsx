@@ -173,6 +173,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, mobileOpen = fals
           ],
         },
         { kind: 'link', to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/ncm`, label: 'NCM', icon: Truck, feature: 'ncm' },
         {
           kind: 'group',
           key: 'system',

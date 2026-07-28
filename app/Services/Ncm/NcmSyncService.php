@@ -1,0 +1,318 @@
+<?php
+
+namespace App\Services\Ncm;
+
+use App\Models\CodCashout;
+use App\Models\NcmConfig;
+use App\Models\NcmOrder;
+use App\Models\NcmSyncLog;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Orchestrates an NCM pull for one company + date range:
+ *   fetch vendor orders  →  upsert as ncm_orders  →  classify each into a
+ *   payment bucket  →  reconcile released COD against the company's COD
+ *   cashouts  →  finalise the sync log.
+ *
+ * Read-only with respect to NCM and to the books: nothing here posts a
+ * transaction or moves a balance. It produces the picture — what NCM still
+ * owes, what it has released, and where a released batch disagrees with the
+ * cashout recorded for it — and leaves the posting decision to a human.
+ */
+class NcmSyncService
+{
+    /** Amounts within this tolerance count as a match. */
+    private const TOLERANCE = 1.00;
+
+    public function __construct(private readonly NcmClient $client) {}
+
+    public function sync(NcmConfig $config, string $from, string $to, string $syncType = 'manual'): NcmSyncLog
+    {
+        $log = NcmSyncLog::create([
+            'config_id' => $config->id,
+            'sync_type' => $syncType,
+            'status' => 'running',
+            'from_date' => $from,
+            'to_date' => $to,
+            'started_at' => now(),
+        ]);
+
+        try {
+            $records = $this->client->fetchOrders($config, $from, $to);
+
+            DB::transaction(function () use ($config, $records, $log) {
+                $created = 0;
+                $updated = 0;
+
+                foreach ($records as $record) {
+                    $existing = NcmOrder::where('company_id', $config->company_id)
+                        ->where('ncm_order_id', $record->orderId)
+                        ->first();
+
+                    $attributes = [
+                        'sync_log_id' => $log->id,
+                        'vendor_order_ref' => $record->vendorRef,
+                        'customer_name' => $record->customerName,
+                        'customer_phone' => $record->customerPhone,
+                        'customer_address' => $record->customerAddress,
+                        'pickup_branch' => $record->pickupBranch,
+                        'destination_branch' => $record->destinationBranch,
+                        'cod_amount' => $record->codAmount,
+                        'delivery_charge' => $record->deliveryCharge,
+                        'other_charges' => $record->otherCharges,
+                        'payable_amount' => $record->payableAmount(),
+                        'ncm_status' => $record->status,
+                        'payment_bucket' => $this->classify($record->status, $config->statusMap()),
+                        'order_date' => $record->orderDate,
+                        'delivered_at' => $record->deliveredAt,
+                        'released_at' => $record->releasedAt,
+                        'raw' => $record->raw,
+                    ];
+
+                    if ($existing) {
+                        // Re-running a range is idempotent: the row is refreshed
+                        // in place, keeping whatever cashout it was matched to.
+                        $existing->update($attributes);
+                        $updated++;
+                    } else {
+                        NcmOrder::create($attributes + [
+                            'company_id' => $config->company_id,
+                            'ncm_order_id' => $record->orderId,
+                        ]);
+                        $created++;
+                    }
+                }
+
+                $matched = $this->reconcile($config->company_id);
+
+                $log->update([
+                    'status' => 'completed',
+                    'fetched_count' => count($records),
+                    'created_count' => $created,
+                    'updated_count' => $updated,
+                    'matched_count' => $matched,
+                    'completed_at' => now(),
+                ]);
+            });
+
+            $config->update(['last_sync_at' => now()]);
+        } catch (\Throwable $e) {
+            $log->update([
+                'status' => 'failed',
+                'error_message' => $e->getMessage(),
+                'completed_at' => now(),
+            ]);
+        }
+
+        return $log->fresh();
+    }
+
+    /**
+     * Map NCM's free-text delivery status onto a payment bucket.
+     *
+     * Substring match, case-insensitive, first bucket in the map wins — so
+     * "Returned to vendor - payment released" classifies as cancelled, which is
+     * the conservative reading (it is not money NCM owes on that order).
+     *
+     * @param array<string, string[]> $map
+     */
+    public function classify(?string $status, array $map): string
+    {
+        $needle = strtolower(trim((string) $status));
+        if ($needle === '') {
+            return NcmOrder::BUCKET_UNKNOWN;
+        }
+
+        foreach ($map as $bucket => $keywords) {
+            foreach ((array) $keywords as $keyword) {
+                $keyword = strtolower(trim((string) $keyword));
+                if ($keyword !== '' && str_contains($needle, $keyword)) {
+                    return $bucket;
+                }
+            }
+        }
+
+        return NcmOrder::BUCKET_UNKNOWN;
+    }
+
+    /**
+     * Match released NCM orders against the company's COD cashouts.
+     *
+     * NCM releases COD as a batch, not per order, so matching is done per
+     * settlement date: the day's released total is compared with the COD
+     * cashouts recorded for the same day. Where exactly one cashout covers the
+     * day, the orders are linked to it so the page can drill through.
+     *
+     * @return int number of orders now in a matched state
+     */
+    public function reconcile(string $companyId): int
+    {
+        $matched = 0;
+
+        foreach ($this->settlementDates($companyId) as $date => $orders) {
+            $ncmTotal = round(array_sum(array_map(
+                fn (NcmOrder $o) => (float) $o->payable_amount,
+                $orders
+            )), 2);
+
+            $cashouts = CodCashout::where('company_id', $companyId)
+                ->whereDate('date', $date)
+                ->where('status', '!=', 'cancelled')
+                ->get();
+
+            $cashoutTotal = round((float) $cashouts->sum(
+                fn (CodCashout $c) => (float) $c->total_cod_payment ?: (float) $c->collection_amount
+            ), 2);
+
+            $isMatch = $cashouts->isNotEmpty()
+                && abs($ncmTotal - $cashoutTotal) <= self::TOLERANCE;
+
+            $status = $cashouts->isEmpty()
+                ? 'no_cashout'
+                : ($isMatch ? 'matched' : 'mismatched');
+
+            $linkId = $isMatch && $cashouts->count() === 1 ? $cashouts->first()->id : null;
+
+            foreach ($orders as $order) {
+                $order->update([
+                    'match_status' => $status,
+                    'cod_cashout_id' => $linkId ?? $order->cod_cashout_id,
+                ]);
+                if ($isMatch) {
+                    $matched++;
+                }
+            }
+        }
+
+        return $matched;
+    }
+
+    /**
+     * Released orders grouped by the date NCM settled them. Falls back to the
+     * delivery date, then the order date, so an order that NCM marks paid
+     * without a payment date still lands on a sensible day instead of being
+     * dropped from reconciliation entirely.
+     *
+     * @return array<string, NcmOrder[]>
+     */
+    private function settlementDates(string $companyId): array
+    {
+        $grouped = [];
+
+        NcmOrder::where('company_id', $companyId)
+            ->where('payment_bucket', NcmOrder::BUCKET_RELEASED)
+            ->orderBy('ncm_order_id')
+            ->chunk(500, function ($orders) use (&$grouped) {
+                foreach ($orders as $order) {
+                    $date = $order->released_at ?? $order->delivered_at ?? $order->order_date;
+                    if (! $date) {
+                        continue;
+                    }
+                    $grouped[$date->toDateString()][] = $order;
+                }
+            });
+
+        return $grouped;
+    }
+
+    /**
+     * Totals the NCM page reads: what is still in transit, what NCM is holding
+     * after delivery, what it has released, and how the released side lines up
+     * with the COD cashouts on the books.
+     */
+    public function summary(string $companyId, ?string $from = null, ?string $to = null): array
+    {
+        $scoped = fn () => NcmOrder::where('company_id', $companyId)
+            ->when($from, fn ($q) => $q->whereDate('order_date', '>=', $from))
+            ->when($to, fn ($q) => $q->whereDate('order_date', '<=', $to));
+
+        $byBucket = $scoped()
+            ->selectRaw('payment_bucket, COUNT(*) as orders, SUM(cod_amount) as cod, SUM(payable_amount) as payable')
+            ->groupBy('payment_bucket')
+            ->get()
+            ->keyBy('payment_bucket');
+
+        $bucket = fn (string $key) => [
+            'orders' => (int) ($byBucket[$key]->orders ?? 0),
+            'cod_amount' => round((float) ($byBucket[$key]->cod ?? 0), 2),
+            'payable_amount' => round((float) ($byBucket[$key]->payable ?? 0), 2),
+        ];
+
+        $byMatch = $scoped()
+            ->where('payment_bucket', NcmOrder::BUCKET_RELEASED)
+            ->selectRaw('match_status, COUNT(*) as orders, SUM(payable_amount) as payable')
+            ->groupBy('match_status')
+            ->get()
+            ->keyBy('match_status');
+
+        return [
+            'in_transit' => $bucket(NcmOrder::BUCKET_IN_TRANSIT),
+            'cod_pending' => $bucket(NcmOrder::BUCKET_COD_PENDING),
+            'released' => $bucket(NcmOrder::BUCKET_RELEASED),
+            'cancelled' => $bucket(NcmOrder::BUCKET_CANCELLED),
+            'unknown' => $bucket(NcmOrder::BUCKET_UNKNOWN),
+            'reconciliation' => [
+                'matched' => [
+                    'orders' => (int) ($byMatch['matched']->orders ?? 0),
+                    'payable_amount' => round((float) ($byMatch['matched']->payable ?? 0), 2),
+                ],
+                'mismatched' => [
+                    'orders' => (int) ($byMatch['mismatched']->orders ?? 0),
+                    'payable_amount' => round((float) ($byMatch['mismatched']->payable ?? 0), 2),
+                ],
+                'no_cashout' => [
+                    'orders' => (int) ($byMatch['no_cashout']->orders ?? 0),
+                    'payable_amount' => round((float) ($byMatch['no_cashout']->payable ?? 0), 2),
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Per-date comparison of NCM's released COD against the COD cashouts
+     * recorded for the same day — the row-level view behind the summary.
+     */
+    public function reconciliationRows(string $companyId, ?string $from = null, ?string $to = null): array
+    {
+        $rows = [];
+
+        foreach ($this->settlementDates($companyId) as $date => $orders) {
+            if ($from && $date < $from) {
+                continue;
+            }
+            if ($to && $date > $to) {
+                continue;
+            }
+
+            $ncmTotal = round(array_sum(array_map(
+                fn (NcmOrder $o) => (float) $o->payable_amount,
+                $orders
+            )), 2);
+
+            $cashouts = CodCashout::where('company_id', $companyId)
+                ->whereDate('date', $date)
+                ->where('status', '!=', 'cancelled')
+                ->get();
+
+            $cashoutTotal = round((float) $cashouts->sum(
+                fn (CodCashout $c) => (float) $c->total_cod_payment ?: (float) $c->collection_amount
+            ), 2);
+
+            $rows[] = [
+                'date' => $date,
+                'ncm_orders' => count($orders),
+                'ncm_released' => $ncmTotal,
+                'cashout_count' => $cashouts->count(),
+                'cashout_total' => $cashoutTotal,
+                'gap' => round($ncmTotal - $cashoutTotal, 2),
+                'status' => $cashouts->isEmpty()
+                    ? 'no_cashout'
+                    : (abs($ncmTotal - $cashoutTotal) <= self::TOLERANCE ? 'matched' : 'mismatched'),
+            ];
+        }
+
+        usort($rows, fn ($a, $b) => strcmp($b['date'], $a['date']));
+
+        return $rows;
+    }
+}
