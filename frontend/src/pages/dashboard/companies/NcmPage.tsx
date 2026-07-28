@@ -296,6 +296,8 @@ export default function NcmPage() {
   }
 
   const codPending = summary?.cod_pending ?? EMPTY_BUCKET;
+  /** Nothing has ever populated `released`, so money figures can't be trusted. */
+  const releaseFeedActive = summary?.release_feed?.active !== false;
   const released = summary?.released ?? EMPTY_BUCKET;
   const inTransit = summary?.in_transit ?? EMPTY_BUCKET;
   const unknown = summary?.unknown ?? EMPTY_BUCKET;
@@ -327,18 +329,41 @@ export default function NcmPage() {
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard
-          title="COD pending release"
-          value={formatCurrency(codPending.payable_amount)}
-          icon={<Clock className="h-4 w-4 text-amber-500" />}
-          subtitle={`${codPending.orders} order(s) delivered, not paid out`}
-        />
-        <StatCard
-          title="Released by NCM"
-          value={formatCurrency(released.payable_amount)}
-          icon={<Wallet className="h-4 w-4 text-emerald-500" />}
-          subtitle={`${released.orders} order(s)`}
-        />
+        {/* While nothing tracks releases, this figure is every order ever
+            delivered — it includes COD NCM has already paid out. A caveat under
+            a real-looking number still anchors people to it, so the number is
+            withheld rather than qualified. `delivered` is what the data can
+            honestly support: a count, not a claim about what is owed. */}
+        {releaseFeedActive ? (
+          <StatCard
+            title="COD pending release"
+            value={formatCurrency(codPending.payable_amount)}
+            icon={<Clock className="h-4 w-4 text-amber-500" />}
+            subtitle={`${codPending.orders} order(s) delivered, not paid out`}
+          />
+        ) : (
+          <StatCard
+            title="COD delivered"
+            value={`${codPending.orders} order(s)`}
+            icon={<Clock className="h-4 w-4 text-amber-500" />}
+            subtitle="Amount owed unavailable — releases untracked"
+          />
+        )}
+        {releaseFeedActive ? (
+          <StatCard
+            title="Released by NCM"
+            value={formatCurrency(released.payable_amount)}
+            icon={<Wallet className="h-4 w-4 text-emerald-500" />}
+            subtitle={`${released.orders} order(s)`}
+          />
+        ) : (
+          <StatCard
+            title="Released by NCM"
+            value="—"
+            icon={<Wallet className="h-4 w-4 text-emerald-500" />}
+            subtitle="No release data source connected"
+          />
+        )}
         <StatCard
           title="In transit"
           value={formatCurrency(inTransit.cod_amount)}
@@ -347,9 +372,15 @@ export default function NcmPage() {
         />
         <StatCard
           title="Unreconciled gap"
-          value={formatCurrency(gapRows.reduce((s, r) => s + Math.abs(r.gap), 0))}
+          // Reconciliation runs over released orders. With none, a zero here
+          // would read as "nothing wrong" when in fact nothing was checked.
+          value={releaseFeedActive ? formatCurrency(gapRows.reduce((s, r) => s + Math.abs(r.gap), 0)) : '—'}
           icon={<AlertTriangle className="h-4 w-4 text-red-500" />}
-          subtitle={`${gapRows.length} settlement date(s)`}
+          subtitle={
+            releaseFeedActive
+              ? `${gapRows.length} settlement date(s)`
+              : 'Nothing checked — no releases to reconcile'
+          }
         />
       </div>
 
