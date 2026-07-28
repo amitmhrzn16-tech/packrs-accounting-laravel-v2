@@ -56,6 +56,11 @@ class NcmController extends Controller
             'base_url' => 'nullable|url',
             'orders_path' => 'nullable|string|max:255',
             'orders_from_param' => 'nullable|string|max:64',
+            'portal_base_url' => 'nullable|url',
+            'portal_login_path' => 'nullable|string|max:255',
+            'portal_orders_path' => 'nullable|string|max:255',
+            'portal_email' => 'nullable|string|max:255',
+            'portal_password' => 'nullable|string',
             'orders_to_param' => 'nullable|string|max:64',
             'order_detail_path' => 'nullable|string|max:255',
             'statuses_path' => 'nullable|string|max:255',
@@ -71,6 +76,12 @@ class NcmController extends Controller
 
         if (blank($validated['api_token'] ?? null)) {
             unset($validated['api_token']);
+        }
+
+        // Same rule for the portal password: the client can't read it back, so
+        // an empty field means "leave it alone", not "clear it".
+        if (blank($validated['portal_password'] ?? null)) {
+            unset($validated['portal_password']);
         }
 
         // Default the base URL from the environment so a company that just
@@ -139,19 +150,35 @@ class NcmController extends Controller
             ], 422);
         }
 
-        // NCM has no endpoint that lists orders by date, so there is nothing to
-        // pull a range from. What "sync" can do is re-read the orders we
-        // already hold, one id at a time — the only order read NCM offers, and
-        // how their own client works. New orders arrive by webhook.
-        $log = $this->sync->refreshKnownOrders($config);
+        // NCM's API can't list orders, but the vendor portal can — so a date
+        // range is pullable again, and this is how history gets backfilled.
+        // Without portal credentials there's nothing to pull from, so fall back
+        // to re-reading the orders already held, one id at a time.
+        if (! filled($config->getRawOriginal('portal_password')) || ! $config->portal_email) {
+            $log = $this->sync->refreshKnownOrders($config);
 
-        return response()->json($log->toArray() + [
-            'ok' => $log->status !== 'failed',
-            'mode' => 'refresh_known_orders',
-            'message' => $log->fetched_count === 0
-                ? 'No open orders to refresh yet. Orders arrive via the delivery-status webhook.'
-                : "Refreshed {$log->updated_count} of {$log->fetched_count} open order(s).",
-        ], $log->status === 'failed' ? 422 : 200);
+            return response()->json($log->toArray() + [
+                'ok' => $log->status !== 'failed',
+                'mode' => 'refresh_known_orders',
+                'message' => $log->fetched_count === 0
+                    ? 'No portal credentials saved, so history cannot be pulled, and no open orders to refresh. '
+                        .'Add the NCM portal email and password to backfill past orders.'
+                    : "Refreshed {$log->updated_count} of {$log->fetched_count} open order(s). "
+                        .'Add portal credentials to backfill history.',
+            ], $log->status === 'failed' ? 422 : 200);
+        }
+
+        // Default to the last 30 days: NCM settles COD in batches days after
+        // delivery, so a same-day window would miss the release on orders
+        // already fetched.
+        $to = $validated['to'] ?? Carbon::today()->toDateString();
+        $from = $validated['from'] ?? Carbon::parse($to)->subDays(
+            (int) config('services.ncm.lookback_days', 30)
+        )->toDateString();
+
+        $log = $this->sync->sync($config, $from, $to);
+
+        return response()->json($log, $log->status === 'failed' ? 422 : 200);
     }
 
     public function logs($companyId)
@@ -242,6 +269,7 @@ class NcmController extends Controller
     {
         return $config->toArray() + [
             'has_token' => filled($config->getRawOriginal('api_token')),
+            'has_portal_password' => filled($config->getRawOriginal('portal_password')),
             // The callback URL to hand to NCM. It embeds the per-company secret,
             // so it is itself a credential — see NcmWebhookController.
             'webhook_url' => $config->webhookUrl(),

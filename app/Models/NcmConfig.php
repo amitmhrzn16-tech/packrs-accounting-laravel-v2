@@ -53,6 +53,11 @@ class NcmConfig extends Model
         'webhook_secret',
         'webhook_registered_at',
         'webhook_last_received_at',
+        'portal_base_url',
+        'portal_login_path',
+        'portal_orders_path',
+        'portal_email',
+        'portal_password',
         'vendor_email',
         'status_map',
         'sync_enabled',
@@ -67,10 +72,11 @@ class NcmConfig extends Model
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
         'api_token' => EncryptedLegacyString::class,
+        'portal_password' => EncryptedLegacyString::class,
     ];
 
     /** The token must never reach the client, whatever route returns a config. */
-    protected $hidden = ['api_token'];
+    protected $hidden = ['api_token', 'portal_password'];
 
     public function baseUrl(): string
     {

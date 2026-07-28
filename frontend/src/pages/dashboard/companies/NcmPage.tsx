@@ -47,6 +47,10 @@ interface NcmConfig {
    */
   api_token?: string;
   has_token?: boolean;
+  /** Vendor-portal login — the only source of historical orders. */
+  portal_email?: string;
+  portal_password?: string;
+  has_portal_password?: boolean;
   /**
    * Callback URL to hand to NCM. Contains the per-company secret — NCM sends
    * no signature, so the URL itself is the credential.
@@ -205,6 +209,8 @@ export default function NcmPage() {
         environment: config.environment || 'production',
         base_url: config.base_url || '',
         orders_path: config.orders_path || '',
+        portal_email: config.portal_email || '',
+        portal_password: config.portal_password || '',
         orders_from_param: config.orders_from_param || '',
         orders_to_param: config.orders_to_param || '',
         order_detail_path: config.order_detail_path || '',
@@ -669,6 +675,40 @@ export default function NcmPage() {
                     placeholder={config.effective_paths?.orders || '/api/v1/order'}
                   />
                 </div>
+                <div className="col-span-2 rounded-md border border-primary/40 p-3">
+                  <p className="text-sm font-medium">Vendor portal login (for order history)</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    NCM&rsquo;s API has no endpoint that lists orders, so past orders can only be read
+                    from the vendor portal. Without these, Sync can only refresh orders already held.
+                  </p>
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <Label htmlFor="portal_email">Portal email</Label>
+                      <Input
+                        id="portal_email"
+                        value={config.portal_email ?? ''}
+                        onChange={(e) => setConfig({ ...config, portal_email: e.target.value })}
+                        placeholder="the login you use at portal.nepalcanmove.com"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="portal_password">Portal password</Label>
+                      <Input
+                        id="portal_password"
+                        type="password"
+                        value={config.portal_password ?? ''}
+                        onChange={(e) => setConfig({ ...config, portal_password: e.target.value })}
+                        placeholder={config.has_portal_password ? 'Saved — leave blank to keep' : ''}
+                      />
+                    </div>
+                  </div>
+                  {config.has_portal_password && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Stored encrypted and never shown again. Type a new one only to change it.
+                    </p>
+                  )}
+                </div>
+
                 <div className="space-y-2">
                   <Label>Orders date params</Label>
                   <div className="flex gap-2">

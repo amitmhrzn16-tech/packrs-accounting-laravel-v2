@@ -1,0 +1,328 @@
+<?php
+
+namespace App\Services\Ncm;
+
+use App\Models\NcmConfig;
+use GuzzleHttp\Cookie\CookieJar;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+
+/**
+ * Reads historical orders out of the NCM vendor portal.
+ *
+ * NCM's API has no bulk order-list endpoint — /api/v1/order takes a single ?id=
+ * — so the API can never answer "what happened last month". The vendor portal
+ * can: it lists every order with a working date filter. This drives that portal
+ * the same way a person would.
+ *
+ * Contract observed directly against the live portal, not guessed:
+ *
+ *   GET  {base}/login/                    → Django form with csrfmiddlewaretoken
+ *   POST {base}/login/                    → email, password, csrfmiddlewaretoken
+ *   GET  {base}/accounts/vendor/orders
+ *          ?branch=&status=&from=YYYY-MM-DD&to=YYYY-MM-DD&flag=&orderType=ALL&page=N
+ *
+ * The filter only applies when EVERY field is present — sending from/to alone is
+ * silently ignored and returns the unfiltered set, which is how a backfill
+ * would quietly pull the wrong 90,000 rows. Hence the full parameter set on
+ * every request, orderType pinned to ALL.
+ *
+ * Table columns, 0-indexed: 1 ID · 2 Ref ID · 3 Order type · 4 Created (d/m/Y)
+ * 5 Branch · 6 Receiver · 7 Phone · 8 Address · 9 COD · 10 Desc · 11 Status.
+ *
+ * Per-order lookups and the connection test stay on the API client, which does
+ * those well; this only supplies the list the API lacks.
+ */
+class PortalNcmClient implements NcmClient
+{
+    private const DEFAULT_BASE = 'https://portal.nepalcanmove.com';
+    private const DEFAULT_LOGIN = '/login/';
+    private const DEFAULT_ORDERS = '/accounts/vendor/orders';
+
+    /** The portal paginates at 25; a wide range is a lot of requests. */
+    private const MAX_PAGES = 400;
+
+    public function __construct(private readonly HttpNcmClient $api) {}
+
+    public function fetchOrders(NcmConfig $config, string $from, string $to): array
+    {
+        $base = rtrim($config->portal_base_url ?: self::DEFAULT_BASE, '/');
+        $client = $this->login($config, $base);
+        $ordersPath = '/'.ltrim($config->portal_orders_path ?: self::DEFAULT_ORDERS, '/');
+
+        $records = [];
+        $seen = [];
+
+        for ($page = 1; $page <= self::MAX_PAGES; $page++) {
+            $res = $client->get($base.$ordersPath, [
+                // Every field, every time — a partial set disables filtering.
+                'branch' => '',
+                'status' => '',
+                'from' => $from,
+                'to' => $to,
+                'flag' => '',
+                'orderType' => 'ALL',
+                'page' => $page,
+            ]);
+
+            if (! $res->successful()) {
+                throw new RuntimeException(
+                    "NCM portal orders request failed: HTTP {$res->status()} on page {$page}."
+                );
+            }
+
+            $html = $res->body();
+
+            if (str_contains($html, 'name="password"') && ! str_contains($html, '<table')) {
+                throw new RuntimeException('NCM portal session was rejected — check the portal email and password.');
+            }
+
+            $rows = $this->parseRows($html);
+
+            if ($rows === null) {
+                throw new RuntimeException(
+                    'Could not find the orders table in the NCM portal response — the page layout may have changed.'
+                );
+            }
+
+            if ($rows === []) {
+                break;
+            }
+
+            $new = 0;
+            foreach ($rows as $record) {
+                // The portal repeats the last page when asked past the end;
+                // without this a wide range would loop to MAX_PAGES.
+                if (isset($seen[$record->orderId])) {
+                    continue;
+                }
+                $seen[$record->orderId] = true;
+                $records[] = $record;
+                $new++;
+            }
+
+            if ($new === 0) {
+                break;
+            }
+        }
+
+        return $records;
+    }
+
+    /** Per-id reads work on the API; the portal list can't answer them. */
+    public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
+    {
+        return $config->api_token ? $this->api->fetchOrder($config, $orderId) : null;
+    }
+
+    /**
+     * Reports on whichever credentials are configured, so the button says
+     * something useful whether the token, the portal login, or both are set.
+     */
+    public function testConnection(NcmConfig $config): array
+    {
+        $parts = [];
+        $ok = false;
+
+        if ($config->api_token) {
+            $api = $this->api->testConnection($config);
+            $ok = $api['ok'];
+            $parts[] = 'API: '.$api['message'];
+        }
+
+        if (filled($config->getRawOriginal('portal_password')) && $config->portal_email) {
+            try {
+                $base = rtrim($config->portal_base_url ?: self::DEFAULT_BASE, '/');
+                $this->login($config, $base);
+                $ok = true;
+                $parts[] = 'Portal: signed in, order history available.';
+            } catch (\Throwable $e) {
+                $parts[] = 'Portal: '.$e->getMessage();
+            }
+        } else {
+            $parts[] = 'Portal: no credentials saved, so historical orders cannot be backfilled.';
+        }
+
+        return [
+            'ok' => $ok,
+            'status' => null,
+            'message' => implode(' | ', $parts),
+            'sample' => null,
+        ];
+    }
+
+    private function login(NcmConfig $config, string $base): PendingRequest
+    {
+        if (! $config->portal_email || ! $config->portal_password) {
+            throw new RuntimeException('NCM portal credentials are not configured.');
+        }
+
+        $loginPath = '/'.ltrim($config->portal_login_path ?: self::DEFAULT_LOGIN, '/');
+        $loginUrl = $base.$loginPath;
+
+        $jar = new CookieJar();
+        $client = Http::connectTimeout(10)->timeout(60)
+            ->withOptions(['cookies' => $jar])
+            ->withHeaders(['User-Agent' => 'PackrsAccounting/1.0 (+ncm-backfill)']);
+
+        $page = $client->get($loginUrl);
+        if (! $page->successful()) {
+            throw new RuntimeException("NCM portal login page failed: HTTP {$page->status()}.");
+        }
+
+        $token = $this->csrfToken($page->body());
+
+        // Django rejects a CSRF post without a same-origin Referer.
+        $res = $client->asForm()
+            ->withHeaders(['Referer' => $loginUrl])
+            ->post($loginUrl, array_filter([
+                'csrfmiddlewaretoken' => $token,
+                'email' => $config->portal_email,
+                'password' => $config->portal_password,
+            ], fn ($v) => $v !== null));
+
+        if (! $res->successful()) {
+            throw new RuntimeException("NCM portal login failed: HTTP {$res->status()}.");
+        }
+
+        // Django re-renders the form on bad credentials rather than erroring.
+        if (str_contains($res->body(), 'name="password"')) {
+            throw new RuntimeException('NCM portal login was rejected — check the email and password.');
+        }
+
+        return $client;
+    }
+
+    private function csrfToken(string $html): ?string
+    {
+        if (preg_match('/name=["\']csrfmiddlewaretoken["\'][^>]*value=["\']([^"\']+)["\']/i', $html, $m)
+            || preg_match('/value=["\']([^"\']+)["\'][^>]*name=["\']csrfmiddlewaretoken["\']/i', $html, $m)) {
+            return html_entity_decode($m[1]);
+        }
+
+        return null;
+    }
+
+    /** @return array<int, NcmOrderRecord>|null null when the table is missing */
+    private function parseRows(string $html): ?array
+    {
+        $prev = libxml_use_internal_errors(true);
+        $doc = new \DOMDocument();
+        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+
+        if (! $loaded) {
+            return null;
+        }
+
+        $xpath = new \DOMXPath($doc);
+        $table = $xpath->query('//table')->item(0);
+        if (! $table instanceof \DOMElement) {
+            return null;
+        }
+
+        $cols = $this->columns($xpath, $table);
+        $records = [];
+
+        foreach ($xpath->query('.//tbody/tr', $table) as $tr) {
+            $cells = [];
+            foreach ($xpath->query('./td', $tr) as $td) {
+                $cells[] = trim(preg_replace('/\s+/u', ' ', $td->textContent));
+            }
+            if (count($cells) < 6) {
+                continue;
+            }
+
+            $cell = fn (string $f) => $cells[$cols[$f] ?? -1] ?? '';
+
+            $orderId = $this->clean($cell('id'));
+            if ($orderId === null) {
+                continue;
+            }
+
+            $records[] = new NcmOrderRecord(
+                orderId: $orderId,
+                vendorRef: $this->clean($cell('ref')),
+                customerName: $this->clean($cell('receiver')),
+                customerPhone: $this->clean($cell('phone')),
+                customerAddress: $this->clean($cell('address')),
+                destinationBranch: $this->clean($cell('branch')),
+                codAmount: $this->number($cell('cod')) ?? 0.0,
+                status: $this->clean($cell('status')),
+                orderDate: $this->date($cell('created')),
+                raw: ['source' => 'portal'] + array_filter([
+                    'order_type' => $this->clean($cell('type')),
+                    'track_id' => $this->clean($cell('track')),
+                ]),
+            );
+        }
+
+        return $records;
+    }
+
+    /** @return array<string,int> */
+    private function columns(\DOMXPath $xpath, \DOMElement $table): array
+    {
+        $fallback = [
+            'id' => 1, 'ref' => 2, 'type' => 3, 'created' => 4, 'branch' => 5,
+            'receiver' => 6, 'phone' => 7, 'address' => 8, 'cod' => 9,
+            'status' => 11, 'track' => 12,
+        ];
+        $hints = [
+            'id' => 'id', 'ref id' => 'ref', 'order' => 'type', 'created' => 'created',
+            'branch' => 'branch', 'receiver' => 'receiver', 'phone' => 'phone',
+            'address' => 'address', 'cod' => 'cod', 'status' => 'status', 'track' => 'track',
+        ];
+
+        $headers = [];
+        foreach ($xpath->query('.//thead//th', $table) as $i => $th) {
+            $headers[$i] = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $th->textContent)));
+        }
+
+        $cols = $fallback;
+        foreach ($hints as $needle => $field) {
+            foreach ($headers as $i => $text) {
+                // Exact-ish match first so "Ref ID" doesn't claim the "ID" slot.
+                if ($text === $needle) {
+                    $cols[$field] = $i;
+                    continue 2;
+                }
+            }
+        }
+
+        return $cols;
+    }
+
+    private function date(string $v): ?string
+    {
+        $v = trim($v);
+        if ($v === '') {
+            return null;
+        }
+        // Portal renders d/m/Y.
+        foreach (['d/m/Y', 'Y-m-d', 'd-m-Y'] as $format) {
+            $parsed = \DateTimeImmutable::createFromFormat($format, $v);
+            if ($parsed instanceof \DateTimeImmutable) {
+                return $parsed->format('Y-m-d');
+            }
+        }
+
+        return null;
+    }
+
+    private function number(string $v): ?float
+    {
+        $clean = preg_replace('/[^0-9.\-]/', '', $v);
+
+        return is_numeric($clean) ? (float) $clean : null;
+    }
+
+    private function clean(string $v): ?string
+    {
+        $v = trim($v);
+
+        return $v === '' || $v === '-' ? null : mb_substr($v, 0, 255);
+    }
+}
