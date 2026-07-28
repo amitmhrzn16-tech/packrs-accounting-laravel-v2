@@ -41,12 +41,24 @@ class HttpNcmClient implements NcmClient
         ]);
 
         if (! $response->successful()) {
-            throw new RuntimeException(
-                "NCM orders request failed: HTTP {$response->status()}"
+            $message = "NCM orders request failed: HTTP {$response->status()}"
                 .$this->explain($response)
                 ." (path {$config->ordersPath()}, params "
-                ."{$config->ordersFromParam()}/{$config->ordersToParam()})."
-            );
+                ."{$config->ordersFromParam()}/{$config->ordersToParam()}).";
+
+            // "ID parameter missing" means the configured path is a
+            // single-order lookup, not a list. NCM's published client has no
+            // bulk endpoint at all — orders are fetched one id at a time, or
+            // pushed by webhook — so no combination of paths and date params
+            // will make a range pull work. Say that, rather than leaving it
+            // looking like another setting to try.
+            if ($this->looksLikeSingleOrderEndpoint($response)) {
+                $message .= ' This path takes a single order id, not a date range.'
+                    .' NCM exposes no bulk order-list endpoint, so a range pull cannot work'
+                    .' against it — orders have to be fetched per id or received by webhook.';
+            }
+
+            throw new RuntimeException($message);
         }
 
         $records = [];
@@ -157,6 +169,12 @@ class HttpNcmClient implements NcmClient
      * HTML error page is itself a useful signal (usually a wrong path landing
      * on a web route rather than the API).
      */
+    /** NCM answers a list-style call on a detail endpoint with an id complaint. */
+    private function looksLikeSingleOrderEndpoint(Response $response): bool
+    {
+        return (bool) preg_match('/\bid\b[^.]{0,20}(missing|required)/i', (string) $response->body());
+    }
+
     private function explain(Response $response): string
     {
         $body = $response->json();
