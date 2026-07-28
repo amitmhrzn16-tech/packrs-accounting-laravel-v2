@@ -225,6 +225,12 @@ export default function NcmPage() {
       } else {
         toast.error(result.message || 'NCM rejected the connection');
       }
+      // The connection can be fine while syncing is switched off in the server
+      // environment — surface that separately so a green tick isn't mistaken
+      // for "data will now flow".
+      if (result.warning) {
+        toast.warning(result.warning, { duration: 10000 });
+      }
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Could not reach NCM');
     } finally {

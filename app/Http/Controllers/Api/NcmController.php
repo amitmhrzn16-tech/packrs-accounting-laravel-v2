@@ -92,13 +92,23 @@ class NcmController extends Controller
             return response()->json(['message' => 'NCM is not configured for this company.'], 422);
         }
 
+        // Deliberately NOT gated by services.ncm.live_sync. This is a
+        // user-initiated diagnostic whose whole job is reporting whether the
+        // token and paths work; answering "live calls are disabled" is the one
+        // reply it must never give, and it left the flag undiagnosable from the
+        // UI on any server whose .env pins it off. The flag governs unattended
+        // traffic (the scheduled pull), not a button someone just pressed.
+        $result = $this->client->testConnection($config);
+
+        // Still say so, because a working connection plus a disabled scheduler
+        // means nothing will actually sync on its own.
         if (! config('services.ncm.live_sync')) {
-            return response()->json([
-                'message' => 'NCM live calls are disabled (NCM_LIVE_SYNC_ENABLED=false).',
-            ], 422);
+            $result['warning'] = 'Scheduled and manual syncs are switched off '
+                .'(NCM_LIVE_SYNC_ENABLED=false in the server environment). '
+                .'This test still ran.';
         }
 
-        return response()->json($this->client->testConnection($config));
+        return response()->json($result);
     }
 
     /**
@@ -121,7 +131,9 @@ class NcmController extends Controller
 
         if (! config('services.ncm.live_sync')) {
             return response()->json([
-                'message' => 'NCM live calls are disabled (NCM_LIVE_SYNC_ENABLED=false).',
+                'message' => 'NCM live calls are disabled. Set NCM_LIVE_SYNC_ENABLED=true in the '
+                    .'server .env and redeploy (or run `php artisan config:cache`) to enable syncing. '
+                    .'Test Connection still works while this is off.',
             ], 422);
         }
 
