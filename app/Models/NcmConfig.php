@@ -71,6 +71,9 @@ class NcmConfig extends Model
         'portal_orders_path',
         'portal_email',
         'portal_password',
+        'cod_release_threshold',
+        'cod_release_auto_ticket',
+        'cod_release_alerted_at',
         'vendor_email',
         'status_map',
         'sync_enabled',
@@ -80,6 +83,9 @@ class NcmConfig extends Model
 
     protected $casts = [
         'sync_enabled' => 'boolean',
+        'cod_release_auto_ticket' => 'boolean',
+        'cod_release_threshold' => 'decimal:2',
+        'cod_release_alerted_at' => 'datetime',
         'status_map' => 'array',
         'last_sync_at' => 'datetime',
         'created_at' => 'datetime',

@@ -61,6 +61,8 @@ class NcmController extends Controller
             'portal_orders_path' => 'nullable|string|max:255',
             'portal_email' => 'nullable|string|max:255',
             'portal_password' => 'nullable|string',
+            'cod_release_threshold' => 'nullable|numeric|min:0',
+            'cod_release_auto_ticket' => 'nullable|boolean',
             'orders_to_param' => 'nullable|string|max:64',
             'order_detail_path' => 'nullable|string|max:255',
             'statuses_path' => 'nullable|string|max:255',
