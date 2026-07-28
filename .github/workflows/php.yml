@@ -17,6 +17,15 @@ jobs:
     steps:
     - uses: actions/checkout@v5
 
+    # Pin PHP and the extensions the app needs, matching deploy.yml's verify
+    # job, instead of inheriting whatever the runner image happens to ship.
+    - name: Setup PHP
+      uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.3'
+        extensions: mbstring, dom, fileinfo, mysql, sqlite, gd, zip
+        coverage: none
+
     - name: Validate composer.json and composer.lock
       run: composer validate --strict
 
@@ -32,8 +41,12 @@ jobs:
     - name: Install dependencies
       run: composer install --prefer-dist --no-progress
 
-    # Add a test script to composer.json, for instance: "test": "vendor/bin/phpunit"
-    # Docs: https://getcomposer.org/doc/articles/scripts.md
+    # The suite runs against sqlite in-memory (see phpunit.xml), so there is no
+    # database service to stand up — but Laravel still needs an .env and a key.
+    - name: Prepare Laravel test environment
+      run: |
+        cp .env.example .env
+        php artisan key:generate --ansi
 
-    # - name: Run test suite
-    #   run: composer run-script test
+    - name: Run test suite
+      run: php artisan test

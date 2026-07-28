@@ -33,6 +33,7 @@ class CompanyFeature
         'cash_reconciliation',
         'reports',
         'dms_sync',
+        'ncm',
         'fixed_assets',
         'inventory',
     ];
@@ -58,6 +59,7 @@ class CompanyFeature
         'cash_reconciliation' => 'Cash Reconciliation',
         'reports' => 'Reports',
         'dms_sync' => 'DMS Sync',
+        'ncm' => 'NCM (Nepal Can Move)',
         'fixed_assets' => 'Assets',
         'inventory' => 'Inventory',
         'settings' => 'Settings',

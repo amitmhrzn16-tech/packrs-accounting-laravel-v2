@@ -1,0 +1,255 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\CodCashout;
+use App\Models\Company;
+use App\Models\Currency;
+use App\Models\NcmConfig;
+use App\Models\NcmOrder;
+use App\Models\User;
+use App\Services\Ncm\NcmClient;
+use App\Services\Ncm\NcmOrderRecord;
+use App\Services\Ncm\NcmSyncService;
+use Database\Seeders\CurrencySeeder;
+use Database\Seeders\PermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
+
+class NcmSyncTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Company $company;
+    private User $admin;
+    private NcmConfig $config;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed([CurrencySeeder::class, PermissionSeeder::class]);
+
+        $this->admin = User::create([
+            'name' => 'Admin', 'email' => 'ncm-admin@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'super_admin', 'password_changed_at' => now(),
+        ]);
+        $this->company = Company::create([
+            'name' => 'NCM Co',
+            'base_currency_id' => Currency::where('code', 'NPR')->value('id'),
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4, 'created_by_id' => $this->admin->id,
+        ]);
+        $this->config = NcmConfig::create([
+            'company_id' => $this->company->id,
+            'environment' => 'demo',
+            'base_url' => 'https://demo.nepalcanmove.com',
+            'api_token' => 'test-token',
+            'sync_enabled' => true,
+        ]);
+    }
+
+    /** Bind a fake NCM client returning the given records. */
+    private function fakeNcm(array $records): void
+    {
+        $this->app->instance(NcmClient::class, new class($records) implements NcmClient {
+            public function __construct(private array $records) {}
+
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array
+            {
+                return $this->records;
+            }
+
+            public function testConnection(NcmConfig $config): array
+            {
+                return ['ok' => true, 'status' => 200, 'message' => 'ok', 'sample' => []];
+            }
+        });
+    }
+
+    private function order(array $overrides = []): NcmOrderRecord
+    {
+        return new NcmOrderRecord(...array_merge([
+            'orderId' => 'NCM-1',
+            'customerName' => 'Sita',
+            'codAmount' => 1000.0,
+            'deliveryCharge' => 100.0,
+            'status' => 'Delivered',
+            'orderDate' => '2026-07-01',
+        ], $overrides));
+    }
+
+    private function sync(): \App\Models\NcmSyncLog
+    {
+        return app(NcmSyncService::class)->sync($this->config, '2026-07-01', '2026-07-31');
+    }
+
+    public function test_orders_are_stored_with_payable_net_of_charges(): void
+    {
+        $this->fakeNcm([$this->order()]);
+
+        $log = $this->sync();
+
+        $this->assertSame('completed', $log->status);
+        $this->assertSame(1, $log->fetched_count);
+        $this->assertSame(1, $log->created_count);
+
+        $order = NcmOrder::where('company_id', $this->company->id)->first();
+        $this->assertSame('900.00', $order->payable_amount);
+        $this->assertSame(NcmOrder::BUCKET_COD_PENDING, $order->payment_bucket);
+    }
+
+    public function test_charges_exceeding_cod_never_produce_a_negative_payable(): void
+    {
+        $this->fakeNcm([$this->order(['codAmount' => 50.0, 'deliveryCharge' => 120.0])]);
+
+        $this->sync();
+
+        $this->assertSame('0.00', NcmOrder::first()->payable_amount);
+    }
+
+    public function test_statuses_are_classified_into_payment_buckets(): void
+    {
+        $this->fakeNcm([
+            $this->order(['orderId' => 'A', 'status' => 'Sent for delivery']),
+            $this->order(['orderId' => 'B', 'status' => 'Delivered']),
+            $this->order(['orderId' => 'C', 'status' => 'Payment released']),
+            $this->order(['orderId' => 'D', 'status' => 'Returned to vendor']),
+            $this->order(['orderId' => 'E', 'status' => 'Klingon']),
+        ]);
+
+        $this->sync();
+
+        $bucket = fn (string $id) => NcmOrder::where('ncm_order_id', $id)->value('payment_bucket');
+
+        $this->assertSame(NcmOrder::BUCKET_IN_TRANSIT, $bucket('A'));
+        $this->assertSame(NcmOrder::BUCKET_COD_PENDING, $bucket('B'));
+        $this->assertSame(NcmOrder::BUCKET_RELEASED, $bucket('C'));
+        $this->assertSame(NcmOrder::BUCKET_CANCELLED, $bucket('D'));
+        // An unrecognised status is surfaced, never silently counted as owed.
+        $this->assertSame(NcmOrder::BUCKET_UNKNOWN, $bucket('E'));
+    }
+
+    public function test_resyncing_the_same_range_updates_in_place_instead_of_duplicating(): void
+    {
+        $this->fakeNcm([$this->order(['status' => 'Sent for delivery'])]);
+        $this->sync();
+
+        $this->fakeNcm([$this->order(['status' => 'Delivered'])]);
+        $log = $this->sync();
+
+        $this->assertSame(1, NcmOrder::count());
+        $this->assertSame(0, $log->created_count);
+        $this->assertSame(1, $log->updated_count);
+        $this->assertSame(NcmOrder::BUCKET_COD_PENDING, NcmOrder::first()->payment_bucket);
+    }
+
+    public function test_released_cod_matches_a_cod_cashout_for_the_same_day(): void
+    {
+        $this->fakeNcm([
+            $this->order(['orderId' => 'R1', 'status' => 'Paid', 'releasedAt' => '2026-07-10']),
+        ]);
+
+        CodCashout::create([
+            'company_id' => $this->company->id,
+            'vendor_name' => 'NCM',
+            'date' => '2026-07-10',
+            'collection_amount' => 900,
+            'total_cod_payment' => 900,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $log = $this->sync();
+
+        $this->assertSame(1, $log->matched_count);
+        $this->assertSame('matched', NcmOrder::first()->match_status);
+    }
+
+    public function test_a_released_day_with_no_cashout_is_flagged_rather_than_matched(): void
+    {
+        $this->fakeNcm([
+            $this->order(['orderId' => 'R1', 'status' => 'Paid', 'releasedAt' => '2026-07-10']),
+        ]);
+
+        $log = $this->sync();
+
+        $this->assertSame(0, $log->matched_count);
+        $this->assertSame('no_cashout', NcmOrder::first()->match_status);
+    }
+
+    public function test_a_short_cashout_is_reported_as_a_gap(): void
+    {
+        $this->fakeNcm([
+            $this->order(['orderId' => 'R1', 'status' => 'Paid', 'releasedAt' => '2026-07-10']),
+        ]);
+
+        CodCashout::create([
+            'company_id' => $this->company->id,
+            'vendor_name' => 'NCM',
+            'date' => '2026-07-10',
+            'collection_amount' => 500,
+            'total_cod_payment' => 500,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->sync();
+
+        $rows = app(NcmSyncService::class)->reconciliationRows($this->company->id);
+
+        $this->assertCount(1, $rows);
+        $this->assertSame('mismatched', $rows[0]['status']);
+        $this->assertEqualsWithDelta(400.0, $rows[0]['gap'], 0.001);
+        $this->assertSame('mismatched', NcmOrder::first()->match_status);
+    }
+
+    public function test_summary_separates_pending_from_released(): void
+    {
+        $this->fakeNcm([
+            $this->order(['orderId' => 'P1', 'status' => 'Delivered']),
+            $this->order(['orderId' => 'P2', 'status' => 'Delivered']),
+            $this->order(['orderId' => 'R1', 'status' => 'Paid', 'releasedAt' => '2026-07-10']),
+            $this->order(['orderId' => 'X1', 'status' => 'Cancelled']),
+        ]);
+
+        $this->sync();
+
+        $summary = app(NcmSyncService::class)->summary($this->company->id);
+
+        $this->assertSame(2, $summary['cod_pending']['orders']);
+        $this->assertEqualsWithDelta(1800.0, $summary['cod_pending']['payable_amount'], 0.001);
+        $this->assertSame(1, $summary['released']['orders']);
+        // Cancelled orders are never counted as receivable.
+        $this->assertSame(1, $summary['cancelled']['orders']);
+    }
+
+    public function test_a_failing_fetch_is_recorded_on_the_log_rather_than_thrown(): void
+    {
+        $this->app->instance(NcmClient::class, new class implements NcmClient {
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array
+            {
+                throw new \RuntimeException('NCM orders request failed: HTTP 401.');
+            }
+
+            public function testConnection(NcmConfig $config): array
+            {
+                return ['ok' => false, 'status' => 401, 'message' => 'nope', 'sample' => null];
+            }
+        });
+
+        $log = $this->sync();
+
+        $this->assertSame('failed', $log->status);
+        $this->assertStringContainsString('401', $log->error_message);
+        $this->assertSame(0, NcmOrder::count());
+    }
+
+    public function test_the_api_token_is_encrypted_at_rest_and_never_returned(): void
+    {
+        $raw = $this->config->getRawOriginal('api_token');
+        $this->assertNotSame('test-token', $raw);
+        $this->assertSame('test-token', $this->config->api_token);
+        $this->assertArrayNotHasKey('api_token', $this->config->toArray());
+    }
+}

@@ -25,6 +25,13 @@ class AppServiceProvider extends ServiceProvider
                 ? $this->app->make(\App\Services\Dms\HttpDmsClient::class)
                 : $this->app->make(\App\Services\Dms\ScrapingDmsClient::class),
         );
+
+        // Nepal Can Move vendor API. Same arrangement: one contract, a real
+        // HTTP client here, a fake bound in tests.
+        $this->app->bind(
+            \App\Services\Ncm\NcmClient::class,
+            \App\Services\Ncm\HttpNcmClient::class,
+        );
     }
 
     /**

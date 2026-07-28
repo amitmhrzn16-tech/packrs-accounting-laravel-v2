@@ -45,6 +45,7 @@ use App\Http\Controllers\Api\GlBankReconciliationController;
 use App\Http\Controllers\Api\DmsSyncController;
 use App\Http\Controllers\Api\EntryLogController;
 use App\Http\Controllers\Api\IntercompanyController;
+use App\Http\Controllers\Api\NcmController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PaymentMethodController;
 use App\Http\Controllers\Api\PaymentBalanceController;
@@ -279,6 +280,12 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/categories/meta', [CategoryController::class, 'meta']);
                 Route::get('/dms-sync/config', [DmsSyncController::class, 'config'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/logs', [DmsSyncController::class, 'logs'])->middleware('feature:dms_sync,view');
+                // Nepal Can Move vendor API — read-only pull + COD reconciliation.
+                Route::get('/ncm/config', [NcmController::class, 'config'])->middleware('feature:ncm,view');
+                Route::get('/ncm/logs', [NcmController::class, 'logs'])->middleware('feature:ncm,view');
+                Route::get('/ncm/orders', [NcmController::class, 'orders'])->middleware('feature:ncm,view');
+                Route::get('/ncm/summary', [NcmController::class, 'summary'])->middleware('feature:ncm,view');
+                Route::get('/ncm/reconciliation', [NcmController::class, 'reconciliation'])->middleware('feature:ncm,view');
                 Route::get('/intercompany', [IntercompanyController::class, 'index'])->middleware('feature:intercompany,view');
                 Route::post('/intercompany', [IntercompanyController::class, 'store'])->middleware(['throttle:api-write', 'feature:intercompany,add']);
                 Route::put('/intercompany/{id}', [IntercompanyController::class, 'update'])->middleware(['throttle:api-write', 'feature:intercompany,edit']);
@@ -319,6 +326,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::delete('/categories/{id}', [CategoryController::class, 'destroy']);
                 Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync'])->middleware('feature:dms_sync,edit');
+                Route::put('/ncm/config', [NcmController::class, 'updateConfig'])->middleware('feature:ncm,edit');
+                Route::post('/ncm/test-connection', [NcmController::class, 'testConnection'])->middleware('feature:ncm,edit');
+                Route::post('/ncm/sync', [NcmController::class, 'runSync'])->middleware('feature:ncm,edit');
                 Route::post('/transactions/{transactionId}/comments', [CommentController::class, 'store']);
                 Route::post('/transactions/comment-counts', [CommentController::class, 'commentCounts']);
             });

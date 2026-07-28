@@ -190,6 +190,53 @@ All routes below are prefixed with `/api/companies/{companyId}/`:
 | Payment Balances | GET, POST |
 | Reports | GET (with date filters) |
 | DMS Sync | GET/PUT `/config`, GET `/logs`, POST `/run` |
+| NCM (Nepal Can Move) | GET/PUT `/ncm/config`, POST `/ncm/test-connection`, POST `/ncm/sync`, GET `/ncm/orders`, `/ncm/summary`, `/ncm/reconciliation`, `/ncm/logs` |
+
+## NCM (Nepal Can Move) Integration
+
+Pulls vendor orders from the NCM API and reconciles released COD against the
+company's COD cashouts. **Read-only** — nothing is created or modified inside
+NCM.
+
+Each order is classified into a payment bucket from its NCM delivery status:
+
+| Bucket | Meaning |
+|--------|---------|
+| `in_transit` | Moving; COD not collected yet, so not receivable |
+| `cod_pending` | Delivered — NCM is holding the money |
+| `released` | Paid out by NCM; this is what reconciles against a cashout |
+| `cancelled` | Cancelled / returned; never becomes receivable |
+| `unknown` | Status wording we don't recognise — surfaced, never counted as owed |
+
+Reconciliation is per settlement date, because NCM releases COD in batches
+rather than per order: the day's released total is compared with the COD
+cashouts recorded for the same day, and any gap is flagged.
+
+### Setup
+
+1. Enable the `ncm` module for the company and grant users `ncm` view/edit.
+2. Open **NCM** in the sidebar, pick the environment (start with **Demo**),
+   paste the API token, and save. The token is encrypted at rest and is never
+   returned to the browser.
+3. Set `NCM_LIVE_SYNC_ENABLED=true`, then press **Test Connection**. If it
+   reports a wrong path, correct it in the same form — every endpoint path is
+   configuration, not code.
+4. Press **Sync Now** for a manual pull, and set `NCM_SCHEDULE_ENABLED=true`
+   to have `ncm:sync` run hourly.
+
+```bash
+php artisan ncm:sync                          # last 30 days, every enabled company
+php artisan ncm:sync --from=2026-07-01 --to=2026-07-28
+php artisan ncm:sync --company=<uuid> --force # --force ignores the live-sync switch
+```
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `NCM_LIVE_SYNC_ENABLED` | `false` | Master switch — off means the app never contacts NCM |
+| `NCM_SCHEDULE_ENABLED` | `false` | Hourly scheduled pull (also requires the switch above) |
+| `NCM_LOOKBACK_DAYS` | `30` | How far back each scheduled run re-pulls |
+
+Credentials live per company in `ncm_configs`, not in `.env`.
 
 ## User Roles
 
