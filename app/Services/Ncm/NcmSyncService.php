@@ -122,7 +122,7 @@ class NcmSyncService
      *
      * @return array{checked:int,updated:int,missing:int,failed:int}
      */
-    public function refreshKnownOrders(NcmConfig $config, int $limit = 100, string $syncType = 'manual'): NcmSyncLog
+    public function refreshKnownOrders(NcmConfig $config, int $limit = 100, string $syncType = 'refresh'): NcmSyncLog
     {
         $counts = ['checked' => 0, 'updated' => 0, 'missing' => 0, 'failed' => 0];
 
@@ -189,12 +189,19 @@ class NcmSyncService
             $counts['updated']++;
         }
 
+        $failed = $counts['checked'] > 0 && $counts['failed'] === $counts['checked'];
+
+        // "Last sync" reads from the config, not the log, so a run that never
+        // stamps it leaves the settings panel saying "Never" no matter how many
+        // times it succeeded.
+        if (! $failed) {
+            $config->forceFill(['last_sync_at' => now()])->save();
+        }
+
         $log->update([
             // A batch where every lookup failed is a failure; partial trouble is
             // recorded in the counts rather than failing the whole run.
-            'status' => ($counts['checked'] > 0 && $counts['failed'] === $counts['checked'])
-                ? 'failed'
-                : 'completed',
+            'status' => $failed ? 'failed' : 'completed',
             'fetched_count' => $counts['checked'],
             'updated_count' => $counts['updated'],
             'error_message' => $counts['failed'] > 0

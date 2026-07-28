@@ -105,6 +105,44 @@ class NcmSyncTest extends TestCase
         $this->assertSame(0, $log->fetched_count);
         $this->assertNotNull($log->completed_at);
         $this->assertSame(1, \App\Models\NcmSyncLog::count());
+        // Distinguished from the old range pulls in the history list.
+        $this->assertSame('refresh', $log->sync_type);
+        // "Last sync" reads from the config, not the log — it stayed on
+        // "Never" through every successful refresh until this was stamped.
+        $this->assertNotNull($this->config->refresh()->last_sync_at);
+    }
+
+    /** A run where every lookup failed must not claim a successful last sync. */
+    public function test_a_wholly_failed_refresh_does_not_stamp_last_sync(): void
+    {
+        \App\Models\NcmOrder::create([
+            'company_id' => $this->company->id,
+            'ncm_order_id' => 'NCM-F1',
+            'cod_amount' => 100, 'delivery_charge' => 0, 'other_charges' => 0,
+            'payable_amount' => 100,
+            'ncm_status' => 'Pickup Complete',
+            'payment_bucket' => \App\Models\NcmOrder::BUCKET_IN_TRANSIT,
+            'match_status' => 'unmatched',
+        ]);
+
+        $this->app->instance(NcmClient::class, new class implements NcmClient {
+            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+            {
+                throw new \RuntimeException('NCM unreachable');
+            }
+
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array { return []; }
+
+            public function testConnection(NcmConfig $config): array
+            {
+                return ['ok' => true, 'status' => 200, 'message' => '', 'sample' => null];
+            }
+        });
+
+        $log = app(NcmSyncService::class)->refreshKnownOrders($this->config);
+
+        $this->assertSame('failed', $log->status);
+        $this->assertNull($this->config->refresh()->last_sync_at);
     }
 
     /** A refresh that updates an order records what it touched. */

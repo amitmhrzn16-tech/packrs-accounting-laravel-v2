@@ -757,14 +757,27 @@ export default function NcmPage() {
                 >
                   <div className="min-w-0">
                     <p className="font-medium">
-                      {log.from_date ? formatDate(log.from_date) : '—'} →{' '}
-                      {log.to_date ? formatDate(log.to_date) : '—'}
+                      {log.from_date || log.to_date ? (
+                        <>
+                          {log.from_date ? formatDate(log.from_date) : '—'} →{' '}
+                          {log.to_date ? formatDate(log.to_date) : '—'}
+                        </>
+                      ) : (
+                        // A per-id refresh has no date range. Rendering it as
+                        // "— → —" made a successful no-op look like a broken
+                        // pull, which is how it read next to the old failures.
+                        'Refresh of open orders'
+                      )}
                       <span className="ml-2 text-xs text-muted-foreground">{log.sync_type}</span>
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {log.error_message
                         ? log.error_message
-                        : `${log.fetched_count} fetched · ${log.created_count} new · ${log.updated_count} updated · ${log.matched_count} matched`}
+                        : log.from_date || log.to_date
+                          ? `${log.fetched_count} fetched · ${log.created_count} new · ${log.updated_count} updated · ${log.matched_count} matched`
+                          : log.fetched_count === 0
+                            ? 'Nothing open to refresh — new orders arrive via the webhook'
+                            : `${log.fetched_count} checked · ${log.updated_count} updated`}
                     </p>
                   </div>
                   <Badge variant={log.status === 'completed' ? 'default' : log.status === 'failed' ? 'destructive' : 'secondary'}>
