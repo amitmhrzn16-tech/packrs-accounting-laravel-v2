@@ -122,9 +122,19 @@ class NcmSyncService
      *
      * @return array{checked:int,updated:int,missing:int,failed:int}
      */
-    public function refreshKnownOrders(NcmConfig $config, int $limit = 100): array
+    public function refreshKnownOrders(NcmConfig $config, int $limit = 100, string $syncType = 'manual'): NcmSyncLog
     {
         $counts = ['checked' => 0, 'updated' => 0, 'missing' => 0, 'failed' => 0];
+
+        // Written even when there is nothing to do. The page renders this list,
+        // so a run that leaves no trace lets an older failure sit at the top
+        // looking like the current state.
+        $log = NcmSyncLog::create([
+            'config_id' => $config->id,
+            'sync_type' => $syncType,
+            'status' => 'running',
+            'started_at' => now(),
+        ]);
 
         $orders = NcmOrder::where('company_id', $config->company_id)
             // Settled orders don't change again, so spend the budget on the
@@ -179,7 +189,21 @@ class NcmSyncService
             $counts['updated']++;
         }
 
-        return $counts;
+        $log->update([
+            // A batch where every lookup failed is a failure; partial trouble is
+            // recorded in the counts rather than failing the whole run.
+            'status' => ($counts['checked'] > 0 && $counts['failed'] === $counts['checked'])
+                ? 'failed'
+                : 'completed',
+            'fetched_count' => $counts['checked'],
+            'updated_count' => $counts['updated'],
+            'error_message' => $counts['failed'] > 0
+                ? "{$counts['failed']} of {$counts['checked']} order lookup(s) failed; see logs."
+                : null,
+            'completed_at' => now(),
+        ]);
+
+        return $log->refresh();
     }
 
     /**
