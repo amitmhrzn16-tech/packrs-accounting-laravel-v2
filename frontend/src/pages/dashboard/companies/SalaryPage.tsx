@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Plus,
+  Pencil,
   Trash2,
   Banknote,
   TrendingDown,
@@ -44,6 +45,8 @@ interface Salary {
   staff_id: number;
   staff_name: string;
   month: string;
+  period_start?: string | null;
+  period_end?: string | null;
   base_salary: number;
   bonus: number;
   deductions: number;
@@ -321,8 +324,8 @@ export default function SalaryPage() {
 
   function openEdit(s: Salary) {
     setEditingId(s.id);
-    const start = (s as any).period_start ?? monthStart(s.month);
-    const end = (s as any).period_end ?? monthEnd(s.month);
+    const start = s.period_start ?? monthStart(s.month);
+    const end = s.period_end ?? monthEnd(s.month);
     setForm({
       staff_id: String(s.staff_id),
       month: s.month,
@@ -775,6 +778,16 @@ export default function SalaryPage() {
                               { label: 'Reference', value: s.reference_no || '—' },
                             ]}
                           />
+                          {canEdit && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => openEdit(s)}
+                              title="Edit salary"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                           {canDelete && (
                             <Button
                               size="sm"
@@ -876,6 +889,16 @@ export default function SalaryPage() {
                         { label: 'Reference', value: s.reference_no || '—' },
                       ]}
                     />
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => openEdit(s)}
+                        title="Edit salary"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
                     {canDelete && (
                       <Button
                         size="sm"
