@@ -371,6 +371,39 @@ class NcmSyncService
                     'payable_amount' => round((float) ($byMatch['no_cashout']->payable ?? 0), 2),
                 ],
             ],
+            // Scraped order rows carry delivery statuses only, never a
+            // settlement state, so without a release feed nothing can ever
+            // leave cod_pending. Reported rather than left implicit: otherwise
+            // "COD pending release" reads as a reconciled figure when it is
+            // really "everything ever delivered", overstating the true amount by
+            // whatever NCM has already paid out.
+            'release_feed' => $this->releaseFeedStatus($companyId),
+        ];
+    }
+
+    /**
+     * @return array{active:bool, released_orders:int, warning:string|null}
+     */
+    private function releaseFeedStatus(string $companyId): array
+    {
+        $config = NcmConfig::where('company_id', $companyId)->first();
+        $released = NcmOrder::where('company_id', $companyId)
+            ->where('payment_bucket', NcmOrder::BUCKET_RELEASED)
+            ->count();
+
+        // The honest test is the data, not the configuration: a feed that is
+        // set up but has never produced a release is indistinguishable, from
+        // the number's point of view, from no feed at all.
+        $active = $released > 0;
+
+        return [
+            'active' => $active,
+            'released_orders' => $released,
+            'warning' => $active ? null : (
+                'No COD release has ever been recorded, so "pending release" includes everything '
+                .'NCM has already paid out and overstates the true figure. Order history carries '
+                .'delivery statuses only; releases arrive via the settlement report or webhook.'
+            ),
         ];
     }
 

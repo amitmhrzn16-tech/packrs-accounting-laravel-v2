@@ -32,8 +32,21 @@ class NcmConfig extends Model
      * status. Matched case-insensitively as substrings, first bucket wins in
      * the order listed here.
      */
+    /**
+     * Keyword buckets for NCM's free-text delivery status.
+     *
+     * Note what the `released` row can and cannot do: the vendor portal's order
+     * list carries delivery statuses only (Delivered, Dispatched, Sent to
+     * Vendor, …) and never a settlement state, so nothing in a scraped order can
+     * ever match these keywords. Releases have to come from the settlement feed
+     * or a webhook — see hasReleaseFeed(). Leaving the row here is deliberate:
+     * an account whose statuses do carry payment wording still classifies.
+     */
     public const DEFAULT_STATUS_MAP = [
-        'cancelled' => ['cancel', 'return', 'rto', 'reject', 'destroyed', 'lost'],
+        // "Sent to Vendor" is a return-to-vendor outcome: the parcel came back,
+        // so its COD is never collected. Without this it landed in `unknown`
+        // and was silently excluded from every total.
+        'cancelled' => ['cancel', 'return', 'rto', 'reject', 'destroyed', 'lost', 'sent to vendor'],
         'released' => ['paid', 'released', 'settled', 'payment sent', 'cashout', 'transferred'],
         'cod_pending' => ['delivered', 'completed', 'collected', 'received by customer'],
         'in_transit' => ['pickup', 'picked', 'transit', 'sent for delivery', 'dispatch', 'arrived', 'pending', 'created'],
@@ -139,6 +152,20 @@ class NcmConfig extends Model
     }
 
     /** @return array<string, string[]> */
+    /**
+     * Whether anything can actually move an order into the `released` bucket.
+     *
+     * Scraped order rows never carry a settlement status, so without a
+     * settlement feed "COD pending release" is really "everything ever
+     * delivered" and overstates the true figure by whatever NCM has already
+     * paid out. Callers surface this rather than presenting the number as
+     * reconciled.
+     */
+    public function hasReleaseFeed(): bool
+    {
+        return $this->webhook_last_received_at !== null;
+    }
+
     public function statusMap(): array
     {
         $map = $this->status_map;
