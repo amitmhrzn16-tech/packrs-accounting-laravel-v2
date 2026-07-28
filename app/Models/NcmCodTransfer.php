@@ -18,12 +18,15 @@ class NcmCodTransfer extends Model
     protected $fillable = [
         'company_id', 'cod_id', 'transfer_date', 'orders_count',
         'amount', 'match_status', 'cod_cashout_id',
+        'details_synced_at', 'orders_matched',
     ];
 
     protected $casts = [
         'transfer_date' => 'date',
         'amount' => 'decimal:2',
         'orders_count' => 'integer',
+        'orders_matched' => 'integer',
+        'details_synced_at' => 'datetime',
     ];
 
     public function company(): BelongsTo

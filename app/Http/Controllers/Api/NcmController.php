@@ -187,6 +187,9 @@ class NcmController extends Controller
         $codPosition = null;
         try {
             $codPosition = $this->sync->syncCodPosition($config);
+            // Then mark the orders each settlement actually paid for. Bounded,
+            // so a large backlog is walked over successive runs.
+            $codPosition['details'] = $this->sync->syncTransferDetails($config);
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('NCM COD position refresh failed', [
                 'company_id' => $companyId, 'error' => $e->getMessage(),

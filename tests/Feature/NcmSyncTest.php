@@ -154,6 +154,83 @@ class NcmSyncTest extends TestCase
     }
 
     /**
+     * The whole point of the settlement feed: a COD transfer's export lists the
+     * orders it paid for, and those orders move out of pending into released
+     * with the settlement date attached — which is what the COD-cashout
+     * reconciliation matches on.
+     */
+    public function test_transfer_details_release_the_orders_they_paid_for(): void
+    {
+        $this->pendingOrder(1130, '23948982');
+        $this->pendingOrder(5688, '23949203');
+        $this->pendingOrder(999, 'UNRELATED');
+
+        $transfer = \App\Models\NcmCodTransfer::create([
+            'company_id' => $this->company->id,
+            'cod_id' => 'COD811485',
+            'transfer_date' => '2026-07-26',
+            'orders_count' => 2,
+            'amount' => 6818,
+            'match_status' => 'unmatched',
+        ]);
+
+        $this->app->instance(NcmClient::class, new class extends \App\Services\Ncm\PortalNcmClient {
+            public function __construct() {}
+
+            public function fetchTransferOrders(NcmConfig $config, string $codId): array
+            {
+                return [
+                    ['order_id' => '23948982', 'reference' => 'MEGYJUHU', 'cod' => 1300.0, 'charge' => 170.0, 'net' => 1130.0],
+                    ['order_id' => '23949203', 'reference' => '3TVPIG8Q', 'cod' => 6000.0, 'charge' => 312.0, 'net' => 5688.0],
+                    // Settled an order we never pulled — skipped, not an error.
+                    ['order_id' => 'NOT-HELD', 'reference' => null, 'cod' => 10.0, 'charge' => 0.0, 'net' => 10.0],
+                ];
+            }
+        });
+
+        $counts = app(NcmSyncService::class)->syncTransferDetails($this->config);
+
+        $this->assertSame(1, $counts['transfers']);
+        $this->assertSame(2, $counts['orders_released']);
+        $this->assertSame(0, $counts['failed']);
+
+        $released = \App\Models\NcmOrder::where('ncm_order_id', '23948982')->firstOrFail();
+        $this->assertSame(\App\Models\NcmOrder::BUCKET_RELEASED, $released->payment_bucket);
+        $this->assertSame('2026-07-26', $released->released_at->toDateString());
+
+        // Untouched, because that settlement didn't include it.
+        $this->assertSame(
+            \App\Models\NcmOrder::BUCKET_COD_PENDING,
+            \App\Models\NcmOrder::where('ncm_order_id', 'UNRELATED')->firstOrFail()->payment_bucket,
+        );
+
+        $transfer->refresh();
+        $this->assertNotNull($transfer->details_synced_at);
+        $this->assertSame(2, $transfer->orders_matched);
+    }
+
+    /** Detailed settlements are not walked again on the next run. */
+    public function test_already_detailed_transfers_are_skipped(): void
+    {
+        \App\Models\NcmCodTransfer::create([
+            'company_id' => $this->company->id, 'cod_id' => 'COD1',
+            'transfer_date' => '2026-07-26', 'orders_count' => 1, 'amount' => 100,
+            'match_status' => 'unmatched', 'details_synced_at' => now(),
+        ]);
+
+        $this->app->instance(NcmClient::class, new class extends \App\Services\Ncm\PortalNcmClient {
+            public function __construct() {}
+
+            public function fetchTransferOrders(NcmConfig $config, string $codId): array
+            {
+                throw new \RuntimeException('should not be called');
+            }
+        });
+
+        $this->assertSame(0, app(NcmSyncService::class)->syncTransferDetails($this->config)['transfers']);
+    }
+
+    /**
      * The guard that matters: with no release ever recorded, "pending" is every
      * order ever delivered and includes COD already paid out. A ticket raised on
      * that would ask for money already received, so the threshold must not

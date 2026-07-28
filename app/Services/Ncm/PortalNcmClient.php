@@ -275,6 +275,98 @@ class PortalNcmClient implements NcmClient
         return null;
     }
 
+    private const DEFAULT_EXPORT = '/accounts/vendor/codExport';
+
+    /**
+     * The per-order breakdown of one COD settlement.
+     *
+     * The portal offers this as both a print view and a CSV export; the CSV is
+     * used because it is already structured — no PDF or HTML parsing, and the
+     * columns are named rather than positional.
+     *
+     * Header: SN, Order ID, Customer Name, Weight, Description, Reference ID,
+     * COD, Charge, Net. Order IDs arrive prefixed with '#'.
+     *
+     * @return array<int, array{order_id:string, reference:?string, cod:float, charge:float, net:float}>
+     */
+    public function fetchTransferOrders(NcmConfig $config, string $codId): array
+    {
+        $base = rtrim($config->portal_base_url ?: self::DEFAULT_BASE, '/');
+        $client = $this->login($config, $base);
+
+        // The row shows "COD811485"; the export is keyed on the bare number.
+        $ref = ltrim(preg_replace('/[^0-9]/', '', $codId), '0') ?: $codId;
+
+        $res = $client->get($base.self::DEFAULT_EXPORT.'/'.$ref);
+
+        if (! $res->successful()) {
+            throw new RuntimeException(
+                "NCM COD export failed for {$codId}: HTTP {$res->status()}."
+            );
+        }
+
+        $body = trim($res->body());
+
+        // A session lapse redirects to an HTML login page with a 200.
+        if ($body === '' || preg_match('/^\s*<(!doctype|html)/i', $body)) {
+            throw new RuntimeException(
+                "NCM COD export for {$codId} returned a page rather than CSV — the session may have lapsed."
+            );
+        }
+
+        $lines = preg_split('/\r?\n/', $body);
+        $header = array_map(
+            fn ($h) => mb_strtolower(trim($h, " \"'")),
+            str_getcsv(array_shift($lines) ?? '')
+        );
+
+        $col = function (string $needle) use ($header) {
+            foreach ($header as $i => $name) {
+                if (str_contains($name, $needle)) {
+                    return $i;
+                }
+            }
+
+            return null;
+        };
+
+        $iOrder = $col('order id');
+        $iRef = $col('reference');
+        $iCod = $col('cod');
+        $iCharge = $col('charge');
+        $iNet = $col('net');
+
+        if ($iOrder === null || $iNet === null) {
+            throw new RuntimeException(
+                "NCM COD export for {$codId} is missing the Order ID or Net column."
+            );
+        }
+
+        $rows = [];
+        foreach ($lines as $line) {
+            if (trim($line) === '') {
+                continue;
+            }
+            $cells = str_getcsv($line);
+
+            // '#23948982' -> '23948982', matching the id the order list carries.
+            $orderId = ltrim(trim($cells[$iOrder] ?? ''), '#');
+            if ($orderId === '') {
+                continue;
+            }
+
+            $rows[] = [
+                'order_id' => $orderId,
+                'reference' => $iRef !== null ? ($this->clean($cells[$iRef] ?? '')) : null,
+                'cod' => $iCod !== null ? ($this->number($cells[$iCod] ?? '') ?? 0.0) : 0.0,
+                'charge' => $iCharge !== null ? ($this->number($cells[$iCharge] ?? '') ?? 0.0) : 0.0,
+                'net' => $this->number($cells[$iNet] ?? '') ?? 0.0,
+            ];
+        }
+
+        return $rows;
+    }
+
     /** Per-id reads work on the API; the portal list can't answer them. */
     public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
     {
