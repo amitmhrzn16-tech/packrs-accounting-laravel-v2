@@ -87,6 +87,33 @@ class SyncNcmOrders extends Command
                     $log->updated_count,
                     $log->matched_count,
                 ));
+
+                // The order pull only says what was delivered. Without these
+                // two, a scheduled run would leave "pending" as every order
+                // ever delivered and never record a release — automating the
+                // least useful half. Failure here doesn't fail the run: the
+                // orders are still worth having.
+                try {
+                    $position = $sync->syncCodPosition($config);
+                    $details = $sync->syncTransferDetails($config);
+
+                    $this->info(sprintf(
+                        '[%s] COD: pending %s over %d order(s); %d transfer(s) seen, %d new; %d settlement(s) detailed, %d order(s) released',
+                        $config->company_id,
+                        number_format($position['pending']['net'], 2),
+                        $position['pending']['orders'],
+                        $position['transfers_seen'],
+                        $position['transfers_new'],
+                        $details['transfers'],
+                        $details['orders_released'],
+                    ));
+                } catch (\Throwable $e) {
+                    Log::warning('NCM COD position refresh failed', [
+                        'company_id' => $config->company_id,
+                        'error' => $e->getMessage(),
+                    ]);
+                    $this->warn("[{$config->company_id}] COD position not refreshed: {$e->getMessage()}");
+                }
             } catch (\Throwable $e) {
                 // sync() records its own failures; this catches anything that
                 // escapes it so one company can't stop the rest.

@@ -154,6 +154,59 @@ class NcmSyncTest extends TestCase
     }
 
     /**
+     * The scheduled command must do the same three things the manual button
+     * does. It only pulled orders, so an enabled schedule would have left
+     * "pending" as every order ever delivered and never recorded a release —
+     * automating the least useful half.
+     */
+    public function test_scheduled_command_refreshes_the_cod_position_too(): void
+    {
+        config(['services.ncm.live_sync' => true]);
+
+        $this->app->instance(NcmClient::class, new class extends \App\Services\Ncm\PortalNcmClient {
+            public function __construct() {}
+
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array
+            {
+                return [];
+            }
+
+            public function fetchPendingCod(NcmConfig $config): array
+            {
+                return ['orders' => 578, 'cod' => 614135.0, 'returned' => 17927.0,
+                        'charge' => 108470.25, 'net' => 487737.75];
+            }
+
+            public function fetchCodTransfers(NcmConfig $config, ?string $from = null, ?string $to = null): array
+            {
+                return [[
+                    'cod_id' => 'COD811485', 'transfer_date' => '2026-07-26',
+                    'orders_count' => 122, 'amount' => 78448.0,
+                ]];
+            }
+
+            public function fetchTransferOrders(NcmConfig $config, string $codId): array
+            {
+                return [];
+            }
+        });
+
+        $this->artisan('ncm:sync')->assertSuccessful();
+
+        // NCM's own pending figure was stored, not the derived one.
+        $fresh = $this->config->fresh();
+        $this->assertSame('487737.75', $fresh->pending_cod_amount);
+        $this->assertSame(578, $fresh->pending_cod_orders);
+        $this->assertNotNull($fresh->pending_cod_fetched_at);
+
+        // And the settlement was recorded.
+        $this->assertDatabaseHas('ncm_cod_transfers', [
+            'company_id' => $this->company->id,
+            'cod_id' => 'COD811485',
+        ]);
+    }
+
+    /**
      * The whole point of the settlement feed: a COD transfer's export lists the
      * orders it paid for, and those orders move out of pending into released
      * with the settlement date attached — which is what the COD-cashout
