@@ -70,11 +70,11 @@ return [
         // env var stays as a kill switch for stopping all outbound NCM traffic.
         'live_sync' => env('NCM_LIVE_SYNC_ENABLED', true),
 
-        // Hourly scheduled pull. Deliberately still OFF by default: each run
-        // re-pulls a 30-day window, so turning it on before a token is known
-        // good would just fail hourly against NCM. Switch it on once Test
-        // Connection passes.
-        'schedule_enabled' => env('NCM_SCHEDULE_ENABLED', false),
+        // Hourly scheduled pull. Now ON by default: it was held off while the
+        // contract was unproven, and the portal feeds have since been read
+        // against the live account. Each run re-pulls a lookback window and
+        // refreshes the COD position; set false to leave sync manual-only.
+        'schedule_enabled' => env('NCM_SCHEDULE_ENABLED', true),
 
         // How far back each scheduled run re-pulls. NCM settles COD in
         // batches days after delivery, so a same-day window would miss the
