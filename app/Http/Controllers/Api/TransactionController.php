@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use Illuminate\Support\Facades\DB;
 use App\Models\Transaction;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
@@ -216,6 +217,89 @@ class TransactionController extends Controller
             'Approved by' => $request->user()->name ?? $request->user()->email,
         ], '#22c55e');
         return response()->json($txn->fresh());
+    }
+
+    /**
+     * Approve many entries in one request.
+     *
+     * The page used to fire one PUT per entry through Promise.all. With a
+     * write limit of 60/min and companies carrying hundreds of pending rows,
+     * most of the burst came back 429 and the user was left half-approved with
+     * "some approvals failed" — the worst possible outcome for an approval
+     * action, because the books end up in a state nobody chose.
+     *
+     * One request, one transaction: either the batch lands or it doesn't.
+     */
+    public function batchApprove(Request $request, $companyId)
+    {
+        if (!$request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$request->user()->canApprove()) {
+            return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
+        }
+
+        $validated = $request->validate([
+            'ids' => 'required|array|min:1|max:500',
+            'ids.*' => 'required|string',
+        ]);
+
+        $transactions = Transaction::where('company_id', $companyId)
+            ->whereIn('id', $validated['ids'])
+            ->where(function ($q) {
+                // Approving an already-approved row would rewrite its approver
+                // and timestamp, and log a second approval that never happened.
+                $q->whereNull('status')->orWhere('status', 'pending');
+            })
+            ->with('category')
+            ->get();
+
+        if ($transactions->isEmpty()) {
+            return response()->json(['approved' => 0, 'message' => 'Nothing pending to approve.']);
+        }
+
+        // Per-type feature check, matching batchDelete: a user allowed to
+        // approve income is not automatically allowed to approve expenses.
+        foreach (['income' => 'income', 'expense' => 'expense'] as $type => $feature) {
+            $has = $transactions->contains(fn ($t) => $type === 'income' ? $t->type === 'income' : $t->type !== 'income');
+            if ($has && !$request->user()->hasFeatureAccess($companyId, $feature, 'approve')) {
+                return response()->json([
+                    'message' => "You do not have permission to approve {$type} entries.",
+                ], 403);
+            }
+        }
+
+        $now = now();
+        $userId = $request->user()->id;
+
+        DB::transaction(function () use ($transactions, $now, $userId) {
+            foreach ($transactions as $txn) {
+                $txn->updateQuietly([
+                    'status' => 'approved',
+                    'approved_by' => $userId,
+                    'approved_at' => $now,
+                ]);
+                $txn->writeEntryLog('approved');
+            }
+        });
+
+        // One Slack message for the batch rather than one per entry — the old
+        // path would have posted a hundred notifications.
+        app(SlackNotifier::class)->notifyForCompanyId(
+            $companyId,
+            SlackNotifier::MODULE_TRANSACTIONS,
+            $transactions->count().' entries approved',
+            [
+                'Total' => number_format((float) $transactions->sum('amount'), 2),
+                'Approved by' => $request->user()->name ?? $request->user()->email,
+            ],
+            '#22c55e',
+        );
+
+        return response()->json([
+            'approved' => $transactions->count(),
+            'ids' => $transactions->pluck('id'),
+        ]);
     }
 
     public function reject(Request $request, $companyId, $id)

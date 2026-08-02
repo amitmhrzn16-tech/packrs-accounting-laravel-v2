@@ -220,7 +220,12 @@ export default function TypedTransactionsPage({ type }: Props) {
       const [txRows, catRows, staffRows, assetRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, params),
         fetchAllPages<any>(`/companies/${companyId}/categories`, { type }),
-        fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[]),
+        // Staff sits behind the payroll module; requesting it for a company
+        // that has it off is a guaranteed 404 the browser logs regardless of
+        // the catch. Skip rather than fire-and-swallow.
+        can('staff', 'view')
+          ? fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
         // Vehicle tagging is expense-only; the fixed_assets module may be off,
         // in which case the call 403s and the select simply doesn't render.
         type === 'expense'
@@ -399,15 +404,18 @@ export default function TypedTransactionsPage({ type }: Props) {
       return;
     }
     try {
-      await Promise.all(
-        pending.map((t) =>
-          api.put(`/companies/${companyId}/transactions/${t.id}`, { status: 'approved' })
-        )
-      );
-      toast.success(`${pending.length} entries approved`);
+      // One request, not one per entry. Firing a PUT per row through
+      // Promise.all sent hundreds of concurrent writes at a 60/min limit, so
+      // most came back 429 and the books were left half-approved — the worst
+      // outcome for an approval, because nobody chose the resulting state.
+      const res = await api.post(`/companies/${companyId}/transactions/batch-approve`, {
+        ids: pending.map((t) => t.id),
+      });
+      const approved = res.data?.approved ?? pending.length;
+      toast.success(`${approved} ${approved === 1 ? 'entry' : 'entries'} approved`);
       await loadData();
-    } catch {
-      toast.error('Some approvals failed — refresh to see status');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Approval failed — nothing was changed');
       await loadData();
     }
   }
