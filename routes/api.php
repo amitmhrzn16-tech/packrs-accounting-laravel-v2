@@ -329,6 +329,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/transactions/{id}', [TransactionController::class, 'update']);
                 Route::delete('/transactions/{id}', [TransactionController::class, 'destroy']);
                 Route::post('/transactions/batch-delete', [TransactionController::class, 'batchDelete']);
+                // One request instead of one PUT per entry: a bulk approve of a
+                // few hundred rows used to blow through the write rate limit.
+                Route::post('/transactions/batch-approve', [TransactionController::class, 'batchApprove']);
                 Route::post('/transactions/{id}/approve', [TransactionController::class, 'approve']);
                 Route::post('/transactions/{id}/reject', [TransactionController::class, 'reject']);
                 Route::post('/categories', [CategoryController::class, 'store']);
