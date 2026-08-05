@@ -226,9 +226,10 @@ export default function TypedTransactionsPage({ type }: Props) {
         can('staff', 'view')
           ? fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[])
           : Promise.resolve([] as any[]),
-        // Vehicle tagging is expense-only; the fixed_assets module may be off,
-        // in which case the call 403s and the select simply doesn't render.
-        type === 'expense'
+        // Vehicle tagging is expense-only, and fixed_assets is opt-in — with it
+        // off the call 404s, which the browser logs whether or not the catch
+        // swallows it. Guarded like staff above rather than fired and ignored.
+        type === 'expense' && can('fixed_assets', 'view')
           ? fetchAllPages<any>(`/companies/${companyId}/fixed-assets`).catch(() => [] as any[])
           : Promise.resolve([] as any[]),
       ]);
