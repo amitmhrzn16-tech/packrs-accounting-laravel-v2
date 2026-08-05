@@ -57,6 +57,14 @@ class TransactionBatchApproveTest extends TestCase
         $this->base = "/api/companies/{$this->company->id}";
     }
 
+    private function category(): \App\Models\Category
+    {
+        return \App\Models\Category::firstOrCreate(
+            ['company_id' => $this->company->id, 'name' => 'Fuel', 'type' => 'expense'],
+            ['created_by_id' => $this->user->id],
+        );
+    }
+
     private function txn(string $status = 'pending', string $type = 'expense'): Transaction
     {
         return Transaction::create([
@@ -130,6 +138,52 @@ class TransactionBatchApproveTest extends TestCase
             ->assertJsonPath('approved', 0);
 
         $this->assertSame('pending', $foreign->fresh()->status);
+    }
+
+    /**
+     * staff_id used an unscoped `exists:staff,id`, so an id belonging to
+     * another company validated and the entry got tied to someone who doesn't
+     * work there. vehicle_id already scoped to the company; this now matches.
+     */
+    public function test_a_staff_id_from_another_company_is_rejected(): void
+    {
+        $other = Company::create([
+            'name' => 'Other Co',
+            'base_currency_id' => Currency::where('code', 'NPR')->value('id'),
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4,
+            'created_by_id' => $this->user->id,
+        ]);
+        $foreignStaff = \App\Models\Staff::create([
+            'company_id' => $other->id, 'name' => 'Not Ours',
+            'position' => 'rider', 'is_active' => true, 'created_by' => $this->user->id,
+        ]);
+
+        $this->postJson("{$this->base}/transactions", [
+            'type' => 'expense', 'amount' => 100, 'date' => '2026-07-01',
+            'category_id' => $this->category()->id, 'particulars' => 'x',
+            'staff_id' => $foreignStaff->id,
+        ])->assertStatus(422)->assertJsonValidationErrors('staff_id');
+    }
+
+    /** A rider from this company still attaches. */
+    public function test_a_staff_id_from_this_company_is_accepted(): void
+    {
+        $ours = \App\Models\Staff::create([
+            'company_id' => $this->company->id, 'name' => 'Our Rider',
+            'position' => 'rider', 'is_active' => true, 'created_by' => $this->user->id,
+        ]);
+
+        $res = $this->postJson("{$this->base}/transactions", [
+            'type' => 'expense', 'amount' => 100, 'date' => '2026-07-01',
+            'category_id' => $this->category()->id, 'particulars' => 'fuel',
+            'staff_id' => $ours->id,
+        ]);
+
+        $res->assertSuccessful();
+        $this->assertDatabaseHas('transactions', [
+            'company_id' => $this->company->id,
+            'staff_id' => $ours->id,
+        ]);
     }
 
     public function test_ids_are_required(): void

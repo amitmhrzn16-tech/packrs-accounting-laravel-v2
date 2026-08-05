@@ -1043,9 +1043,23 @@ export default function TypedTransactionsPage({ type }: Props) {
                   ...staffList.map((s) => ({ value: String(s.id), label: s.name })),
                 ]}
               />
-              <p className="text-xs text-muted-foreground">
-                Tag this entry to a rider so it shows up on their activity in Staff &amp; Riders.
-              </p>
+              {/* An empty picker with no explanation reads as a broken field.
+                  The two reasons are different problems with different fixes,
+                  so they say so rather than both showing an empty list. */}
+              {staffList.length > 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Tag this entry to a rider so it shows up on their activity in Staff &amp; Riders.
+                </p>
+              ) : can('staff', 'view') ? (
+                <p className="text-xs text-muted-foreground">
+                  No staff or riders on this company yet — add them under Staff &amp; Riders first.
+                </p>
+              ) : (
+                <p className="text-xs text-amber-600">
+                  Staff &amp; Riders is switched off for this company, so there is nobody to tag.
+                  Turn it on in Settings → Modules.
+                </p>
+              )}
             </div>
             {type === 'expense' && vehicleList.length > 0 && (
               <div className="space-y-2">

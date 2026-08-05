@@ -107,7 +107,10 @@ class TransactionController extends Controller
             'attachment_url' => 'nullable|url',
             'bank_account_id' => 'nullable|string',
             'status' => 'nullable|string',
-            'staff_id' => 'nullable|string|exists:staff,id',
+            // Scoped to the company, as vehicle_id already was: an unscoped
+            // exists rule accepts a staff id from any other company and ties
+            // the entry to someone who doesn't work here.
+            'staff_id' => ['nullable', 'string', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
             'vehicle_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('fixed_assets', 'id')->where('company_id', $companyId)],
         ]);
 
@@ -158,7 +161,7 @@ class TransactionController extends Controller
             'attachment_url' => 'sometimes|nullable|url',
             'bank_account_id' => 'sometimes|nullable|string',
             'status' => 'sometimes|string',
-            'staff_id' => 'sometimes|nullable|string|exists:staff,id',
+            'staff_id' => ['sometimes', 'nullable', 'string', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
             'vehicle_id' => ['sometimes', 'nullable', 'integer', \Illuminate\Validation\Rule::exists('fixed_assets', 'id')->where('company_id', $companyId)],
         ]);
 
