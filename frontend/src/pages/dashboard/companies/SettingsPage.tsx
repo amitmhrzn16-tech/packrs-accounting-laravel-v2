@@ -2057,6 +2057,9 @@ function bankLabel(b?: BankAccountOption | null): string {
 }
 
 function PaymentMethodsTab({ companyId }: { companyId: string }) {
+  // Bank accounts sit behind the banking module; this tab is reachable
+  // regardless, so the fetch has to be conditional or it 404s on every load.
+  const { has: hasFeature } = useCompanyFeatures(companyId);
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<PaymentMethodRow[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
@@ -2076,7 +2079,11 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
       setLoading(true);
       const [pmRes, baRes] = await Promise.all([
         api.get(`/companies/${companyId}/payment-methods`),
-        api.get(`/companies/${companyId}/bank-accounts`).catch(() => ({ data: [] })),
+        // Banking is opt-in; Settings is always reachable, so without this the
+        // page 404s on every load for a company that doesn't use banking.
+        hasFeature('banking') || hasFeature('bank_recon')
+          ? api.get(`/companies/${companyId}/bank-accounts`).catch(() => ({ data: [] }))
+          : Promise.resolve({ data: [] }),
       ]);
       const p = pmRes.data?.data ?? pmRes.data;
       setRows(Array.isArray(p) ? p : []);
