@@ -49,6 +49,7 @@ import AttendanceChangeRequestsPage from '@/pages/dashboard/companies/Attendance
 import HrReportsPage from '@/pages/dashboard/companies/HrReportsPage';
 import FixedAssetsPage from '@/pages/dashboard/companies/FixedAssetsPage';
 import InventoryPage from '@/pages/dashboard/companies/InventoryPage';
+import ExchangeOrdersPage from '@/pages/dashboard/companies/ExchangeOrdersPage';
 import DeletedEntriesPage from '@/pages/dashboard/companies/DeletedEntriesPage';
 
 // Rider portal
@@ -58,6 +59,7 @@ import RiderCollectionsPage from '@/pages/rider/RiderCollectionsPage';
 import RiderLeavesPage from '@/pages/rider/RiderLeavesPage';
 import RiderComplaintsPage from '@/pages/rider/RiderComplaintsPage';
 import RiderAttendancePage from '@/pages/rider/RiderAttendancePage';
+import RiderExchangeOrdersPage from '@/pages/rider/RiderExchangeOrdersPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -134,6 +136,7 @@ export default function App() {
           <Route path="companies/:companyId/hr-reports" element={<HrReportsPage />} />
           <Route path="companies/:companyId/assets" element={<FixedAssetsPage />} />
           <Route path="companies/:companyId/inventory" element={<InventoryPage />} />
+          <Route path="companies/:companyId/exchange-orders" element={<ExchangeOrdersPage />} />
           <Route path="companies/:companyId/deleted-entries" element={<DeletedEntriesPage />} />
         </Route>
 
@@ -144,6 +147,7 @@ export default function App() {
           <Route path="leaves" element={<RiderLeavesPage />} />
           <Route path="attendance" element={<RiderAttendancePage />} />
           <Route path="complaints" element={<RiderComplaintsPage />} />
+          <Route path="exchange-orders" element={<RiderExchangeOrdersPage />} />
         </Route>
 
         <Route path="/" element={<Navigate to="/dashboard" replace />} />

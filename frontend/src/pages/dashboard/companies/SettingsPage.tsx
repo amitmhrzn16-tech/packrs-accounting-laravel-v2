@@ -726,6 +726,7 @@ const COMPANY_MODULE_LABELS: Record<string, string> = {
   cash_reconciliation: 'Cash Reconciliation',
   reports: 'Reports',
   dms_sync: 'DMS Sync',
+  exchange_orders: 'Exchange Orders',
   // Admin-only sidebar entries.
   complaints: 'Complaints',
   audit_log: 'Audit Log',
@@ -759,6 +760,7 @@ const COMPANY_MODULE_DESCRIPTIONS: Record<string, string> = {
   cash_reconciliation: 'Count cash on hand against the ledger.',
   reports: 'Reports, P&L, logistics reports, and the attachments library.',
   dms_sync: 'Pull parcel data from the delivery management system.',
+  exchange_orders: 'Exchanges riders log in the field, verified by the office.',
   complaints: 'Complaints lodged by staff and riders. Admins only.',
   audit_log: 'The company-wide entry history page. Admins only. Per-entry history stays available either way.',
   deleted_entries: 'Deleted-entry audit view and restore. Admins only.',
@@ -783,7 +785,7 @@ const MODULE_GROUPS: { title: string; hint: string; keys: string[] }[] = [
   {
     title: 'Operations',
     hint: 'Logistics and partner-facing modules.',
-    keys: ['vendors', 'cod_cashout', 'dms_sync'],
+    keys: ['vendors', 'cod_cashout', 'exchange_orders', 'dms_sync'],
   },
   {
     title: 'Banking & reconciliation',

@@ -129,6 +129,8 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     Route::post('/rider/leave-requests', [LeaveRequestController::class, 'riderStore']);
     Route::get('/rider/complaints', [ComplaintController::class, 'riderIndex']);
     Route::post('/rider/complaints', [ComplaintController::class, 'riderStore']);
+    Route::get('/rider/exchange-orders', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'riderIndex']);
+    Route::post('/rider/exchange-orders', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'riderStore']);
 
     // Rider-self read-only views of admin-recorded entries.
     Route::get('/rider/daily-cash', [RiderSelfController::class, 'dailyCash']);
@@ -238,6 +240,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             // === Accounting / General Ledger ===
             Route::middleware('throttle:api-read')->group(function () {
                 Route::get('/attachments/library', [\App\Http\Controllers\Api\AttachmentLibraryController::class, 'index']);
+                // Exchange orders: riders log them in the field, the office verifies.
+                Route::get('/exchange-orders', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'index'])
+                    ->middleware('feature:exchange_orders,view');
                 Route::get('/accounts', [AccountController::class, 'index']);
                 Route::get('/accounts/tree', [AccountController::class, 'tree']);
                 Route::get('/accounts/{accountId}', [AccountController::class, 'show']);
@@ -332,6 +337,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // One request instead of one PUT per entry: a bulk approve of a
                 // few hundred rows used to blow through the write rate limit.
                 Route::post('/transactions/batch-approve', [TransactionController::class, 'batchApprove']);
+                Route::post('/exchange-orders/{id}/verify', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'verify'])
+                    ->middleware('feature:exchange_orders,approve');
+                Route::post('/exchange-orders/{id}/reject', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'reject'])
+                    ->middleware('feature:exchange_orders,approve');
                 Route::post('/transactions/{id}/approve', [TransactionController::class, 'approve']);
                 Route::post('/transactions/{id}/reject', [TransactionController::class, 'reject']);
                 Route::post('/categories', [CategoryController::class, 'store']);
