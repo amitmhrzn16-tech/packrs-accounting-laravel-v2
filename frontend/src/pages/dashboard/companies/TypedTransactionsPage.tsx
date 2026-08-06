@@ -85,7 +85,7 @@ export default function TypedTransactionsPage({ type }: Props) {
   const { companyId } = useParams<{ companyId: string }>();
   const moduleKey = type === 'income' ? 'income' : 'expenses';
   const { labelFor: pmLabel } = usePaymentMethods(companyId);
-  const { can } = useCompanyFeatures(companyId);
+  const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
   const canAdd = can(moduleKey, 'add');
   const canEdit = can(moduleKey, 'edit');
   const canDelete = can(moduleKey, 'delete');
@@ -205,8 +205,13 @@ export default function TypedTransactionsPage({ type }: Props) {
   }
 
   useEffect(() => {
+    // Wait for /my-features. can() answers false while it is still loading, so
+    // running this first made the feature-guarded fetches below skip
+    // permanently — the staff picker came up empty on companies that have
+    // sixty riders, and then claimed none existed.
+    if (featuresLoading) return;
     loadData();
-  }, [companyId, type, debouncedSearch, staffFilter, categoryFilter, startDate, endDate]);
+  }, [companyId, type, debouncedSearch, staffFilter, categoryFilter, startDate, endDate, featuresLoading]);
 
   async function loadData() {
     try {

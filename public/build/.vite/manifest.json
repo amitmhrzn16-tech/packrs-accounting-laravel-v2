@@ -1,6 +1,6 @@
 {
-  "_heic2any-Blezo2tV.js": {
-    "file": "assets/heic2any-Blezo2tV.js",
+  "_heic2any-C8B8vVEq.js": {
+    "file": "assets/heic2any-C8B8vVEq.js",
     "name": "heic2any",
     "isDynamicEntry": true,
     "imports": [
@@ -8,12 +8,12 @@
     ]
   },
   "index.html": {
-    "file": "assets/index-BZCDYJXB.js",
+    "file": "assets/index-BP39RAsg.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "dynamicImports": [
-      "_heic2any-Blezo2tV.js"
+      "_heic2any-C8B8vVEq.js"
     ],
     "css": [
       "assets/index-BCduAy7D.css"
