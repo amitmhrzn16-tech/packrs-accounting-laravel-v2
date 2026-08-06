@@ -1,6 +1,6 @@
 {
-  "_heic2any-AAKnI4zK.js": {
-    "file": "assets/heic2any-AAKnI4zK.js",
+  "_heic2any-Cmjc2P9y.js": {
+    "file": "assets/heic2any-Cmjc2P9y.js",
     "name": "heic2any",
     "isDynamicEntry": true,
     "imports": [
@@ -8,12 +8,12 @@
     ]
   },
   "index.html": {
-    "file": "assets/index-qJWgF7vm.js",
+    "file": "assets/index-BOyf8SjJ.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "dynamicImports": [
-      "_heic2any-AAKnI4zK.js"
+      "_heic2any-Cmjc2P9y.js"
     ],
     "css": [
       "assets/index-CauTgGq3.css"

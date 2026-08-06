@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
+import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 interface ExchangeOrder {
@@ -28,10 +29,19 @@ interface ExchangeOrder {
   attachments?: Array<{ id: number | string; original_name?: string }>;
 }
 
+interface VendorOption {
+  id: string;
+  name: string;
+}
+
+/** Picking this reveals a free-text field for a vendor not yet on file. */
+const OTHER_VENDOR = '__other__';
+
 const emptyForm = {
   customer_name: '',
   customer_phone: '',
   customer_address: '',
+  vendor_id: '',
   vendor_name: '',
   notes: '',
 };
@@ -57,13 +67,25 @@ export default function RiderExchangeOrdersPage() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [lastCode, setLastCode] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
 
   useEffect(() => {
     load();
+    loadVendors();
   }, []);
+
+  async function loadVendors() {
+    try {
+      const res = await api.get('/rider/vendors');
+      setVendors(res.data?.data ?? []);
+    } catch {
+      // Not fatal — the vendor can still be typed in.
+      setVendors([]);
+    }
+  }
 
   async function load() {
     try {
@@ -80,19 +102,27 @@ export default function RiderExchangeOrdersPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
+    const vendorChosen = form.vendor_id && form.vendor_id !== OTHER_VENDOR;
     if (!form.customer_name.trim() || !form.customer_phone.trim()
-      || !form.customer_address.trim() || !form.vendor_name.trim()) {
+      || !form.customer_address.trim() || (!vendorChosen && !form.vendor_name.trim())) {
       toast.error('Customer name, phone, address and vendor are all required');
       return;
     }
 
     try {
       setSaving(true);
+      const picked = form.vendor_id && form.vendor_id !== OTHER_VENDOR
+        ? vendors.find((v) => v.id === form.vendor_id)
+        : null;
+
       const res = await api.post('/rider/exchange-orders', {
         customer_name: form.customer_name.trim(),
         customer_phone: form.customer_phone.trim(),
         customer_address: form.customer_address.trim(),
-        vendor_name: form.vendor_name.trim(),
+        vendor_id: picked ? picked.id : null,
+        // The server re-reads the name from the id when one was picked; this is
+        // what gets stored when the rider typed a vendor instead.
+        vendor_name: picked ? picked.name : form.vendor_name.trim(),
         notes: form.notes.trim() || null,
       });
 
@@ -261,13 +291,27 @@ export default function RiderExchangeOrdersPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="exo-vendor">Vendor name *</Label>
-              <Input
-                id="exo-vendor"
-                value={form.vendor_name}
-                onChange={(e) => setForm({ ...form, vendor_name: e.target.value })}
-                required
+              <Label>Vendor *</Label>
+              <Combobox
+                value={form.vendor_id || (vendors.length === 0 ? OTHER_VENDOR : '')}
+                onChange={(v) => setForm({ ...form, vendor_id: v, vendor_name: '' })}
+                placeholder="Search vendors…"
+                emptyText="No vendor found"
+                options={[
+                  ...vendors.map((v) => ({ value: v.id, label: v.name })),
+                  { value: OTHER_VENDOR, label: '— Vendor not listed —' },
+                ]}
               />
+              {/* Falls back to typing: a rider may be collecting for a vendor
+                  that isn't on file yet, and some companies have no vendor
+                  records at all — a picker alone would block them entirely. */}
+              {(form.vendor_id === OTHER_VENDOR || vendors.length === 0) && (
+                <Input
+                  placeholder="Type the vendor name"
+                  value={form.vendor_name}
+                  onChange={(e) => setForm({ ...form, vendor_name: e.target.value })}
+                />
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="exo-notes">Notes</Label>

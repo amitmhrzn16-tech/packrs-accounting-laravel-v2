@@ -131,6 +131,7 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     Route::post('/rider/complaints', [ComplaintController::class, 'riderStore']);
     Route::get('/rider/exchange-orders', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'riderIndex']);
     Route::post('/rider/exchange-orders', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'riderStore']);
+    Route::get('/rider/vendors', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'riderVendors']);
 
     // Rider-self read-only views of admin-recorded entries.
     Route::get('/rider/daily-cash', [RiderSelfController::class, 'dailyCash']);
