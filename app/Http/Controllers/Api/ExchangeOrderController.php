@@ -116,6 +116,10 @@ class ExchangeOrderController extends Controller
             'search' => ['nullable', 'string', 'max:100'],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],
+            'staff_id' => ['nullable', 'string'],
+            // By name, not id: an entry whose vendor wasn't on file has a name
+            // and no link, and those still need to be filterable.
+            'vendor' => ['nullable', 'string', 'max:255'],
         ]);
 
         $orders = ExchangeOrder::where('company_id', $companyId)
@@ -123,6 +127,8 @@ class ExchangeOrderController extends Controller
             ->when($validated['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
             ->when($validated['from'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
             ->when($validated['to'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '<=', $v))
+            ->when($validated['staff_id'] ?? null, fn ($q, $v) => $q->where('staff_id', $v))
+            ->when($validated['vendor'] ?? null, fn ($q, $v) => $q->where('vendor_name', $v))
             ->when($validated['search'] ?? null, fn ($q, $v) => $q->where(fn ($w) => $w
                 ->where('code', 'like', "%{$v}%")
                 ->orWhere('customer_name', 'like', "%{$v}%")
@@ -132,6 +138,39 @@ class ExchangeOrderController extends Controller
             ->paginate((int) $request->query('per_page', 25));
 
         return response()->json($this->withAttachments($orders));
+    }
+
+    /**
+     * The vendors and riders that actually appear in this company's entries.
+     *
+     * Derived from the entries rather than read from the vendor and staff
+     * endpoints: those sit behind their own modules, which several companies
+     * have switched off, and a filter listing 686 vendors when only four have
+     * ever been used is worse than one listing the four.
+     */
+    public function filterOptions(string $companyId): JsonResponse
+    {
+        Company::findOrFail($companyId);
+
+        $vendors = ExchangeOrder::where('company_id', $companyId)
+            ->whereNotNull('vendor_name')
+            ->distinct()
+            ->orderBy('vendor_name')
+            ->pluck('vendor_name')
+            ->values();
+
+        $riders = ExchangeOrder::where('company_id', $companyId)
+            ->whereNotNull('staff_id')
+            ->with('staff:id,name')
+            ->get(['staff_id'])
+            ->pluck('staff')
+            ->filter()
+            ->unique('id')
+            ->sortBy('name')
+            ->map(fn ($s) => ['id' => $s->id, 'name' => $s->name])
+            ->values();
+
+        return response()->json(['vendors' => $vendors, 'riders' => $riders]);
     }
 
     public function verify(Request $request, string $companyId, string $id): JsonResponse

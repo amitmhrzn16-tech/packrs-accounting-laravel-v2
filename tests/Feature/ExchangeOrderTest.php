@@ -305,6 +305,79 @@ class ExchangeOrderTest extends TestCase
         );
     }
 
+    public function test_entries_can_be_filtered_by_vendor_rider_and_date(): void
+    {
+        $otherRider = Staff::create([
+            'company_id' => $this->company->id, 'name' => 'Shyam Rider',
+            'position' => 'rider', 'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+
+        $mine = ExchangeOrder::create($this->payload(['vendor_name' => 'Shoesmandu']) + [
+            'company_id' => $this->company->id, 'staff_id' => $this->rider->id,
+            'code' => 'EXO-VENDOR01', 'status' => 'pending',
+        ]);
+        $mine->forceFill(['created_at' => '2026-07-10 10:00:00'])->save();
+
+        $theirs = ExchangeOrder::create($this->payload(['vendor_name' => 'Zurifemme']) + [
+            'company_id' => $this->company->id, 'staff_id' => $otherRider->id,
+            'code' => 'EXO-VENDOR02', 'status' => 'pending',
+        ]);
+        $theirs->forceFill(['created_at' => '2026-08-01 10:00:00'])->save();
+
+        Sanctum::actingAs($this->admin);
+
+        // Vendor — by name, so entries whose vendor wasn't on file still filter.
+        $byVendor = $this->getJson("{$this->base}/exchange-orders?vendor=Shoesmandu")->json('data');
+        $this->assertCount(1, $byVendor);
+        $this->assertSame('EXO-VENDOR01', $byVendor[0]['code']);
+
+        // Rider
+        $byRider = $this->getJson("{$this->base}/exchange-orders?staff_id={$otherRider->id}")->json('data');
+        $this->assertCount(1, $byRider);
+        $this->assertSame('EXO-VENDOR02', $byRider[0]['code']);
+
+        // Date range
+        $byDate = $this->getJson("{$this->base}/exchange-orders?from=2026-07-01&to=2026-07-31")->json('data');
+        $this->assertCount(1, $byDate);
+        $this->assertSame('EXO-VENDOR01', $byDate[0]['code']);
+
+        // Combined, matching nothing
+        $this->assertCount(0, $this->getJson(
+            "{$this->base}/exchange-orders?vendor=Shoesmandu&staff_id={$otherRider->id}"
+        )->json('data'));
+    }
+
+    /**
+     * Filter options come from the entries, not the vendor and staff modules —
+     * those are switched off on several companies, and listing 686 vendors when
+     * four have been used would be worse than listing the four.
+     */
+    public function test_filter_options_list_only_what_has_been_used(): void
+    {
+        $unusedVendor = \App\Models\Vendor::create([
+            'company_id' => $this->company->id, 'name' => 'Never Used Vendor',
+            'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+
+        ExchangeOrder::create($this->payload(['vendor_name' => 'Shoesmandu']) + [
+            'company_id' => $this->company->id, 'staff_id' => $this->rider->id,
+            'code' => 'EXO-OPTIONS1', 'status' => 'pending',
+        ]);
+
+        Sanctum::actingAs($this->admin);
+
+        $res = $this->getJson("{$this->base}/exchange-orders/filters");
+        $res->assertOk();
+
+        $this->assertSame(['Shoesmandu'], $res->json('vendors'));
+        $this->assertSame($unusedVendor->name, 'Never Used Vendor');
+        $this->assertNotContains('Never Used Vendor', $res->json('vendors'));
+
+        $riders = collect($res->json('riders'));
+        $this->assertCount(1, $riders);
+        $this->assertSame('Ram Rider', $riders[0]['name']);
+    }
+
     /** The company view is gated by the module like every other feature. */
     public function test_the_list_is_gated_by_the_module(): void
     {
