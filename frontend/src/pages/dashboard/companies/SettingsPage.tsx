@@ -2059,7 +2059,7 @@ function bankLabel(b?: BankAccountOption | null): string {
 function PaymentMethodsTab({ companyId }: { companyId: string }) {
   // Bank accounts sit behind the banking module; this tab is reachable
   // regardless, so the fetch has to be conditional or it 404s on every load.
-  const { has: hasFeature } = useCompanyFeatures(companyId);
+  const { has: hasFeature, loading: featuresLoading } = useCompanyFeatures(companyId);
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<PaymentMethodRow[]>([]);
   const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
@@ -2071,8 +2071,12 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
   const [editForm, setEditForm] = useState({ label: '', opening_balance: '0', is_active: true, bank_account_id: '' });
 
   useEffect(() => {
+    // Same race as the transactions page: hasFeature answers false until
+    // /my-features resolves, so loading first would skip the bank-account
+    // fetch for companies that do have banking.
+    if (featuresLoading) return;
     load();
-  }, [companyId]);
+  }, [companyId, featuresLoading]);
 
   async function load() {
     try {
