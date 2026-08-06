@@ -59,6 +59,7 @@ class CompanyModule extends Model
         'cash_reconciliation',
         'reports',
         'dms_sync',
+        'exchange_orders',
         'ncm',
     ];
 

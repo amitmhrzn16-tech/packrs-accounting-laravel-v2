@@ -26,6 +26,7 @@ export const GRANTABLE_FEATURES = [
   'ncm',
   'fixed_assets',
   'inventory',
+  'exchange_orders',
 ] as const;
 
 export const FEATURE_LABELS: Record<string, string> = {
@@ -52,5 +53,6 @@ export const FEATURE_LABELS: Record<string, string> = {
   ncm: 'NCM (Nepal Can Move)',
   fixed_assets: 'Assets',
   inventory: 'Inventory',
+  exchange_orders: 'Exchange Orders',
   settings: 'Settings',
 };

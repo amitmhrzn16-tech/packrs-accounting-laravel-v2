@@ -36,6 +36,7 @@ class CompanyFeature
         'ncm',
         'fixed_assets',
         'inventory',
+        'exchange_orders',
     ];
 
     public const LABELS = [
@@ -62,6 +63,7 @@ class CompanyFeature
         'ncm' => 'NCM (Nepal Can Move)',
         'fixed_assets' => 'Assets',
         'inventory' => 'Inventory',
+        'exchange_orders' => 'Exchange Orders',
         'settings' => 'Settings',
     ];
 

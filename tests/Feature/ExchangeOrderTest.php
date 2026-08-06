@@ -1,0 +1,240 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Company;
+use App\Models\CompanyUser;
+use App\Models\Currency;
+use App\Models\ExchangeOrder;
+use App\Models\Staff;
+use App\Models\User;
+use App\Services\Accounting\CompanyProvisioningService;
+use Database\Seeders\CurrencySeeder;
+use Database\Seeders\PermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+/**
+ * Exchange orders: a rider logs one in the field, the office verifies it.
+ */
+class ExchangeOrderTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Company $company;
+    private User $admin;
+    private Staff $rider;
+    private string $base;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed([CurrencySeeder::class, PermissionSeeder::class]);
+
+        $this->admin = User::create([
+            'name' => 'Admin', 'email' => 'exo-admin@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'super_admin', 'password_changed_at' => now(),
+        ]);
+        $this->company = Company::create([
+            'name' => 'Exchange Co',
+            'base_currency_id' => Currency::where('code', 'NPR')->value('id'),
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4,
+            'created_by_id' => $this->admin->id,
+        ]);
+
+        app()->instance('currentCompany', $this->company);
+        setPermissionsTeamId($this->company->id);
+        app(CompanyProvisioningService::class)->provision($this->company, 'logistics', [], $this->admin);
+        $this->admin->assignRole('Owner');
+        CompanyUser::create([
+            'company_id' => $this->company->id, 'user_id' => $this->admin->id, 'role' => 'company_admin',
+        ]);
+
+        $this->rider = Staff::create([
+            'company_id' => $this->company->id, 'name' => 'Ram Rider',
+            'position' => 'rider', 'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+
+        $this->base = "/api/companies/{$this->company->id}";
+    }
+
+    private function payload(array $overrides = []): array
+    {
+        return array_merge([
+            'customer_name' => 'Sita Sharma',
+            'customer_phone' => '9800000000',
+            'customer_address' => 'Baneshwor, Kathmandu',
+            'vendor_name' => 'Shoesmandu',
+            'notes' => 'Wrong size, exchanging for L',
+        ], $overrides);
+    }
+
+    public function test_a_rider_logs_an_exchange_and_gets_a_code_back(): void
+    {
+        Sanctum::actingAs($this->rider, ['*'], 'staff');
+
+        $res = $this->postJson('/api/rider/exchange-orders', $this->payload());
+
+        $res->assertStatus(201);
+        $this->assertSame('pending', $res->json('status'));
+        // Quotable to the customer immediately, without waiting for verification.
+        $this->assertMatchesRegularExpression('/^EXO-[2-9A-HJ-NP-TV-Z]{8}$/', $res->json('code'));
+        $this->assertSame($this->company->id, $res->json('company_id'));
+        $this->assertSame($this->rider->id, $res->json('staff_id'));
+    }
+
+    /** Codes are read aloud and handwritten, so ambiguous glyphs are excluded. */
+    public function test_codes_avoid_confusable_characters_and_do_not_collide(): void
+    {
+        Sanctum::actingAs($this->rider, ['*'], 'staff');
+
+        $codes = [];
+        for ($i = 0; $i < 25; $i++) {
+            $codes[] = $this->postJson('/api/rider/exchange-orders', $this->payload())->json('code');
+        }
+
+        $this->assertCount(25, array_unique($codes));
+        foreach ($codes as $code) {
+            $this->assertDoesNotMatchRegularExpression('/[01OILU]/', substr($code, 4));
+        }
+    }
+
+    public function test_required_fields_are_enforced(): void
+    {
+        Sanctum::actingAs($this->rider, ['*'], 'staff');
+
+        $this->postJson('/api/rider/exchange-orders', ['notes' => 'nothing else'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['customer_name', 'customer_phone', 'customer_address', 'vendor_name']);
+    }
+
+    /** A rider sees their own submissions, not a colleague's. */
+    public function test_a_rider_only_sees_their_own_entries(): void
+    {
+        $other = Staff::create([
+            'company_id' => $this->company->id, 'name' => 'Other Rider',
+            'position' => 'rider', 'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+        ExchangeOrder::create($this->payload() + [
+            'company_id' => $this->company->id, 'staff_id' => $other->id,
+            'code' => 'EXO-AAAAAAAA', 'status' => 'pending',
+        ]);
+
+        Sanctum::actingAs($this->rider, ['*'], 'staff');
+        $this->postJson('/api/rider/exchange-orders', $this->payload())->assertStatus(201);
+
+        $rows = $this->getJson('/api/rider/exchange-orders')->json('data');
+        $this->assertCount(1, $rows);
+        $this->assertSame($this->rider->id, $rows[0]['staff_id']);
+    }
+
+    public function test_the_company_sees_entries_and_can_verify_one(): void
+    {
+        Sanctum::actingAs($this->rider, ['*'], 'staff');
+        $code = $this->postJson('/api/rider/exchange-orders', $this->payload())->json('code');
+        $id = ExchangeOrder::where('code', $code)->firstOrFail()->id;
+
+        Sanctum::actingAs($this->admin);
+
+        $list = $this->getJson("{$this->base}/exchange-orders");
+        $list->assertOk();
+        $this->assertSame($code, $list->json('data.0.code'));
+        $this->assertSame('Ram Rider', $list->json('data.0.staff.name'));
+
+        $this->postJson("{$this->base}/exchange-orders/{$id}/verify", ['review_comment' => 'Checked photo'])
+            ->assertOk()
+            ->assertJsonPath('status', 'verified');
+
+        $fresh = ExchangeOrder::find($id);
+        $this->assertSame($this->admin->id, $fresh->verified_by);
+        $this->assertNotNull($fresh->verified_at);
+    }
+
+    public function test_an_entry_can_be_rejected_with_a_reason(): void
+    {
+        $order = ExchangeOrder::create($this->payload() + [
+            'company_id' => $this->company->id, 'staff_id' => $this->rider->id,
+            'code' => 'EXO-BBBBBBBB', 'status' => 'pending',
+        ]);
+
+        Sanctum::actingAs($this->admin);
+
+        $this->postJson("{$this->base}/exchange-orders/{$order->id}/reject", ['review_comment' => 'Photo unreadable'])
+            ->assertOk()
+            ->assertJsonPath('status', 'rejected')
+            ->assertJsonPath('review_comment', 'Photo unreadable');
+    }
+
+    /** Re-verifying would overwrite who checked it and when. */
+    public function test_an_already_reviewed_entry_cannot_be_reviewed_again(): void
+    {
+        $order = ExchangeOrder::create($this->payload() + [
+            'company_id' => $this->company->id, 'staff_id' => $this->rider->id,
+            'code' => 'EXO-CCCCCCCC', 'status' => 'verified',
+            'verified_by' => $this->admin->id, 'verified_at' => now()->subDay(),
+        ]);
+        $originalAt = $order->verified_at;
+
+        Sanctum::actingAs($this->admin);
+
+        $this->postJson("{$this->base}/exchange-orders/{$order->id}/verify")
+            ->assertStatus(422);
+
+        $this->assertEquals($originalAt->timestamp, $order->fresh()->verified_at->timestamp);
+    }
+
+    /** Another company's entry must not be reachable or reviewable. */
+    public function test_another_companys_entry_is_not_reachable(): void
+    {
+        $other = Company::create([
+            'name' => 'Other Co',
+            'base_currency_id' => Currency::where('code', 'NPR')->value('id'),
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4,
+            'created_by_id' => $this->admin->id,
+        ]);
+        $foreign = ExchangeOrder::create($this->payload() + [
+            'company_id' => $other->id, 'staff_id' => null,
+            'code' => 'EXO-DDDDDDDD', 'status' => 'pending',
+        ]);
+
+        Sanctum::actingAs($this->admin);
+
+        $this->postJson("{$this->base}/exchange-orders/{$foreign->id}/verify")->assertNotFound();
+        $this->assertSame('pending', $foreign->fresh()->status);
+    }
+
+    public function test_the_list_can_be_filtered_by_status_and_searched(): void
+    {
+        ExchangeOrder::create($this->payload(['customer_name' => 'Findme Person']) + [
+            'company_id' => $this->company->id, 'staff_id' => $this->rider->id,
+            'code' => 'EXO-EEEEEEEE', 'status' => 'pending',
+        ]);
+        ExchangeOrder::create($this->payload() + [
+            'company_id' => $this->company->id, 'staff_id' => $this->rider->id,
+            'code' => 'EXO-FFFFFFFF', 'status' => 'verified',
+        ]);
+
+        Sanctum::actingAs($this->admin);
+
+        $this->assertCount(1, $this->getJson("{$this->base}/exchange-orders?status=pending")->json('data'));
+        $this->assertSame(
+            'EXO-EEEEEEEE',
+            $this->getJson("{$this->base}/exchange-orders?search=Findme")->json('data.0.code'),
+        );
+    }
+
+    /** The company view is gated by the module like every other feature. */
+    public function test_the_list_is_gated_by_the_module(): void
+    {
+        Sanctum::actingAs($this->admin);
+
+        $this->getJson("{$this->base}/exchange-orders")->assertOk();
+
+        $this->putJson("{$this->base}/modules/exchange_orders", ['enabled' => false])->assertOk();
+
+        $this->getJson("{$this->base}/exchange-orders")->assertNotFound();
+    }
+}

@@ -10,6 +10,7 @@ import {
   CalendarCheck,
   Menu,
   X,
+  RefreshCcw,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -24,6 +25,7 @@ const NAV = [
   { to: '/r/attendance', label: 'Attendance', icon: CalendarCheck },
   { to: '/r/leaves', label: 'Leave Requests', icon: CalendarOff },
   { to: '/r/complaints', label: 'Complaints', icon: MessageSquareWarning },
+  { to: '/r/exchange-orders', label: 'Exchange Orders', icon: RefreshCcw },
 ];
 
 interface AttendanceSummary {
