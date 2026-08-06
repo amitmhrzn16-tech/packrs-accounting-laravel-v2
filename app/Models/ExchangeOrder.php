@@ -30,7 +30,7 @@ class ExchangeOrder extends Model
 
     protected $fillable = [
         'company_id', 'staff_id', 'code',
-        'customer_name', 'customer_phone', 'customer_address', 'vendor_name',
+        'customer_name', 'customer_phone', 'customer_address', 'vendor_name', 'vendor_id',
         'notes', 'status', 'review_comment', 'verified_by', 'verified_at',
     ];
 
@@ -73,6 +73,11 @@ class ExchangeOrder extends Model
     public function staff(): BelongsTo
     {
         return $this->belongsTo(Staff::class);
+    }
+
+    public function vendor(): BelongsTo
+    {
+        return $this->belongsTo(Vendor::class);
     }
 
     public function verifier(): BelongsTo

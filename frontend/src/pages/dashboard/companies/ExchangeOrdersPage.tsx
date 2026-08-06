@@ -29,6 +29,8 @@ interface ExchangeOrder {
   review_comment?: string | null;
   verified_at?: string | null;
   created_at: string;
+  vendor_id?: string | null;
+  vendor?: { id: string; name: string; phone?: string | null; contact_person?: string | null } | null;
   staff?: { id: string; name: string } | null;
   verifier?: { id: string; name: string } | null;
   attachments?: Array<{ id: number | string; original_name?: string }>;
@@ -208,6 +210,13 @@ export default function ExchangeOrdersPage() {
                         <p className="text-xs text-muted-foreground">{o.customer_address}</p>
                         <p className="text-xs text-muted-foreground">
                           Vendor: <span className="font-medium">{o.vendor_name}</span>
+                          {/* Only a linked vendor has contact details worth
+                              showing; a typed one is just a name, and saying
+                              "not on file" tells the office to add it. */}
+                          {o.vendor?.phone && <> · {o.vendor.phone}</>}
+                          {!o.vendor_id && (
+                            <span className="ml-1 text-amber-600">(not on file)</span>
+                          )}
                           {' · '}Logged by {o.staff?.name ?? '—'} on {formatDate(o.created_at)}
                         </p>
                         {o.notes && <p className="text-xs">{o.notes}</p>}

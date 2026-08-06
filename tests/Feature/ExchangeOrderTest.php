@@ -102,6 +102,85 @@ class ExchangeOrderTest extends TestCase
         }
     }
 
+    /** Riders pick from the company's vendor list; the name is taken from it. */
+    public function test_picking_a_vendor_links_it_and_uses_its_name(): void
+    {
+        $vendor = \App\Models\Vendor::create([
+            'company_id' => $this->company->id, 'name' => 'Shoesmandu',
+            'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+
+        Sanctum::actingAs($this->rider, ['*'], 'staff');
+
+        $res = $this->postJson('/api/rider/exchange-orders', $this->payload([
+            'vendor_id' => $vendor->id,
+            // Deliberately disagreeing: the picked vendor's real name must win.
+            'vendor_name' => 'whatever the field said',
+        ]));
+
+        $res->assertStatus(201);
+        $this->assertSame($vendor->id, $res->json('vendor_id'));
+        $this->assertSame('Shoesmandu', $res->json('vendor_name'));
+    }
+
+    /**
+     * Some companies have no vendor records at all, and a rider may collect for
+     * one not yet on file — so a typed name still works, with no link.
+     */
+    public function test_a_typed_vendor_is_accepted_without_a_link(): void
+    {
+        Sanctum::actingAs($this->rider, ['*'], 'staff');
+
+        $res = $this->postJson('/api/rider/exchange-orders', $this->payload([
+            'vendor_name' => 'Brand New Shop',
+        ]));
+
+        $res->assertStatus(201);
+        $this->assertNull($res->json('vendor_id'));
+        $this->assertSame('Brand New Shop', $res->json('vendor_name'));
+    }
+
+    /** A vendor id from another company must not attach. */
+    public function test_a_vendor_from_another_company_is_rejected(): void
+    {
+        $other = Company::create([
+            'name' => 'Other Co',
+            'base_currency_id' => Currency::where('code', 'NPR')->value('id'),
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4,
+            'created_by_id' => $this->admin->id,
+        ]);
+        $foreign = \App\Models\Vendor::create([
+            'company_id' => $other->id, 'name' => 'Not Ours',
+            'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+
+        Sanctum::actingAs($this->rider, ['*'], 'staff');
+
+        $this->postJson('/api/rider/exchange-orders', $this->payload(['vendor_id' => $foreign->id]))
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('vendor_id');
+    }
+
+    /** The picker lists only this company's active vendors. */
+    public function test_the_rider_vendor_list_is_scoped_and_active_only(): void
+    {
+        \App\Models\Vendor::create([
+            'company_id' => $this->company->id, 'name' => 'Active Vendor',
+            'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+        \App\Models\Vendor::create([
+            'company_id' => $this->company->id, 'name' => 'Retired Vendor',
+            'is_active' => false, 'created_by' => $this->admin->id,
+        ]);
+
+        Sanctum::actingAs($this->rider, ['*'], 'staff');
+
+        $names = collect($this->getJson('/api/rider/vendors')->json('data'))->pluck('name');
+
+        $this->assertTrue($names->contains('Active Vendor'));
+        $this->assertFalse($names->contains('Retired Vendor'));
+    }
+
     public function test_required_fields_are_enforced(): void
     {
         Sanctum::actingAs($this->rider, ['*'], 'staff');
