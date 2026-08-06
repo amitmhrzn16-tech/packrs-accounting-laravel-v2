@@ -66,6 +66,12 @@ export default function ExchangeOrdersPage() {
   const [status, setStatus] = useState('all');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
+  const [vendor, setVendor] = useState('all');
+  const [staffId, setStaffId] = useState('all');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [vendorOptions, setVendorOptions] = useState<string[]>([]);
+  const [riderOptions, setRiderOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
 
@@ -84,7 +90,25 @@ export default function ExchangeOrdersPage() {
     if (featuresLoading) return;
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId, status, debounced, featuresLoading]);
+  }, [companyId, status, debounced, vendor, staffId, from, to, featuresLoading]);
+
+  useEffect(() => {
+    if (featuresLoading) return;
+    loadFilterOptions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId, featuresLoading]);
+
+  async function loadFilterOptions() {
+    try {
+      const res = await api.get(`/companies/${companyId}/exchange-orders/filters`);
+      setVendorOptions(res.data?.vendors ?? []);
+      setRiderOptions(res.data?.riders ?? []);
+    } catch {
+      // Filters are a convenience; the list still works without them.
+      setVendorOptions([]);
+      setRiderOptions([]);
+    }
+  }
 
   async function load() {
     try {
@@ -92,6 +116,10 @@ export default function ExchangeOrdersPage() {
       const params: Record<string, string> = { per_page: '100' };
       if (status !== 'all') params.status = status;
       if (debounced) params.search = debounced;
+      if (vendor !== 'all') params.vendor = vendor;
+      if (staffId !== 'all') params.staff_id = staffId;
+      if (from) params.from = from;
+      if (to) params.to = to;
       const res = await api.get(`/companies/${companyId}/exchange-orders`, { params });
       setOrders(res.data?.data ?? []);
       setPage(1);
@@ -171,8 +199,8 @@ export default function ExchangeOrdersPage() {
 
       <Card>
         <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative max-w-xs flex-1">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="relative min-w-[200px] flex-1">
               <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
                 className="pl-8"
@@ -187,6 +215,54 @@ export default function ExchangeOrdersPage() {
               options={STATUS_OPTIONS}
               placeholder="Status"
             />
+            {/* Options come from the entries themselves, so these only list
+                vendors and riders that have actually logged something. */}
+            <Combobox
+              value={vendor}
+              onChange={setVendor}
+              placeholder="Vendor"
+              emptyText="No vendors yet"
+              options={[
+                { value: 'all', label: 'All vendors' },
+                ...vendorOptions.map((v) => ({ value: v, label: v })),
+              ]}
+            />
+            <Combobox
+              value={staffId}
+              onChange={setStaffId}
+              placeholder="Rider"
+              emptyText="No riders yet"
+              options={[
+                { value: 'all', label: 'All riders' },
+                ...riderOptions.map((r) => ({ value: r.id, label: r.name })),
+              ]}
+            />
+            <div className="flex items-end gap-1">
+              <div>
+                <Label className="text-xs text-muted-foreground">From</Label>
+                <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+              </div>
+              <div>
+                <Label className="text-xs text-muted-foreground">To</Label>
+                <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+              </div>
+            </div>
+            {(status !== 'all' || vendor !== 'all' || staffId !== 'all' || from || to || search) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setStatus('all');
+                  setVendor('all');
+                  setStaffId('all');
+                  setFrom('');
+                  setTo('');
+                  setSearch('');
+                }}
+              >
+                Clear
+              </Button>
+            )}
           </div>
         </CardHeader>
         <CardContent>

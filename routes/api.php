@@ -244,6 +244,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // Exchange orders: riders log them in the field, the office verifies.
                 Route::get('/exchange-orders', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'index'])
                     ->middleware('feature:exchange_orders,view');
+                Route::get('/exchange-orders/filters', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'filterOptions'])
+                    ->middleware('feature:exchange_orders,view');
                 Route::get('/accounts', [AccountController::class, 'index']);
                 Route::get('/accounts/tree', [AccountController::class, 'tree']);
                 Route::get('/accounts/{accountId}', [AccountController::class, 'show']);
