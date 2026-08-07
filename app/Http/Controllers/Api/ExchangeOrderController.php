@@ -170,7 +170,86 @@ class ExchangeOrderController extends Controller
             ->map(fn ($s) => ['id' => $s->id, 'name' => $s->name])
             ->values();
 
-        return response()->json(['vendors' => $vendors, 'riders' => $riders]);
+        $reviewers = ExchangeOrder::where('company_id', $companyId)
+            ->whereNotNull('verified_by')
+            ->with('verifier:id,name')
+            ->get(['verified_by'])
+            ->pluck('verifier')
+            ->filter()
+            ->unique('id')
+            ->sortBy('name')
+            ->map(fn ($u) => ['id' => $u->id, 'name' => $u->name])
+            ->values();
+
+        return response()->json([
+            'vendors' => $vendors,
+            'riders' => $riders,
+            'reviewers' => $reviewers,
+        ]);
+    }
+
+    /**
+     * Who verified or rejected what, and when.
+     *
+     * Read off the entries themselves rather than the entry log: a decision is
+     * final here (review() refuses to re-review a decided entry), so each
+     * decided entry carries exactly one decision and the table is already the
+     * complete record. Going through entry_logs would mean unpacking a JSON
+     * `field_changes` blob per row to recover the same three columns.
+     *
+     * Pending entries are excluded on purpose — nothing has been decided about
+     * them yet, and they are already the default view on the entries tab.
+     */
+    public function decisionLog(Request $request, string $companyId): JsonResponse
+    {
+        Company::findOrFail($companyId);
+
+        $validated = $request->validate([
+            'decision' => ['nullable', 'in:verified,rejected'],
+            'verified_by' => ['nullable', 'string'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $log = ExchangeOrder::where('company_id', $companyId)
+            ->whereIn('status', [ExchangeOrder::STATUS_VERIFIED, ExchangeOrder::STATUS_REJECTED])
+            ->with('staff:id,name', 'verifier:id,name')
+            ->when($validated['decision'] ?? null, fn ($q, $v) => $q->where('status', $v))
+            ->when($validated['verified_by'] ?? null, fn ($q, $v) => $q->where('verified_by', $v))
+            // Dated by when the decision was taken, not when the rider logged
+            // the entry — this view is about the office's actions.
+            ->when($validated['from'] ?? null, fn ($q, $v) => $q->whereDate('verified_at', '>=', $v))
+            ->when($validated['to'] ?? null, fn ($q, $v) => $q->whereDate('verified_at', '<=', $v))
+            ->when($validated['search'] ?? null, fn ($q, $v) => $q->where(fn ($w) => $w
+                ->where('code', 'like', "%{$v}%")
+                ->orWhere('customer_name', 'like', "%{$v}%")
+                ->orWhere('customer_phone', 'like', "%{$v}%")
+                ->orWhere('vendor_name', 'like', "%{$v}%")))
+            ->orderByDesc('verified_at')
+            ->paginate((int) $request->query('per_page', 25));
+
+        // Counts span the whole company, not the filtered page, so the header
+        // still reads as a total when someone narrows to one reviewer.
+        $totals = ExchangeOrder::where('company_id', $companyId)
+            ->whereIn('status', [ExchangeOrder::STATUS_VERIFIED, ExchangeOrder::STATUS_REJECTED])
+            ->selectRaw('status, count(*) as c')
+            ->groupBy('status')
+            ->pluck('c', 'status');
+
+        return response()->json([
+            'data' => $log->items(),
+            'meta' => [
+                'current_page' => $log->currentPage(),
+                'last_page' => $log->lastPage(),
+                'per_page' => $log->perPage(),
+                'total' => $log->total(),
+            ],
+            'totals' => [
+                'verified' => (int) ($totals[ExchangeOrder::STATUS_VERIFIED] ?? 0),
+                'rejected' => (int) ($totals[ExchangeOrder::STATUS_REJECTED] ?? 0),
+            ],
+        ]);
     }
 
     public function verify(Request $request, string $companyId, string $id): JsonResponse
