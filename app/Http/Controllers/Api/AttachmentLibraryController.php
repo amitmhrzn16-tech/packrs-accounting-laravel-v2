@@ -19,25 +19,42 @@ class AttachmentLibraryController extends Controller
     /**
      * entity_type (as stored on the attachment) → how to resolve its record:
      * a human module label, the backing table, and which columns hold the
-     * money amount and the date. `amount`/`date` may be null for non-financial
-     * modules (staff, vendors, leave). The entity_type string is NOT always the
-     * table name (e.g. daily_cash → daily_cash_payments).
+     * money amount, the date and the particulars. `amount`/`date` may be null
+     * for non-financial modules (staff, vendors, leave). The entity_type string
+     * is NOT always the table name (e.g. daily_cash → daily_cash_payments).
+     *
+     * `particulars` is a candidate list, not one column: only `transactions`
+     * actually has a column by that name, and the rest carry the same idea
+     * under `description` / `notes` / `reason` / `memo`. The first column that
+     * exists and is non-empty wins, so a record with a blank description still
+     * falls back to something identifying (a vendor, a counterparty, a bill
+     * number) rather than showing a dash.
      */
     private const ENTITY_MAP = [
-        'transactions' => ['label' => 'Transaction', 'table' => 'transactions', 'amount' => 'amount', 'date' => 'date'],
-        'daily_cash' => ['label' => 'Daily cash', 'table' => 'daily_cash_payments', 'amount' => 'amount', 'date' => 'date'],
-        'cod_cashouts' => ['label' => 'COD cashout', 'table' => 'cod_cashouts', 'amount' => 'total_cod_payment', 'date' => 'date'],
-        'salary_payments' => ['label' => 'Salary', 'table' => 'salary_payments', 'amount' => 'net_amount', 'date' => 'paid_date'],
-        'advance_payments' => ['label' => 'Advance', 'table' => 'advance_payments', 'amount' => 'amount', 'date' => 'date'],
-        'creditor_entries' => ['label' => 'Creditor', 'table' => 'creditor_entries', 'amount' => 'total_cod_amount', 'date' => 'date'],
-        'scheduled_payments' => ['label' => 'Scheduled payment', 'table' => 'scheduled_payments', 'amount' => 'amount', 'date' => 'next_run_date'],
-        'daily_collections' => ['label' => 'Daily collection', 'table' => 'daily_collections', 'amount' => null, 'date' => 'date'],
-        'liability_entries' => ['label' => 'Loan / payable', 'table' => 'liability_entries', 'amount' => 'amount', 'date' => 'date'],
-        'bills' => ['label' => 'Bill', 'table' => 'bills', 'amount' => 'total', 'date' => 'created_at'],
-        'staff' => ['label' => 'Staff', 'table' => 'staff', 'amount' => null, 'date' => null],
-        'vendors' => ['label' => 'Vendor', 'table' => 'vendors', 'amount' => null, 'date' => null],
-        'leave_requests' => ['label' => 'Leave request', 'table' => 'leave_requests', 'amount' => null, 'date' => null],
+        'transactions' => ['label' => 'Transaction', 'table' => 'transactions', 'amount' => 'amount', 'date' => 'date', 'particulars' => ['particulars', 'reference_no']],
+        'daily_cash' => ['label' => 'Daily cash', 'table' => 'daily_cash_payments', 'amount' => 'amount', 'date' => 'date', 'particulars' => ['description', 'category', 'reference_no']],
+        'cod_cashouts' => ['label' => 'COD cashout', 'table' => 'cod_cashouts', 'amount' => 'total_cod_payment', 'date' => 'date', 'particulars' => ['description', 'vendor_name']],
+        // No description column of its own — the month it covers is what
+        // distinguishes one salary payment from the next.
+        'salary_payments' => ['label' => 'Salary', 'table' => 'salary_payments', 'amount' => 'net_amount', 'date' => 'paid_date', 'particulars' => ['month', 'reference_no']],
+        'advance_payments' => ['label' => 'Advance', 'table' => 'advance_payments', 'amount' => 'amount', 'date' => 'date', 'particulars' => ['reason', 'notes']],
+        'creditor_entries' => ['label' => 'Creditor', 'table' => 'creditor_entries', 'amount' => 'total_cod_amount', 'date' => 'date', 'particulars' => ['description']],
+        'scheduled_payments' => ['label' => 'Scheduled payment', 'table' => 'scheduled_payments', 'amount' => 'amount', 'date' => 'next_run_date', 'particulars' => ['description']],
+        'daily_collections' => ['label' => 'Daily collection', 'table' => 'daily_collections', 'amount' => null, 'date' => 'date', 'particulars' => ['notes', 'review_comment']],
+        'liability_entries' => ['label' => 'Loan / payable', 'table' => 'liability_entries', 'amount' => 'amount', 'date' => 'date', 'particulars' => ['description', 'counterparty']],
+        'bills' => ['label' => 'Bill', 'table' => 'bills', 'amount' => 'total', 'date' => 'created_at', 'particulars' => ['memo', 'vendor_bill_no', 'bill_no']],
+        'staff' => ['label' => 'Staff', 'table' => 'staff', 'amount' => null, 'date' => null, 'particulars' => ['name']],
+        'vendors' => ['label' => 'Vendor', 'table' => 'vendors', 'amount' => null, 'date' => null, 'particulars' => ['name']],
+        'leave_requests' => ['label' => 'Leave request', 'table' => 'leave_requests', 'amount' => null, 'date' => null, 'particulars' => ['reason', 'leave_type']],
+        // The code, deliberately, and not the customer: this library is behind
+        // company.access only, so it is visible to users who don't have the
+        // exchange_orders module — and the code is the reference the office
+        // and the customer both quote anyway.
+        'exchange_orders' => ['label' => 'Exchange order', 'table' => 'exchange_orders', 'amount' => null, 'date' => 'created_at', 'particulars' => ['code']],
     ];
+
+    /** Long descriptions are a tooltip's job, not a list row's. */
+    private const PARTICULARS_MAX = 140;
 
     public function index(Request $request, string $companyId): JsonResponse
     {
@@ -86,6 +103,7 @@ class AttachmentLibraryController extends Controller
                 'entity_id' => $a->entity_id,
                 'amount' => $info['amount'] ?? null,
                 'date' => $info['date'] ?? null,
+                'particulars' => $info['particulars'] ?? null,
             ];
         }
 
@@ -156,6 +174,18 @@ class AttachmentLibraryController extends Controller
                 $cols[] = $map['date'] . ' as date';
             }
 
+            // Each candidate is selected under its own alias so the fallback
+            // chain can be walked per row — a column that exists but is blank
+            // on this particular record should still hand off to the next one.
+            $particularCols = [];
+            foreach ($map['particulars'] ?? [] as $i => $col) {
+                if (Schema::hasColumn($map['table'], $col)) {
+                    $alias = 'particulars_' . $i;
+                    $cols[] = $col . ' as ' . $alias;
+                    $particularCols[] = $alias;
+                }
+            }
+
             $rows = DB::table($map['table'])
                 ->whereIn('id', array_keys($ids))
                 ->get($cols);
@@ -164,11 +194,36 @@ class AttachmentLibraryController extends Controller
                 $out[$type][$row->id] = [
                     'amount' => property_exists($row, 'amount') ? $row->amount : null,
                     'date' => property_exists($row, 'date') ? ($row->date ? substr((string) $row->date, 0, 10) : null) : null,
+                    'particulars' => $this->firstNonEmpty($row, $particularCols),
                 ];
             }
         }
 
         return $out;
+    }
+
+    /**
+     * The first of `$aliases` that holds something worth showing, trimmed and
+     * capped. Returns null when the record has nothing on any of them.
+     */
+    private function firstNonEmpty(object $row, array $aliases): ?string
+    {
+        foreach ($aliases as $alias) {
+            if (! property_exists($row, $alias)) {
+                continue;
+            }
+
+            $value = trim((string) ($row->{$alias} ?? ''));
+            if ($value === '') {
+                continue;
+            }
+
+            return mb_strlen($value) > self::PARTICULARS_MAX
+                ? mb_substr($value, 0, self::PARTICULARS_MAX - 1) . '…'
+                : $value;
+        }
+
+        return null;
     }
 
     private function humanise(?string $type): string

@@ -22,6 +22,8 @@ interface LibLink {
   entity_id: string;
   amount: number | null;
   date: string | null;
+  /** Description of the linked record — null when it has none. */
+  particulars: string | null;
 }
 
 interface LibItem {
@@ -87,7 +89,10 @@ export default function AttachmentsLibraryPage() {
       if (!q) return true;
       return (
         it.file_name.toLowerCase().includes(q) ||
-        it.links.some((l) => l.module.toLowerCase().includes(q))
+        it.links.some((l) => l.module.toLowerCase().includes(q)) ||
+        // Searching the particulars is the point of showing them — a file
+        // named IMG_4821.jpg is only findable by what it's attached to.
+        it.links.some((l) => (l.particulars ?? '').toLowerCase().includes(q))
       );
     });
   }, [items, search, moduleFilter]);
@@ -117,7 +122,7 @@ export default function AttachmentsLibraryPage() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
                 className="pl-9"
-                placeholder="Search by file name or module..."
+                placeholder="Search by file name, module or particulars..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -232,10 +237,21 @@ export default function AttachmentsLibraryPage() {
 
                 <ul className="space-y-1 border-t pt-2 text-xs">
                   {it.links.map((l, i) => (
-                    <li key={i} className="flex items-center justify-between gap-2">
-                      <span className="min-w-0 truncate">
-                        <span className="font-medium">{l.module}</span>
-                        {l.date && <span className="ml-1 text-muted-foreground">· {formatDate(l.date)}</span>}
+                    <li key={i} className="flex items-start justify-between gap-2">
+                      <span className="min-w-0">
+                        <span className="block truncate">
+                          <span className="font-medium">{l.module}</span>
+                          {l.date && <span className="ml-1 text-muted-foreground">· {formatDate(l.date)}</span>}
+                        </span>
+                        {/* The particulars are what tell two same-day entries
+                            for the same amount apart, so they get their own
+                            line rather than being appended to a row that was
+                            already truncating. */}
+                        {l.particulars && (
+                          <span className="block truncate text-muted-foreground" title={l.particulars}>
+                            {l.particulars}
+                          </span>
+                        )}
                       </span>
                       {l.amount != null && (
                         <span className="shrink-0 tabular-nums text-muted-foreground">{formatCurrency(l.amount)}</span>
