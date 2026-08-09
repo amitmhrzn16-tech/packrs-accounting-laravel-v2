@@ -16,6 +16,9 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import EntryLogDialog from '@/components/EntryLogDialog';
+import ExchangeOrderLog from './ExchangeOrderLog';
 
 interface ExchangeOrder {
   id: string;
@@ -72,6 +75,7 @@ export default function ExchangeOrdersPage() {
   const [to, setTo] = useState('');
   const [vendorOptions, setVendorOptions] = useState<string[]>([]);
   const [riderOptions, setRiderOptions] = useState<Array<{ id: string; name: string }>>([]);
+  const [reviewerOptions, setReviewerOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
 
@@ -103,10 +107,12 @@ export default function ExchangeOrdersPage() {
       const res = await api.get(`/companies/${companyId}/exchange-orders/filters`);
       setVendorOptions(res.data?.vendors ?? []);
       setRiderOptions(res.data?.riders ?? []);
+      setReviewerOptions(res.data?.reviewers ?? []);
     } catch {
       // Filters are a convenience; the list still works without them.
       setVendorOptions([]);
       setRiderOptions([]);
+      setReviewerOptions([]);
     }
   }
 
@@ -178,6 +184,17 @@ export default function ExchangeOrdersPage() {
         </p>
       </div>
 
+      <Tabs defaultValue="entries" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="entries">Entries</TabsTrigger>
+          <TabsTrigger value="log">Verify / reject log</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="log" className="space-y-4">
+          <ExchangeOrderLog companyId={companyId} reviewers={reviewerOptions} />
+        </TabsContent>
+
+        <TabsContent value="entries" className="space-y-4">
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <StatCard
           title="Awaiting check"
@@ -305,6 +322,14 @@ export default function ExchangeOrdersPage() {
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-2">
                         {statusBadge(o.status)}
+                        {/* Full change history for this one entry — who logged
+                            it, who decided it, and anything edited since. */}
+                        <EntryLogDialog
+                          module="exchange_orders"
+                          entryId={o.id}
+                          companyId={companyId}
+                          label="History"
+                        />
                         {o.status === 'pending' && canApprove && (
                           <div className="flex gap-1">
                             <Button size="sm" onClick={() => openReview(o, 'verify')}>
@@ -345,6 +370,8 @@ export default function ExchangeOrdersPage() {
           )}
         </CardContent>
       </Card>
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={!!reviewing} onOpenChange={(v) => !v && setReviewing(null)}>
         <DialogContent className="sm:max-w-md">
