@@ -48,6 +48,8 @@ interface Transaction {
   status?: 'pending' | 'approved' | 'rejected';
   staff_id?: string | number | null;
   staff?: { id: string | number; name: string } | null;
+  vendor_id?: string | null;
+  vendor?: { id: string; name: string } | null;
   vehicle_id?: number | null;
   vehicle?: { id: number; name: string; code?: string } | null;
 }
@@ -94,6 +96,7 @@ export default function TypedTransactionsPage({ type }: Props) {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
+  const [vendorList, setVendorList] = useState<Array<{ id: string; name: string }>>([]);
   const [vehicleList, setVehicleList] = useState<VehicleOption[]>([]);
   const [staffFilter, setStaffFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -166,6 +169,7 @@ export default function TypedTransactionsPage({ type }: Props) {
     reference: '',
     staff_id: '',
     vehicle_id: '',
+    vendor_id: '',
   };
   const [form, setForm] = useState(emptyForm);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
@@ -222,7 +226,7 @@ export default function TypedTransactionsPage({ type }: Props) {
       if (categoryFilter !== 'all') params.category_id = categoryFilter;
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
-      const [txRows, catRows, staffRows, assetRows] = await Promise.all([
+      const [txRows, catRows, staffRows, assetRows, vendorRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, params),
         fetchAllPages<any>(`/companies/${companyId}/categories`, { type }),
         // Staff sits behind the payroll module; requesting it for a company
@@ -237,6 +241,12 @@ export default function TypedTransactionsPage({ type }: Props) {
         type === 'expense' && can('fixed_assets', 'view')
           ? fetchAllPages<any>(`/companies/${companyId}/fixed-assets`).catch(() => [] as any[])
           : Promise.resolve([] as any[]),
+        // Suppliers are an expense-side idea, and vendors is its own module —
+        // guarded like the two above so a company with it off doesn't eat a
+        // 404 on every load.
+        type === 'expense' && can('vendors', 'view')
+          ? fetchAllPages<any>(`/companies/${companyId}/vendors`).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
       ]);
       setTransactions(txRows);
       setCategories(catRows);
@@ -245,6 +255,13 @@ export default function TypedTransactionsPage({ type }: Props) {
         assetRows
           .filter((a: any) => !a.disposed_at)
           .map((a: any) => ({ id: a.id, name: a.name, code: a.code })),
+      );
+      // Inactive suppliers stay out of the picker but keep resolving on old
+      // entries, which read the name off the loaded relation.
+      setVendorList(
+        vendorRows
+          .filter((v: any) => v.is_active !== false)
+          .map((v: any) => ({ id: v.id, name: v.name })),
       );
     } catch {
       toast.error(`Failed to load ${type} transactions`);
@@ -276,6 +293,7 @@ export default function TypedTransactionsPage({ type }: Props) {
       reference: t.reference || '',
       staff_id: t.staff_id ? String(t.staff_id) : '',
       vehicle_id: t.vehicle_id ? String(t.vehicle_id) : '',
+      vendor_id: t.vendor_id ? String(t.vendor_id) : '',
     });
     setPendingFiles([]);
     setModalOpen(true);
@@ -329,6 +347,7 @@ export default function TypedTransactionsPage({ type }: Props) {
         amount: parseFloat(form.amount),
         staff_id: form.staff_id || null,
         vehicle_id: form.vehicle_id ? Number(form.vehicle_id) : null,
+        vendor_id: form.vendor_id || null,
       };
       let savedId: number | string;
       if (editingId) {
@@ -723,7 +742,17 @@ export default function TypedTransactionsPage({ type }: Props) {
                         <div>{formatDate(t.date)}</div>
                         <div className="text-[11px] text-muted-foreground/70">{formatDateBS(t.date)} BS</div>
                       </td>
-                      <td className="py-3 px-3 font-medium">{t.particulars}</td>
+                      <td className="py-3 px-3 font-medium">
+                        <div>{t.particulars}</div>
+                        {/* Under the particulars rather than in a column of its
+                            own: the table is already wide, and the supplier
+                            reads as part of what the entry was for. */}
+                        {type === 'expense' && t.vendor?.name && (
+                          <div className="text-[11px] font-normal text-muted-foreground">
+                            {t.vendor.name}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
                       <td className="py-3 px-3 text-muted-foreground">{t.staff?.name ?? '—'}</td>
                       <td className="py-3 px-3 capitalize text-muted-foreground">
@@ -838,6 +867,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       <span>Category: {categoryName(t.category) || '—'}</span>
                       <span>Staff: {t.staff?.name ?? '—'}</span>
+                      {type === 'expense' && t.vendor?.name && <span>Supplier: {t.vendor.name}</span>}
                       <Badge variant="outline" className="capitalize">
                         {pmLabel(t.payment_method)}
                       </Badge>
@@ -1067,6 +1097,40 @@ export default function TypedTransactionsPage({ type }: Props) {
                 </p>
               )}
             </div>
+            {type === 'expense' && (
+              <div className="space-y-2">
+                <Label>Supplier (optional)</Label>
+                <Combobox
+                  value={form.vendor_id || 'none'}
+                  onChange={(v) => setForm({ ...form, vendor_id: v === 'none' ? '' : v })}
+                  placeholder="None"
+                  emptyText="No supplier found"
+                  options={[
+                    { value: 'none', label: '— No supplier —' },
+                    ...vendorList.map((v) => ({ value: v.id, label: v.name })),
+                  ]}
+                />
+                {/* Rendered even with an empty list, unlike the vehicle field:
+                    "there is no supplier option" was the actual complaint, and
+                    a field that vanishes silently is indistinguishable from one
+                    that was never built. Each empty case names its own fix. */}
+                {vendorList.length > 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    Tag the supplier this was paid to, so spend per supplier is answerable
+                    without reading every particulars line.
+                  </p>
+                ) : can('vendors', 'view') ? (
+                  <p className="text-xs text-muted-foreground">
+                    No suppliers on this company yet — add them under Vendors first.
+                  </p>
+                ) : (
+                  <p className="text-xs text-amber-600">
+                    Vendors is switched off for this company, so there are no suppliers to
+                    pick. Turn it on in Settings → Modules.
+                  </p>
+                )}
+              </div>
+            )}
             {type === 'expense' && vehicleList.length > 0 && (
               <div className="space-y-2">
                 <Label>Vehicle (optional)</Label>
