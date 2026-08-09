@@ -140,7 +140,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, mobileOpen = fals
             { to: `/dashboard/companies/${companyId}/staff-report`, label: 'Staff Report', icon: UserCheck, feature: 'staff' },
             { to: `/dashboard/companies/${companyId}/salary`, label: 'Salary Payments', icon: Banknote, feature: 'salary' },
             { to: `/dashboard/companies/${companyId}/advances`, label: 'Advances', icon: HandCoins, feature: 'advances' },
-            { to: `/dashboard/companies/${companyId}/complaints`, label: 'Complaints', icon: MessageSquareWarning, feature: 'complaints', adminOnly: true },
+            { to: `/dashboard/companies/${companyId}/complaints`, label: 'Complaints', icon: MessageSquareWarning, feature: 'complaints' },
           ],
         },
         {
@@ -182,8 +182,8 @@ export function Sidebar({ companyId, companyName, vendorLabel, mobileOpen = fals
           label: 'System',
           icon: Settings,
           children: [
-            { to: `/dashboard/companies/${companyId}/audit-log`, label: 'Audit Log', icon: ClipboardList, feature: 'audit_log', adminOnly: true },
-            { to: `/dashboard/companies/${companyId}/deleted-entries`, label: 'Deleted Entries', icon: Trash2, feature: 'deleted_entries', adminOnly: true },
+            { to: `/dashboard/companies/${companyId}/audit-log`, label: 'Audit Log', icon: ClipboardList, feature: 'audit_log' },
+            { to: `/dashboard/companies/${companyId}/deleted-entries`, label: 'Deleted Entries', icon: Trash2, feature: 'deleted_entries' },
             { to: `/dashboard/companies/${companyId}/settings`, label: 'Settings', icon: Settings, feature: 'settings' },
           ],
         },
