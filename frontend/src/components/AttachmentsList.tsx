@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Paperclip, File as FileIcon, Image as ImageIcon, ExternalLink, Loader2 } from 'lucide-react';
-import api, { resolveFileUrl } from '@/lib/api';
+import api from '@/lib/api';
+import { useViewableFile } from '@/hooks/use-viewable-file';
 
 interface Attachment {
   id: number;
@@ -8,6 +9,51 @@ interface Attachment {
   file_name: string;
   file_size?: number;
   file_type?: string;
+}
+
+/**
+ * One row. Split out of the list so it can hold the conversion state a HEIC
+ * needs — hooks can't be called inside a .map().
+ */
+function AttachmentRow({ f }: { f: Attachment }) {
+  const isImage = (f.file_type ?? '').startsWith('image/');
+  const { url, converting, failed } = useViewableFile(f.url, f.file_type, f.file_name);
+
+  return (
+    <li className="flex items-center gap-2 px-2 py-1.5 text-xs">
+      {converting ? (
+        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-500" />
+      ) : isImage ? (
+        <ImageIcon className="h-4 w-4 shrink-0 text-blue-500" />
+      ) : (
+        <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
+      )}
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="truncate flex-1 hover:text-primary"
+        title={failed ? "This iPhone photo couldn't be converted — it will download instead" : f.file_name}
+      >
+        {f.file_name}
+        {converting && <span className="ml-1 text-muted-foreground">converting…</span>}
+      </a>
+      {f.file_size != null && (
+        <span className="shrink-0 text-[10px] text-muted-foreground">
+          {Math.round(Number(f.file_size) / 1024)} KB
+        </span>
+      )}
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-muted-foreground hover:text-primary"
+        title="Open"
+      >
+        <ExternalLink className="h-3.5 w-3.5" />
+      </a>
+    </li>
+  );
 }
 
 interface Props {
@@ -78,40 +124,7 @@ export default function AttachmentsList({ entityType, entityId, emptyText, class
         Attachments ({items.length})
       </div>
       <ul className="divide-y rounded-md border">
-        {items.map((f) => {
-          const isImage = (f.file_type ?? '').startsWith('image/');
-          return (
-            <li key={f.id} className="flex items-center gap-2 px-2 py-1.5 text-xs">
-              {isImage ? (
-                <ImageIcon className="h-4 w-4 shrink-0 text-blue-500" />
-              ) : (
-                <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-              )}
-              <a
-                href={resolveFileUrl(f.url)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="truncate flex-1 hover:text-primary"
-              >
-                {f.file_name}
-              </a>
-              {f.file_size != null && (
-                <span className="shrink-0 text-[10px] text-muted-foreground">
-                  {Math.round(Number(f.file_size) / 1024)} KB
-                </span>
-              )}
-              <a
-                href={resolveFileUrl(f.url)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-muted-foreground hover:text-primary"
-                title="Open"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            </li>
-          );
-        })}
+        {items.map((f) => <AttachmentRow key={f.id} f={f} />)}
       </ul>
     </div>
   );

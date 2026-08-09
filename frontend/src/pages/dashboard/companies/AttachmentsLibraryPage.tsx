@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Paperclip, Search, FileText, Image as ImageIcon, ExternalLink, Link2 } from 'lucide-react';
+import { Paperclip, Search, FileText, Image as ImageIcon, ExternalLink, Link2, Loader2 } from 'lucide-react';
 import api, { resolveFileUrl } from '@/lib/api';
+import { useViewableFile } from '@/hooks/use-viewable-file';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -22,6 +23,8 @@ interface LibLink {
   entity_id: string;
   amount: number | null;
   date: string | null;
+  /** Description of the linked record — null when it has none. */
+  particulars: string | null;
 }
 
 interface LibItem {
@@ -40,6 +43,45 @@ interface LibItem {
 interface LibResponse {
   data: LibItem[];
   totals: { unique_files: number; linked_entries: number; total_amount: number };
+}
+
+/**
+ * Card thumbnail. Its own component so it can hold the decode state a HEIC
+ * needs — hooks can't run inside the grid's .map().
+ */
+function LibraryThumb({ it }: { it: LibItem }) {
+  const { url, converting, failed } = useViewableFile(it.url, it.file_type, it.file_name);
+
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" className="block">
+      {converting ? (
+        <div className="flex h-40 w-full flex-col items-center justify-center gap-2 bg-muted">
+          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+          <span className="text-xs text-muted-foreground">Converting iPhone photo…</span>
+        </div>
+      ) : failed ? (
+        // Falls back to the file icon rather than a broken <img>: the link
+        // still downloads the original, which Photos can open.
+        <div className="flex h-40 w-full flex-col items-center justify-center gap-2 bg-muted">
+          <ImageIcon className="h-10 w-10 text-muted-foreground" />
+          <span className="px-2 text-center text-xs text-muted-foreground">
+            Preview unavailable — click to download
+          </span>
+        </div>
+      ) : it.is_image ? (
+        <img
+          src={url}
+          alt={it.file_name}
+          loading="lazy"
+          className="h-40 w-full bg-muted object-cover"
+        />
+      ) : (
+        <div className="flex h-40 w-full items-center justify-center bg-muted">
+          <FileText className="h-12 w-12 text-muted-foreground" />
+        </div>
+      )}
+    </a>
+  );
 }
 
 export default function AttachmentsLibraryPage() {
@@ -87,7 +129,10 @@ export default function AttachmentsLibraryPage() {
       if (!q) return true;
       return (
         it.file_name.toLowerCase().includes(q) ||
-        it.links.some((l) => l.module.toLowerCase().includes(q))
+        it.links.some((l) => l.module.toLowerCase().includes(q)) ||
+        // Searching the particulars is the point of showing them — a file
+        // named IMG_4821.jpg is only findable by what it's attached to.
+        it.links.some((l) => (l.particulars ?? '').toLowerCase().includes(q))
       );
     });
   }, [items, search, moduleFilter]);
@@ -117,7 +162,7 @@ export default function AttachmentsLibraryPage() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
                 className="pl-9"
-                placeholder="Search by file name or module..."
+                placeholder="Search by file name, module or particulars..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -184,20 +229,7 @@ export default function AttachmentsLibraryPage() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((it) => (
             <Card key={it.attachment_id} className="overflow-hidden">
-              <a href={resolveFileUrl(it.url)} target="_blank" rel="noopener noreferrer" className="block">
-                {it.is_image ? (
-                  <img
-                    src={resolveFileUrl(it.url)}
-                    alt={it.file_name}
-                    loading="lazy"
-                    className="h-40 w-full bg-muted object-cover"
-                  />
-                ) : (
-                  <div className="flex h-40 w-full items-center justify-center bg-muted">
-                    <FileText className="h-12 w-12 text-muted-foreground" />
-                  </div>
-                )}
-              </a>
+              <LibraryThumb it={it} />
               <CardContent className="space-y-2 p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
@@ -232,10 +264,21 @@ export default function AttachmentsLibraryPage() {
 
                 <ul className="space-y-1 border-t pt-2 text-xs">
                   {it.links.map((l, i) => (
-                    <li key={i} className="flex items-center justify-between gap-2">
-                      <span className="min-w-0 truncate">
-                        <span className="font-medium">{l.module}</span>
-                        {l.date && <span className="ml-1 text-muted-foreground">· {formatDate(l.date)}</span>}
+                    <li key={i} className="flex items-start justify-between gap-2">
+                      <span className="min-w-0">
+                        <span className="block truncate">
+                          <span className="font-medium">{l.module}</span>
+                          {l.date && <span className="ml-1 text-muted-foreground">· {formatDate(l.date)}</span>}
+                        </span>
+                        {/* The particulars are what tell two same-day entries
+                            for the same amount apart, so they get their own
+                            line rather than being appended to a row that was
+                            already truncating. */}
+                        {l.particulars && (
+                          <span className="block truncate text-muted-foreground" title={l.particulars}>
+                            {l.particulars}
+                          </span>
+                        )}
                       </span>
                       {l.amount != null && (
                         <span className="shrink-0 tabular-nums text-muted-foreground">{formatCurrency(l.amount)}</span>
