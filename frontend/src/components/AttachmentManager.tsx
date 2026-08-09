@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Paperclip, Upload, Loader2, File as FileIcon, Image as ImageIcon, X } from 'lucide-react';
 import { toast } from 'sonner';
-import api, { resolveFileUrl } from '@/lib/api';
+import api from '@/lib/api';
 import { convertHeicToJpeg, isHeic, IMAGE_UPLOAD_ACCEPT } from '@/lib/heic';
+import { useViewableFile } from '@/hooks/use-viewable-file';
 
 interface Attachment {
   id: number;
@@ -176,6 +177,42 @@ export default function AttachmentManager({ entityType, entityId, compact }: Pro
   );
 }
 
+/**
+ * One attached file. Split out so it can hold the decode state a stored HEIC
+ * needs — hooks can't be called inside a .map().
+ */
+function ManagedFileRow({ f }: { f: Attachment }) {
+  const isImage = (f.file_type ?? '').startsWith('image/');
+  const { url, converting, failed } = useViewableFile(f.url, f.file_type, f.file_name);
+
+  return (
+    <li className="p-2">
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex items-center gap-2 text-sm hover:text-primary"
+        title={failed ? "This iPhone photo couldn't be converted — it will download instead" : undefined}
+      >
+        {converting ? (
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-500" />
+        ) : isImage ? (
+          <ImageIcon className="h-4 w-4 shrink-0 text-blue-500" />
+        ) : (
+          <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
+        )}
+        <span className="truncate">{f.file_name}</span>
+        {converting && <span className="shrink-0 text-xs text-muted-foreground">converting…</span>}
+        {f.file_size ? (
+          <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+            {Math.round(f.file_size / 1024)} KB
+          </span>
+        ) : null}
+      </a>
+    </li>
+  );
+}
+
 function FileList({ files }: { files: Attachment[] }) {
   if (files.length === 0) {
     return (
@@ -186,31 +223,7 @@ function FileList({ files }: { files: Attachment[] }) {
   }
   return (
     <ul className="max-h-48 overflow-y-auto divide-y">
-      {files.map((f) => {
-        const isImage = (f.file_type ?? '').startsWith('image/');
-        return (
-          <li key={f.id} className="p-2">
-            <a
-              href={resolveFileUrl(f.url)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-2 text-sm hover:text-primary"
-            >
-              {isImage ? (
-                <ImageIcon className="h-4 w-4 shrink-0 text-blue-500" />
-              ) : (
-                <FileIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
-              )}
-              <span className="truncate">{f.file_name}</span>
-              {f.file_size ? (
-                <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-                  {Math.round(f.file_size / 1024)} KB
-                </span>
-              ) : null}
-            </a>
-          </li>
-        );
-      })}
+      {files.map((f) => <ManagedFileRow key={f.id} f={f} />)}
     </ul>
   );
 }
