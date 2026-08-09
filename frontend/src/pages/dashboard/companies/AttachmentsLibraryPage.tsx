@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Paperclip, Search, FileText, Image as ImageIcon, ExternalLink, Link2 } from 'lucide-react';
+import { Paperclip, Search, FileText, Image as ImageIcon, ExternalLink, Link2, Loader2 } from 'lucide-react';
 import api, { resolveFileUrl } from '@/lib/api';
+import { useViewableFile } from '@/hooks/use-viewable-file';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -42,6 +43,45 @@ interface LibItem {
 interface LibResponse {
   data: LibItem[];
   totals: { unique_files: number; linked_entries: number; total_amount: number };
+}
+
+/**
+ * Card thumbnail. Its own component so it can hold the decode state a HEIC
+ * needs — hooks can't run inside the grid's .map().
+ */
+function LibraryThumb({ it }: { it: LibItem }) {
+  const { url, converting, failed } = useViewableFile(it.url, it.file_type, it.file_name);
+
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" className="block">
+      {converting ? (
+        <div className="flex h-40 w-full flex-col items-center justify-center gap-2 bg-muted">
+          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+          <span className="text-xs text-muted-foreground">Converting iPhone photo…</span>
+        </div>
+      ) : failed ? (
+        // Falls back to the file icon rather than a broken <img>: the link
+        // still downloads the original, which Photos can open.
+        <div className="flex h-40 w-full flex-col items-center justify-center gap-2 bg-muted">
+          <ImageIcon className="h-10 w-10 text-muted-foreground" />
+          <span className="px-2 text-center text-xs text-muted-foreground">
+            Preview unavailable — click to download
+          </span>
+        </div>
+      ) : it.is_image ? (
+        <img
+          src={url}
+          alt={it.file_name}
+          loading="lazy"
+          className="h-40 w-full bg-muted object-cover"
+        />
+      ) : (
+        <div className="flex h-40 w-full items-center justify-center bg-muted">
+          <FileText className="h-12 w-12 text-muted-foreground" />
+        </div>
+      )}
+    </a>
+  );
 }
 
 export default function AttachmentsLibraryPage() {
@@ -189,20 +229,7 @@ export default function AttachmentsLibraryPage() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((it) => (
             <Card key={it.attachment_id} className="overflow-hidden">
-              <a href={resolveFileUrl(it.url)} target="_blank" rel="noopener noreferrer" className="block">
-                {it.is_image ? (
-                  <img
-                    src={resolveFileUrl(it.url)}
-                    alt={it.file_name}
-                    loading="lazy"
-                    className="h-40 w-full bg-muted object-cover"
-                  />
-                ) : (
-                  <div className="flex h-40 w-full items-center justify-center bg-muted">
-                    <FileText className="h-12 w-12 text-muted-foreground" />
-                  </div>
-                )}
-              </a>
+              <LibraryThumb it={it} />
               <CardContent className="space-y-2 p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
