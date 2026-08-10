@@ -19,6 +19,7 @@ class Transaction extends Model
         'approved_at',
         'staff_id',
         'vehicle_id',
+        'vendor_id',
     ];
 
     protected $casts = [
@@ -55,6 +56,12 @@ class Transaction extends Model
     public function staff()
     {
         return $this->belongsTo(Staff::class);
+    }
+
+    /** The supplier an expense was paid to. Null for expenses with no vendor. */
+    public function vendor()
+    {
+        return $this->belongsTo(Vendor::class);
     }
 
     /** Fixed asset (typically a vehicle) this expense is attributed to. */

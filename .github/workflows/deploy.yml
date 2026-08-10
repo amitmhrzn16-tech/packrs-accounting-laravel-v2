@@ -131,6 +131,20 @@ jobs:
             # downloads then 500. Make private storage readable by the web user.
             chmod -R u+rwX,go+rX storage/app/private 2>/dev/null || true
 
+            # The server's .env isn't tracked, so flipping CACHE_STORE in the
+            # repo doesn't reach production on its own. The file store keeps
+            # its data on Cloudways network block storage, where concurrent
+            # php-fpm workers race between is_file() and fopen() and spray
+            # "Failed to open stream" warnings every time a rate-limiter or
+            # spatie.permission.cache entry expires. Move to the database
+            # store — atomic, and `migrate --force` above guarantees the
+            # `cache` table exists. Idempotent: the grep guard makes this a
+            # no-op once the line has been rewritten.
+            if grep -q '^CACHE_STORE=file[[:space:]]*$' .env; then
+              sed -i 's/^CACHE_STORE=file[[:space:]]*$/CACHE_STORE=database/' .env
+              echo "Switched CACHE_STORE from file to database in .env"
+            fi
+
             php artisan optimize:clear
             php artisan config:cache
             php artisan view:cache
