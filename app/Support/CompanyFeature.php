@@ -37,6 +37,12 @@ class CompanyFeature
         'fixed_assets',
         'inventory',
         'exchange_orders',
+        // Previously role-only. They stay auto-granted to company_admin in
+        // /my-features, so making them grantable adds a way to give them to
+        // somebody else without taking them from anyone.
+        'complaints',
+        'audit_log',
+        'deleted_entries',
     ];
 
     public const LABELS = [
@@ -64,6 +70,9 @@ class CompanyFeature
         'fixed_assets' => 'Assets',
         'inventory' => 'Inventory',
         'exchange_orders' => 'Exchange Orders',
+        'complaints' => 'Complaints',
+        'audit_log' => 'Audit Log',
+        'deleted_entries' => 'Deleted Entries',
         'settings' => 'Settings',
     ];
 

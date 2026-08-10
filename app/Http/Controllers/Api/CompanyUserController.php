@@ -112,9 +112,12 @@ class CompanyUserController extends Controller
             }
         }
 
-        // Admin-only entries (complaints, audit log, deleted entries) aren't
-        // granted per user — a company_admin gets them by role. Added here so
-        // the company toggle below can take them away again.
+        // Complaints / audit log / deleted entries are grantable per user like
+        // anything else, but a company_admin also gets them unconditionally.
+        // That's what makes adding them to GRANTABLE safe: an admin with no
+        // explicit grant row keeps them instead of silently losing the pages
+        // the moment they became grant-driven. Added here so the company
+        // toggle below can still take them away.
         if ($cu && $cu->role === 'company_admin') {
             foreach (CompanyModule::ADMIN_MODULES as $m) {
                 $modules[$m] = CompanyFeature::ACTIONS;

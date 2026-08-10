@@ -27,6 +27,9 @@ export const GRANTABLE_FEATURES = [
   'fixed_assets',
   'inventory',
   'exchange_orders',
+  'complaints',
+  'audit_log',
+  'deleted_entries',
 ] as const;
 
 export const FEATURE_LABELS: Record<string, string> = {
@@ -54,5 +57,8 @@ export const FEATURE_LABELS: Record<string, string> = {
   fixed_assets: 'Assets',
   inventory: 'Inventory',
   exchange_orders: 'Exchange Orders',
+  complaints: 'Complaints',
+  audit_log: 'Audit Log',
+  deleted_entries: 'Deleted Entries',
   settings: 'Settings',
 };
