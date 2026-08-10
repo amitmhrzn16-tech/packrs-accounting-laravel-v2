@@ -25,6 +25,7 @@ class TransactionController extends Controller
             'payment_method' => 'nullable|string',
             'staff_id' => 'nullable|string',
             'vehicle_id' => 'nullable|integer',
+            'vendor_id' => 'nullable|string',
             'status' => 'nullable|in:pending,approved,rejected',
             'search' => 'nullable|string|max:255',
             'start_date' => 'nullable|date_format:Y-m-d',
@@ -33,7 +34,7 @@ class TransactionController extends Controller
         ]);
 
         $query = Transaction::where('company_id', $companyId)
-            ->with('category', 'creator', 'staff:id,name', 'vehicle:id,name,code');
+            ->with('category', 'creator', 'staff:id,name', 'vehicle:id,name,code', 'vendor:id,name');
 
         if (! empty($validated['staff_id'])) {
             $query->where('staff_id', $validated['staff_id']);
@@ -41,6 +42,10 @@ class TransactionController extends Controller
 
         if (! empty($validated['vehicle_id'])) {
             $query->where('vehicle_id', $validated['vehicle_id']);
+        }
+
+        if (! empty($validated['vendor_id'])) {
+            $query->where('vendor_id', $validated['vendor_id']);
         }
 
         if (! empty($validated['status'])) {
@@ -112,6 +117,9 @@ class TransactionController extends Controller
             // the entry to someone who doesn't work here.
             'staff_id' => ['nullable', 'string', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
             'vehicle_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('fixed_assets', 'id')->where('company_id', $companyId)],
+            // Same company scoping as staff_id: an unscoped exists rule would
+            // accept a supplier belonging to another tenant.
+            'vendor_id' => ['nullable', 'string', \Illuminate\Validation\Rule::exists('vendors', 'id')->where('company_id', $companyId)],
         ]);
 
         $validated['company_id'] = $companyId;
@@ -123,7 +131,7 @@ class TransactionController extends Controller
         }
 
         $transaction = Transaction::create($validated);
-        $transaction->load('category', 'creator');
+        $transaction->load('category', 'creator', 'vendor:id,name');
 
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_TRANSACTIONS, ucfirst($transaction->type) . ' transaction created', [
             'Type' => $transaction->type,
@@ -131,6 +139,7 @@ class TransactionController extends Controller
             'Date' => $transaction->date,
             'Category' => optional($transaction->category)->name,
             'Payment method' => $transaction->payment_method,
+            'Supplier' => optional($transaction->vendor)->name,
             'Particulars' => $transaction->particulars,
             'Created by' => $request->user()->name ?? $request->user()->email,
         ]);
@@ -163,10 +172,11 @@ class TransactionController extends Controller
             'status' => 'sometimes|string',
             'staff_id' => ['sometimes', 'nullable', 'string', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
             'vehicle_id' => ['sometimes', 'nullable', 'integer', \Illuminate\Validation\Rule::exists('fixed_assets', 'id')->where('company_id', $companyId)],
+            'vendor_id' => ['sometimes', 'nullable', 'string', \Illuminate\Validation\Rule::exists('vendors', 'id')->where('company_id', $companyId)],
         ]);
 
         $transaction->update($validated);
-        $transaction->load('category', 'creator', 'staff:id,name', 'vehicle:id,name,code');
+        $transaction->load('category', 'creator', 'staff:id,name', 'vehicle:id,name,code', 'vendor:id,name');
 
         return response()->json($transaction);
     }
