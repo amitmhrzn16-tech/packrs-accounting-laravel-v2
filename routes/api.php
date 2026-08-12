@@ -104,6 +104,15 @@ Route::middleware('throttle:api-write')
     ->post('/ncm/webhook/{secret}', [\App\Http\Controllers\Api\NcmWebhookController::class, 'handle'])
     ->name('ncm.webhook');
 
+// Inbound webhook for a generic company integration. Same reasoning as the NCM
+// one above — the caller is a server with no session, so the per-connection
+// secret in the path identifies it and an HMAC signature (when the connection
+// has a signing key) proves it. The company is read off the resolved
+// connection, never off the payload.
+Route::middleware('throttle:api-write')
+    ->post('/integrations/{secret}/webhook', [\App\Http\Controllers\Api\IntegrationWebhookController::class, 'handle'])
+    ->name('integrations.webhook');
+
 // ===== PRIVATE ATTACHMENT DOWNLOAD =====
 // Serves a private-disk attachment via a short-lived signed URL. The signature
 // is the capability (granted only to callers who could list the attachment),
@@ -308,6 +317,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/ncm/orders', [NcmController::class, 'orders'])->middleware('feature:ncm,view');
                 Route::get('/ncm/summary', [NcmController::class, 'summary'])->middleware('feature:ncm,view');
                 Route::get('/ncm/reconciliation', [NcmController::class, 'reconciliation'])->middleware('feature:ncm,view');
+                // Connections to outside systems. Read side here; writes and
+                // manual pulls sit in the api-write group below.
+                Route::get('/integrations', [\App\Http\Controllers\Api\IntegrationController::class, 'index'])->middleware('feature:integrations,view');
+                Route::get('/integrations/modules', [\App\Http\Controllers\Api\IntegrationController::class, 'modules'])->middleware('feature:integrations,view');
+                Route::get('/integrations/{id}/events', [\App\Http\Controllers\Api\IntegrationController::class, 'events'])->middleware('feature:integrations,view');
                 Route::get('/intercompany', [IntercompanyController::class, 'index'])->middleware('feature:intercompany,view');
                 Route::post('/intercompany', [IntercompanyController::class, 'store'])->middleware(['throttle:api-write', 'feature:intercompany,add']);
                 Route::put('/intercompany/{id}', [IntercompanyController::class, 'update'])->middleware(['throttle:api-write', 'feature:intercompany,edit']);
@@ -358,6 +372,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/ncm/config', [NcmController::class, 'updateConfig'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/test-connection', [NcmController::class, 'testConnection'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/sync', [NcmController::class, 'runSync'])->middleware('feature:ncm,edit');
+                Route::post('/integrations', [\App\Http\Controllers\Api\IntegrationController::class, 'store'])->middleware('feature:integrations,add');
+                Route::put('/integrations/{id}', [\App\Http\Controllers\Api\IntegrationController::class, 'update'])->middleware('feature:integrations,edit');
+                Route::post('/integrations/{id}/rotate', [\App\Http\Controllers\Api\IntegrationController::class, 'rotate'])->middleware('feature:integrations,edit');
+                Route::post('/integrations/{id}/pull', [\App\Http\Controllers\Api\IntegrationController::class, 'pull'])->middleware('feature:integrations,edit');
+                Route::delete('/integrations/{id}', [\App\Http\Controllers\Api\IntegrationController::class, 'destroy'])->middleware('feature:integrations,delete');
                 Route::post('/transactions/{transactionId}/comments', [CommentController::class, 'store']);
                 Route::post('/transactions/comment-counts', [CommentController::class, 'commentCounts']);
             });

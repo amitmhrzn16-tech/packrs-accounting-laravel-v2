@@ -43,3 +43,13 @@ Schedule::command('ncm:sync')
     ->hourly()
     ->withoutOverlapping(30)
     ->skip(fn () => ! config('services.ncm.schedule_enabled') || ! config('services.ncm.live_sync'));
+
+// Pull from every connection that has it switched on. Each connection is a row
+// somebody created in Settings, so there is nothing to gate on env here — a
+// company with no connections makes this a no-op query and nothing else.
+//
+// Every fifteen minutes to match the marketing push, and withoutOverlapping
+// because a slow partner must not stack runs.
+Schedule::command('integrations:pull')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping();

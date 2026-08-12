@@ -47,5 +47,12 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Vendor::observe(VendorObserver::class);
+
+        // Every model a connection can carry gets the same observer. Driven off
+        // IntegrationModules so adding a module doesn't mean remembering to
+        // come back here and wire it up.
+        foreach (\App\Support\IntegrationModules::all() as $definition) {
+            $definition['model']::observe(\App\Observers\IntegrationObserver::class);
+        }
     }
 }

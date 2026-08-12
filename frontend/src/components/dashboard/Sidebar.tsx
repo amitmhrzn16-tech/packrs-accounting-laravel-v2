@@ -41,6 +41,7 @@ import {
   Trash2,
   ClipboardCheck,
   Paperclip,
+  Plug,
   ChevronDown,
   ChevronRight,
   type LucideIcon,
@@ -176,6 +177,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, mobileOpen = fals
         },
         { kind: 'link', to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/ncm`, label: 'NCM', icon: Truck, feature: 'ncm' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/integrations`, label: 'Integrations', icon: Plug, feature: 'integrations' },
         {
           kind: 'group',
           key: 'system',
