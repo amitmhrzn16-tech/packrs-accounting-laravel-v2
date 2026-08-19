@@ -61,6 +61,7 @@ class CompanyModule extends Model
         'dms_sync',
         'exchange_orders',
         'ncm',
+        'integrations',
     ];
 
     /**

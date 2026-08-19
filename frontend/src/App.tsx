@@ -35,6 +35,7 @@ import ComingSoonPage from '@/pages/dashboard/companies/ComingSoonPage';
 import TypedTransactionsPage from '@/pages/dashboard/companies/TypedTransactionsPage';
 import IntercompanyPage from '@/pages/dashboard/companies/IntercompanyPage';
 import DmsSyncPage from '@/pages/dashboard/companies/DmsSyncPage';
+import IntegrationsPage from '@/pages/dashboard/companies/IntegrationsPage';
 import NcmPage from '@/pages/dashboard/companies/NcmPage';
 import BankReconciliationPage from '@/pages/dashboard/companies/BankReconciliationPage';
 import ContraEntriesPage from '@/pages/dashboard/companies/ContraEntriesPage';
@@ -126,6 +127,7 @@ export default function App() {
           <Route path="companies/:companyId/cash-reconciliation" element={<CashReconciliationPage />} />
           <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
           <Route path="companies/:companyId/ncm" element={<NcmPage />} />
+          <Route path="companies/:companyId/integrations" element={<IntegrationsPage />} />
           <Route path="companies/:companyId/leave-requests" element={<LeaveRequestsPage />} />
           <Route path="companies/:companyId/complaints" element={<ComplaintsPage />} />
           <Route path="companies/:companyId/staff-report" element={<StaffReportPage />} />
