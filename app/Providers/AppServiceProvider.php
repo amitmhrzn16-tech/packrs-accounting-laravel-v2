@@ -17,18 +17,21 @@ class AppServiceProvider extends ServiceProvider
         //
         // Both drivers now answer at vendor and package granularity
         // (DmsVendorClient), so which one is bound only changes how the data is
-        // obtained, not what the sync can do with it. HttpDmsClient is the
-        // default; DMS_CLIENT=scraping falls back to driving the CodeIgniter
-        // admin panel's login form and Deliveries table, for an install whose
-        // DMS exposes no JSON API.
+        // obtained, not what the sync can do with it.
+        //
+        // Scraping is the default because the live DMS is a server-rendered
+        // CodeIgniter admin panel with no JSON API: defaulting to `http` would
+        // make a fresh install fail against endpoints that don't exist, and
+        // the fix would be an env var nobody knew to set. DMS_CLIENT=http opts
+        // into the JSON client for a DMS that does expose one.
         $this->app->bind(
             \App\Services\Dms\DmsClient::class,
             fn () => match (config('services.dms.client')) {
-                'scraping' => $this->app->make(\App\Services\Dms\ScrapingDmsClient::class),
+                'http' => $this->app->make(\App\Services\Dms\HttpDmsClient::class),
                 // Local demos and manual QA. Generates packages instead of
                 // calling a DMS, and refuses to construct in production.
                 'fake' => $this->app->make(\App\Services\Dms\FakeDmsClient::class),
-                default => $this->app->make(\App\Services\Dms\HttpDmsClient::class),
+                default => $this->app->make(\App\Services\Dms\ScrapingDmsClient::class),
             },
         );
 

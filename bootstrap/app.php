@@ -33,6 +33,16 @@ return Application::configure(basePath: dirname(__DIR__))
             $middleware->trustProxies(at: '*');
         }
 
+        // ApplicationBuilder::withMiddleware() ships a default of
+        // redirectGuestsTo(fn () => route('login')), and Authenticate's
+        // unauthenticated() resolves it eagerly for any request that isn't
+        // asking for JSON. This app is API + SPA and defines no route named
+        // `login`, so that default threw RouteNotFoundException from inside
+        // the middleware — a 500 where a 401 belonged. Hand it null; the
+        // matching shouldRenderJsonWhen() below keeps the handler from
+        // reaching for route('login') again on the way out.
+        $middleware->redirectGuestsTo(fn () => null);
+
         $middleware->statefulApi();
 
         $middleware->appendToGroup('api', [
@@ -65,7 +75,24 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Anything under /api fails as JSON regardless of what the caller put
+        // in its Accept header.
         //
+        // By default the handler branches on $request->expectsJson(), and the
+        // web branch for an unauthenticated request is
+        // `redirect()->guest($e->redirectTo($request) ?? route('login'))`.
+        // This app is API + SPA and has no route named `login`, so a guest
+        // hitting a real endpoint without Accept: application/json got a 500
+        // "Route [login] not defined" where it should have got a 401. Note
+        // redirectGuestsTo() does NOT help: the handler's ?? fallback still
+        // reaches for route('login') when the callback returns null.
+        //
+        // The SPA always asks for JSON, so browsers never saw this — but
+        // uptime monitors, crawlers and curl did, and every one of them was
+        // logged as a 500.
+        $exceptions->shouldRenderJsonWhen(
+            fn (Request $request, Throwable $e) => $request->is('api', 'api/*') || $request->expectsJson()
+        );
     })
     ->booted(function (): void {
         RateLimiter::for('auth', function (Request $request) {

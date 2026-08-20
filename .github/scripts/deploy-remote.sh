@@ -1,0 +1,105 @@
+#!/bin/sh
+#
+# Runs on the production host, shipped there by appleboy/ssh-action.
+#
+# This lives in a file rather than inline in deploy.yml so the workflow can
+# invoke it twice — a transient SSH failure gets one retry, and duplicating an
+# 80-line script inside the YAML to achieve that would be far worse.
+#
+# Every step must therefore be safe to run twice in a row. It already is: the
+# git reset/pull, composer, npm, migrate and cron steps are all idempotent, and
+# a half-finished first attempt that left the app in maintenance mode is
+# repaired by the second attempt running through to `php artisan up`.
+
+set -eu
+
+cd "$DEPLOY_PATH"
+
+if [ ! -f artisan ]; then
+  echo "DEPLOY_PATH must point to the Laravel project root."
+  exit 1
+fi
+
+php artisan down --retry=60 || true
+
+cleanup() {
+  php artisan up || true
+}
+trap cleanup EXIT
+
+git fetch --prune origin
+git checkout main
+
+# Previous deploys ran `npm run build` on this server, so the
+# tracked `public/build/` files end up modified-in-place vs
+# git's HEAD, and any new commit that touches build artifacts
+# makes `git pull --ff-only` refuse to overwrite them. Discard
+# those local diffs and any untracked build leftovers (chunks
+# from previous hash-named outputs) before pulling so the pull
+# always fast-forwards cleanly.
+git checkout -- .
+git clean -fd public/build || true
+
+git pull --ff-only origin main
+
+composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+
+cd frontend
+npm ci
+npm run build
+cd ..
+
+php artisan migrate --force
+php artisan storage:link || true
+
+# Relocate any legacy public-disk attachments to private storage and
+# backfill their company_id. Idempotent: only un-migrated rows are
+# processed, so this is a no-op once everything has moved. Non-fatal
+# — a hiccup here must never abort the deploy.
+php artisan attachments:secure-legacy || true
+
+# Files written by this deploy user (e.g. by secure-legacy) default
+# to 0600, which php-fpm (www-data) can't read — attachment
+# downloads then 500. Make private storage readable by the web user.
+chmod -R u+rwX,go+rX storage/app/private 2>/dev/null || true
+
+# The server's .env isn't tracked, so flipping CACHE_STORE in the
+# repo doesn't reach production on its own. The file store keeps
+# its data on Cloudways network block storage, where concurrent
+# php-fpm workers race between is_file() and fopen() and spray
+# "Failed to open stream" warnings every time a rate-limiter or
+# spatie.permission.cache entry expires. Move to the database
+# store — atomic, and `migrate --force` above guarantees the
+# `cache` table exists. Idempotent: the grep guard makes this a
+# no-op once the line has been rewritten.
+if grep -q '^CACHE_STORE=file[[:space:]]*$' .env; then
+  sed -i 's/^CACHE_STORE=file[[:space:]]*$/CACHE_STORE=database/' .env
+  echo "Switched CACHE_STORE from file to database in .env"
+fi
+
+php artisan optimize:clear
+php artisan config:cache
+php artisan view:cache
+php artisan queue:restart
+
+# Ensure the Laravel scheduler runs every minute via cron, so
+# scheduled jobs (e.g. marketing:sync-cod-cashouts) actually fire.
+# Idempotent: our managed line is tagged with a marker and replaced
+# in place, so repeated deploys never stack duplicates. Non-fatal —
+# a locked-down crontab must never abort the deploy.
+if command -v crontab >/dev/null 2>&1; then
+  APP_DIR="$(pwd)"
+  PHP_BIN="$(command -v php)"
+  CRON_MARKER="# packrs-laravel-scheduler"
+  CRON_LINE="* * * * * cd \"$APP_DIR\" && \"$PHP_BIN\" artisan schedule:run >> /dev/null 2>&1 $CRON_MARKER"
+  if { crontab -l 2>/dev/null | grep -vF "$CRON_MARKER" || true; echo "$CRON_LINE"; } | crontab -; then
+    echo "Scheduler cron ensured: $CRON_LINE"
+  else
+    echo "WARNING: could not install scheduler cron (crontab not permitted for this user?)."
+  fi
+else
+  echo "WARNING: crontab not available on host; install the scheduler cron manually."
+fi
+
+php artisan up
+trap - EXIT
