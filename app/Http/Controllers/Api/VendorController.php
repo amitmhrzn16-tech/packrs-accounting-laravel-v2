@@ -7,6 +7,7 @@ use App\Models\Vendor;
 use App\Services\SpreadsheetImporter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class VendorController extends Controller
@@ -28,7 +29,7 @@ class VendorController extends Controller
         ]);
 
         $query = Vendor::where('company_id', $companyId)
-            ->with(['createdByUser', 'activeSchedule']);
+            ->with(['createdByUser', 'activeSchedule', 'dmsAccount']);
 
         if (!empty($validated['vendor_type'])) {
             $query->where('vendor_type', $validated['vendor_type']);
@@ -52,12 +53,210 @@ class VendorController extends Controller
         $vendors = $query->orderBy('name', 'asc')
             ->paginate($perPage);
 
+        // The login id is not a secret and is worth showing — it is what an
+        // operator checks when a sync fails. The password and key never leave
+        // the server, so the list only says whether one exists.
+        $vendors->getCollection()->transform(function (Vendor $vendor) {
+            $vendor->setAttribute('dms_username', $vendor->dmsAccount?->username);
+            $vendor->setAttribute('dms_credentials_set', $vendor->hasDmsCredential());
+            $vendor->unsetRelation('dmsAccount');
+
+            return $vendor;
+        });
+
         return response()->json($vendors);
     }
 
     /**
      * Create a new vendor.
      */
+    /**
+     * Provision a vendor its own portal: a company with its own chart of
+     * accounts, modules, dashboard and DMS connection.
+     *
+     * Idempotent — a vendor that already has one gets it back rather than a
+     * second set of books.
+     */
+    public function createPortal(Request $request, $companyId, $vendorId)
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $vendor = \App\Models\Vendor::where('company_id', $companyId)->findOrFail($vendorId);
+
+        $validated = $request->validate([
+            'template' => ['required', Rule::in(\App\Services\Accounting\ChartOfAccountsTemplates::TEMPLATES)],
+            'modules' => ['nullable', 'array'],
+            'modules.*' => [Rule::in(\App\Models\CompanyModule::OPTIONAL_MODULES)],
+            'name' => ['nullable', 'string', 'max:255'],
+            'pan' => ['nullable', 'string', 'max:50', 'unique:companies,pan'],
+        ]);
+
+        if ($vendor->hasPortal()) {
+            return response()->json([
+                'message' => 'This vendor already has a portal.',
+                'company' => $vendor->portalCompany,
+            ], 200);
+        }
+
+        try {
+            $company = app(\App\Services\Vendors\VendorPortalService::class)->provision(
+                $vendor,
+                $validated['template'],
+                $validated['modules'] ?? [],
+                $request->user(),
+                array_filter([
+                    'name' => $validated['name'] ?? null,
+                    'pan' => $validated['pan'] ?? null,
+                ]),
+            );
+        } catch (\Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'message' => 'Portal created.',
+            'company' => $company->fresh(),
+            'vendor' => $vendor->fresh(),
+        ], 201);
+    }
+
+    /**
+     * Link a vendor to a company that already exists, rather than creating one.
+     *
+     * For a shop that is already set up in this install and just needs joining
+     * to the courier's vendor record.
+     */
+    public function attachPortal(Request $request, $companyId, $vendorId)
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $vendor = \App\Models\Vendor::where('company_id', $companyId)->findOrFail($vendorId);
+
+        $validated = $request->validate([
+            'company_id' => ['required', 'uuid', Rule::exists('companies', 'id')],
+        ]);
+
+        // Linking the courier to itself would have its own settlements mirror
+        // back into its own books.
+        if ($validated['company_id'] === $companyId) {
+            return response()->json([
+                'message' => 'A company cannot be its own vendor portal.',
+            ], 422);
+        }
+
+        $company = \App\Models\Company::findOrFail($validated['company_id']);
+
+        try {
+            $result = app(\App\Services\Vendors\VendorPortalService::class)->attach($vendor, $company);
+        } catch (\Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'message' => 'Portal linked.',
+            'company' => $company,
+            'vendor' => $vendor->fresh(),
+            'backfilled' => $result,
+        ]);
+    }
+
+    /**
+     * Set this vendor's own DMS login.
+     *
+     * Under `vendor_key` auth every vendor authenticates to the DMS as itself,
+     * which is what makes the DMS — not us — enforce that a vendor's sync only
+     * ever returns that vendor's parcels. The columns for it have existed since
+     * the vendor/package sync landed, but nothing could write to them: the DMS
+     * Sync screen edits the company's master credential, and the vendor-account
+     * endpoint only ever accepted mapping fields. So a courier on vendor_key
+     * had no way to enter the credential the mode requires.
+     *
+     * It belongs here rather than behind DMS Sync because this is where an
+     * operator already keeps everything else about a vendor.
+     *
+     * Only the login id is ever readable afterwards. The password and key are
+     * encrypted at rest and are replaced rather than recovered: a blank field
+     * leaves the stored value alone, and `clear` removes all three.
+     */
+    public function dmsCredentials(Request $request, $companyId, $vendorId)
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $vendor = Vendor::where('company_id', $companyId)->findOrFail($vendorId);
+
+        $validated = $request->validate([
+            'username' => ['nullable', 'string', 'max:191'],
+            'password' => ['nullable', 'string', 'max:191'],
+            'api_key' => ['nullable', 'string', 'max:500'],
+            // Removing the credential is its own instruction, not the absence
+            // of one — see below.
+            'clear' => ['nullable', 'boolean'],
+        ]);
+
+        $config = \App\Models\DmsSyncConfig::where('company_id', $companyId)->first();
+
+        if (! $config) {
+            return response()->json([
+                'message' => 'Set up DMS Sync for this company before giving a vendor its own login.',
+            ], 422);
+        }
+
+        $account = \App\Models\DmsVendorAccount::firstOrNew([
+            'company_id' => $companyId,
+            'vendor_id' => $vendor->id,
+        ]);
+
+        if (! $account->exists) {
+            $account->fill([
+                'config_id' => $config->id,
+                // How the DMS names this vendor. The name is the only handle we
+                // have until a discovery run replaces it with the DMS's own ref.
+                'dms_vendor_ref' => $vendor->name,
+                'vendor_name' => $vendor->name,
+                'is_active' => true,
+            ]);
+        }
+
+        if ($validated['clear'] ?? false) {
+            $account->fill(['username' => null, 'password' => null, 'api_key' => null]);
+        } else {
+            // Blank means "leave it alone", because the form cannot prefill a
+            // password it is never allowed to read back. Treating blank as a
+            // deletion would mean editing the login id silently wiped the
+            // password, and the next sync would fail for no visible reason.
+            // Removing a credential is therefore explicit: `clear` drops all
+            // three, which is the only removal that leaves a coherent state —
+            // a key outranks a login in HttpDmsClient, so dropping one and
+            // keeping the other quietly changes how the vendor authenticates.
+            foreach (['username', 'password', 'api_key'] as $field) {
+                if (filled($validated[$field] ?? null)) {
+                    $account->{$field} = $validated[$field];
+                }
+            }
+        }
+
+        $account->save();
+
+        return response()->json([
+            'message' => 'DMS login saved.',
+            'dms_username' => $account->username,
+            'dms_credentials_set' => $vendor->fresh()->hasDmsCredential(),
+            // Said plainly: the credential is stored either way, but it is only
+            // consulted under vendor_key. Silently accepting it under `master`
+            // would leave somebody wondering why the sync ignores it.
+            'note' => $config->authMode() === \App\Models\DmsSyncConfig::AUTH_VENDOR_KEY
+                ? null
+                : "DMS Sync is on '{$config->authMode()}' auth, which uses the company's master credential. "
+                    ."This login is saved but won't be used until auth mode is 'vendor_key'.",
+        ]);
+    }
+
     public function store(Request $request, $companyId)
     {
         if (!$request->user()->hasCompanyAccess($companyId)) {

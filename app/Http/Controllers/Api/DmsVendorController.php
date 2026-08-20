@@ -1,0 +1,446 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Company;
+use App\Models\DmsPackage;
+use App\Models\DmsSyncConfig;
+use App\Models\DmsVendorAccount;
+use App\Models\DmsVendorLedgerEntry;
+use App\Services\Dms\DmsClient;
+use App\Services\Dms\DmsPackageSyncService;
+use App\Services\Dms\DmsVendorClient;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+/**
+ * The vendor and package side of the DMS integration: what was shipped, what
+ * COD it carried, and what we owe each vendor as a result.
+ *
+ * Read routes serve stored data only — none of them calls the DMS, so a slow or
+ * unreachable DMS can't hang a page. The one route that does reach out is
+ * `discoverVendors`, and it is explicitly triggered.
+ */
+class DmsVendorController extends Controller
+{
+    /**
+     * Packages, newest delivery first, filtered by the usual things an operator
+     * is actually looking for.
+     *
+     * Deliberately paginated rather than complete: a busy company books
+     * thousands of packages a month and the page only ever renders a window.
+     */
+    public function packages(Request $request, $companyId)
+    {
+        Company::findOrFail($companyId);
+
+        $filters = $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+            'vendor' => ['nullable', 'string', 'max:255'],
+            'rider' => ['nullable', 'string', 'max:255'],
+            'status' => ['nullable', 'string', 'max:100'],
+            'search' => ['nullable', 'string', 'max:255'],
+            'delivered_only' => ['nullable', 'boolean'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
+        ]);
+
+        $query = DmsPackage::forCompany($companyId)
+            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDate('delivery_date', '>=', $from))
+            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDate('delivery_date', '<=', $to))
+            ->when($filters['vendor'] ?? null, fn ($q, $v) => $q->where('vendor_name', $v))
+            ->when($filters['rider'] ?? null, fn ($q, $r) => $q->where('rider_name', $r))
+            ->when($filters['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
+            ->when($filters['delivered_only'] ?? false, fn ($q) => $q->delivered())
+            ->when($filters['search'] ?? null, function ($q, $search) {
+                $like = '%'.$search.'%';
+                $q->where(fn ($w) => $w
+                    ->where('package_number', 'like', $like)
+                    ->orWhere('customer_name', 'like', $like)
+                    ->orWhere('customer_phone', 'like', $like));
+            })
+            // Undelivered packages have no delivery date; keep them visible at
+            // the top rather than buried by a NULL sort.
+            ->orderByRaw('delivery_date IS NULL DESC')
+            ->orderBy('delivery_date', 'desc')
+            ->orderBy('package_number');
+
+        return response()->json($query->paginate($filters['per_page'] ?? 50));
+    }
+
+    /** One package by its DMS package number, with its vendor mapping. */
+    public function package($companyId, string $packageNumber)
+    {
+        Company::findOrFail($companyId);
+
+        $package = DmsPackage::forCompany($companyId)
+            ->where('package_number', $packageNumber)
+            ->with('vendorAccount')
+            ->firstOrFail();
+
+        return response()->json($package);
+    }
+
+    /**
+     * Summary per vendor over a date range: packages, COD collected, and the
+     * outstanding balance we owe them.
+     *
+     * The balance is the full ledger to date, not the range — an operator
+     * paying a vendor needs to know the total owed, not the slice on screen.
+     */
+    public function vendors(Request $request, $companyId)
+    {
+        Company::findOrFail($companyId);
+
+        $filters = $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $accounts = DmsVendorAccount::where('company_id', $companyId)
+            ->with('vendor:id,name')
+            ->orderBy('vendor_name')
+            ->get();
+
+        $totals = DmsPackage::forCompany($companyId)
+            ->delivered()
+            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDate('delivery_date', '>=', $from))
+            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDate('delivery_date', '<=', $to))
+            ->selectRaw('vendor_name, COUNT(*) as package_count, SUM(cod_amount) as cod_total')
+            ->groupBy('vendor_name')
+            ->get()
+            ->keyBy(fn ($row) => mb_strtolower(trim($row->vendor_name)));
+
+        $balances = DmsVendorLedgerEntry::where('company_id', $companyId)
+            ->selectRaw('vendor_name, SUM(amount) as balance')
+            ->groupBy('vendor_name')
+            ->get()
+            ->keyBy(fn ($row) => mb_strtolower(trim($row->vendor_name)));
+
+        // A vendor can appear in the packages without an account row — the DMS
+        // knows it, we just haven't mapped it yet. Show it rather than hide it,
+        // otherwise its COD silently goes missing from the totals.
+        $known = $accounts->map(fn ($a) => [
+            'id' => $a->id,
+            'dms_vendor_ref' => $a->dms_vendor_ref,
+            'vendor_name' => $a->vendor_name,
+            'vendor_id' => $a->vendor_id,
+            'mapped_vendor' => $a->vendor?->name,
+            'cashout_vendor_name' => $a->cashout_vendor_name,
+            'commission_rate' => $a->commission_rate,
+            'is_active' => $a->is_active,
+            'last_synced_at' => $a->last_synced_at,
+        ]);
+
+        $accountKeys = $accounts->map(fn ($a) => mb_strtolower(trim($a->vendor_name)))->all();
+
+        $unmapped = $totals->keys()
+            ->diff($accountKeys)
+            ->map(fn ($key) => [
+                'id' => null,
+                'dms_vendor_ref' => null,
+                'vendor_name' => $totals[$key]->vendor_name,
+                'vendor_id' => null,
+                'mapped_vendor' => null,
+                'cashout_vendor_name' => null,
+                'commission_rate' => null,
+                'is_active' => true,
+                'last_synced_at' => null,
+            ])
+            ->values();
+
+        $rows = $known->concat($unmapped)->map(function (array $row) use ($totals, $balances) {
+            $key = mb_strtolower(trim($row['vendor_name']));
+
+            return $row + [
+                'package_count' => (int) ($totals[$key]->package_count ?? 0),
+                'cod_total' => round((float) ($totals[$key]->cod_total ?? 0), 2),
+                'outstanding_balance' => round((float) ($balances[$key]->balance ?? 0), 2),
+            ];
+        })->sortBy('vendor_name')->values();
+
+        return response()->json(['data' => $rows]);
+    }
+
+    /**
+     * A vendor's COD statement: every ledger movement in the range, the opening
+     * balance before it, and the closing balance after.
+     */
+    public function statement(Request $request, $companyId, string $vendorAccountId)
+    {
+        Company::findOrFail($companyId);
+
+        $account = DmsVendorAccount::where('company_id', $companyId)->findOrFail($vendorAccountId);
+
+        $filters = $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $base = DmsVendorLedgerEntry::where('company_id', $companyId)
+            ->forVendor($account->vendor_name);
+
+        $opening = $filters['from'] ?? null
+            ? (float) (clone $base)->whereDate('date', '<', $filters['from'])->sum('amount')
+            : 0.0;
+
+        $entries = (clone $base)
+            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDate('date', '>=', $from))
+            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDate('date', '<=', $to))
+            ->orderBy('date')
+            ->orderBy('created_at')
+            ->get();
+
+        // Running balance is computed here rather than stored, so a backdated
+        // entry can't leave the column stale.
+        $running = $opening;
+        $lines = $entries->map(function (DmsVendorLedgerEntry $entry) use (&$running) {
+            $running += (float) $entry->amount;
+
+            return [
+                'id' => $entry->id,
+                'date' => $entry->date?->toDateString(),
+                'entry_type' => $entry->entry_type,
+                'amount' => (float) $entry->amount,
+                'package_count' => $entry->package_count,
+                'description' => $entry->description,
+                'source' => $entry->source,
+                'transaction_id' => $entry->transaction_id,
+                'balance' => round($running, 2),
+            ];
+        });
+
+        return response()->json([
+            'vendor' => [
+                'id' => $account->id,
+                'vendor_name' => $account->vendor_name,
+                'dms_vendor_ref' => $account->dms_vendor_ref,
+                'commission_rate' => $account->commission_rate,
+            ],
+            // The same figure is money we owe (courier) or money owed to us
+            // (vendor shop). Stating which avoids the statement being read
+            // backwards on a vendor-side company.
+            'balance_label' => $account->config?->balanceLabel() ?? 'payable',
+            'opening_balance' => round($opening, 2),
+            'closing_balance' => round($running, 2),
+            'entries' => $lines,
+        ]);
+    }
+
+    /**
+     * Update how a DMS vendor maps into the books. The DMS owns the vendor's
+     * name and ref, so neither is editable here.
+     */
+    public function updateVendor(Request $request, $companyId, string $vendorAccountId)
+    {
+        Company::findOrFail($companyId);
+
+        $account = DmsVendorAccount::where('company_id', $companyId)->findOrFail($vendorAccountId);
+
+        $validated = $request->validate([
+            'vendor_id' => ['nullable', 'uuid', Rule::exists('vendors', 'id')->where('company_id', $companyId)],
+            'cashout_vendor_name' => ['nullable', 'string', 'max:255'],
+            'commission_rate' => ['nullable', 'numeric', 'min:0', 'max:1'],
+            'is_active' => ['nullable', 'boolean'],
+        ]);
+
+        $account->fill($validated)->save();
+
+        return response()->json($account->fresh('vendor'));
+    }
+
+    /**
+     * Dry-run the connection: authenticate, fetch a day of vendors and
+     * packages, and report what came back — without writing a single row.
+     *
+     * Its real job is validating the field mapping. There is no published DMS
+     * spec, so `HttpDmsClient::PACKAGE_FIELDS` lists candidate key names and
+     * hopes one matches. This returns the raw keys the DMS actually sent
+     * alongside what we managed to map, and names the keys we ignored — so a
+     * wrong guess shows up as "0 packages, and here are the 14 keys we didn't
+     * recognise" rather than as a silently empty sync.
+     */
+    public function testConnection(Request $request, $companyId)
+    {
+        Company::findOrFail($companyId);
+
+        $config = DmsSyncConfig::where('company_id', $companyId)->first();
+
+        if (! $config) {
+            return response()->json(['message' => 'DMS sync is not configured for this company.'], 422);
+        }
+
+        $validated = $request->validate([
+            'date' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+        $date = $validated['date'] ?? now()->toDateString();
+
+        $client = app(DmsClient::class);
+
+        // Deliberately NOT gated on services.dms.live_sync: this is a
+        // user-initiated diagnostic whose whole job is reporting whether the
+        // credentials and paths work. Refusing to run would leave a misconfigured
+        // .env undiagnosable from the UI. The flag governs unattended traffic.
+        try {
+            $vendors = $client instanceof DmsVendorClient ? $client->fetchVendors($config) : [];
+
+            // Under a per-vendor auth mode the fetch needs a vendor; use the
+            // first configured account so the test exercises the real path.
+            $account = $config->fetchesPerVendor()
+                ? DmsVendorAccount::where('config_id', $config->id)->where('is_active', true)->first()
+                : null;
+
+            if ($config->fetchesPerVendor() && ! $account) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => "Auth mode '{$config->authMode()}' fetches per vendor, but no vendor "
+                        .'accounts exist yet. Run vendor discovery first.',
+                    'vendors_found' => count($vendors),
+                ], 422);
+            }
+
+            $packages = $client instanceof DmsVendorClient
+                ? $client->fetchPackages($config, $date, $date, $account)
+                : [];
+        } catch (\Throwable $e) {
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+                'checked' => [
+                    'base_url' => $config->dms_base_url,
+                    'login_path' => $config->loginPath(),
+                    'packages_path' => $config->packagesPath(),
+                    'vendors_path' => $config->vendorsPath(),
+                    'auth_mode' => $config->authMode(),
+                    'credential' => $this->credentialKind($config),
+                ],
+            ], 422);
+        }
+
+        $sample = $packages[0] ?? null;
+
+        return response()->json([
+            'ok' => true,
+            'date' => $date,
+            'auth_mode' => $config->authMode(),
+            'perspective' => $config->side(),
+            'credential' => $this->credentialKind($config),
+            'driver' => class_basename($client),
+            'vendors_found' => count($vendors),
+            'vendor_names' => array_slice(array_map(fn ($v) => $v->name, $vendors), 0, 20),
+            'packages_found' => count($packages),
+            'delivered' => count(array_filter($packages, fn ($p) => $p->isDelivered())),
+            'cod_total' => round(array_sum(array_map(
+                fn ($p) => $p->isDelivered() ? $p->codAmount : 0,
+                $packages,
+            )), 2),
+            'mapping' => $sample ? $this->mappingReport($sample) : null,
+            'warning' => config('services.dms.live_sync') ? null
+                : 'Scheduled and manual syncs are switched off (DMS_LIVE_SYNC_ENABLED=false). This test still ran.',
+        ]);
+    }
+
+    /**
+     * Field-by-field readout for one package: what we mapped, and which of the
+     * DMS's own keys we never looked at.
+     *
+     * `unmapped_keys` is the useful half — a key sitting there unread is
+     * usually the one that should have been in PACKAGE_FIELDS.
+     */
+    private function mappingReport(\App\Services\Dms\DmsPackageRecord $package): array
+    {
+        $mapped = [
+            'package_number' => $package->packageNumber,
+            'vendor_name' => $package->vendorName,
+            'vendor_ref' => $package->vendorRef,
+            'customer_name' => $package->customerName,
+            'customer_phone' => $package->customerPhone,
+            'customer_address' => $package->customerAddress,
+            'branch' => $package->branch,
+            'package_type' => $package->packageType,
+            'status' => $package->status,
+            'cod_amount' => $package->codAmount,
+            'delivery_charge' => $package->deliveryCharge,
+            'rider_name' => $package->riderName,
+            'rider_ref' => $package->riderRef,
+            'created_date' => $package->createdDate,
+            'delivery_date' => $package->deliveryDate,
+        ];
+
+        $raw = $package->raw;
+        $rawValues = array_map(
+            fn ($v) => is_scalar($v) ? (string) $v : null,
+            array_filter($raw, 'is_scalar'),
+        );
+
+        // A raw key counts as used when its value shows up on the record. Crude,
+        // but it needs no coupling to the client's private key lists and it
+        // catches the case that matters: a populated field nobody read.
+        $usedValues = array_map(fn ($v) => (string) $v, array_filter($mapped, 'is_scalar'));
+
+        $unmapped = [];
+        foreach ($rawValues as $key => $value) {
+            if ($value !== '' && ! in_array($value, $usedValues, true)) {
+                $unmapped[$key] = $value;
+            }
+        }
+
+        return [
+            'mapped' => $mapped,
+            'missing_fields' => array_keys(array_filter($mapped, fn ($v) => $v === null)),
+            'unmapped_keys' => $unmapped,
+            'raw_keys' => array_keys($raw),
+        ];
+    }
+
+    private function credentialKind(DmsSyncConfig $config): string
+    {
+        if (filled($config->getRawOriginal('dms_api_key'))) {
+            return 'api_key';
+        }
+
+        return filled($config->getRawOriginal('dms_password')) ? 'username_password' : 'none';
+    }
+
+    /**
+     * Ask the DMS for its vendor list and create an account row for anything
+     * new. Existing mappings and commission rates are preserved.
+     */
+    public function discoverVendors($companyId)
+    {
+        Company::findOrFail($companyId);
+
+        $config = DmsSyncConfig::where('company_id', $companyId)->first();
+
+        if (! $config) {
+            return response()->json(['message' => 'DMS sync is not configured for this company.'], 422);
+        }
+
+        if (! config('services.dms.live_sync')) {
+            return response()->json([
+                'message' => 'DMS live sync is switched off. Set DMS_LIVE_SYNC_ENABLED=true in the server .env.',
+            ], 422);
+        }
+
+        $client = app(DmsClient::class);
+
+        if (! $client instanceof DmsVendorClient) {
+            return response()->json([
+                'message' => 'The configured DMS driver cannot list vendors.',
+            ], 422);
+        }
+
+        try {
+            $result = (new DmsPackageSyncService($client))->discoverVendors($config);
+        } catch (\Throwable $e) {
+            // A DMS that is unreachable or misconfigured is the operator's
+            // problem to fix, not a 500 — hand back the reason.
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($result + [
+            'vendors' => DmsVendorAccount::where('company_id', $companyId)->orderBy('vendor_name')->get(),
+        ]);
+    }
+}

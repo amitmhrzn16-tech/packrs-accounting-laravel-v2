@@ -23,6 +23,11 @@ class UpdateCompanySettingsRequest extends FormRequest
 
         return [
             'name' => ['sometimes', 'string', 'max:255'],
+            // Editable after creation: a company that started on the wrong
+            // template shouldn't be stuck with the wrong dashboard. Changing it
+            // only affects which sections render — the chart of accounts that
+            // was already seeded is deliberately left alone.
+            'profile' => ['sometimes', Rule::in(\App\Services\Accounting\ChartOfAccountsTemplates::TEMPLATES)],
             'legal_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'pan' => ['sometimes', 'nullable', 'string', 'max:50', Rule::unique('companies', 'pan')->ignore($companyId)],
             'pan_vat' => ['sometimes', 'nullable', 'string', 'max:50'],

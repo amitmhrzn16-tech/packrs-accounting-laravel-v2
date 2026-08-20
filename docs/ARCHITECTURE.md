@@ -53,7 +53,7 @@ Modules are rows in `company_modules` that gate routes, sidebar items, API endpo
 ### Already-present domain features (preserved, modernized)
 - **COD cashout** — packaging/courier payout tracking. Integrated as a specialized bank deposit flow under `banking`.
 - **Daily cash** — small cash float management. Integrated under `banking` (cash account reconciliation).
-- **DMS sync** — delivery management system import. Kept as an integration; the imported rows will post to journal entries rather than raw `transactions`.
+- **DMS sync** — delivery management system import. Kept as an integration; the imported rows will post to journal entries rather than raw `transactions`. Now pulls per-package detail and per-vendor COD (`dms_packages`, `dms_vendor_accounts`, `dms_vendor_ledger_entries`); COD principal is held as a vendor payable, not booked as income, and settles against COD cashouts.
 - **Chat, comments, attachments, entry logs, recurring entries** — kept, refactored to reference journal entries where relevant.
 
 ### Company creation flow
@@ -512,7 +512,7 @@ Every posting service checks `fiscal_periods.is_locked` for the entry's date. Lo
 - Exportable per company.
 
 ### 9.7 Encryption at rest
-- `totp_secret`, `bank_account.account_number`, `dms_sync_config.dms_password` — Laravel `encrypted` cast (libsodium).
+- `totp_secret`, `bank_account.account_number`, `dms_sync_config.dms_password`, `dms_sync_config.dms_api_key`, `dms_vendor_account.api_key`, `dms_vendor_account.password` — Laravel `encrypted` cast (libsodium). All are also `$hidden`, so no route can serialise them.
 - Attachments: stored at rest via S3-compatible storage with SSE (server-side encryption); signed URLs with short TTL.
 
 ### 9.8 Rate limiting

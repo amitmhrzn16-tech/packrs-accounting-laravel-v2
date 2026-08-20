@@ -15,15 +15,28 @@ class AppServiceProvider extends ServiceProvider
     {
         // DMS sync talks to the external DMS through this contract; tests bind a fake.
         //
-        // The live DMS is a server-rendered CodeIgniter admin panel with no JSON
-        // API, so the default driver logs in through the form and reads the
-        // Deliveries table. HttpDmsClient stays available for a DMS that does
-        // expose JSON — set DMS_CLIENT=http to use it.
+        // Both drivers now answer at vendor and package granularity
+        // (DmsVendorClient), so which one is bound only changes how the data is
+        // obtained, not what the sync can do with it. HttpDmsClient is the
+        // default; DMS_CLIENT=scraping falls back to driving the CodeIgniter
+        // admin panel's login form and Deliveries table, for an install whose
+        // DMS exposes no JSON API.
         $this->app->bind(
             \App\Services\Dms\DmsClient::class,
-            fn () => config('services.dms.client') === 'http'
-                ? $this->app->make(\App\Services\Dms\HttpDmsClient::class)
-                : $this->app->make(\App\Services\Dms\ScrapingDmsClient::class),
+            fn () => match (config('services.dms.client')) {
+                'scraping' => $this->app->make(\App\Services\Dms\ScrapingDmsClient::class),
+                // Local demos and manual QA. Generates packages instead of
+                // calling a DMS, and refuses to construct in production.
+                'fake' => $this->app->make(\App\Services\Dms\FakeDmsClient::class),
+                default => $this->app->make(\App\Services\Dms\HttpDmsClient::class),
+            },
+        );
+
+        // Resolving the richer contract directly yields the same instance, so a
+        // caller that needs package-level access doesn't have to type-check.
+        $this->app->bind(
+            \App\Services\Dms\DmsVendorClient::class,
+            fn () => $this->app->make(\App\Services\Dms\DmsClient::class),
         );
 
         // Nepal Can Move. Same arrangement: one contract, a fake bound in tests.
@@ -47,6 +60,19 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Vendor::observe(VendorObserver::class);
+
+        // A completed COD cashout settles part of what the DMS sync says we owe
+        // that vendor, so it has to land on the same ledger the statement is
+        // built from — otherwise the balance only ever grows.
+        \App\Models\CodCashout::observe(\App\Observers\CodCashoutLedgerObserver::class);
+
+        // A verified exchange is the vendor's goods coming back, so their own
+        // portal should show it alongside the courier's record.
+        \App\Models\ExchangeOrder::observe(\App\Observers\ExchangeOrderPortalObserver::class);
+
+        // A parcel moving is news the vendor's shop cannot get any other way —
+        // its own ledger is stale from handover until it next polls us.
+        \App\Models\DmsPackage::observe(\App\Observers\DmsPackageWebhookObserver::class);
 
         // Every model a connection can carry gets the same observer. Driven off
         // IntegrationModules so adding a module doesn't mean remembering to

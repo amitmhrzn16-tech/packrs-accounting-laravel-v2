@@ -47,9 +47,14 @@ return [
     'dms' => [
         'live_sync' => env('DMS_LIVE_SYNC_ENABLED', true),
 
-        // 'scraping' (default) drives the CodeIgniter admin panel through its
-        // login form and reads the Deliveries table. 'http' expects a JSON API.
-        'client' => env('DMS_CLIENT', 'scraping'),
+        // 'http' (default) talks to the DMS vendor JSON API — packages, COD and
+        // the vendor list. 'scraping' drives the CodeIgniter admin panel through
+        // its login form and reads the Deliveries table instead.
+        //
+        // IMPORTANT: an install whose DMS has no JSON API must set
+        // DMS_CLIENT=scraping in its .env, or every sync will fail against
+        // endpoints that don't exist.
+        'client' => env('DMS_CLIENT', 'http'),
 
         // Hourly scheduled sync. Runs only for companies with sync_enabled and
         // a configured credential; set false to leave sync manual-only.

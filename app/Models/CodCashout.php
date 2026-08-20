@@ -11,8 +11,21 @@ class CodCashout extends Model
 {
     use HasUuids, LogsChangesToEntryLog;
 
+    /**
+     * Every settlement gets a quotable document number as soon as it exists.
+     * Assigned after insert rather than before, so a failed create can't burn
+     * a number out of the sequence.
+     */
+    protected static function booted(): void
+    {
+        static::created(function (CodCashout $cashout) {
+            \App\Support\CashoutInvoiceNumber::assign($cashout);
+        });
+    }
+
     protected $fillable = [
         'company_id',
+        'invoice_no',
         'vendor_name',
         'staff_id',
         'date',

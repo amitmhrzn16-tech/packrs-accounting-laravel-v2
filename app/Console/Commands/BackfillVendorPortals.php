@@ -1,0 +1,68 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\Vendor;
+use App\Services\Vendors\CashoutMirror;
+use App\Services\Vendors\ExchangeOrderMirror;
+use Illuminate\Console\Command;
+
+/**
+ * Replays courier history into vendor portals.
+ *
+ * The mirrors are observer-driven, so they only ever see a record being saved.
+ * Anything that happened before a portal existed — or before the mirrors were
+ * built — never reached the vendor's side. This walks the history and puts it
+ * there.
+ *
+ * Safe to re-run: every mirror is an updateOrCreate keyed on the courier's own
+ * document, so a second pass rewrites rather than duplicates.
+ *
+ *   php artisan vendors:backfill-portals
+ *   php artisan vendors:backfill-portals --vendor=<uuid>
+ */
+class BackfillVendorPortals extends Command
+{
+    protected $signature = 'vendors:backfill-portals
+        {--vendor= : Restrict to one vendor id}';
+
+    protected $description = 'Copy existing COD cashouts and verified exchange orders into vendor portals, and hide courier-only modules';
+
+    public function handle(
+        CashoutMirror $cashouts,
+        ExchangeOrderMirror $exchanges,
+        \App\Services\Vendors\VendorPortalService $portals,
+    ): int {
+        $vendors = Vendor::withoutGlobalScopes()
+            ->whereNotNull('portal_company_id')
+            ->when($this->option('vendor'), fn ($q, $id) => $q->where('id', $id))
+            ->get();
+
+        if ($vendors->isEmpty()) {
+            $this->warn('No vendors with a portal.');
+
+            return self::SUCCESS;
+        }
+
+        foreach ($vendors as $vendor) {
+            $cashoutCount = $cashouts->backfillFor($vendor);
+            $exchangeCount = $exchanges->backfillFor($vendor);
+
+            // Portals attached (rather than provisioned), and any provisioned
+            // before a module joined the courier-only list, still carry it.
+            $hidden = ($company = $vendor->portalCompany()->first())
+                ? $portals->hideCourierOnlyModules($company)
+                : [];
+
+            $this->line(sprintf(
+                '[%s] %d cashout(s), %d verified exchange(s)%s',
+                $vendor->name,
+                $cashoutCount,
+                $exchangeCount,
+                $hidden ? ', hid '.implode(', ', $hidden) : '',
+            ));
+        }
+
+        return self::SUCCESS;
+    }
+}

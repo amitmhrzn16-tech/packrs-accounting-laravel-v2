@@ -172,9 +172,43 @@ function today() {
   return new Date().toISOString().split('T')[0];
 }
 
+/**
+ * Which panels this company's dashboard should show, and the chart-of-accounts
+ * figures behind the accounting ones. Resolved server-side from the company's
+ * profile intersected with its enabled modules.
+ */
+interface DashboardShape {
+  profile: string;
+  profile_label: string;
+  is_courier: boolean;
+  sections: string[];
+  period: { from: string; to: string };
+  ledger: 'journal' | 'transactions';
+  financials: {
+    profit_loss?: { source: string; revenue: number; expenses: number; net: number; by_account: AccountLine[] };
+    balance_sheet?: {
+      available: boolean; reason?: string;
+      assets?: number; liabilities?: number; equity?: number; retained_result?: number;
+      by_account?: AccountLine[];
+    };
+    receivables?: { available: boolean; balance: number };
+    payables?: { available: boolean; balance: number };
+    expense_categories?: { source: string; items: { label: string; amount: number }[] };
+  };
+}
+
+interface AccountLine {
+  code: string;
+  name: string;
+  type: string;
+  subtype?: string | null;
+  amount: number;
+}
+
 export default function CompanyDashboard() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can, modules } = useCompanyFeatures(companyId);
+  const [shape, setShape] = useState<DashboardShape | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [chartData, setChartData] = useState<ChartEntry[]>([]);
@@ -217,6 +251,7 @@ export default function CompanyDashboard() {
         }) : skip,
         can('cod_cashout', 'view') ? api.get(`/companies/${companyId}/cod-flow`) : skip,
         api.get(`/companies/${companyId}/cash-flow-forecast`).catch(() => ({ data: null })),
+        api.get(`/companies/${companyId}/dashboard`),
       ]);
 
       if (results[0].status === 'fulfilled') {
@@ -262,12 +297,25 @@ export default function CompanyDashboard() {
         const p = results[9].value.data?.data ?? results[9].value.data;
         setForecast(p && typeof p === 'object' && 'projected_balance' in p ? (p as CashFlowForecast) : null);
       }
+      if (results[10].status === 'fulfilled') {
+        setShape(results[10].value.data ?? null);
+      }
     } finally {
       setIsLoading(false);
     }
   }
 
+  /**
+   * Whether a panel belongs on this company's dashboard.
+   *
+   * Defaults to true until the shape lands, so the first paint is the full
+   * dashboard rather than an empty page that fills in — and so a failed
+   * request degrades to showing everything rather than nothing.
+   */
+  const show = (section: string) => !shape || shape.sections.includes(section);
+
   const currency = stats?.currency ?? 'NPR';
+  const financials = shape?.financials;
 
   // Balance trend — running cumulative
   const balanceTrend = useMemo(() => {
@@ -341,10 +389,144 @@ export default function CompanyDashboard() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Dashboard Overview</h1>
-        <p className="text-sm text-muted-foreground">Overview of financials, payroll, and activity</p>
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">Dashboard Overview</h1>
+          <p className="text-sm text-muted-foreground">
+            {shape ? `${shape.profile_label} · ${shape.period.from} to ${shape.period.to}` : 'Loading…'}
+          </p>
+        </div>
+        {/* Which ledger the accounting figures came from. Shown so a zero can
+            be read as "nothing happened" rather than "nothing was posted". */}
+        {shape && (
+          <Badge variant={shape.ledger === 'journal' ? 'default' : 'secondary'}>
+            {shape.ledger === 'journal' ? 'Double-entry ledger' : 'Transactions ledger'}
+          </Badge>
+        )}
       </div>
+
+      {/* ── Accounting panels: profit & loss, receivables, payables ───────── */}
+      {show('profit_loss') && financials?.profit_loss && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <CardTitle className="text-base">Profit &amp; Loss</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-3 gap-4">
+                <div>
+                  <p className="text-xs text-muted-foreground">Revenue</p>
+                  <p className="text-xl font-semibold text-emerald-600">
+                    {formatCurrency(financials.profit_loss.revenue, currency)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Expenses</p>
+                  <p className="text-xl font-semibold text-red-600">
+                    {formatCurrency(financials.profit_loss.expenses, currency)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Net</p>
+                  <p
+                    className={`text-xl font-semibold ${
+                      financials.profit_loss.net >= 0 ? 'text-emerald-600' : 'text-red-600'
+                    }`}
+                  >
+                    {formatCurrency(financials.profit_loss.net, currency)}
+                  </p>
+                </div>
+              </div>
+
+              {financials.profit_loss.by_account.length > 0 && (
+                <div className="mt-4 divide-y border-t pt-2">
+                  {financials.profit_loss.by_account.slice(0, 8).map((a) => (
+                    <div key={a.code} className="flex items-center justify-between py-1.5 text-sm">
+                      <span className="text-muted-foreground">
+                        <span className="font-mono text-xs">{a.code}</span> {a.name}
+                      </span>
+                      <span className={a.type === 'income' ? 'text-emerald-600' : ''}>
+                        {formatCurrency(a.amount, currency)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <div className="space-y-4">
+            {show('receivables') && financials.receivables?.available && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Owed to you</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-2xl font-semibold">
+                    {formatCurrency(financials.receivables.balance, currency)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">Accounts receivable</p>
+                </CardContent>
+              </Card>
+            )}
+            {show('payables') && financials.payables?.available && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">You owe</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-2xl font-semibold">
+                    {formatCurrency(financials.payables.balance, currency)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">Accounts payable</p>
+                </CardContent>
+              </Card>
+            )}
+          </div>
+        </div>
+      )}
+
+      {show('balance_sheet') && financials?.balance_sheet && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Balance Sheet</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {!financials.balance_sheet.available ? (
+              // Deliberately not a row of zeros: "we can't answer that" and
+              // "everything is zero" are different statements.
+              <p className="py-4 text-sm text-muted-foreground">{financials.balance_sheet.reason}</p>
+            ) : (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div>
+                  <p className="text-xs text-muted-foreground">Assets</p>
+                  <p className="text-xl font-semibold">
+                    {formatCurrency(financials.balance_sheet.assets ?? 0, currency)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Liabilities</p>
+                  <p className="text-xl font-semibold">
+                    {formatCurrency(financials.balance_sheet.liabilities ?? 0, currency)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Equity</p>
+                  <p className="text-xl font-semibold">
+                    {formatCurrency(financials.balance_sheet.equity ?? 0, currency)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Result this period</p>
+                  <p className="text-xl font-semibold">
+                    {formatCurrency(financials.balance_sheet.retained_result ?? 0, currency)}
+                  </p>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Primary stat cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -459,7 +641,7 @@ export default function CompanyDashboard() {
       )}
 
       {/* COD Flow — collected vs cashed out vs pending, per method */}
-      {codFlow.length > 0 && (
+      {show('cod_flow') && codFlow.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center justify-between text-base">
@@ -581,6 +763,7 @@ export default function CompanyDashboard() {
       )}
 
       {/* Payroll & Staff overview */}
+      {show('payroll') && (
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center justify-between text-base">
@@ -629,6 +812,7 @@ export default function CompanyDashboard() {
           </div>
         </CardContent>
       </Card>
+      )}
 
       {/* Income vs Expense bar chart + Balance Trend line chart */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -838,6 +1022,7 @@ export default function CompanyDashboard() {
           </CardContent>
         </Card>
 
+        {show('advances') && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center justify-between text-base">
@@ -908,7 +1093,9 @@ export default function CompanyDashboard() {
             })()}
           </CardContent>
         </Card>
+        )}
 
+        {show('daily_cash') && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center justify-between text-base">
@@ -950,6 +1137,7 @@ export default function CompanyDashboard() {
             )}
           </CardContent>
         </Card>
+        )}
       </div>
     </div>
   );

@@ -22,26 +22,43 @@ class IntegrationConnection extends Model
 
     protected $fillable = [
         'company_id',
+        // When set, this connection speaks for a single vendor and may only
+        // ever see that vendor's data. Null is a company-wide connection.
+        'vendor_id',
         'name',
         'target_url',
+        // Where the shop's own receiver listens. Blank derives it from
+        // target_url — the shop's path is fixed, so asking twice only creates
+        // a second thing to get wrong.
+        'webhook_url',
         'inbound_secret',
         'signing_secret',
         'modules',
         'push_enabled',
         'pull_enabled',
+        // Off until somebody turns it on: these write journals in another
+        // company's books, which should never be a side effect of saving a URL.
+        'webhook_enabled',
+        'webhook_events',
         'is_active',
         'last_push_at',
         'last_pull_at',
+        'last_webhook_at',
         'created_by',
     ];
 
     protected $casts = [
         'modules' => 'array',
+        'webhook_events' => 'array',
         'push_enabled' => 'boolean',
         'pull_enabled' => 'boolean',
+        'webhook_enabled' => 'boolean',
         'is_active' => 'boolean',
         'last_push_at' => 'datetime',
         'last_pull_at' => 'datetime',
+        'last_webhook_at' => 'datetime',
+        'setup_token_expires_at' => 'datetime',
+        'setup_claimed_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
         'signing_secret' => EncryptedLegacyString::class,
@@ -52,7 +69,7 @@ class IntegrationConnection extends Model
      * in the response to the call that generated it, and is regenerated rather
      * than recovered — same reasoning as dms_password.
      */
-    protected $hidden = ['signing_secret'];
+    protected $hidden = ['signing_secret', 'setup_token'];
 
     protected static function booted(): void
     {
@@ -65,6 +82,12 @@ class IntegrationConnection extends Model
     public static function newSecret(): string
     {
         return bin2hex(random_bytes(32));
+    }
+
+    /** The vendor this connection speaks for, when it is scoped to one. */
+    public function vendor(): BelongsTo
+    {
+        return $this->belongsTo(Vendor::class);
     }
 
     public function company(): BelongsTo
@@ -106,6 +129,50 @@ class IntegrationConnection extends Model
     public function inboundUrl(): string
     {
         return rtrim((string) config('app.url'), '/')."/api/integrations/{$this->inbound_secret}/webhook";
+    }
+
+    /** How long a pairing link stays usable. */
+    public const SETUP_TTL_HOURS = 24;
+
+    /**
+     * Mint a fresh pairing token, replacing any outstanding one.
+     *
+     * Replacing rather than adding is deliberate: two live links for the same
+     * connection means two people believe they hold the one that counts.
+     */
+    public function issueSetupToken(): string
+    {
+        $token = self::newSecret();
+
+        $this->forceFill([
+            'setup_token' => $token,
+            'setup_token_expires_at' => now()->addHours(self::SETUP_TTL_HOURS),
+            'setup_claimed_at' => null,
+            'setup_claimed_ip' => null,
+        ])->save();
+
+        return $token;
+    }
+
+    /** The URL the other system calls once to collect its credentials. */
+    public function setupUrl(): ?string
+    {
+        return $this->setup_token
+            ? rtrim((string) config('app.url'), '/')."/api/vendor-shop/claim/{$this->setup_token}"
+            : null;
+    }
+
+    /**
+     * Whether a pairing link is still good. Expired and already-claimed are
+     * both dead, and the caller should not learn which — either way the answer
+     * is "get a new link".
+     */
+    public function setupTokenIsUsable(): bool
+    {
+        return $this->setup_token !== null
+            && $this->setup_claimed_at === null
+            && $this->setup_token_expires_at !== null
+            && $this->setup_token_expires_at->isFuture();
     }
 
     /**

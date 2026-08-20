@@ -12,22 +12,54 @@ class DmsSyncConfig extends Model
 {
     use HasUuids;
 
+    /** One credential, response covers every vendor. */
+    public const AUTH_MASTER = 'master';
+
+    /** Each vendor carries its own key or login. */
+    public const AUTH_VENDOR_KEY = 'vendor_key';
+
+    /** One login, but each request must name a vendor. */
+    public const AUTH_MASTER_PER_VENDOR = 'master_per_vendor';
+
+    public const AUTH_MODES = [self::AUTH_MASTER, self::AUTH_VENDOR_KEY, self::AUTH_MASTER_PER_VENDOR];
+
+    /** We run the deliveries: COD held is a liability, commission is income. */
+    public const PERSPECTIVE_COURIER = 'courier';
+
+    /** We ship through a courier: COD held is a receivable, commission a cost. */
+    public const PERSPECTIVE_VENDOR = 'vendor';
+
+    public const PERSPECTIVES = [self::PERSPECTIVE_COURIER, self::PERSPECTIVE_VENDOR];
+
     protected $fillable = [
         'company_id',
         'dms_base_url',
         'dms_login_path',
         'dms_fetch_path',
+        'dms_packages_path',
+        'dms_vendors_path',
         'dms_username',
         'dms_password',
+        'dms_api_key',
+        'auth_mode',
+        'perspective',
         'branch_id',
         'branch_name',
         'sync_enabled',
+        'post_transactions',
+        'sync_cod_cashouts',
+        'cashout_sync_mode',
+        'cod_category_id',
+        'charge_category_id',
+        'cod_payment_method',
         'sync_frequency',
         'last_sync_at',
     ];
 
     protected $casts = [
         'sync_enabled' => 'boolean',
+        'post_transactions' => 'boolean',
+        'sync_cod_cashouts' => 'boolean',
         'last_sync_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
@@ -36,10 +68,19 @@ class DmsSyncConfig extends Model
         // The legacy-tolerant cast keeps a pre-backfill row readable instead of
         // throwing, so code landing ahead of the migration can't break the page.
         'dms_password' => EncryptedLegacyString::class,
+        'dms_api_key' => EncryptedLegacyString::class,
     ];
 
-    /** Never serialise the credential, whatever route returns a config. */
-    protected $hidden = ['dms_password'];
+    /** Never serialise a credential, whatever route returns a config. */
+    protected $hidden = ['dms_password', 'dms_api_key'];
+
+    /**
+     * Mirrors the database default so a model built in memory reports the same
+     * side as one read back from the database.
+     */
+    protected $attributes = [
+        'perspective' => self::PERSPECTIVE_COURIER,
+    ];
 
     public function loginPath(): string
     {
@@ -49,6 +90,101 @@ class DmsSyncConfig extends Model
     public function fetchPath(): string
     {
         return '/'.ltrim($this->dms_fetch_path ?: '/dmsadmin/package/deliveries', '/');
+    }
+
+    /**
+     * Package-level endpoint. Falls back to the deliveries path so a config
+     * saved before the vendor API existed still resolves to something real
+     * rather than a 404 against a guessed route.
+     */
+    public function packagesPath(): string
+    {
+        return '/'.ltrim($this->dms_packages_path ?: ltrim($this->fetchPath(), '/'), '/');
+    }
+
+    public function vendorsPath(): string
+    {
+        return '/'.ltrim($this->dms_vendors_path ?: '/dmsadmin/vendor/lists', '/');
+    }
+
+    public function authMode(): string
+    {
+        return in_array($this->auth_mode, self::AUTH_MODES, true)
+            ? $this->auth_mode
+            : self::AUTH_MASTER;
+    }
+
+    /** Whether the fetch has to be repeated once per vendor. */
+    public function fetchesPerVendor(): bool
+    {
+        return $this->authMode() !== self::AUTH_MASTER;
+    }
+
+    /**
+     * Which side of the delivery this company sits on.
+     *
+     * Named `side()` rather than `perspective()` deliberately: a method whose
+     * name matches a column makes Eloquent treat the attribute as a relation
+     * when it isn't loaded, which throws instead of falling back to the default.
+     *
+     * Read straight off `$attributes` for the same reason — a model built by
+     * `create()` without the column set has no value in memory even though the
+     * database default filled it in.
+     */
+    public function side(): string
+    {
+        $value = $this->attributes['perspective'] ?? null;
+
+        return in_array($value, self::PERSPECTIVES, true)
+            ? $value
+            : self::PERSPECTIVE_COURIER;
+    }
+
+    /** True when this company ships through the courier rather than being it. */
+    public function isVendorSide(): bool
+    {
+        return $this->side() === self::PERSPECTIVE_VENDOR;
+    }
+
+    /**
+     * Commission is revenue to the courier and a cost to the vendor, so the
+     * same ledger row posts as a different kind of transaction on each side.
+     */
+    public function commissionTransactionType(): string
+    {
+        return $this->isVendorSide() ? 'expense' : 'income';
+    }
+
+    /**
+     * Riders belong to the courier. A vendor-side company has none, so running
+     * the reconciliation there would mark every row `unmatched` and report a
+     * problem that doesn't exist.
+     */
+    public function reconcilesRiders(): bool
+    {
+        return ! $this->isVendorSide();
+    }
+
+    /**
+     * The payment-method bucket vendor-side COD postings land in.
+     *
+     * Falls back to cash only so a config saved before this setting existed
+     * still posts somewhere real rather than to an empty string.
+     */
+    public function codPaymentMethod(): string
+    {
+        return $this->cod_payment_method ?: 'cash';
+    }
+
+    /** What the outstanding ledger balance means for this company. */
+    public function balanceLabel(): string
+    {
+        return $this->isVendorSide() ? 'receivable' : 'payable';
+    }
+
+    public function vendorAccounts(): HasMany
+    {
+        return $this->hasMany(DmsVendorAccount::class, 'config_id');
     }
 
     public function company(): BelongsTo

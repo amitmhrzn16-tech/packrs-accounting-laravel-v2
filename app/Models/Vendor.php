@@ -34,6 +34,10 @@ class Vendor extends Model
         'address',
         'pan_vat',
         'vendor_type',
+        // The vendor's own company, once a portal has been provisioned for it,
+        // and the chart-of-accounts template it was provisioned from.
+        'portal_company_id',
+        'portal_profile',
         'business_type',
         'notes',
         'is_active',
@@ -74,6 +78,21 @@ class Vendor extends Model
         return array_values(array_filter(array_map('trim', explode(',', $raw))));
     }
 
+    /**
+     * The vendor's own company — its books, users and dashboard — once a portal
+     * has been provisioned. Null for a vendor that is only a contact record,
+     * which is every vendor until somebody asks for one.
+     */
+    public function portalCompany(): BelongsTo
+    {
+        return $this->belongsTo(Company::class, 'portal_company_id');
+    }
+
+    public function hasPortal(): bool
+    {
+        return $this->portal_company_id !== null;
+    }
+
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
@@ -88,6 +107,30 @@ class Vendor extends Model
      * The most-recent active schedule for this vendor, used to show
      * next-run day/frequency on the vendor list and filter by it.
      */
+    /**
+     * How the DMS knows this vendor, including its own credential under
+     * `vendor_key` auth. One per vendor per company.
+     */
+    public function dmsAccount(): HasOne
+    {
+        return $this->hasOne(DmsVendorAccount::class, 'vendor_id');
+    }
+
+    /**
+     * Whether a DMS credential has been entered for this vendor.
+     *
+     * The values themselves never leave the server — this answers the only
+     * question a list needs to ask, which is whether the sync can authenticate
+     * as this vendor at all.
+     */
+    public function hasDmsCredential(): bool
+    {
+        $account = $this->relationLoaded('dmsAccount') ? $this->dmsAccount : $this->dmsAccount()->first();
+
+        return $account !== null
+            && (filled($account->getRawOriginal('api_key')) || filled($account->username));
+    }
+
     public function activeSchedule(): HasOne
     {
         return $this->hasOne(ScheduledPayment::class, 'vendor_id')

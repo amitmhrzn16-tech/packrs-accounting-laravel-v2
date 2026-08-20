@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plug, Plus, RefreshCcw, Copy, KeyRound, Trash2, Loader2 } from 'lucide-react';
+import { Plug, Plus, RefreshCcw, Copy, KeyRound, Trash2, Loader2, Link as LinkIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatDate } from '@/lib/utils';
@@ -13,14 +13,29 @@ import { Badge } from '@/components/ui/badge';
 interface Connection {
   id: string;
   name: string;
+  /** Set when this connection speaks for one vendor's shop system. */
+  vendor_id?: string | null;
+  vendor_name?: string | null;
   target_url?: string | null;
+  /** Their receiver. Blank means we derive it from target_url. */
+  webhook_url?: string | null;
+  /** What we would actually POST to, derived or explicit. */
+  webhook_url_effective?: string | null;
   modules: string[];
   push_enabled: boolean;
   pull_enabled: boolean;
+  webhook_enabled: boolean;
+  /** Null or empty means all five events. */
+  webhook_events?: string[] | null;
   is_active: boolean;
   last_push_at?: string | null;
   last_pull_at?: string | null;
+  last_webhook_at?: string | null;
   inbound_url: string;
+  /** A pairing link is outstanding — the other system hasn't claimed it yet. */
+  setup_link_pending?: boolean;
+  setup_link_expires_at?: string | null;
+  setup_claimed_at?: string | null;
   inbound_secret_hint: string;
   has_signing_secret: boolean;
 }
@@ -42,18 +57,33 @@ interface EventRow {
   created_at: string;
 }
 
+/** The five things that can happen to a vendor's money, in the order they do. */
+const WEBHOOK_EVENTS: { key: string; label: string }[] = [
+  { key: 'handover', label: 'Handed over' },
+  { key: 'delivered', label: 'Delivered' },
+  { key: 'returned', label: 'Returned' },
+  { key: 'cancelled', label: 'Cancelled' },
+  { key: 'settled', label: 'Settled' },
+];
+
 const BLANK = {
   name: '',
+  vendor_id: '',
   target_url: '',
+  webhook_url: '',
   modules: [] as string[],
   push_enabled: true,
   pull_enabled: false,
+  webhook_enabled: false,
+  webhook_events: [] as string[],
   is_active: true,
 };
 
 export default function IntegrationsPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [connections, setConnections] = useState<Connection[]>([]);
+  const [vendors, setVendors] = useState<{ id: string; name: string }[]>([]);
+  const [pairingLink, setPairingLink] = useState<{ name: string; url: string; expiresAt: string } | null>(null);
   const [modules, setModules] = useState<ModuleOption[]>([]);
   const [events, setEvents] = useState<EventRow[]>([]);
   const [openEventsFor, setOpenEventsFor] = useState<string | null>(null);
@@ -76,12 +106,17 @@ export default function IntegrationsPage() {
   async function load() {
     try {
       setIsLoading(true);
-      const [connRes, modRes] = await Promise.all([
+      const [connRes, modRes, vendorRes] = await Promise.all([
         api.get(`/companies/${companyId}/integrations`),
         api.get(`/companies/${companyId}/integrations/modules`),
+        // Vendors are only needed to offer the shop picker, so a company with
+        // the vendors module off should still see its integrations.
+        api.get(`/companies/${companyId}/vendors`).catch(() => ({ data: { data: [] } })),
       ]);
       setConnections(connRes.data?.data ?? []);
       setModules(modRes.data?.data ?? []);
+      const vendorRows = vendorRes.data?.data ?? vendorRes.data ?? [];
+      setVendors(Array.isArray(vendorRows) ? vendorRows.map((v: any) => ({ id: v.id, name: v.name })) : []);
     } catch {
       toast.error('Failed to load integrations');
     } finally {
@@ -127,6 +162,22 @@ export default function IntegrationsPage() {
       toast.success('New secrets issued — the old webhook URL stopped working');
     } catch {
       toast.error('Could not rotate the secrets');
+    }
+  }
+
+  /**
+   * Issue a one-time pairing link. The other system exchanges it once for the
+   * credentials, so the long-lived token never has to be read off a screen and
+   * retyped — which is how secrets end up in chat threads.
+   */
+  async function setupLink(conn: Connection) {
+    try {
+      const res = await api.post(`/companies/${companyId}/integrations/${conn.id}/setup-link`);
+      setPairingLink({ name: conn.name, url: res.data.setup_url, expiresAt: res.data.expires_at });
+      await load();
+      toast.success('Setup link created — any previous link stopped working');
+    } catch {
+      toast.error('Could not create a setup link');
     }
   }
 
@@ -202,6 +253,38 @@ export default function IntegrationsPage() {
         </Button>
       </div>
 
+      {pairingLink && (
+        <Card className="border-primary/40 bg-primary/5">
+          <CardHeader>
+            <CardTitle className="text-base">Setup link for {pairingLink.name}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <code className="block break-all rounded bg-background p-2 text-xs">{pairingLink.url}</code>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  navigator.clipboard.writeText(pairingLink.url);
+                  toast.success('Copied');
+                }}
+              >
+                <Copy className="h-4 w-4 mr-1" /> Copy link
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setPairingLink(null)}>
+                Done
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Single use, and it stops working{' '}
+              {pairingLink.expiresAt ? formatDate(pairingLink.expiresAt) : 'in 24 hours'}. Anyone
+              holding it can collect the credentials once, so send it the way you would send a
+              password. Issuing another link cancels this one.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
       {freshSecret && (
         <Card className="border-amber-500">
           <CardHeader>
@@ -242,6 +325,24 @@ export default function IntegrationsPage() {
                   />
                 </div>
                 <div className="space-y-2">
+                  <Label>Vendor shop (optional)</Label>
+                  <select
+                    value={form.vendor_id || ''}
+                    onChange={(e) => setForm({ ...form, vendor_id: e.target.value })}
+                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  >
+                    <option value="">Company-wide — not a vendor shop</option>
+                    {vendors.map((v) => (
+                      <option key={v.id} value={v.id}>{v.name}</option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    Pick a vendor to let their own shop system read its statements from{' '}
+                    <code>/api/vendor-shop</code>. The token then sees that vendor&apos;s money and
+                    nothing else — a company-wide connection is refused by those endpoints.
+                  </p>
+                </div>
+                <div className="space-y-2">
                   <Label>Their base URL</Label>
                   <Input
                     value={form.target_url}
@@ -250,6 +351,19 @@ export default function IntegrationsPage() {
                   />
                   <p className="text-xs text-muted-foreground">
                     Module paths hang off this — vendors go to <code>/api/vendors</code>.
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label>Their webhook receiver (optional)</Label>
+                  <Input
+                    value={form.webhook_url}
+                    onChange={(e) => setForm({ ...form, webhook_url: e.target.value })}
+                    placeholder="https://shop.example/api/webhooks/packrs"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Where we tell the shop its parcels moved. Leave blank and we use{' '}
+                    <code>/webhooks/packrs</code> on their base URL, which is where a shop
+                    listens — or let them register it themselves when they claim the setup link.
                   </p>
                 </div>
               </div>
@@ -298,12 +412,53 @@ export default function IntegrationsPage() {
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
+                    checked={form.webhook_enabled}
+                    onChange={(e) => setForm({ ...form, webhook_enabled: e.target.checked })}
+                  />
+                  Notify their shop when parcels move
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
                     checked={form.is_active}
                     onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
                   />
                   Active
                 </label>
               </div>
+
+              {form.webhook_enabled && (
+                <div className="space-y-2">
+                  <Label>Events to send</Label>
+                  <div className="flex flex-wrap gap-2">
+                    {WEBHOOK_EVENTS.map((ev) => (
+                      <button
+                        key={ev.key}
+                        type="button"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            webhook_events: form.webhook_events.includes(ev.key)
+                              ? form.webhook_events.filter((k) => k !== ev.key)
+                              : [...form.webhook_events, ev.key],
+                          })
+                        }
+                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                          form.webhook_events.includes(ev.key)
+                            ? 'bg-primary text-primary-foreground border-primary'
+                            : 'bg-background text-muted-foreground'
+                        }`}
+                      >
+                        {ev.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    None selected sends all five. Each one posts a signed notification the shop
+                    turns into a journal entry — so pick only what their books should react to.
+                  </p>
+                </div>
+              )}
 
               <div className="flex gap-2">
                 <Button type="submit" disabled={saving}>
@@ -338,11 +493,15 @@ export default function IntegrationsPage() {
                 {!conn.has_signing_secret && (
                   <Badge variant="destructive">Unsigned — URL secret only</Badge>
                 )}
+                {conn.vendor_name && (
+                  <Badge variant="outline">Shop: {conn.vendor_name}</Badge>
+                )}
               </CardTitle>
               <p className="text-xs text-muted-foreground mt-1">
                 {conn.target_url || 'No target URL — inbound only'}
                 {conn.last_push_at && ` · last push ${formatDate(conn.last_push_at)}`}
                 {conn.last_pull_at && ` · last pull ${formatDate(conn.last_pull_at)}`}
+                {conn.last_webhook_at && ` · last notified ${formatDate(conn.last_webhook_at)}`}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -359,6 +518,9 @@ export default function IntegrationsPage() {
                 )}
                 <span className="ml-1">Pull now</span>
               </Button>
+              <Button size="sm" variant="outline" onClick={() => setupLink(conn)}>
+                <LinkIcon className="h-4 w-4 mr-1" /> Setup link
+              </Button>
               <Button size="sm" variant="outline" onClick={() => rotate(conn)}>
                 <KeyRound className="h-4 w-4 mr-1" /> Rotate
               </Button>
@@ -369,7 +531,7 @@ export default function IntegrationsPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
-              <Label>Webhook URL — give this to them</Label>
+              <Label>Inbound webhook URL — give this to them</Label>
               <div className="flex gap-2">
                 <Input readOnly value={conn.inbound_url} className="font-mono text-xs" />
                 <Button variant="outline" onClick={() => copy(conn.inbound_url, 'Webhook URL')}>
@@ -381,6 +543,69 @@ export default function IntegrationsPage() {
                 connection, so treat it as a credential.
               </p>
             </div>
+
+            {conn.vendor_id && (
+              <div className="space-y-2 rounded-md border p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <Label>Outbound — we notify their shop</Label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={conn.webhook_enabled}
+                      onChange={(e) => toggle(conn, { webhook_enabled: e.target.checked })}
+                    />
+                    On
+                  </label>
+                </div>
+                <Input
+                  readOnly
+                  value={conn.webhook_url_effective || 'No URL — set their base or receiver URL'}
+                  className="font-mono text-xs"
+                />
+                {conn.webhook_enabled && !conn.has_signing_secret && (
+                  <p className="text-xs text-destructive">
+                    No signing secret. Their receiver refuses unsigned calls, so nothing will be
+                    delivered — issue a setup link or rotate to make one.
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {WEBHOOK_EVENTS.map((ev) => {
+                    const selected = conn.webhook_events ?? [];
+                    const on = selected.length === 0 || selected.includes(ev.key);
+
+                    return (
+                      <button
+                        key={ev.key}
+                        type="button"
+                        disabled={!conn.webhook_enabled}
+                        onClick={() => {
+                          // An empty list means "all five", so the first click
+                          // has to start from all five and remove one — not
+                          // from nothing and add one, which would silently
+                          // switch four events off.
+                          const base = selected.length === 0 ? WEBHOOK_EVENTS.map((e) => e.key) : selected;
+                          const next = base.includes(ev.key)
+                            ? base.filter((k) => k !== ev.key)
+                            : [...base, ev.key];
+                          toggle(conn, { webhook_events: next });
+                        }}
+                        className={`rounded-full border px-3 py-1 text-xs transition-colors disabled:opacity-40 ${
+                          on && conn.webhook_enabled
+                            ? 'bg-primary text-primary-foreground border-primary'
+                            : 'bg-background text-muted-foreground'
+                        }`}
+                      >
+                        {ev.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Signed with HMAC-SHA256 in <code>X-Packrs-Signature</code> and queued, not sent
+                  inline — a shop that is down still gets told, on a backoff, once it is back.
+                </p>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-2">
               {conn.modules.length === 0 ? (
