@@ -7,6 +7,7 @@ use App\Models\DmsSyncConfig;
 use App\Models\DmsSyncLog;
 use App\Models\Company;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class DmsSyncController extends Controller
 {
@@ -45,15 +46,48 @@ class DmsSyncController extends Controller
             'dms_base_url' => 'required|url',
             'dms_login_path' => 'nullable|string|max:255',
             'dms_fetch_path' => 'nullable|string|max:255',
-            'dms_username' => 'required|string',
-            'dms_password' => [$existing ? 'nullable' : 'required', 'string'],
+            'dms_packages_path' => 'nullable|string|max:255',
+            'dms_vendors_path' => 'nullable|string|max:255',
+            // A DMS that issues a static API key needs no username, so the
+            // username requirement relaxes when a key is present.
+            'dms_username' => [$request->filled('dms_api_key') ? 'nullable' : 'required', 'string'],
+            'dms_password' => [$existing || $request->filled('dms_api_key') ? 'nullable' : 'required', 'string'],
+            'dms_api_key' => 'nullable|string',
+            'auth_mode' => ['nullable', Rule::in(DmsSyncConfig::AUTH_MODES)],
+            'perspective' => ['nullable', Rule::in(DmsSyncConfig::PERSPECTIVES)],
             'branch_id' => 'required|string',
             'branch_name' => 'nullable|string|max:255',
             'sync_enabled' => 'required|boolean',
+            'post_transactions' => 'nullable|boolean',
+            'sync_cod_cashouts' => 'nullable|boolean',
+            // The vendor's own choice of how a courier's cashout lands here.
+            'cashout_sync_mode' => ['nullable', Rule::in(\App\Services\Vendors\CashoutMirror::MODES)],
+            // Must be one the company actually has, or the posted money would
+            // land in a bucket that shows up nowhere.
+            'cod_payment_method' => [
+                'nullable', 'string',
+                Rule::exists('payment_methods', 'key')->where('company_id', $companyId),
+            ],
+            'cod_category_id' => [
+                'nullable', 'uuid',
+                Rule::exists('categories', 'id')->where('company_id', $companyId),
+            ],
         ]);
 
-        if (blank($validated['dms_password'] ?? null)) {
-            unset($validated['dms_password']);
+        // An empty credential field means "leave it alone" rather than "clear
+        // it" — the client can't read the stored value back to resubmit it.
+        foreach (['dms_password', 'dms_api_key'] as $secret) {
+            if (blank($validated[$secret] ?? null)) {
+                unset($validated[$secret]);
+            }
+        }
+
+        // Posting money into the books needs somewhere for it to land.
+        if (($validated['post_transactions'] ?? false)
+            && blank($validated['cod_category_id'] ?? $existing?->cod_category_id)) {
+            return response()->json([
+                'message' => 'Pick a category before enabling automatic transaction posting.',
+            ], 422);
         }
 
         $config = DmsSyncConfig::updateOrCreate(
@@ -69,6 +103,18 @@ class DmsSyncController extends Controller
     {
         return $config->toArray() + [
             'has_password' => filled($config->getRawOriginal('dms_password')),
+            'has_api_key' => filled($config->getRawOriginal('dms_api_key')),
+            // What the outstanding balance means here, so the UI doesn't have
+            // to re-derive it from `perspective`.
+            'balance_label' => $config->balanceLabel(),
+            'commission_transaction_type' => $config->commissionTransactionType(),
+            'reconciles_riders' => $config->reconcilesRiders(),
+            // The buckets this company can post COD into, so the settings page
+            // offers real choices rather than a free-text field.
+            'payment_methods' => \App\Models\PaymentMethod::where('company_id', $config->company_id)
+                ->where('is_active', true)
+                ->orderBy('label')
+                ->get(['key', 'label']),
         ];
     }
 

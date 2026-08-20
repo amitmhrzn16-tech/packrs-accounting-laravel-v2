@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye, Copy, FileText, Download } from 'lucide-react';
+import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye, Copy, FileText, Download, KeyRound } from 'lucide-react';
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Combobox } from '@/components/ui/combobox';
@@ -66,6 +66,10 @@ interface Vendor {
   citizenship_number?: string | null;
   citizenship_issued_place?: string | null;
   citizenship_issued_date?: string | null;
+  /** The vendor's own DMS login id. Readable; the password never is. */
+  dms_username?: string | null;
+  /** Whether a DMS password or API key is on file. */
+  dms_credentials_set?: boolean;
 }
 
 interface StatementLine {
@@ -180,6 +184,10 @@ export default function VendorsPage() {
   const [removingDuplicates, setRemovingDuplicates] = useState(false);
 
   // Scheduled payment state
+  const [dmsOpen, setDmsOpen] = useState(false);
+  const [dmsVendor, setDmsVendor] = useState<Vendor | null>(null);
+  const [dmsSaving, setDmsSaving] = useState(false);
+  const [dmsForm, setDmsForm] = useState({ username: '', password: '', api_key: '' });
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleVendor, setScheduleVendor] = useState<Vendor | null>(null);
   const [scheduleSaving, setScheduleSaving] = useState(false);
@@ -414,6 +422,35 @@ export default function VendorsPage() {
       toast.error(err?.response?.data?.message || 'Failed to remove duplicates');
     } finally {
       setRemovingDuplicates(false);
+    }
+  }
+
+  function openDmsLogin(v: Vendor) {
+    setDmsVendor(v);
+    // Never prefilled with the stored password — we can't read it back, and a
+    // masked placeholder would make an unchanged field look like a new value.
+    setDmsForm({ username: v.dms_username || '', password: '', api_key: '' });
+    setDmsOpen(true);
+  }
+
+  async function handleDmsLogin(e: React.FormEvent | null, clear = false) {
+    e?.preventDefault();
+    if (!dmsVendor) return;
+    try {
+      setDmsSaving(true);
+      const res = await api.put(
+        `/companies/${companyId}/vendors/${dmsVendor.id}/dms-credentials`,
+        clear ? { clear: true } : dmsForm,
+      );
+      toast.success(res.data?.message || 'DMS login saved.');
+      // The API says so when the company's auth mode won't actually use it.
+      if (res.data?.note) toast.warning(res.data.note, { duration: 8000 });
+      setDmsOpen(false);
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not save the DMS login');
+    } finally {
+      setDmsSaving(false);
     }
   }
 
@@ -731,6 +768,18 @@ export default function VendorsPage() {
                               <Button
                                 size="sm"
                                 variant="ghost"
+                                onClick={() => openDmsLogin(v)}
+                                title={v.dms_credentials_set ? 'DMS login — set' : 'DMS login — not set'}
+                              >
+                                <KeyRound
+                                  className={`h-3.5 w-3.5 ${v.dms_credentials_set ? 'text-emerald-600' : ''}`}
+                                />
+                              </Button>
+                            )}
+                            {canEdit && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
                                 onClick={() => openSchedule(v)}
                                 title="Schedule payment"
                               >
@@ -827,6 +876,16 @@ export default function VendorsPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          onClick={() => openDmsLogin(v)}
+                          title={v.dms_credentials_set ? 'DMS login — set' : 'DMS login — not set'}
+                        >
+                          <KeyRound className={`h-3.5 w-3.5 ${v.dms_credentials_set ? 'text-emerald-600' : ''}`} />
+                        </Button>
+                      )}
+                      {canEdit && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
                           onClick={() => openSchedule(v)}
                           title="Schedule payment"
                         >
@@ -865,6 +924,80 @@ export default function VendorsPage() {
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={dmsOpen} onOpenChange={setDmsOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>DMS login — {dmsVendor?.name}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleDmsLogin} className="space-y-4">
+            <p className="text-xs text-muted-foreground">
+              The credential this vendor uses to authenticate to the DMS as itself. Used when DMS
+              Sync is set to <code>vendor_key</code> auth — which is what makes the DMS, not us,
+              enforce that their sync only returns their own parcels.
+            </p>
+
+            <div className="space-y-2">
+              <Label>Login ID</Label>
+              <Input
+                value={dmsForm.username}
+                onChange={(e) => setDmsForm({ ...dmsForm, username: e.target.value })}
+                placeholder="vendor's DMS user id"
+                autoComplete="off"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Password</Label>
+              <Input
+                type="password"
+                value={dmsForm.password}
+                onChange={(e) => setDmsForm({ ...dmsForm, password: e.target.value })}
+                placeholder={dmsVendor?.dms_credentials_set ? 'unchanged — type to replace' : ''}
+                autoComplete="new-password"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>API key (optional)</Label>
+              <Input
+                value={dmsForm.api_key}
+                onChange={(e) => setDmsForm({ ...dmsForm, api_key: e.target.value })}
+                placeholder="used instead of a login, if the DMS issues one"
+                autoComplete="off"
+              />
+              <p className="text-xs text-muted-foreground">
+                A key takes precedence over the login id and password.
+              </p>
+            </div>
+
+            <p className="text-xs text-muted-foreground">
+              Stored encrypted and never shown again. A blank field keeps what is already saved, so
+              you can change the login id without re-typing the password.
+            </p>
+
+            <div className="flex gap-2">
+              <Button type="submit" disabled={dmsSaving}>
+                {dmsSaving ? 'Saving…' : 'Save DMS login'}
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setDmsOpen(false)}>
+                Cancel
+              </Button>
+              {dmsVendor?.dms_credentials_set && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="ml-auto text-red-600 hover:text-red-700"
+                  disabled={dmsSaving}
+                  onClick={() => handleDmsLogin(null, true)}
+                >
+                  Remove
+                </Button>
+              )}
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={scheduleOpen} onOpenChange={setScheduleOpen}>
         <DialogContent className="max-w-lg">

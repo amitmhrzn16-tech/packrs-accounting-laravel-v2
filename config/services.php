@@ -47,8 +47,14 @@ return [
     'dms' => [
         'live_sync' => env('DMS_LIVE_SYNC_ENABLED', true),
 
-        // 'scraping' (default) drives the CodeIgniter admin panel through its
-        // login form and reads the Deliveries table. 'http' expects a JSON API.
+        // 'http' (default) talks to the DMS vendor JSON API — packages, COD and
+        // the vendor list. 'scraping' (default) drives the CodeIgniter admin
+        // panel through its login form and reads the Deliveries table instead.
+        //
+        // Scraping is the default because that is what the live DMS actually
+        // is. An install that defaulted to 'http' would fail every sync against
+        // endpoints that don't exist, and the fix would be an env var nobody
+        // knew to set — so the safe driver is the one you get for free.
         'client' => env('DMS_CLIENT', 'scraping'),
 
         // Hourly scheduled sync. Runs only for companies with sync_enabled and

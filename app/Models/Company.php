@@ -14,6 +14,9 @@ class Company extends Model
 
     protected $fillable = [
         'name',
+        // Which kind of business this is — the chart-of-accounts template key.
+        // Drives which dashboard sections render. See App\Support\CompanyProfile.
+        'profile',
         'legal_name',
         'pan',
         'pan_vat',

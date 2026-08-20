@@ -3,6 +3,7 @@
 namespace App\Services\Dms;
 
 use App\Models\DmsSyncConfig;
+use App\Models\DmsVendorAccount;
 use GuzzleHttp\Cookie\CookieJar;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
@@ -28,20 +29,28 @@ use RuntimeException;
  *   7 Address · 8 Created Date · 9 Package Amount · 10 Package Type
  *   11 Delivery Date · 12 Rider/Courier · 13 Status
  *
+ * The table is parsed once into {@see DmsPackageRecord}s — the full per-package
+ * detail, including the customer and address columns the aggregate shape has no
+ * room for. `fetchDeliveries` then derives its rows from those, so there is a
+ * single parse to keep correct rather than two that can drift apart.
+ *
  * This is scraping, so it is inherently brittle: any change to that table's
  * column order breaks the mapping. Column positions are resolved from the
  * header text where possible so a re-order is survivable, falling back to the
  * indices above. A structural change to the page will surface as a failed sync
- * log rather than silently wrong numbers — parseRow bails on a short row, and
- * fetchDeliveries throws when the table can't be found at all.
+ * log rather than silently wrong numbers — parsing bails on a short row, and
+ * the fetch throws when the table can't be found at all.
  */
-class ScrapingDmsClient implements DmsClient
+class ScrapingDmsClient implements DmsVendorClient
 {
     /** Deliveries page rows per request. */
     private const PAGE_SIZE = 200;
 
     /** Hard stop so a pagination bug can't loop forever. */
     private const MAX_PAGES = 50;
+
+    /** How far back fetchVendors looks when deriving the vendor list. */
+    private const VENDOR_LOOKBACK_DAYS = 30;
 
     private const DEFAULT_LOGIN_PATH = '/dmsadmin/login';
     private const DEFAULT_FETCH_PATH = '/dmsadmin/package/deliveries';
@@ -51,8 +60,12 @@ class ScrapingDmsClient implements DmsClient
         'branch' => 'branch',
         'package number' => 'package_no',
         'vendor name' => 'vendor',
+        'customer' => 'customer',
+        'mobile' => 'mobile',
+        'address' => 'address',
         'created date' => 'created_date',
         'package amount' => 'amount',
+        'package type' => 'package_type',
         'delivery date' => 'delivery_date',
         'rider/courier' => 'rider',
         'status' => 'status',
@@ -60,26 +73,87 @@ class ScrapingDmsClient implements DmsClient
 
     /** Fallback positions, used when a header can't be matched. */
     private const COLUMN_FALLBACK = [
-        'branch' => 2, 'package_no' => 3, 'vendor' => 4, 'created_date' => 8,
-        'amount' => 9, 'delivery_date' => 11, 'rider' => 12, 'status' => 13,
+        'branch' => 2, 'package_no' => 3, 'vendor' => 4, 'customer' => 5,
+        'mobile' => 6, 'address' => 7, 'created_date' => 8, 'amount' => 9,
+        'package_type' => 10, 'delivery_date' => 11, 'rider' => 12, 'status' => 13,
     ];
 
+    // ── Public contract ─────────────────────────────────────────────────────
+
+    /**
+     * A date's delivered packages, in the aggregate shape.
+     *
+     * One record per delivered package (count 1) rather than a true
+     * per-vendor rollup: DmsSyncService sums them itself, and keeping the
+     * package number in `clientRef` means a reconciliation discrepancy can
+     * still be traced back to a specific package.
+     *
+     * @return DmsDeliveryRecord[]
+     */
     public function fetchDeliveries(DmsSyncConfig $config, string $date): array
     {
+        $records = [];
+
+        foreach ($this->fetchPackages($config, $date, $date) as $package) {
+            // A delivery date is the structural signal that the package was
+            // actually delivered and its COD collected. Undelivered rows (no
+            // date, e.g. "Ready to Dispatch") carry an amount too, and counting
+            // those would inflate the rider's expected collection.
+            if (! $package->isDelivered()) {
+                continue;
+            }
+
+            // An unparseable amount is not the same as zero COD, so it is left
+            // out of the reconciliation rather than counted as nothing.
+            if (($package->raw['amount_raw'] ?? null) === null) {
+                continue;
+            }
+
+            $records[] = new DmsDeliveryRecord(
+                clientName: $package->vendorName,
+                clientRef: $package->packageNumber,
+                riderName: $package->riderName,
+                riderRef: null,
+                packages: 1,
+                codAmount: $package->codAmount,
+                date: $package->deliveryDate,
+                branch: $package->branch,
+                status: $package->status,
+            );
+        }
+
+        return $records;
+    }
+
+    /**
+     * Every package on the Deliveries report in the range, delivered or not.
+     *
+     * The panel has no vendor filter on this report, so a $vendor argument
+     * filters client-side on the vendor name. That still costs a full fetch —
+     * the scraping driver can't do better, which is one reason a real API is
+     * worth having.
+     *
+     * @return DmsPackageRecord[]
+     */
+    public function fetchPackages(
+        DmsSyncConfig $config,
+        string $from,
+        string $to,
+        ?DmsVendorAccount $vendor = null,
+    ): array {
         if (! $config->dms_base_url) {
             throw new RuntimeException('DMS base URL is not configured.');
         }
 
         $base = rtrim($config->dms_base_url, '/');
         $client = $this->login($config, $base);
-
         $fetchPath = $this->path($config->dms_fetch_path, self::DEFAULT_FETCH_PATH);
 
         $records = [];
         for ($page = 1; $page <= self::MAX_PAGES; $page++) {
             $res = $client->get($base.$fetchPath, [
-                'from_date' => $date,
-                'to_date' => $date,
+                'from_date' => $from,
+                'to_date' => $to,
                 'action' => 'search',
                 'page' => $page,
                 'limit' => self::PAGE_SIZE,
@@ -99,23 +173,61 @@ class ScrapingDmsClient implements DmsClient
                 throw new RuntimeException('DMS session was rejected — check the credentials.');
             }
 
-            $rows = $this->parseTable($html, $date, $config);
-            if ($rows === null) {
+            $parsed = $this->parseTable($html, $config);
+            if ($parsed === null) {
                 throw new RuntimeException(
                     'Could not find the deliveries table in the DMS response — the page layout may have changed.'
                 );
             }
 
-            $records = array_merge($records, $rows['records']);
+            $records = array_merge($records, $parsed['records']);
 
             // Last page: the DMS returned fewer rows than we asked for.
-            if ($rows['rowCount'] < self::PAGE_SIZE) {
+            if ($parsed['rowCount'] < self::PAGE_SIZE) {
                 break;
             }
         }
 
+        if ($vendor) {
+            $wanted = mb_strtolower(trim($vendor->vendor_name));
+            $records = array_values(array_filter(
+                $records,
+                fn (DmsPackageRecord $r) => mb_strtolower(trim($r->vendorName)) === $wanted,
+            ));
+        }
+
         return $records;
     }
+
+    /**
+     * The panel exposes no machine-readable vendor list, so the vendors are
+     * derived from the packages seen over the last month. That misses a vendor
+     * with no recent shipments, which is acceptable for discovery — an operator
+     * can always add one by hand.
+     *
+     * @return DmsVendorRecord[]
+     */
+    public function fetchVendors(DmsSyncConfig $config): array
+    {
+        $to = now()->toDateString();
+        $from = now()->subDays(self::VENDOR_LOOKBACK_DAYS)->toDateString();
+
+        $vendors = [];
+        foreach ($this->fetchPackages($config, $from, $to) as $package) {
+            $key = mb_strtolower(trim($package->vendorName));
+            if ($key === '' || isset($vendors[$key])) {
+                continue;
+            }
+            $vendors[$key] = new DmsVendorRecord(
+                ref: $package->vendorRef ?? $package->vendorName,
+                name: $package->vendorName,
+            );
+        }
+
+        return array_values($vendors);
+    }
+
+    // ── Login ───────────────────────────────────────────────────────────────
 
     /**
      * Fetch the login page, take its form action and CSRF token, and post the
@@ -189,10 +301,12 @@ class ScrapingDmsClient implements DmsClient
         return null;
     }
 
+    // ── Parsing ─────────────────────────────────────────────────────────────
+
     /**
-     * @return array{records: array<int, DmsDeliveryRecord>, rowCount: int}|null
+     * @return array{records: array<int, DmsPackageRecord>, rowCount: int}|null
      */
-    private function parseTable(string $html, string $date, DmsSyncConfig $config): ?array
+    private function parseTable(string $html, DmsSyncConfig $config): ?array
     {
         $prev = libxml_use_internal_errors(true);
         $doc = new \DOMDocument();
@@ -225,7 +339,7 @@ class ScrapingDmsClient implements DmsClient
             }
             $rowCount++;
 
-            if ($record = $this->toRecord($cells, $cols, $date, $config)) {
+            if ($record = $this->toPackage($cells, $cols, $config)) {
                 $records[] = $record;
             }
         }
@@ -256,37 +370,38 @@ class ScrapingDmsClient implements DmsClient
     }
 
     /** @param array<int, string> $cells */
-    private function toRecord(array $cells, array $cols, string $date, DmsSyncConfig $config): ?DmsDeliveryRecord
+    private function toPackage(array $cells, array $cols, DmsSyncConfig $config): ?DmsPackageRecord
     {
         $cell = fn (string $field) => $cells[$cols[$field] ?? -1] ?? '';
 
+        $packageNo = $this->clean($cell('package_no'));
+
+        // Without a package number the row can't be upserted or traced later.
+        if ($packageNo === null) {
+            return null;
+        }
+
         $amount = $this->number($cell('amount'));
-        if ($amount === null) {
-            return null;
-        }
 
-        // A delivery date is the structural signal that the package was
-        // actually delivered and its COD collected. Undelivered rows (no date,
-        // e.g. "Ready to Dispatch") carry an amount too, and counting those
-        // would inflate the rider's expected collection.
-        $deliveryDate = $this->date($cell('delivery_date'));
-        if ($deliveryDate === null) {
-            return null;
-        }
-
-        $rider = $this->clean($cell('rider'));
-        $vendor = $this->clean($cell('vendor')) ?? 'Unknown';
-
-        return new DmsDeliveryRecord(
-            clientName: $vendor,
-            clientRef: $this->clean($cell('package_no')),
-            riderName: $rider,
-            riderRef: null,
-            packages: 1,
-            codAmount: $amount,
-            date: $deliveryDate,
+        return new DmsPackageRecord(
+            packageNumber: $packageNo,
+            vendorName: $this->clean($cell('vendor')) ?? 'Unknown',
+            vendorRef: null,
+            customerName: $this->clean($cell('customer')),
+            customerPhone: $this->clean($cell('mobile')),
+            customerAddress: $this->clean($cell('address'), 1000),
             branch: $this->clean($cell('branch')) ?? $config->branch_name,
+            packageType: $this->clean($cell('package_type')),
             status: $this->clean($cell('status')),
+            codAmount: $amount ?? 0.0,
+            deliveryCharge: null,
+            riderName: $this->clean($cell('rider')),
+            riderRef: null,
+            createdDate: $this->date($cell('created_date')),
+            deliveryDate: $this->date($cell('delivery_date')),
+            // `amount_raw` is null when the cell wouldn't parse, which
+            // fetchDeliveries uses to tell "no COD" from "unreadable".
+            raw: ['amount_raw' => $amount, 'cells' => $cells],
         );
     }
 
@@ -312,11 +427,11 @@ class ScrapingDmsClient implements DmsClient
         return is_numeric($clean) ? (float) $clean : null;
     }
 
-    private function clean(string $v): ?string
+    private function clean(string $v, int $max = 255): ?string
     {
         $v = trim($v);
 
-        return $v === '' || $v === '-' ? null : mb_substr($v, 0, 255);
+        return $v === '' || $v === '-' ? null : mb_substr($v, 0, $max);
     }
 
     private function path(?string $configured, string $default): string

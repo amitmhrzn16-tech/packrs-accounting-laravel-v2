@@ -22,6 +22,9 @@ class DmsSyncLog extends Model
         'expense_count',
         'matched_count',
         'new_count',
+        'package_count',
+        'vendor_count',
+        'posted_count',
         'error_message',
         'started_at',
         'completed_at',
@@ -41,5 +44,10 @@ class DmsSyncLog extends Model
     public function dmsSyncedTransactions(): HasMany
     {
         return $this->hasMany(DmsSyncedTransaction::class, 'sync_log_id');
+    }
+
+    public function dmsPackages(): HasMany
+    {
+        return $this->hasMany(DmsPackage::class, 'sync_log_id');
     }
 }

@@ -58,6 +58,72 @@ class DmsHttpClientTest extends TestCase
         ]);
     }
 
+    /**
+     * A vendor shop's own portal has exactly one vendor — itself — so its
+     * operator types their DMS user id and password on the DMS Sync settings
+     * page. Under vendor_key the per-vendor row wins, but when it carries no
+     * credential the config's own login must still be used.
+     */
+    public function test_vendor_key_mode_falls_back_to_the_configs_own_login(): void
+    {
+        $this->config->update([
+            'auth_mode' => \App\Models\DmsSyncConfig::AUTH_VENDOR_KEY,
+            'perspective' => \App\Models\DmsSyncConfig::PERSPECTIVE_VENDOR,
+            'dms_username' => 'abc-shop',
+            'dms_password' => 'shop-pass',
+            'dms_packages_path' => '/api/packages',
+        ]);
+
+        // The vendor row exists for scoping, but holds no credential of its own.
+        $account = \App\Models\DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'V-1',
+            'vendor_name' => 'ABC Company',
+        ]);
+
+        Http::fake([
+            'dms.example.test/api/login' => Http::response(['token' => 'tok'], 200),
+            'dms.example.test/api/packages*' => Http::response(['data' => []], 200),
+        ]);
+
+        app(HttpDmsClient::class)->fetchPackages($this->config->fresh(), $this->date, $this->date, $account);
+
+        Http::assertSent(fn ($r) => $r->url() === 'https://dms.example.test/api/login'
+            && $r['username'] === 'abc-shop'
+            && $r['password'] === 'shop-pass');
+    }
+
+    /** A credential on the vendor row still wins over the config's. */
+    public function test_a_vendor_rows_own_credential_takes_precedence(): void
+    {
+        $this->config->update([
+            'auth_mode' => \App\Models\DmsSyncConfig::AUTH_VENDOR_KEY,
+            'dms_username' => 'master',
+            'dms_password' => 'master-pass',
+            'dms_packages_path' => '/api/packages',
+        ]);
+
+        $account = \App\Models\DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'V-1',
+            'vendor_name' => 'ABC Company',
+            'username' => 'vendor-own',
+            'password' => 'vendor-pass',
+        ]);
+
+        Http::fake([
+            'dms.example.test/api/login' => Http::response(['token' => 'tok'], 200),
+            'dms.example.test/api/packages*' => Http::response(['data' => []], 200),
+        ]);
+
+        app(HttpDmsClient::class)->fetchPackages($this->config->fresh(), $this->date, $this->date, $account);
+
+        Http::assertSent(fn ($r) => $r->url() === 'https://dms.example.test/api/login'
+            && $r['username'] === 'vendor-own');
+    }
+
     public function test_password_is_encrypted_at_rest(): void
     {
         $this->assertNotSame('s3cret', $this->config->getRawOriginal('dms_password'));

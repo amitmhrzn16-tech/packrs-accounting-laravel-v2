@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Database, RefreshCcw, Save, Loader2 } from 'lucide-react';
+import { Database, RefreshCcw, Save, Loader2, PlugZap } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatDate } from '@/lib/utils';
@@ -24,8 +24,46 @@ interface DmsConfig {
    */
   dms_password?: string;
   has_password?: boolean;
+  /**
+   * Write-only, same contract as the password. Some DMS installs issue a static
+   * key instead of a login; when one is set it replaces the username/password
+   * entirely.
+   */
+  dms_api_key?: string;
+  has_api_key?: boolean;
+  dms_packages_path?: string;
+  dms_vendors_path?: string;
+  auth_mode?: 'master' | 'vendor_key' | 'master_per_vendor';
+  perspective?: 'courier' | 'vendor';
+  sync_cod_cashouts?: boolean;
+  cashout_sync_mode?: 'pending' | 'auto_approve' | 'notify';
+  /** Which money bucket vendor-side COD income and courier charges post into. */
+  cod_payment_method?: string;
+  payment_methods?: { key: string; label: string }[];
   branch_id?: string;
   sync_enabled?: boolean;
+}
+
+/** Result of a dry-run connection test — nothing is written by it. */
+interface DmsTestResult {
+  ok: boolean;
+  message?: string;
+  driver?: string;
+  credential?: string;
+  auth_mode?: string;
+  perspective?: string;
+  vendors_found?: number;
+  vendor_names?: string[];
+  packages_found?: number;
+  delivered?: number;
+  cod_total?: number;
+  warning?: string | null;
+  mapping?: {
+    mapped: Record<string, unknown>;
+    missing_fields: string[];
+    unmapped_keys: Record<string, string>;
+    raw_keys: string[];
+  } | null;
 }
 
 interface DmsLog {
@@ -43,6 +81,8 @@ export default function DmsSyncPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<DmsTestResult | null>(null);
 
   useEffect(() => {
     load();
@@ -74,10 +114,19 @@ export default function DmsSyncPage() {
         dms_base_url: config.dms_base_url || '',
         dms_login_path: config.dms_login_path || '/dmsadmin/login',
         dms_fetch_path: config.dms_fetch_path || '/dmsadmin/package/deliveries',
+        dms_packages_path: config.dms_packages_path || '',
+        dms_vendors_path: config.dms_vendors_path || '',
         dms_username: config.dms_username || '',
         // Blank means "keep the saved one" — the server can't send it back for
-        // us to round-trip, so an empty field must not clear it.
+        // us to round-trip, so an empty field must not clear it. Same for the
+        // API key.
         dms_password: config.dms_password || '',
+        dms_api_key: config.dms_api_key || '',
+        auth_mode: config.auth_mode || 'master',
+        perspective: config.perspective || 'courier',
+        sync_cod_cashouts: Boolean(config.sync_cod_cashouts),
+        cashout_sync_mode: config.cashout_sync_mode || 'pending',
+        cod_payment_method: config.cod_payment_method || 'cash',
         branch_id: config.branch_id || '',
         sync_enabled: Boolean(config.sync_enabled),
       });
@@ -87,6 +136,30 @@ export default function DmsSyncPage() {
       toast.error(err?.response?.data?.message || 'Failed to save config');
     } finally {
       setSaving(false);
+    }
+  }
+
+  /**
+   * Dry-run the connection. Writes nothing, so it is safe to press repeatedly
+   * while working out the right paths and credentials.
+   */
+  async function handleTestConnection() {
+    try {
+      setTesting(true);
+      setTestResult(null);
+      const res = await api.post(`/companies/${companyId}/dms-sync/test-connection`);
+      setTestResult(res.data);
+      toast.success(
+        `Connected — ${res.data.packages_found ?? 0} package(s), ${res.data.vendors_found ?? 0} vendor(s)`,
+      );
+    } catch (err: any) {
+      // A bad path or credential comes back 422 with the reason; show it rather
+      // than a generic failure, since diagnosing that is the whole point.
+      const data = err?.response?.data;
+      setTestResult(data?.ok === false ? data : { ok: false, message: data?.message || 'Connection failed' });
+      toast.error(data?.message || 'Connection failed');
+    } finally {
+      setTesting(false);
     }
   }
 
@@ -164,7 +237,7 @@ export default function DmsSyncPage() {
                     value={config.dms_username || ''}
                     onChange={(e) => setConfig({ ...config, dms_username: e.target.value })}
                     disabled={saving}
-                    required
+                    required={!config.has_api_key && !config.dms_api_key}
                   />
                 </div>
                 <div className="space-y-2">
@@ -176,13 +249,68 @@ export default function DmsSyncPage() {
                     value={config.dms_password || ''}
                     onChange={(e) => setConfig({ ...config, dms_password: e.target.value })}
                     disabled={saving}
-                    required={!config.has_password}
+                    required={!config.has_password && !config.has_api_key && !config.dms_api_key}
                   />
                   {config.has_password && (
                     <p className="text-xs text-muted-foreground">
                       Stored encrypted and never shown again. Type a new one only to change it.
                     </p>
                   )}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="dms_api_key">API key</Label>
+                <Input
+                  id="dms_api_key"
+                  type="password"
+                  placeholder={config.has_api_key ? 'Saved — leave blank to keep' : 'Optional'}
+                  value={config.dms_api_key || ''}
+                  onChange={(e) => setConfig({ ...config, dms_api_key: e.target.value })}
+                  disabled={saving}
+                />
+                <p className="text-xs text-muted-foreground">
+                  For a DMS that issues a static key instead of a login. When set it replaces the
+                  username and password — the sync skips the login step entirely and sends the key
+                  as both a bearer token and an <code>X-API-KEY</code> header. Stored encrypted.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label htmlFor="auth_mode">Vendor access</Label>
+                  <select
+                    id="auth_mode"
+                    value={config.auth_mode || 'master'}
+                    onChange={(e) => setConfig({ ...config, auth_mode: e.target.value as DmsConfig['auth_mode'] })}
+                    disabled={saving}
+                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  >
+                    <option value="master">One credential, all vendors</option>
+                    <option value="master_per_vendor">One credential, fetched per vendor</option>
+                    <option value="vendor_key">Each vendor has its own key</option>
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    The last two fetch once per vendor account, so run vendor discovery first.
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="perspective">This company is the</Label>
+                  <select
+                    id="perspective"
+                    value={config.perspective || 'courier'}
+                    onChange={(e) => setConfig({ ...config, perspective: e.target.value as DmsConfig['perspective'] })}
+                    disabled={saving}
+                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  >
+                    <option value="courier">Courier — we deliver for vendors</option>
+                    <option value="vendor">Vendor shop — a courier delivers for us</option>
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    {config.perspective === 'vendor'
+                      ? 'COD held is money owed to you, and commission posts as an expense. Rider reconciliation is skipped.'
+                      : 'COD held is money you owe the vendor, and commission posts as income. Rider collections are reconciled.'}
+                  </p>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -206,10 +334,31 @@ export default function DmsSyncPage() {
                     disabled={saving}
                   />
                 </div>
+                <div className="space-y-2">
+                  <Label htmlFor="dms_packages_path">Packages path</Label>
+                  <Input
+                    id="dms_packages_path"
+                    placeholder="Defaults to the deliveries path"
+                    value={config.dms_packages_path || ''}
+                    onChange={(e) => setConfig({ ...config, dms_packages_path: e.target.value })}
+                    disabled={saving}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="dms_vendors_path">Vendors path</Label>
+                  <Input
+                    id="dms_vendors_path"
+                    placeholder="/dmsadmin/vendor/lists"
+                    value={config.dms_vendors_path || ''}
+                    onChange={(e) => setConfig({ ...config, dms_vendors_path: e.target.value })}
+                    disabled={saving}
+                  />
+                </div>
                 <p className="col-span-2 text-xs text-muted-foreground">
-                  Appended to the base URL. The sync signs in through the DMS login form (carrying
-                  its CSRF token) and reads the Deliveries report filtered to the sync date. Change
-                  these only if the DMS moves those pages.
+                  Appended to the base URL. On a DMS with no JSON API the sync signs in through the
+                  login form (carrying its CSRF token) and reads the Deliveries report. The packages
+                  and vendors paths are used by the JSON driver. Change these only if the DMS moves
+                  those endpoints.
                 </p>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -222,6 +371,73 @@ export default function DmsSyncPage() {
                     disabled={saving}
                     required
                   />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="cod_payment_method">COD posts into</Label>
+                  <select
+                    id="cod_payment_method"
+                    value={config.cod_payment_method || 'cash'}
+                    onChange={(e) => setConfig({ ...config, cod_payment_method: e.target.value })}
+                    disabled={saving}
+                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                  >
+                    {(config.payment_methods?.length
+                      ? config.payment_methods
+                      : [{ key: 'cash', label: 'Cash' }]
+                    ).map((m) => (
+                      <option key={m.key} value={m.key}>{m.label}</option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    {config.perspective === 'vendor'
+                      ? 'Which bucket your COD income and the courier’s delivery charges land in. Usually Bank — the customer paid the rider in cash, but the courier settles with you by transfer, so booking it as Cash would overstate your till and leave the bank reconciliation unable to match it.'
+                      : 'Which bucket the commission posts into.'}
+                  </p>
+                </div>
+
+                {config.perspective === 'vendor' && (
+                  <div className="space-y-2">
+                    <Label htmlFor="cashout_sync_mode">When the courier settles a cashout</Label>
+                    <select
+                      id="cashout_sync_mode"
+                      value={config.cashout_sync_mode || 'pending'}
+                      onChange={(e) =>
+                        setConfig({ ...config, cashout_sync_mode: e.target.value as DmsConfig['cashout_sync_mode'] })
+                      }
+                      disabled={saving}
+                      className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    >
+                      <option value="pending">Record it for me to review</option>
+                      <option value="auto_approve">Record and approve it automatically</option>
+                      <option value="notify">Don’t record it — I’ll enter it myself</option>
+                    </select>
+                    <p className="text-xs text-muted-foreground">
+                      Your choice, not the courier’s. A receipt you have already approved is never
+                      changed or removed if the courier later edits their own record.
+                    </p>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <Label>Draft COD cashouts</Label>
+                  <div className="flex items-center gap-2 h-10">
+                    <input
+                      id="sync_cod_cashouts"
+                      type="checkbox"
+                      checked={Boolean(config.sync_cod_cashouts)}
+                      onChange={(e) => setConfig({ ...config, sync_cod_cashouts: e.target.checked })}
+                      disabled={saving || config.perspective === 'vendor'}
+                      className="h-4 w-4 rounded border-input"
+                    />
+                    <Label htmlFor="sync_cod_cashouts" className="text-sm text-muted-foreground cursor-pointer">
+                      Create a pending cashout per vendor per day
+                    </Label>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Fills in what the DMS says was collected and our commission. What was actually
+                    paid, and completing the settlement, stay manual — and a cashout you have
+                    already completed is never rewritten.
+                  </p>
                 </div>
                 <div className="space-y-2">
                   <Label>Sync Enabled</Label>
@@ -240,13 +456,90 @@ export default function DmsSyncPage() {
                   </div>
                 </div>
               </div>
-              <div className="flex justify-end">
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleTestConnection}
+                  disabled={testing || saving || !config.id}
+                  title={config.id ? 'Save first, then test the saved settings' : 'Save the configuration first'}
+                >
+                  {testing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PlugZap className="mr-2 h-4 w-4" />}
+                  {testing ? 'Testing...' : 'Test Connection'}
+                </Button>
                 <Button type="submit" disabled={saving}>
                   <Save className="mr-2 h-4 w-4" />
                   {saving ? 'Saving...' : 'Save Configuration'}
                 </Button>
               </div>
             </form>
+          )}
+
+          {testResult && (
+            <div
+              className={`mt-4 rounded-md border p-3 text-sm ${
+                testResult.ok ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-destructive/40 bg-destructive/5'
+              }`}
+            >
+              {testResult.ok ? (
+                <>
+                  <p className="font-medium">
+                    Connected via {testResult.driver} · {testResult.credential} · {testResult.auth_mode}
+                  </p>
+                  <p className="mt-1 text-muted-foreground">
+                    {testResult.vendors_found} vendor(s) · {testResult.packages_found} package(s) ·{' '}
+                    {testResult.delivered} delivered · COD {Number(testResult.cod_total ?? 0).toLocaleString()}
+                  </p>
+
+                  {testResult.packages_found === 0 && (
+                    <p className="mt-2 text-amber-600">
+                      Connected, but no packages came back. Either there were none on this date, or
+                      the response fields aren&apos;t recognised — check the unmapped keys below.
+                    </p>
+                  )}
+
+                  {/* The point of the whole panel: what we read, and what we
+                      ignored. An unmapped key with a real value is usually the
+                      one that should have been in the field map. */}
+                  {testResult.mapping && (
+                    <div className="mt-3 space-y-2">
+                      {testResult.mapping.missing_fields.length > 0 && (
+                        <p className="text-xs">
+                          <span className="font-medium">Fields we couldn&apos;t fill:</span>{' '}
+                          <code className="text-amber-600">
+                            {testResult.mapping.missing_fields.join(', ')}
+                          </code>
+                        </p>
+                      )}
+                      {Object.keys(testResult.mapping.unmapped_keys).length > 0 && (
+                        <p className="text-xs">
+                          <span className="font-medium">Keys the DMS sent that we ignored:</span>{' '}
+                          <code className="text-amber-600">
+                            {Object.entries(testResult.mapping.unmapped_keys)
+                              .map(([k, v]) => `${k}=${v}`)
+                              .join(', ')}
+                          </code>
+                        </p>
+                      )}
+                      <details className="text-xs">
+                        <summary className="cursor-pointer text-muted-foreground">
+                          Sample package as we mapped it
+                        </summary>
+                        <pre className="mt-2 overflow-x-auto rounded bg-muted p-2">
+                          {JSON.stringify(testResult.mapping.mapped, null, 2)}
+                        </pre>
+                      </details>
+                    </div>
+                  )}
+
+                  {testResult.warning && (
+                    <p className="mt-2 text-amber-600">{testResult.warning}</p>
+                  )}
+                </>
+              ) : (
+                <p className="font-medium text-destructive">{testResult.message}</p>
+              )}
+            </div>
           )}
         </CardContent>
       </Card>

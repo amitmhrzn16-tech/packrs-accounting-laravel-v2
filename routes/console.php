@@ -53,3 +53,17 @@ Schedule::command('ncm:sync')
 Schedule::command('integrations:pull')
     ->everyFifteenMinutes()
     ->withoutOverlapping();
+
+// Drain the vendor-shop webhook outbox — package movements and settlements the
+// shops have not been told about yet.
+//
+// Every five minutes rather than every fifteen: a shop's ledger is stale from
+// the moment a parcel is handed over, and this is the only path that closes
+// that gap. Cheap when idle — one indexed query returning nothing.
+//
+// Nothing to gate on env. The work exists only where somebody switched a
+// connection's webhook on, and withoutOverlapping keeps a slow shop from
+// stacking runs.
+Schedule::command('vendor-shop:deliver-webhooks')
+    ->everyFiveMinutes()
+    ->withoutOverlapping();

@@ -83,6 +83,11 @@ class CompanyProvisioningService
         ?User $by = null,
     ): void {
         DB::transaction(function () use ($company, $templateKey, $enabledModules, $by) {
+            // Remember what kind of business this is. The template already
+            // encodes it, and the dashboard needs to ask later — before this,
+            // the key was used to seed accounts and then discarded.
+            $company->forceFill(['profile' => $templateKey])->save();
+
             $this->applyChartOfAccounts($company, $templateKey);
             $this->applyModules($company, $enabledModules, $by);
             $this->applyDefaultCategories($company, $templateKey);

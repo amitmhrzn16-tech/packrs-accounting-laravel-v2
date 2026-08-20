@@ -12,14 +12,19 @@ use Illuminate\Support\Str;
 
 /**
  * Orchestrates a DMS sync for one company + date:
- *   fetch client deliveries  →  store as dms_synced_transactions
+ *   fetch the day's packages  →  store them, roll COD into each vendor's ledger
+ *   →  derive the aggregate rows as dms_synced_transactions
  *   →  reconcile per rider against their in-app daily-collection submission
  *   →  finalise the sync log.
  *
- * NOTE: deduction of each client's outstanding COD and client statements /
- * billing are intentionally NOT done here — they move real balances and their
- * rules aren't defined yet. This service is the read-only reconciliation
- * foundation those steps will build on.
+ * A driver that can answer at package granularity ({@see DmsVendorClient}) is
+ * fetched once and both halves are derived from that single response, so the
+ * aggregates can never drift from the packages they came from. A driver that
+ * only implements {@see DmsClient} still produces the rider reconciliation —
+ * the package tables simply stay empty for that company.
+ *
+ * Vendor COD ledgers and posting live in {@see DmsPackageSyncService}; see its
+ * docblock for what does and does not reach the books.
  */
 class DmsSyncService
 {
@@ -39,19 +44,44 @@ class DmsSyncService
         ]);
 
         try {
-            $records = $this->client->fetchDeliveries($config, $date);
+            $packageResult = null;
 
-            DB::transaction(function () use ($config, $date, $records, $log) {
+            if ($this->client instanceof DmsVendorClient) {
+                // One fetch feeds both halves. The package phase writes its own
+                // rows; the aggregates below are derived from the same records.
+                $packageResult = DB::transaction(
+                    fn () => (new DmsPackageSyncService($this->client))->sync($config, $date, $log->id)
+                );
+
+                $records = array_values(array_filter(array_map(
+                    DmsDeliveryRecord::fromPackage(...),
+                    $packageResult['packages'],
+                )));
+            } else {
+                $records = $this->client->fetchDeliveries($config, $date);
+            }
+
+            DB::transaction(function () use ($config, $date, $records, $log, $packageResult) {
                 // Re-running a date is idempotent: drop the prior rows for it.
                 DmsSyncedTransaction::where('company_id', $config->company_id)
                     ->whereDate('dms_date', $date)
                     ->delete();
 
-                $riderStatuses = $this->reconcileByRider($config->company_id, $date, $records);
+                // Riders belong to the courier. On a vendor-side company there
+                // are none, so reconciling would mark every row `unmatched` and
+                // report a discrepancy that doesn't exist.
+                $riderStatuses = $config->reconcilesRiders()
+                    ? $this->reconcileByRider($config->company_id, $date, $records)
+                    : [];
+
+                // `not_applicable` rather than `unmatched`: a vendor-side row
+                // isn't an unresolved discrepancy, it's a check that doesn't
+                // apply. Reporting it as unmatched would cry wolf on every row.
+                $default = $config->reconcilesRiders() ? 'unmatched' : 'not_applicable';
 
                 $matched = 0;
                 foreach ($records as $r) {
-                    $status = $riderStatuses[$this->riderKey($r->riderName)] ?? 'unmatched';
+                    $status = $riderStatuses[$this->riderKey($r->riderName)] ?? $default;
                     if ($status === 'matched') {
                         $matched++;
                     }
@@ -76,6 +106,9 @@ class DmsSyncService
                     'status' => 'completed',
                     'matched_count' => $matched,
                     'new_count' => count($records) - $matched,
+                    'package_count' => $packageResult['stored'] ?? 0,
+                    'vendor_count' => $packageResult['vendors'] ?? 0,
+                    'posted_count' => $packageResult['posted'] ?? 0,
                     'completed_at' => now(),
                 ]);
             });

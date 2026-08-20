@@ -43,6 +43,8 @@ use App\Http\Controllers\Api\VendorPaymentController;
 use App\Http\Controllers\Api\WarehouseController;
 use App\Http\Controllers\Api\GlBankReconciliationController;
 use App\Http\Controllers\Api\DmsSyncController;
+use App\Http\Controllers\Api\DmsVendorController;
+use App\Http\Controllers\Api\VendorShopApiController;
 use App\Http\Controllers\Api\EntryLogController;
 use App\Http\Controllers\Api\IntercompanyController;
 use App\Http\Controllers\Api\NcmController;
@@ -78,6 +80,41 @@ Route::middleware('throttle:auth')->group(function () {
 Route::middleware([\App\Http\Middleware\DashboardTokenMiddleware::class, 'throttle:api-read'])
     ->get('/dashboard/snapshot', \App\Http\Controllers\Api\DashboardSnapshotController::class)
     ->name('dashboard.snapshot');
+
+// ===== VENDOR SHOP API =====
+// The endpoints a vendor's own shop system calls to reconcile its money with
+// ours. Auth is the IntegrationConnection's inbound_secret as a Bearer token,
+// scoped to a single vendor — see VendorShopApiController.
+//
+// Endpoint names are fixed by the client the shop system already ships; they
+// are not ours to tidy. Outside Sanctum by necessity: a shop cannot log in.
+Route::prefix('vendor-shop')->middleware('throttle:api-read')->group(function () {
+    Route::get('/get_user_details_by_access_token', [VendorShopApiController::class, 'verify']);
+    Route::get('/get_payment_statements', [VendorShopApiController::class, 'paymentStatements']);
+    Route::get('/get_payment_statement/{reference}', [VendorShopApiController::class, 'paymentStatement'])
+        ->where('reference', '.*');
+    // Beyond the shop client's current contract: the reconciliation a shop
+    // can't do alone, and the exchanges that explain a parcel going back out.
+    Route::get('/get_exchange_orders', [VendorShopApiController::class, 'exchangeOrders']);
+    Route::get('/get_cod_cashouts', [VendorShopApiController::class, 'codCashouts']);
+    Route::get('/get_daily_summary', [VendorShopApiController::class, 'dailySummary']);
+    Route::get('/get_order_reconciliation', [VendorShopApiController::class, 'orderReconciliation']);
+});
+
+// Pairing: the other system exchanges a one-time link for its credentials.
+// Unauthenticated by necessity — the link IS the credential — so it is throttled
+// hard and single-use.
+Route::prefix('vendor-shop')->middleware('throttle:6,1')->group(function () {
+    Route::post('/claim/{token}', [VendorShopApiController::class, 'claimSetup'])
+        ->where('token', '[A-Za-z0-9]+');
+});
+
+// Inbound: the shop tells us about its own orders. Reference data only — see
+// VendorShopApiController::receiveOrders. Separate throttle because this is the
+// one write path a shop has.
+Route::prefix('vendor-shop')->middleware('throttle:api-write')->group(function () {
+    Route::post('/orders', [VendorShopApiController::class, 'receiveOrders']);
+});
 
 // ===== MARKETING SITE — COD CASHOUT LOOKUP =====
 // Bearer-token-protected read-only endpoint for an external marketing site to
@@ -236,6 +273,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
         Route::post('/companies', [CompanyController::class, 'store'])->middleware('throttle:api-write');
         Route::get('/companies/{id}', [CompanyController::class, 'show'])->middleware('throttle:api-read');
         Route::get('/companies/{id}/stats', [CompanyController::class, 'stats'])->middleware('throttle:api-read');
+        // Which dashboard sections this company gets, and the chart-of-accounts
+        // figures behind them. Not feature-gated: it returns the section list
+        // itself, which every company needs to render anything at all.
+        Route::get('/companies/{companyId}/dashboard', \App\Http\Controllers\Api\CompanyDashboardController::class)
+            ->middleware('throttle:api-read');
         Route::get('/companies/{id}/chart-data', [CompanyController::class, 'chartData'])->middleware('throttle:api-read');
         Route::get('/companies/{id}/cash-flow-forecast', [CompanyController::class, 'cashFlowForecast'])->middleware('throttle:api-read');
         Route::put('/companies/{id}', [CompanyController::class, 'update'])->middleware('throttle:api-write');
@@ -311,6 +353,12 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/categories/meta', [CategoryController::class, 'meta']);
                 Route::get('/dms-sync/config', [DmsSyncController::class, 'config'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/logs', [DmsSyncController::class, 'logs'])->middleware('feature:dms_sync,view');
+                // Vendor/package detail. Reads are served from stored rows, so
+                // none of these touches the DMS host.
+                Route::get('/dms-sync/packages', [DmsVendorController::class, 'packages'])->middleware('feature:dms_sync,view');
+                Route::get('/dms-sync/packages/{packageNumber}', [DmsVendorController::class, 'package'])->middleware('feature:dms_sync,view');
+                Route::get('/dms-sync/vendors', [DmsVendorController::class, 'vendors'])->middleware('feature:dms_sync,view');
+                Route::get('/dms-sync/vendors/{vendorAccountId}/statement', [DmsVendorController::class, 'statement'])->middleware('feature:dms_sync,view');
                 // Nepal Can Move vendor API — read-only pull + COD reconciliation.
                 Route::get('/ncm/config', [NcmController::class, 'config'])->middleware('feature:ncm,view');
                 Route::get('/ncm/logs', [NcmController::class, 'logs'])->middleware('feature:ncm,view');
@@ -369,12 +417,16 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::delete('/categories/{id}', [CategoryController::class, 'destroy']);
                 Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync'])->middleware('feature:dms_sync,edit');
+                Route::post('/dms-sync/test-connection', [DmsVendorController::class, 'testConnection'])->middleware('feature:dms_sync,edit');
+                Route::post('/dms-sync/vendors/discover', [DmsVendorController::class, 'discoverVendors'])->middleware('feature:dms_sync,edit');
+                Route::put('/dms-sync/vendors/{vendorAccountId}', [DmsVendorController::class, 'updateVendor'])->middleware('feature:dms_sync,edit');
                 Route::put('/ncm/config', [NcmController::class, 'updateConfig'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/test-connection', [NcmController::class, 'testConnection'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/sync', [NcmController::class, 'runSync'])->middleware('feature:ncm,edit');
                 Route::post('/integrations', [\App\Http\Controllers\Api\IntegrationController::class, 'store'])->middleware('feature:integrations,add');
                 Route::put('/integrations/{id}', [\App\Http\Controllers\Api\IntegrationController::class, 'update'])->middleware('feature:integrations,edit');
                 Route::post('/integrations/{id}/rotate', [\App\Http\Controllers\Api\IntegrationController::class, 'rotate'])->middleware('feature:integrations,edit');
+                Route::post('/integrations/{id}/setup-link', [\App\Http\Controllers\Api\IntegrationController::class, 'setupLink'])->middleware('feature:integrations,edit');
                 Route::post('/integrations/{id}/pull', [\App\Http\Controllers\Api\IntegrationController::class, 'pull'])->middleware('feature:integrations,edit');
                 Route::delete('/integrations/{id}', [\App\Http\Controllers\Api\IntegrationController::class, 'destroy'])->middleware('feature:integrations,delete');
                 Route::post('/transactions/{transactionId}/comments', [CommentController::class, 'store']);
@@ -637,6 +689,16 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             Route::middleware('throttle:api-write')->group(function () {
                 Route::post('/vendors/import', [VendorController::class, 'import'])->middleware('feature:vendors,add');
                 Route::post('/vendors', [VendorController::class, 'store'])->middleware('feature:vendors,add');
+                // Give a vendor its own books: a company with its own chart of
+                // accounts, modules and DMS connection.
+                Route::post('/vendors/{vendorId}/portal', [VendorController::class, 'createPortal'])->middleware('feature:vendors,add');
+                // Join a vendor to a company that already exists, instead of
+                // provisioning a new one.
+                Route::post('/vendors/{vendorId}/portal/attach', [VendorController::class, 'attachPortal'])->middleware('feature:vendors,edit');
+                // The vendor's own DMS login, used under `vendor_key` auth.
+                // Lives with the vendor because that is where an operator keeps
+                // everything else about them — nothing else could write it.
+                Route::put('/vendors/{vendorId}/dms-credentials', [VendorController::class, 'dmsCredentials'])->middleware('feature:vendors,edit');
                 Route::delete('/vendors/duplicates', [VendorController::class, 'removeDuplicates'])->middleware('feature:vendors,delete');
                 Route::put('/vendors/{id}', [VendorController::class, 'update'])->middleware('feature:vendors,edit');
                 Route::delete('/vendors/{id}', [VendorController::class, 'destroy'])->middleware('feature:vendors,delete');

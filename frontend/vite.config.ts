@@ -8,6 +8,9 @@ import path from 'path';
 // manifest emitted into ../public/build and injected by the @vite blade
 // directive. The two must not be conflated — the Laravel build has no usable
 // standalone index.html, and the mobile build must not touch public/build.
+/** Where `npm run dev` proxies API calls. Override with VITE_API_PROXY. */
+const apiProxyTarget = process.env.VITE_API_PROXY || 'http://localhost:8000';
+
 export default defineConfig(({ mode }) => {
   const isMobile = mode === 'mobile';
 
@@ -35,18 +38,22 @@ export default defineConfig(({ mode }) => {
           },
         },
     server: {
-      port: 5173,
+      port: Number(process.env.VITE_DEV_PORT) || 5173,
       proxy: {
+        // Overridable because this machine also runs the vendor shop app, which
+        // takes :8000 by default. Hardcoding the target means whichever Laravel
+        // started first wins the proxy — and the frontend silently talks to the
+        // wrong backend rather than failing.
         '/api': {
-          target: 'http://localhost:8000',
+          target: apiProxyTarget,
           changeOrigin: true,
         },
         '/storage': {
-          target: 'http://localhost:8000',
+          target: apiProxyTarget,
           changeOrigin: true,
         },
         '/sanctum': {
-          target: 'http://localhost:8000',
+          target: apiProxyTarget,
           changeOrigin: true,
         },
       },

@@ -1,6 +1,6 @@
 {
   "index.html": {
-    "file": "assets/index---cPGlwt.js",
+    "file": "assets/index-E8YimdBc.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -8,7 +8,7 @@
       "node_modules/heic-to/dist/heic-to.js"
     ],
     "css": [
-      "assets/index-CuxGW37W.css"
+      "assets/index-BV7PIB8L.css"
     ]
   },
   "node_modules/heic-to/dist/heic-to.js": {

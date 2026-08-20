@@ -1,0 +1,569 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\CodCashout;
+use App\Models\Company;
+use App\Models\CompanyUser;
+use App\Models\Currency;
+use App\Models\DmsSyncConfig;
+use App\Models\DmsVendorAccount;
+use App\Models\Transaction;
+use App\Models\User;
+use App\Models\Vendor;
+use App\Services\Vendors\CashoutMirror;
+use Database\Seeders\CurrencySeeder;
+use Database\Seeders\PermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+/**
+ * A courier's vendor becomes a company of its own, and the COD the courier pays
+ * over reaches that company's books.
+ *
+ * Kumari Express is the courier; ABC Company is the vendor.
+ */
+class VendorPortalTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $admin;
+
+    private Company $courier;
+
+    private Vendor $vendor;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed([CurrencySeeder::class, PermissionSeeder::class]);
+
+        $this->admin = User::create([
+            'name' => 'Admin', 'email' => 'portal@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'super_admin', 'password_changed_at' => now(),
+        ]);
+
+        $this->courier = Company::create([
+            'name' => 'Kumari Express',
+            'profile' => 'logistics',
+            'base_currency_id' => Currency::where('code', 'NPR')->value('id'),
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4,
+            'created_by_id' => $this->admin->id,
+        ]);
+
+        CompanyUser::firstOrCreate(
+            ['company_id' => $this->courier->id, 'user_id' => $this->admin->id],
+            ['role' => 'company_admin'],
+        );
+
+        $this->vendor = Vendor::create([
+            'company_id' => $this->courier->id,
+            'name' => 'ABC Company',
+            'phone' => '9801111111',
+            'is_active' => true,
+            'created_by' => $this->admin->id,
+        ]);
+
+        Sanctum::actingAs($this->admin);
+        app()->instance('currentCompany', $this->courier);
+        setPermissionsTeamId($this->courier->id);
+    }
+
+    private function provision(string $template = 'retail', array $modules = ['ar', 'ap']): Company
+    {
+        return app(\App\Services\Vendors\VendorPortalService::class)
+            ->provision($this->vendor, $template, $modules, $this->admin);
+    }
+
+    public function test_a_portal_is_a_real_company_with_its_own_chart_of_accounts(): void
+    {
+        $portal = $this->provision('retail');
+
+        $this->assertSame('ABC Company', $portal->name);
+        $this->assertSame('retail', $portal->profile);
+        // Same currency and fiscal calendar as the courier: they trade together.
+        $this->assertSame($this->courier->currency, $portal->currency);
+        $this->assertSame($this->courier->fiscal_year_start_month, $portal->fiscal_year_start_month);
+
+        // withoutGlobalScope: the request context is still the courier, and the
+        // company scope would otherwise filter the portal's accounts away.
+        $this->assertGreaterThan(0, \App\Models\Account::withoutGlobalScope('company')
+            ->where('company_id', $portal->id)->count());
+        $this->assertSame($portal->id, $this->vendor->fresh()->portal_company_id);
+        $this->assertSame('retail', $this->vendor->fresh()->portal_profile);
+    }
+
+    public function test_the_portal_gets_a_vendor_side_dms_connection_without_the_couriers_credential(): void
+    {
+        DmsSyncConfig::create([
+            'company_id' => $this->courier->id,
+            'dms_base_url' => 'https://dms.example.test',
+            'dms_username' => 'kumari-master',
+            'dms_password' => 'courier-secret',
+            'branch_id' => '1',
+            'sync_enabled' => true,
+        ]);
+
+        $portal = $this->provision();
+
+        $config = DmsSyncConfig::where('company_id', $portal->id)->sole();
+
+        $this->assertSame('https://dms.example.test', $config->dms_base_url);
+        $this->assertSame(DmsSyncConfig::AUTH_VENDOR_KEY, $config->authMode());
+        $this->assertTrue($config->isVendorSide());
+        // The courier's credential must never leak into the vendor's config —
+        // the vendor supplies its own key.
+        $this->assertNull($config->dms_username);
+        $this->assertNull($config->dms_password);
+        // And it stays switched off until they do, so it can't fail on a cron.
+        $this->assertFalse($config->sync_enabled);
+
+        $this->assertSame('ABC Company', DmsVendorAccount::where('company_id', $portal->id)->value('vendor_name'));
+    }
+
+    public function test_a_new_portal_is_given_the_vendors_existing_history(): void
+    {
+        // The courier has been settling with this vendor before any portal
+        // existed — the common case, and the one the observer can't cover.
+        CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->subMonth()->toDateString(),
+            'collection_amount' => 18000,
+            'total_cod_payment' => 17000,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $rider = \App\Models\Staff::create([
+            'company_id' => $this->courier->id, 'name' => 'Ram Bahadur',
+            'position' => 'rider', 'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+
+        \App\Models\ExchangeOrder::create([
+            'company_id' => $this->courier->id,
+            'code' => 'EXO-OLD',
+            'vendor_id' => $this->vendor->id,
+            'vendor_name' => 'ABC Company',
+            'staff_id' => $rider->id,
+            'customer_name' => 'Sita Rai',
+            'customer_phone' => '9801111111',
+            'customer_address' => 'Baneshwor',
+            'status' => 'completed',
+            'verified_at' => now()->subMonth(),
+        ]);
+
+        $portal = $this->provision();
+
+        // A portal that opened empty would be useless to a vendor with months
+        // of trading behind them.
+        $this->assertSame(1, CodCashout::where('company_id', $portal->id)->count());
+
+        $mirrored = \App\Models\ExchangeOrder::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->sole();
+        $this->assertSame('EXO-OLD', $mirrored->code);
+        // The courier's rider isn't the shop's employee, so the name travels
+        // as text and the link stays empty.
+        $this->assertNull($mirrored->staff_id);
+        $this->assertStringContainsString('Ram Bahadur', $mirrored->notes);
+    }
+
+    public function test_only_verified_exchanges_reach_the_portal(): void
+    {
+        $portal = $this->provision();
+
+        $order = \App\Models\ExchangeOrder::create([
+            'company_id' => $this->courier->id,
+            'code' => 'EXO-CLAIM',
+            'vendor_id' => $this->vendor->id,
+            'vendor_name' => 'ABC Company',
+            'customer_name' => 'Sita Rai',
+            'customer_phone' => '9801111111',
+            'customer_address' => 'Baneshwor',
+            'status' => 'pending',
+        ]);
+
+        $portalOrders = fn () => \App\Models\ExchangeOrder::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->count();
+
+        // An unchecked rider claim stays on the courier's side.
+        $this->assertSame(0, $portalOrders());
+
+        $order->update(['verified_at' => now()]);
+        $this->assertSame(1, $portalOrders());
+
+        // And withdrawing the sign-off takes it back again.
+        $order->update(['verified_at' => null]);
+        $this->assertSame(0, $portalOrders());
+    }
+
+    private function standaloneShop(string $name = 'ABC Shop Books'): Company
+    {
+        return Company::create([
+            'name' => $name,
+            'profile' => 'retail',
+            'base_currency_id' => Currency::where('code', 'NPR')->value('id'),
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4,
+            'created_by_id' => $this->admin->id,
+        ]);
+    }
+
+    public function test_an_existing_company_can_be_attached_and_gets_the_history(): void
+    {
+        CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->subWeek()->toDateString(),
+            'collection_amount' => 9000,
+            'total_cod_payment' => 8500,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $shop = $this->standaloneShop();
+
+        $result = app(\App\Services\Vendors\VendorPortalService::class)->attach($this->vendor, $shop);
+
+        $this->assertSame($shop->id, $this->vendor->fresh()->portal_company_id);
+        $this->assertSame(1, $result['cashouts']);
+        // The settlement is now on the shop's own books.
+        $this->assertSame(1, CodCashout::where('company_id', $shop->id)->count());
+    }
+
+    public function test_attaching_leaves_the_existing_companys_setup_alone(): void
+    {
+        $shop = $this->standaloneShop();
+        $accountsBefore = \App\Models\Account::withoutGlobalScope('company')
+            ->where('company_id', $shop->id)->count();
+
+        app(\App\Services\Vendors\VendorPortalService::class)->attach($this->vendor, $shop);
+
+        // It is somebody's working company, not a blank to provision over.
+        $this->assertSame('ABC Shop Books', $shop->fresh()->name);
+        $this->assertSame('retail', $shop->fresh()->profile);
+        $this->assertSame($accountsBefore, \App\Models\Account::withoutGlobalScope('company')
+            ->where('company_id', $shop->id)->count());
+    }
+
+    public function test_one_company_cannot_be_two_vendors_books(): void
+    {
+        $shop = $this->standaloneShop();
+        app(\App\Services\Vendors\VendorPortalService::class)->attach($this->vendor, $shop);
+
+        $other = Vendor::create([
+            'company_id' => $this->courier->id, 'name' => 'XYZ Traders',
+            'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+
+        $this->expectExceptionMessageMatches('/already the portal for ABC Company/');
+        app(\App\Services\Vendors\VendorPortalService::class)->attach($other, $shop);
+    }
+
+    public function test_a_company_cannot_be_its_own_vendor_portal(): void
+    {
+        // Would have the courier's settlements mirror into its own books.
+        $this->postJson(
+            "/api/companies/{$this->courier->id}/vendors/{$this->vendor->id}/portal/attach",
+            ['company_id' => $this->courier->id],
+        )->assertStatus(422);
+    }
+
+    public function test_courier_only_modules_are_switched_off_on_the_portal(): void
+    {
+        $portal = $this->provision();
+
+        $state = \App\Support\CompanyProfile::moduleState($portal->id);
+
+        // Feature modules default to ON unless a row says otherwise, so these
+        // would appear in a shop's sidebar unless explicitly disabled. NCM is
+        // the courier's relationship with another carrier; the rest are the
+        // mechanics of running a rider fleet.
+        foreach (['ncm', 'daily_cash', 'attendance', 'salary', 'advances'] as $module) {
+            $this->assertFalse($state[$module], "{$module} should be off for a vendor portal");
+        }
+
+        // And what a shop does need stays on.
+        foreach (['transactions', 'income', 'expenses', 'reports', 'dms_sync', 'cod_cashout'] as $module) {
+            $this->assertTrue($state[$module], "{$module} should be on for a vendor portal");
+        }
+    }
+
+    public function test_a_disabled_module_answers_404_rather_than_showing_empty(): void
+    {
+        $portal = $this->provision();
+
+        app()->instance('currentCompany', $portal);
+        setPermissionsTeamId($portal->id);
+
+        // Not an empty NCM page — the module does not exist here at all.
+        $this->getJson("/api/companies/{$portal->id}/ncm/config")->assertNotFound();
+    }
+
+    public function test_provisioning_twice_returns_the_same_portal(): void
+    {
+        $first = $this->provision();
+        $second = $this->provision();
+
+        $this->assertSame($first->id, $second->id);
+        $this->assertSame(1, Company::where('name', 'ABC Company')->count());
+    }
+
+    public function test_a_completed_cashout_reaches_the_vendors_books_as_pending(): void
+    {
+        $portal = $this->provision();
+
+        $cashout = CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->toDateString(),
+            'total_cod_payment' => 15000,
+            'payment_method' => 'bank',
+            'status' => 'pending',
+            'created_by' => $this->admin->id,
+        ]);
+
+        // Nothing has moved yet.
+        $this->assertSame(0, Transaction::where('company_id', $portal->id)->count());
+
+        $cashout->update(['status' => 'completed']);
+
+        $received = Transaction::where('company_id', $portal->id)->sole();
+        $this->assertSame('income', $received->type);
+        $this->assertSame('15000.00', $received->amount);
+        $this->assertSame('bank', $received->payment_method);
+        // Default mode: the vendor reviews it rather than the courier writing
+        // an approved entry into somebody else's books.
+        $this->assertSame('pending', $received->status);
+        $this->assertSame('courier_cashout', $received->source);
+    }
+
+    public function test_the_settlement_itself_appears_on_the_vendors_cashout_page(): void
+    {
+        $portal = $this->provision();
+
+        $courierCashout = CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->toDateString(),
+            'collection_amount' => 25000,
+            'commission' => 1250,
+            'banking_charges' => 250,
+            'total_cod_payment' => 23500,
+            'payment_method' => 'bank',
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $mirror = CodCashout::where('company_id', $portal->id)->sole();
+
+        // The vendor sees what was collected and what was kept, not just the
+        // net that landed — otherwise the deductions are invisible to them.
+        $this->assertSame('25000.00', $mirror->collection_amount);
+        $this->assertSame('1250.00', $mirror->commission);
+        $this->assertSame('250.00', $mirror->banking_charges);
+        $this->assertSame('23500.00', $mirror->total_cod_payment);
+        // The counterparty on the vendor's copy is the courier.
+        $this->assertSame('Kumari Express', $mirror->vendor_name);
+        // Filed under the courier's document number, and given one of its own.
+        $this->assertSame($courierCashout->fresh()->invoice_no, $mirror->reference_no);
+        $this->assertNotNull($mirror->invoice_no);
+    }
+
+    public function test_cancelling_removes_the_settlement_copy_too(): void
+    {
+        $portal = $this->provision();
+
+        $cashout = CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->toDateString(),
+            'collection_amount' => 25000,
+            'total_cod_payment' => 23500,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->assertSame(1, CodCashout::where('company_id', $portal->id)->count());
+
+        $cashout->update(['status' => 'cancelled']);
+
+        $this->assertSame(0, CodCashout::where('company_id', $portal->id)->count());
+    }
+
+    /**
+     * The bug this guards: a shop that books COD as sales on delivery, then
+     * books the courier's payment as income too, reports roughly twice the
+     * revenue it earned.
+     */
+    public function test_the_courier_payment_is_not_income_when_cod_is_already_booked_as_sales(): void
+    {
+        $portal = $this->provision();
+
+        $sales = \App\Models\Category::create([
+            'company_id' => $portal->id, 'name' => 'COD sales', 'type' => 'income',
+        ]);
+
+        // This portal books its own COD sales when parcels are delivered.
+        DmsSyncConfig::where('company_id', $portal->id)->update([
+            'post_transactions' => true,
+            'cod_category_id' => $sales->id,
+        ]);
+
+        CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->toDateString(),
+            'collection_amount' => 25000,
+            'total_cod_payment' => 23500,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        // The settlement is visible...
+        $this->assertSame(1, CodCashout::where('company_id', $portal->id)->count());
+        // ...but it is not a second sale. The receivable settling moves nothing
+        // through the P&L, and the ledger here cannot express that, so nothing
+        // is written rather than something wrong.
+        $this->assertSame(0, Transaction::where('company_id', $portal->id)->count());
+    }
+
+    public function test_the_payment_is_income_when_the_shop_does_not_book_cod_sales(): void
+    {
+        $portal = $this->provision();
+
+        // post_transactions stays off, so no COD sale was ever booked here —
+        // the courier's payment is the only record of the money arriving.
+        CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->toDateString(),
+            'collection_amount' => 25000,
+            'total_cod_payment' => 23500,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->assertSame('23500.00', Transaction::where('company_id', $portal->id)->value('amount'));
+    }
+
+    public function test_the_vendor_can_choose_auto_approval(): void
+    {
+        $portal = $this->provision();
+
+        DmsSyncConfig::where('company_id', $portal->id)
+            ->update(['cashout_sync_mode' => CashoutMirror::MODE_AUTO_APPROVE]);
+
+        CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->toDateString(),
+            'total_cod_payment' => 15000,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->assertSame('approved', Transaction::where('company_id', $portal->id)->value('status'));
+    }
+
+    public function test_the_vendor_can_choose_to_be_notified_only(): void
+    {
+        $portal = $this->provision();
+
+        DmsSyncConfig::where('company_id', $portal->id)
+            ->update(['cashout_sync_mode' => CashoutMirror::MODE_NOTIFY]);
+
+        CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->toDateString(),
+            'total_cod_payment' => 15000,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        // Nothing written — the vendor records the receipt themselves.
+        $this->assertSame(0, Transaction::where('company_id', $portal->id)->count());
+    }
+
+    public function test_cancelling_a_cashout_withdraws_the_unreviewed_receipt(): void
+    {
+        $portal = $this->provision();
+
+        $cashout = CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->toDateString(),
+            'total_cod_payment' => 15000,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->assertSame(1, Transaction::where('company_id', $portal->id)->count());
+
+        $cashout->update(['status' => 'cancelled']);
+
+        $this->assertSame(0, Transaction::where('company_id', $portal->id)->count());
+    }
+
+    public function test_a_receipt_the_vendor_approved_survives_the_courier_changing_its_mind(): void
+    {
+        $portal = $this->provision();
+
+        $cashout = CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->toDateString(),
+            'total_cod_payment' => 15000,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        Transaction::where('company_id', $portal->id)->update(['status' => 'approved']);
+
+        $cashout->update(['status' => 'cancelled']);
+
+        // The vendor signed off on receiving this money; the courier cancelling
+        // its own record doesn't get to erase the vendor's.
+        $this->assertSame(1, Transaction::where('company_id', $portal->id)->count());
+    }
+
+    public function test_a_vendor_without_a_portal_mirrors_nothing(): void
+    {
+        CodCashout::create([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->toDateString(),
+            'total_cod_payment' => 15000,
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ]);
+
+        // No portal provisioned — nowhere to mirror to, and no error either.
+        $this->assertSame(0, Transaction::whereNot('company_id', $this->courier->id)->count());
+    }
+
+    public function test_the_portal_endpoint_provisions_and_is_idempotent(): void
+    {
+        $url = "/api/companies/{$this->courier->id}/vendors/{$this->vendor->id}/portal";
+
+        $first = $this->postJson($url, ['template' => 'clothing', 'modules' => ['ar']])->assertCreated();
+        $companyId = $first->json('company.id');
+
+        $this->assertSame('clothing', $first->json('company.profile'));
+
+        // Second call returns the existing portal rather than a second company.
+        $this->postJson($url, ['template' => 'retail'])->assertOk();
+        $this->assertSame($companyId, $this->vendor->fresh()->portal_company_id);
+    }
+
+    public function test_an_unknown_template_is_rejected(): void
+    {
+        $this->postJson(
+            "/api/companies/{$this->courier->id}/vendors/{$this->vendor->id}/portal",
+            ['template' => 'not-a-template'],
+        )->assertStatus(422);
+    }
+}
