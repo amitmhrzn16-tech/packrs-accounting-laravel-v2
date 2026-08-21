@@ -146,7 +146,7 @@ class VendorPortalService
                 ['role' => 'company_admin'],
             );
 
-            $this->linkDms($vendor, $company, $courier, $by);
+            $this->linkDms($vendor, $company, $courier, $by, (bool) ($overrides['post_transactions'] ?? false));
 
             $vendor->forceFill([
                 'portal_company_id' => $company->id,
@@ -255,8 +255,13 @@ class VendorPortalService
      * the vendor supplies its own key, which is the whole point of the
      * vendor_key mode.
      */
-    private function linkDms(Vendor $vendor, Company $company, ?Company $courier, User $by): void
-    {
+    private function linkDms(
+        Vendor $vendor,
+        Company $company,
+        ?Company $courier,
+        User $by,
+        bool $postTransactions = false,
+    ): void {
         $courierConfig = $courier
             ? DmsSyncConfig::where('company_id', $courier->id)->first()
             : null;
@@ -287,7 +292,19 @@ class VendorPortalService
             // Off until the vendor enters its own key — a sync with no
             // credential would only ever fail.
             'sync_enabled' => false,
-            'post_transactions' => false,
+            // Whether this portal is the vendor's only set of books.
+            //
+            // Off means parcels are recorded but nothing is posted: no COD
+            // sales income, no delivery-charge expense. Right for a vendor
+            // running their own shop system, which already posts those sales
+            // from its own orders in more detail than we ever will — posting
+            // them here too would roughly double their revenue.
+            //
+            // Wrong for a vendor whose accounting IS this portal, who then sees
+            // a settlement land with no sale behind it and no charge anywhere.
+            // As an invisible default that reads as broken books, so the
+            // portal-creation screen now asks instead of assuming.
+            'post_transactions' => $postTransactions,
             'sync_cod_cashouts' => false,
         ]);
 

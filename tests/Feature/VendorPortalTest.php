@@ -72,6 +72,53 @@ class VendorPortalTest extends TestCase
         setPermissionsTeamId($this->courier->id);
     }
 
+    /**
+     * Whether a portal posts its own trade is a decision, not a default.
+     *
+     * Off, delivered parcels are recorded but nothing is posted: no COD sales
+     * income, no delivery-charge expense. The vendor then sees a settlement
+     * land with no sale behind it, which reads as broken books. On, it double-
+     * counts a vendor whose shop system already posts those sales. Neither
+     * answer is safe to assume, so the creation screen asks — and the flag has
+     * to survive the trip.
+     */
+    public function test_a_portal_does_not_post_its_own_trade_unless_asked(): void
+    {
+        $portal = $this->provision();
+
+        $this->assertFalse(
+            (bool) \App\Models\DmsSyncConfig::where('company_id', $portal->id)->value('post_transactions'),
+            'Defaulting this on would roughly double the revenue of a vendor that keeps its own books.',
+        );
+    }
+
+    public function test_the_creation_endpoint_can_turn_trade_posting_on(): void
+    {
+        $response = $this->actingAs($this->admin)->postJson(
+            "/api/companies/{$this->courier->id}/vendors/{$this->vendor->id}/portal",
+            ['template' => 'retail', 'modules' => ['ar'], 'post_transactions' => true],
+        )->assertCreated();
+
+        $portalId = $response->json('company.id');
+
+        $this->assertTrue(
+            (bool) \App\Models\DmsSyncConfig::where('company_id', $portalId)->value('post_transactions'),
+        );
+    }
+
+    /** false must survive `array_filter`, which would otherwise drop it. */
+    public function test_declining_trade_posting_is_carried_through_as_false(): void
+    {
+        $response = $this->actingAs($this->admin)->postJson(
+            "/api/companies/{$this->courier->id}/vendors/{$this->vendor->id}/portal",
+            ['template' => 'retail', 'modules' => ['ar'], 'post_transactions' => false],
+        )->assertCreated();
+
+        $this->assertFalse(
+            (bool) \App\Models\DmsSyncConfig::where('company_id', $response->json('company.id'))->value('post_transactions'),
+        );
+    }
+
     private function provision(string $template = 'retail', array $modules = ['ar', 'ap']): Company
     {
         return app(\App\Services\Vendors\VendorPortalService::class)
