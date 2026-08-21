@@ -77,7 +77,20 @@ if grep -q '^CACHE_STORE=file[[:space:]]*$' .env; then
   echo "Switched CACHE_STORE from file to database in .env"
 fi
 
-php artisan optimize:clear
+# Rebuild the compiled artefacts, but deliberately NOT the application cache.
+# This was `optimize:clear`, which also runs `cache:clear` and empties the whole
+# store on every deploy — including the scheduler's withoutOverlapping mutexes.
+# Moving the store to the database above is what ends the fopen race; dropping
+# the blanket clear stops the churn that rode along with it.
+#
+# A deploy needs fresh config, routes and views, not an empty data cache.
+# `config:cache` and `view:cache` clear before rebuilding, so the only thing
+# dropped is what genuinely went stale. If a release ever does need the data
+# cache emptied, run `cache:clear` for that release rather than making every
+# deploy pay for it.
+php artisan clear-compiled
+php artisan route:clear || true
+php artisan event:clear || true
 php artisan config:cache
 php artisan view:cache
 php artisan queue:restart

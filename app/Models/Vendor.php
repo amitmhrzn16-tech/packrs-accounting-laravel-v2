@@ -38,6 +38,7 @@ class Vendor extends Model
         // and the chart-of-accounts template it was provisioned from.
         'portal_company_id',
         'portal_profile',
+        'portal_user_id',
         'business_type',
         'notes',
         'is_active',
@@ -91,6 +92,17 @@ class Vendor extends Model
     public function hasPortal(): bool
     {
         return $this->portal_company_id !== null;
+    }
+
+    /** The vendor's own login, as opposed to courier staff who also hold access. */
+    public function portalUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'portal_user_id');
+    }
+
+    public function hasPortalLogin(): bool
+    {
+        return $this->portal_user_id !== null;
     }
 
     public function company(): BelongsTo

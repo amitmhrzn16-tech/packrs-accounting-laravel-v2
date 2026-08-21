@@ -5,6 +5,7 @@ namespace App\Services\Ncm;
 use App\Models\NcmConfig;
 use GuzzleHttp\Cookie\CookieJar;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -65,6 +66,8 @@ class PortalNcmClient implements NcmClient
                 'orderType' => 'ALL',
                 'page' => $page,
             ]);
+
+            $this->assertNotBlocked($res, $base);
 
             if (! $res->successful()) {
                 throw new RuntimeException(
@@ -131,6 +134,7 @@ class PortalNcmClient implements NcmClient
         $client = $this->login($config, $base);
 
         $res = $client->get($base.self::DEFAULT_PENDING);
+        $this->assertNotBlocked($res, $base);
         if (! $res->successful()) {
             throw new RuntimeException("NCM COD pending request failed: HTTP {$res->status()}.");
         }
@@ -181,6 +185,8 @@ class PortalNcmClient implements NcmClient
                 'to' => $to,
                 'page' => $page,
             ], fn ($v) => $v !== null && $v !== ''));
+
+            $this->assertNotBlocked($res, $base);
 
             if (! $res->successful()) {
                 throw new RuntimeException(
@@ -298,6 +304,8 @@ class PortalNcmClient implements NcmClient
         $ref = ltrim(preg_replace('/[^0-9]/', '', $codId), '0') ?: $codId;
 
         $res = $client->get($base.self::DEFAULT_EXPORT.'/'.$ref);
+
+        $this->assertNotBlocked($res, $base);
 
         if (! $res->successful()) {
             throw new RuntimeException(
@@ -424,6 +432,7 @@ class PortalNcmClient implements NcmClient
             ->withHeaders(['User-Agent' => 'PackrsAccounting/1.0 (+ncm-backfill)']);
 
         $page = $client->get($loginUrl);
+        $this->assertNotBlocked($page, $base);
         if (! $page->successful()) {
             throw new RuntimeException("NCM portal login page failed: HTTP {$page->status()}.");
         }
@@ -439,6 +448,8 @@ class PortalNcmClient implements NcmClient
                 'password' => $config->portal_password,
             ], fn ($v) => $v !== null));
 
+        $this->assertNotBlocked($res, $base);
+
         if (! $res->successful()) {
             throw new RuntimeException("NCM portal login failed: HTTP {$res->status()}.");
         }
@@ -449,6 +460,40 @@ class PortalNcmClient implements NcmClient
         }
 
         return $client;
+    }
+
+    /**
+     * NCM's host runs Imunify360, which answers an automated request with its
+     * own HTML interstitial instead of the page asked for — sometimes as a 403,
+     * sometimes as a 200 carrying nothing we can parse.
+     *
+     * Detecting it explicitly matters because every other failure in this class
+     * points at a credential or a path, and a blocked IP is neither. Left
+     * undetected, a block reaches the login-form check below and is reported as
+     * "check the email and password", sending someone to re-type a password
+     * that was never wrong. Nor is it worth retrying: the IP has to be allowed
+     * by NCM before any request from this server can succeed.
+     */
+    private function assertNotBlocked(Response $res, string $base): void
+    {
+        // The interstitial is small and says so near the top; no need to scan a
+        // full order page for every request.
+        $head = strtolower(substr($res->body(), 0, 4000));
+
+        $blocked = str_contains($head, 'imunify360')
+            || (str_contains($head, 'access denied') && str_contains($head, 'bot'));
+
+        if (! $blocked) {
+            return;
+        }
+
+        throw new RuntimeException(
+            "Blocked by bot protection (Imunify360) at {$base} — HTTP {$res->status()}. "
+            .'This is not a credential, path or token problem, and retrying will not clear it: '
+            ."the outbound IP of this server has to be allowed by whoever runs {$base}. "
+            .'Ask NCM IT to whitelist it for automated vendor access, quoting the '
+            .'"PackrsAccounting" user agent this client sends.'
+        );
     }
 
     private function csrfToken(string $html): ?string

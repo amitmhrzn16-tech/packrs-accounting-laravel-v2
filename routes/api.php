@@ -695,6 +695,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // Join a vendor to a company that already exists, instead of
                 // provisioning a new one.
                 Route::post('/vendors/{vendorId}/portal/attach', [VendorController::class, 'attachPortal'])->middleware('feature:vendors,edit');
+                // The vendor's own login to that portal. Provisioning attaches
+                // the courier admin who pressed the button, so without this the
+                // vendor has a workspace it cannot reach.
+                Route::post('/vendors/{vendorId}/portal/access', [VendorController::class, 'portalAccess'])->middleware('feature:vendors,edit');
+                Route::delete('/vendors/{vendorId}/portal/access', [VendorController::class, 'revokePortalAccess'])->middleware('feature:vendors,edit');
                 // The vendor's own DMS login, used under `vendor_key` auth.
                 // Lives with the vendor because that is where an operator keeps
                 // everything else about them — nothing else could write it.

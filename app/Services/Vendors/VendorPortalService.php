@@ -5,13 +5,16 @@ namespace App\Services\Vendors;
 use App\Models\Company;
 use App\Models\CompanyModule;
 use App\Models\CompanyUser;
+use App\Models\CompanyUserModule;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
 use App\Models\User;
 use App\Models\Vendor;
 use App\Services\Accounting\ChartOfAccountsTemplates;
+use App\Support\CompanyFeature;
 use App\Services\Accounting\CompanyProvisioningService;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use RuntimeException;
 
 /**
@@ -301,5 +304,146 @@ class VendorPortalService
             'cashout_vendor_name' => $vendor->name,
             'is_active' => true,
         ]);
+    }
+
+    /**
+     * Give the vendor its own way into its portal.
+     *
+     * Provisioning creates the company and attaches the courier admin who
+     * pressed the button, which left the vendor with a full workspace and no
+     * door. This is that door, and it is deliberately an ordinary user account
+     * on the ordinary login: the portal is an ordinary Company, so a second
+     * auth surface would buy nothing but somewhere else for a session bug to
+     * live.
+     *
+     * An existing account with this email is linked rather than rejected — a
+     * vendor that already logs in elsewhere in the system should not be forced
+     * to hold two identities — and its password is only touched when one is
+     * supplied.
+     *
+     * Grants matter as much as the link: hasFeatureAccess() reads
+     * company_user_modules, not the role, so a member with no grant rows signs
+     * in successfully and lands on an empty sidebar. Every module the portal
+     * has switched on is granted here, clamped to what the role may hold.
+     *
+     * @return array{user: User, created: bool}
+     */
+    public function grantAccess(Vendor $vendor, string $email, ?string $password, ?string $name = null): array
+    {
+        if (! $vendor->hasPortal()) {
+            throw new RuntimeException('This vendor has no portal yet — create one before granting access.');
+        }
+
+        $email = strtolower(trim($email));
+
+        return DB::transaction(function () use ($vendor, $email, $password, $name) {
+            $user = User::where('email', $email)->first();
+            $created = false;
+
+            if (! $user) {
+                if (blank($password)) {
+                    throw new RuntimeException('A password is required when creating a new portal login.');
+                }
+
+                $user = User::create([
+                    'name' => $name ?: $vendor->name,
+                    'email' => $email,
+                    'password_hash' => Hash::make($password),
+                    // Scoped to their own portal by the CompanyUser link below;
+                    // the global role is what they are outside any company, and
+                    // outside their portal a vendor is nobody.
+                    'role' => 'viewer',
+                    'password_changed_at' => now(),
+                    // The courier chose this password, so it is shared knowledge
+                    // until the vendor replaces it.
+                    'must_change_password' => true,
+                ]);
+                $created = true;
+            } elseif (filled($password)) {
+                $user->forceFill([
+                    'password_hash' => Hash::make($password),
+                    'password_changed_at' => now(),
+                    'must_change_password' => true,
+                ])->save();
+            }
+
+            CompanyUser::updateOrCreate(
+                ['company_id' => $vendor->portal_company_id, 'user_id' => $user->id],
+                ['role' => 'company_admin'],
+            );
+
+            $this->seedGrants($vendor->portalCompany, $user, 'company_admin');
+
+            $vendor->forceFill(['portal_user_id' => $user->id])->save();
+
+            return ['user' => $user, 'created' => $created];
+        });
+    }
+
+    /**
+     * Take the login away without destroying anything.
+     *
+     * The membership and its grants go; the user account stays, because it may
+     * be the vendor's identity elsewhere in the system, and deleting it would
+     * orphan whatever it created. Re-granting is the same call as before.
+     */
+    public function revokeAccess(Vendor $vendor): void
+    {
+        if (! $vendor->hasPortalLogin()) {
+            return;
+        }
+
+        DB::transaction(function () use ($vendor) {
+            CompanyUser::where('company_id', $vendor->portal_company_id)
+                ->where('user_id', $vendor->portal_user_id)
+                ->delete();
+
+            CompanyUserModule::where('company_id', $vendor->portal_company_id)
+                ->where('user_id', $vendor->portal_user_id)
+                ->delete();
+
+            $vendor->forceFill(['portal_user_id' => null])->save();
+        });
+    }
+
+    /**
+     * Grant every action the role may hold on every module the portal has on.
+     *
+     * Rewritten rather than merged: the portal's module set is the authority on
+     * what exists there, so a module switched off should stop granting even if
+     * an older row still says otherwise.
+     */
+    private function seedGrants(Company $portal, User $user, string $role): void
+    {
+        $allowed = CompanyFeature::actionsForRole($role);
+        $enabled = $portal->enabledModuleKeys();
+
+        CompanyUserModule::where('company_id', $portal->id)
+            ->where('user_id', $user->id)
+            ->delete();
+
+        $rows = [];
+        $now = now();
+
+        foreach (CompanyFeature::GRANTABLE as $module) {
+            if (! in_array($module, $enabled, true)) {
+                continue;
+            }
+            foreach ($allowed as $action) {
+                $rows[] = [
+                    'company_id' => $portal->id,
+                    'user_id' => $user->id,
+                    'module_key' => $module,
+                    'action' => $action,
+                    'granted_by' => null,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            }
+        }
+
+        if ($rows !== []) {
+            CompanyUserModule::insert($rows);
+        }
     }
 }
