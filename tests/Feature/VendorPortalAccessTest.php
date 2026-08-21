@@ -46,6 +46,16 @@ class VendorPortalAccessTest extends TestCase
             'currency' => 'NPR', 'fiscal_year_start_month' => 4,
             'created_by_id' => $this->admin->id,
         ]);
+        // hasCompanyAccess() is membership, not role — a super_admin with no
+        // CompanyUser row is refused like anyone else, and the endpoints check
+        // it before validating anything. An admin operating a company has this
+        // row in reality; without it the HTTP tests 403 before reaching the
+        // behaviour under test.
+        CompanyUser::create([
+            'company_id' => $this->courier->id,
+            'user_id' => $this->admin->id,
+            'role' => 'company_admin',
+        ]);
         $this->vendor = Vendor::create([
             'company_id' => $this->courier->id,
             'name' => 'ABC Company',
