@@ -29,7 +29,7 @@ class VendorController extends Controller
         ]);
 
         $query = Vendor::where('company_id', $companyId)
-            ->with(['createdByUser', 'activeSchedule', 'dmsAccount']);
+            ->with(['createdByUser', 'activeSchedule', 'dmsAccount', 'portalUser:id,name,email,last_login_at']);
 
         if (!empty($validated['vendor_type'])) {
             $query->where('vendor_type', $validated['vendor_type']);
@@ -128,6 +128,89 @@ class VendorController extends Controller
      * For a shop that is already set up in this install and just needs joining
      * to the courier's vendor record.
      */
+    /**
+     * Give the vendor its own login to the portal, or reset the password on the
+     * one it already has.
+     *
+     * Provisioning a portal attaches the courier admin who pressed the button,
+     * so until this is called the vendor has a full workspace it cannot reach.
+     * Mirrors the staff/rider flow: an email plus a password the admin sets,
+     * blank on update meaning "leave the password alone".
+     */
+    public function portalAccess(Request $request, $companyId, $vendorId)
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $vendor = \App\Models\Vendor::where('company_id', $companyId)->findOrFail($vendorId);
+
+        if (! $vendor->hasPortal()) {
+            return response()->json([
+                'message' => 'This vendor has no portal yet — create one before granting access.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+            // Required only when there is no login yet: an existing one is being
+            // edited, and blank has to mean "keep the current password" or every
+            // name correction would silently reset it.
+            'password' => [$vendor->hasPortalLogin() ? 'nullable' : 'required', 'string', 'min:8'],
+            'name' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        try {
+            $result = app(\App\Services\Vendors\VendorPortalService::class)->grantAccess(
+                $vendor,
+                $validated['email'],
+                $validated['password'] ?? null,
+                $validated['name'] ?? null,
+            );
+        } catch (\Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'message' => $result['created']
+                ? 'Portal login created.'
+                : 'Portal access granted to the existing account for that email.',
+            'portal_access' => $this->portalAccessPayload($vendor->fresh()),
+        ], $result['created'] ? 201 : 200);
+    }
+
+    /** Take the login away. The user account survives; only portal access goes. */
+    public function revokePortalAccess(Request $request, $companyId, $vendorId)
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $vendor = \App\Models\Vendor::where('company_id', $companyId)->findOrFail($vendorId);
+
+        app(\App\Services\Vendors\VendorPortalService::class)->revokeAccess($vendor);
+
+        return response()->json([
+            'message' => 'Portal access revoked.',
+            'portal_access' => $this->portalAccessPayload($vendor->fresh()),
+        ]);
+    }
+
+    /** Never the password hash — only whether a login exists and who holds it. */
+    private function portalAccessPayload(\App\Models\Vendor $vendor): array
+    {
+        $user = $vendor->portalUser;
+
+        return [
+            'has_portal' => $vendor->hasPortal(),
+            'has_login' => $vendor->hasPortalLogin(),
+            'email' => $user?->email,
+            'name' => $user?->name,
+            'last_login_at' => $user?->last_login_at,
+            'must_change_password' => (bool) ($user?->must_change_password),
+        ];
+    }
+
     public function attachPortal(Request $request, $companyId, $vendorId)
     {
         if (! $request->user()->hasCompanyAccess($companyId)) {

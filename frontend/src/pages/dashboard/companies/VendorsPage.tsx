@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye, Copy, FileText, Download, KeyRound } from 'lucide-react';
+import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye, Copy, FileText, Download, KeyRound, LogIn } from 'lucide-react';
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Combobox } from '@/components/ui/combobox';
@@ -10,7 +10,7 @@ import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, formatDate } from '@/lib/utils';
 import { convertHeicToJpeg, isHeic } from '@/lib/heic';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -65,6 +65,9 @@ interface Vendor {
   khalti_number?: string | null;
   citizenship_number?: string | null;
   citizenship_issued_place?: string | null;
+  portal_company_id?: string | null;
+  portal_user_id?: string | null;
+  portal_user?: { id: string; name?: string; email?: string; last_login_at?: string | null } | null;
   citizenship_issued_date?: string | null;
   /** The vendor's own DMS login id. Readable; the password never is. */
   dms_username?: string | null;
@@ -196,6 +199,9 @@ export default function VendorsPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [vendorPendingFiles, setVendorPendingFiles] = useState<File[]>([]);
   const [viewVendor, setViewVendor] = useState<Vendor | null>(null);
+  const [portalVendor, setPortalVendor] = useState<Vendor | null>(null);
+  const [portalSaving, setPortalSaving] = useState(false);
+  const [portalForm, setPortalForm] = useState({ email: '', password: '', name: '' });
 
   // Settlement statement state
   const [statementVendor, setStatementVendor] = useState<Vendor | null>(null);
@@ -451,6 +457,63 @@ export default function VendorsPage() {
       toast.error(err?.response?.data?.message || 'Could not save the DMS login');
     } finally {
       setDmsSaving(false);
+    }
+  }
+
+  function openPortalAccess(v: Vendor) {
+    setPortalVendor(v);
+    setPortalForm({
+      // Default to the vendor's own contact address: it is almost always the
+      // right one, and typing it again invites a typo nobody notices until the
+      // vendor cannot log in.
+      email: v.portal_user?.email || v.email || '',
+      password: '',
+      name: v.portal_user?.name || v.name || '',
+    });
+  }
+
+  async function handlePortalAccess(e: React.FormEvent) {
+    e.preventDefault();
+    if (!portalVendor) return;
+    try {
+      setPortalSaving(true);
+      const payload: Record<string, unknown> = {
+        email: portalForm.email,
+        name: portalForm.name || null,
+      };
+      // Blank means "keep the current password" — the server can't send one
+      // back for us to round-trip, so an empty field must not reset it.
+      if (portalForm.password) payload.password = portalForm.password;
+
+      const res = await api.post(
+        `/companies/${companyId}/vendors/${portalVendor.id}/portal/access`,
+        payload,
+      );
+      toast.success(res.data?.message || 'Portal access granted');
+      setPortalVendor(null);
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to grant portal access');
+    } finally {
+      setPortalSaving(false);
+    }
+  }
+
+  async function handleRevokePortalAccess() {
+    if (!portalVendor) return;
+    if (!confirm(`Revoke portal access for ${portalVendor.name}? Their account is kept, but they lose access to the portal.`)) {
+      return;
+    }
+    try {
+      setPortalSaving(true);
+      await api.delete(`/companies/${companyId}/vendors/${portalVendor.id}/portal/access`);
+      toast.success('Portal access revoked');
+      setPortalVendor(null);
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to revoke access');
+    } finally {
+      setPortalSaving(false);
     }
   }
 
@@ -786,6 +849,16 @@ export default function VendorsPage() {
                                 <CalendarClock className="h-3.5 w-3.5" />
                               </Button>
                             )}
+                            {canEdit && v.portal_company_id && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => openPortalAccess(v)}
+                                title={v.portal_user_id ? 'Portal login set — reset password' : 'Give this vendor a portal login'}
+                              >
+                                <LogIn className={`h-3.5 w-3.5 ${v.portal_user_id ? 'text-emerald-600' : ''}`} />
+                              </Button>
+                            )}
                             {canEdit && (
                               <Button size="sm" variant="ghost" onClick={() => openEdit(v)}>
                                 <Pencil className="h-3.5 w-3.5" />
@@ -890,6 +963,16 @@ export default function VendorsPage() {
                           title="Schedule payment"
                         >
                           <CalendarClock className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      {canEdit && v.portal_company_id && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => openPortalAccess(v)}
+                          title={v.portal_user_id ? 'Portal login set — reset password' : 'Give this vendor a portal login'}
+                        >
+                          <LogIn className={`h-3.5 w-3.5 ${v.portal_user_id ? 'text-emerald-600' : ''}`} />
                         </Button>
                       )}
                       {canEdit && (
@@ -1522,6 +1605,95 @@ export default function VendorsPage() {
               </>
             )}
           </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!portalVendor} onOpenChange={(o) => !o && setPortalVendor(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {portalVendor?.portal_user_id ? 'Portal login' : 'Give portal access'} — {portalVendor?.name}
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handlePortalAccess} className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              {portalVendor?.portal_user_id
+                ? 'This vendor can sign in to their portal with the address below. Set a new password to reset it.'
+                : 'Creates a login for this vendor so they can sign in to their own portal and see their statements, parcels and settlements. They get admin rights over their portal only — never your company.'}
+            </p>
+
+            {portalVendor?.portal_user?.last_login_at && (
+              <p className="text-xs text-muted-foreground">
+                Last signed in {formatDate(portalVendor.portal_user.last_login_at)}
+              </p>
+            )}
+
+            <div className="space-y-2">
+              <Label>Email</Label>
+              <Input
+                type="email"
+                value={portalForm.email}
+                onChange={(e) => setPortalForm({ ...portalForm, email: e.target.value })}
+                placeholder="vendor@example.com"
+                required
+              />
+              <p className="text-xs text-muted-foreground">
+                This is the address they sign in with. An account that already exists for it is
+                linked rather than duplicated.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Contact name</Label>
+              <Input
+                value={portalForm.name}
+                onChange={(e) => setPortalForm({ ...portalForm, name: e.target.value })}
+                placeholder={portalVendor?.name || ''}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>{portalVendor?.portal_user_id ? 'Reset password' : 'Password'}</Label>
+              <Input
+                type="password"
+                autoComplete="new-password"
+                value={portalForm.password}
+                onChange={(e) => setPortalForm({ ...portalForm, password: e.target.value })}
+                placeholder={
+                  portalVendor?.portal_user_id
+                    ? 'Leave blank to keep the current password'
+                    : 'At least 8 characters'
+                }
+                required={!portalVendor?.portal_user_id}
+              />
+              <p className="text-xs text-muted-foreground">
+                You are choosing this password, so they are prompted to change it on first sign-in.
+              </p>
+            </div>
+
+            <div className="flex justify-between gap-2">
+              {portalVendor?.portal_user_id ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="text-red-600 hover:text-red-700"
+                  onClick={handleRevokePortalAccess}
+                  disabled={portalSaving}
+                >
+                  Revoke access
+                </Button>
+              ) : (
+                <span />
+              )}
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" onClick={() => setPortalVendor(null)} disabled={portalSaving}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={portalSaving}>
+                  {portalSaving ? 'Saving...' : portalVendor?.portal_user_id ? 'Update' : 'Create login'}
+                </Button>
+              </div>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
       {deleteDialog}
