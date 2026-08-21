@@ -119,6 +119,70 @@ class VendorPortalTest extends TestCase
         );
     }
 
+    /**
+     * A vendor shop may employ people, but it does not employ *these* people:
+     * every staff record, shift and complaint in this install belongs to the
+     * courier's riders. An HR area on a vendor's portal could only ever
+     * describe somebody else's workforce.
+     */
+    public function test_a_portal_carries_no_hr_area(): void
+    {
+        $portal = $this->provision();
+
+        foreach (['hr', 'staff', 'attendance', 'salary', 'advances', 'complaints'] as $feature) {
+            $this->assertFalse(
+                $portal->hasModule($feature),
+                "`{$feature}` is the courier's operation, not the vendor's.",
+            );
+        }
+    }
+
+    /**
+     * The same word means opposite things on the two sides: to the courier a
+     * vendor is the shop it delivers for, to the shop it is whoever they buy
+     * stock from. Inheriting the courier's wording would have a vendor open
+     * "Vendors / Clients" expecting to find themselves.
+     */
+    public function test_a_portals_vendor_list_is_named_for_its_own_suppliers(): void
+    {
+        $this->assertSame('Suppliers', $this->provision()->vendor_label);
+    }
+
+    public function test_tidying_an_existing_portal_keeps_a_label_its_operator_chose(): void
+    {
+        $portal = $this->provision();
+        $portal->forceFill(['vendor_label' => 'Fabric Mills'])->save();
+
+        app(\App\Services\Vendors\VendorPortalService::class)
+            ->tidyPortalForVendorUse($portal->fresh());
+
+        $this->assertSame('Fabric Mills', $portal->fresh()->vendor_label);
+    }
+
+    /**
+     * A company must answer for its own modules even when another company is
+     * the current one.
+     *
+     * CompanyModule carries a global scope narrowing to `currentCompany`, and
+     * hasModule() read through it. Asking the portal while the courier was
+     * current matched no rows — and for an opt-out module, "no disabling row"
+     * means ON. So a portal reported modules it had switched off, and the
+     * vendor's login was granted them: a real portal user ended up holding
+     * `ncm`, which that portal explicitly disables.
+     */
+    public function test_a_portals_modules_are_read_as_its_own_while_the_courier_is_current(): void
+    {
+        $portal = $this->provision();
+
+        // What every request that touches a portal does: the courier is the
+        // company in the URL, the portal is the company being asked about.
+        app()->instance('currentCompany', $this->courier);
+
+        $this->assertFalse($portal->hasModule('ncm'), 'The portal disables ncm.');
+        $this->assertNotContains('ncm', $portal->enabledModuleKeys());
+        $this->assertFalse($portal->hasModule('hr'));
+    }
+
     private function provision(string $template = 'retail', array $modules = ['ar', 'ap']): Company
     {
         return app(\App\Services\Vendors\VendorPortalService::class)
