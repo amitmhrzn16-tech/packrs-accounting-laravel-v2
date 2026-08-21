@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye, Copy, FileText, Download, KeyRound, LogIn } from 'lucide-react';
+import { Plus, Pencil, Trash2, Store, Search, Truck, CalendarClock, Upload, Eye, Copy, FileText, Download, KeyRound, LogIn, Building2 } from 'lucide-react';
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Combobox } from '@/components/ui/combobox';
@@ -40,6 +40,32 @@ interface ActiveSchedule {
   payment_days?: string[];
   next_run_date: string;
   amount: number | string;
+}
+
+/** Pre-checked modules per chart-of-accounts template — same map the New
+ *  Company form uses, so a vendor portal is provisioned like any other company. */
+const TEMPLATE_DEFAULT_MODULES: Record<string, string[]> = {
+  service: ['banking', 'ar'],
+  retail: ['banking', 'inventory', 'ar', 'ap'],
+  clothing: ['banking', 'inventory', 'ar', 'ap'],
+  manufacturing: ['banking', 'inventory', 'ap', 'payroll'],
+  logistics: ['banking', 'payroll'],
+  personal: ['banking'],
+  blank: [],
+};
+
+const PORTAL_MODULES = [
+  { key: 'banking', label: 'Banking', hint: 'Bank accounts & reconciliation' },
+  { key: 'ar', label: 'Accounts Receivable', hint: 'Customers & invoices' },
+  { key: 'ap', label: 'Accounts Payable', hint: 'Suppliers & bills' },
+  { key: 'inventory', label: 'Inventory', hint: 'Items, warehouses, stock' },
+  { key: 'payroll', label: 'Payroll', hint: 'Staff, salary & daily cash' },
+  { key: 'fixed_assets', label: 'Assets', hint: 'Fixed assets & depreciation' },
+];
+
+interface CoaTemplate {
+  key: string;
+  label: string;
 }
 
 interface Vendor {
@@ -200,6 +226,13 @@ export default function VendorsPage() {
   const [vendorPendingFiles, setVendorPendingFiles] = useState<File[]>([]);
   const [viewVendor, setViewVendor] = useState<Vendor | null>(null);
   const [portalVendor, setPortalVendor] = useState<Vendor | null>(null);
+  const [createPortalVendor, setCreatePortalVendor] = useState<Vendor | null>(null);
+  const [createPortalSaving, setCreatePortalSaving] = useState(false);
+  const [coaTemplates, setCoaTemplates] = useState<CoaTemplate[]>([]);
+  const [portalTemplate, setPortalTemplate] = useState('retail');
+  const [portalModules, setPortalModules] = useState<string[]>(TEMPLATE_DEFAULT_MODULES.retail);
+  const [portalCompanyName, setPortalCompanyName] = useState('');
+  const [portalPostsBooks, setPortalPostsBooks] = useState(false);
   const [portalSaving, setPortalSaving] = useState(false);
   const [portalForm, setPortalForm] = useState({ email: '', password: '', name: '' });
 
@@ -457,6 +490,59 @@ export default function VendorsPage() {
       toast.error(err?.response?.data?.message || 'Could not save the DMS login');
     } finally {
       setDmsSaving(false);
+    }
+  }
+
+  async function openCreatePortal(v: Vendor) {
+    setCreatePortalVendor(v);
+    // Default the portal's name off the vendor, marked as the shop so it is
+    // distinguishable from the courier's own row in a company list.
+    setPortalCompanyName(`${v.name} (shop)`);
+    // `retail` rather than the courier's own `logistics`: a vendor sells goods,
+    // it does not run deliveries, and the template drives both the chart of
+    // accounts and how their dashboard reads.
+    setPortalTemplate('retail');
+    setPortalModules(TEMPLATE_DEFAULT_MODULES.retail ?? []);
+    // Off by default, matching the service: the safe answer is the one that
+    // cannot double a vendor's revenue.
+    setPortalPostsBooks(false);
+
+    if (coaTemplates.length === 0) {
+      try {
+        const res = await api.get('/coa-templates');
+        const list = res.data?.data ?? res.data;
+        setCoaTemplates(Array.isArray(list) ? list : []);
+      } catch {
+        // Not fatal — the picker falls back to the keys we already know.
+      }
+    }
+  }
+
+  async function handleCreatePortal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!createPortalVendor) return;
+    try {
+      setCreatePortalSaving(true);
+      const res = await api.post(
+        `/companies/${companyId}/vendors/${createPortalVendor.id}/portal`,
+        {
+          template: portalTemplate,
+          modules: portalModules,
+          name: portalCompanyName || undefined,
+          post_transactions: portalPostsBooks,
+        },
+      );
+      toast.success(res.data?.message || 'Portal created.');
+      const created = createPortalVendor;
+      setCreatePortalVendor(null);
+      await load();
+      // Straight on to the login: a portal nobody can sign in to is half the
+      // job, and this is the moment the operator is still thinking about it.
+      openPortalAccess({ ...created, portal_company_id: res.data?.company?.id ?? 'pending' });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not create the portal');
+    } finally {
+      setCreatePortalSaving(false);
     }
   }
 
@@ -849,6 +935,16 @@ export default function VendorsPage() {
                                 <CalendarClock className="h-3.5 w-3.5" />
                               </Button>
                             )}
+                            {canEdit && !v.portal_company_id && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => openCreatePortal(v)}
+                                title="Create this vendor their own portal"
+                              >
+                                <Building2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
                             {canEdit && v.portal_company_id && (
                               <Button
                                 size="sm"
@@ -963,6 +1059,16 @@ export default function VendorsPage() {
                           title="Schedule payment"
                         >
                           <CalendarClock className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      {canEdit && !v.portal_company_id && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => openCreatePortal(v)}
+                          title="Create this vendor their own portal"
+                        >
+                          <Building2 className="h-3.5 w-3.5" />
                         </Button>
                       )}
                       {canEdit && v.portal_company_id && (
@@ -1607,6 +1713,137 @@ export default function VendorsPage() {
           </div>
         </DialogContent>
       </Dialog>
+      <Dialog open={!!createPortalVendor} onOpenChange={(o) => !o && setCreatePortalVendor(null)}>
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Create portal — {createPortalVendor?.name}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleCreatePortal} className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Gives this vendor their own set of books inside your install: their own chart of
+              accounts, modules and dashboard. Their COD settlements and verified exchanges are
+              copied across as they happen, and their history is back-filled so the portal
+              isn&apos;t empty on day one.
+            </p>
+
+            <div className="space-y-2">
+              <Label>Portal company name</Label>
+              <Input
+                value={portalCompanyName}
+                onChange={(e) => setPortalCompanyName(e.target.value)}
+                placeholder={`${createPortalVendor?.name} (shop)`}
+              />
+              <p className="text-xs text-muted-foreground">
+                Shown wherever companies are listed, so keep it distinguishable from your own.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Chart of accounts</Label>
+              <select
+                value={portalTemplate}
+                onChange={(e) => {
+                  setPortalTemplate(e.target.value);
+                  setPortalModules(TEMPLATE_DEFAULT_MODULES[e.target.value] ?? []);
+                }}
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              >
+                {(coaTemplates.length
+                  ? coaTemplates
+                  : Object.keys(TEMPLATE_DEFAULT_MODULES).map((k) => ({ key: k, label: k }))
+                ).map((t) => (
+                  <option key={t.key} value={t.key}>{t.label}</option>
+                ))}
+              </select>
+              <p className="text-xs text-muted-foreground">
+                Pick what their business actually is — it sets their accounts and how their
+                dashboard reads. A shop selling goods is usually Retail or Clothing, not
+                Logistics.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Modules</Label>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {PORTAL_MODULES.map((m) => {
+                  const checked = portalModules.includes(m.key);
+                  return (
+                    <label
+                      key={m.key}
+                      className={`flex cursor-pointer items-start gap-2 rounded-md border p-2 text-sm transition-colors ${
+                        checked ? 'border-primary bg-primary/5' : 'hover:bg-muted/40'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-4 w-4 cursor-pointer accent-primary"
+                        checked={checked}
+                        onChange={(e) =>
+                          setPortalModules((prev) =>
+                            e.target.checked ? [...prev, m.key] : prev.filter((k) => k !== m.key),
+                          )
+                        }
+                      />
+                      <span>
+                        <span className="block font-medium">{m.label}</span>
+                        <span className="block text-xs text-muted-foreground">{m.hint}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Pre-checked to suit the template. Core modules are always on, and anything here
+                can be changed later in that portal&apos;s Settings.
+              </p>
+            </div>
+
+            <div className="space-y-2 rounded-md border p-3">
+              <Label>Bookkeeping</Label>
+              <label className="flex cursor-pointer items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 cursor-pointer accent-primary"
+                  checked={portalPostsBooks}
+                  onChange={(e) => setPortalPostsBooks(e.target.checked)}
+                />
+                <span>
+                  <span className="block font-medium">This portal is their only set of books</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Post each delivered parcel&apos;s COD as sales income and your delivery
+                    charges as their expense, so a settlement lands against a sale instead of
+                    appearing out of nowhere.
+                  </span>
+                </span>
+              </label>
+              <p className="text-xs text-muted-foreground">
+                Leave it off if this vendor runs their own shop or accounting system — it already
+                posts those sales from its own orders, and posting them here too would roughly
+                double their revenue. Changeable later under the portal&apos;s DMS Sync settings.
+              </p>
+            </div>
+
+            <div className="flex gap-2">
+              <Button type="submit" disabled={createPortalSaving}>
+                {createPortalSaving ? 'Creating…' : 'Create portal'}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setCreatePortalVendor(null)}
+                disabled={createPortalSaving}
+              >
+                Cancel
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              You&apos;ll be asked for their login next — a portal nobody can sign in to is half
+              the job.
+            </p>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!portalVendor} onOpenChange={(o) => !o && setPortalVendor(null)}>
         <DialogContent className="max-w-lg">
           <DialogHeader>

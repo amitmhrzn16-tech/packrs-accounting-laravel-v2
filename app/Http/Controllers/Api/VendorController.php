@@ -91,6 +91,10 @@ class VendorController extends Controller
             'modules.*' => [Rule::in(\App\Models\CompanyModule::OPTIONAL_MODULES)],
             'name' => ['nullable', 'string', 'max:255'],
             'pan' => ['nullable', 'string', 'max:50', 'unique:companies,pan'],
+            // Does this portal become the vendor's only set of books? Decides
+            // whether delivered parcels post COD as income and the courier's
+            // charges as an expense. Defaults off — see VendorPortalService.
+            'post_transactions' => ['nullable', 'boolean'],
         ]);
 
         if ($vendor->hasPortal()) {
@@ -106,10 +110,14 @@ class VendorController extends Controller
                 $validated['template'],
                 $validated['modules'] ?? [],
                 $request->user(),
+                // array_filter on the strings only: `post_transactions` is a
+                // boolean, and false is exactly the value that must survive.
                 array_filter([
                     'name' => $validated['name'] ?? null,
                     'pan' => $validated['pan'] ?? null,
-                ]),
+                ]) + [
+                    'post_transactions' => (bool) ($validated['post_transactions'] ?? false),
+                ],
             );
         } catch (\Throwable $e) {
             return response()->json(['message' => $e->getMessage()], 422);
