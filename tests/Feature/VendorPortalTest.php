@@ -183,6 +183,33 @@ class VendorPortalTest extends TestCase
         $this->assertFalse($portal->hasModule('hr'));
     }
 
+    /**
+     * Portals created before the courier-only list grew kept an HR area for
+     * the courier's riders. The code shipped and nothing an existing operator
+     * could see had changed, so the fix has to reach them too.
+     */
+    public function test_the_migration_tidies_a_portal_created_the_old_way(): void
+    {
+        $portal = $this->provision();
+
+        // Wind it back to how a pre-change portal looked.
+        foreach (['hr', 'staff', 'complaints'] as $feature) {
+            \App\Models\CompanyModule::withoutCompanyScope()->updateOrCreate(
+                ['company_id' => $portal->id, 'module_key' => $feature],
+                ['enabled' => true, 'enabled_at' => now(), 'enabled_by' => $this->admin->id],
+            );
+        }
+        $portal->forceFill(['vendor_label' => 'Vendors / Clients'])->save();
+        $this->assertTrue($portal->fresh()->hasModule('hr'));
+
+        (require database_path('migrations/2026_08_22_000001_tidy_existing_vendor_portals.php'))->up();
+
+        $fresh = $portal->fresh();
+        $this->assertFalse($fresh->hasModule('hr'));
+        $this->assertFalse($fresh->hasModule('staff'));
+        $this->assertSame('Suppliers', $fresh->vendor_label);
+    }
+
     private function provision(string $template = 'retail', array $modules = ['ar', 'ap']): Company
     {
         return app(\App\Services\Vendors\VendorPortalService::class)
