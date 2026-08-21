@@ -232,6 +232,7 @@ export default function VendorsPage() {
   const [portalTemplate, setPortalTemplate] = useState('retail');
   const [portalModules, setPortalModules] = useState<string[]>(TEMPLATE_DEFAULT_MODULES.retail);
   const [portalCompanyName, setPortalCompanyName] = useState('');
+  const [portalPostsBooks, setPortalPostsBooks] = useState(false);
   const [portalSaving, setPortalSaving] = useState(false);
   const [portalForm, setPortalForm] = useState({ email: '', password: '', name: '' });
 
@@ -502,6 +503,9 @@ export default function VendorsPage() {
     // accounts and how their dashboard reads.
     setPortalTemplate('retail');
     setPortalModules(TEMPLATE_DEFAULT_MODULES.retail ?? []);
+    // Off by default, matching the service: the safe answer is the one that
+    // cannot double a vendor's revenue.
+    setPortalPostsBooks(false);
 
     if (coaTemplates.length === 0) {
       try {
@@ -525,6 +529,7 @@ export default function VendorsPage() {
           template: portalTemplate,
           modules: portalModules,
           name: portalCompanyName || undefined,
+          post_transactions: portalPostsBooks,
         },
       );
       toast.success(res.data?.message || 'Portal created.');
@@ -1790,6 +1795,31 @@ export default function VendorsPage() {
               <p className="text-xs text-muted-foreground">
                 Pre-checked to suit the template. Core modules are always on, and anything here
                 can be changed later in that portal&apos;s Settings.
+              </p>
+            </div>
+
+            <div className="space-y-2 rounded-md border p-3">
+              <Label>Bookkeeping</Label>
+              <label className="flex cursor-pointer items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 cursor-pointer accent-primary"
+                  checked={portalPostsBooks}
+                  onChange={(e) => setPortalPostsBooks(e.target.checked)}
+                />
+                <span>
+                  <span className="block font-medium">This portal is their only set of books</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Post each delivered parcel&apos;s COD as sales income and your delivery
+                    charges as their expense, so a settlement lands against a sale instead of
+                    appearing out of nowhere.
+                  </span>
+                </span>
+              </label>
+              <p className="text-xs text-muted-foreground">
+                Leave it off if this vendor runs their own shop or accounting system — it already
+                posts those sales from its own orders, and posting them here too would roughly
+                double their revenue. Changeable later under the portal&apos;s DMS Sync settings.
               </p>
             </div>
 

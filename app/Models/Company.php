@@ -152,16 +152,34 @@ class Company extends Model
         }
 
         if (in_array($key, CompanyModule::OPT_OUT_MODULES, true)) {
-            return ! $this->modules()
+            return ! $this->moduleRows()
                 ->where('module_key', $key)
                 ->where('enabled', false)
                 ->exists();
         }
 
-        return $this->modules()
+        return $this->moduleRows()
             ->where('module_key', $key)
             ->where('enabled', true)
             ->exists();
+    }
+
+    /**
+     * This company's module rows, read without the ambient company scope.
+     *
+     * `modules()` inherits CompanyModule's global scope, which narrows to
+     * whatever `currentCompany` is bound to. Asking company A about its modules
+     * while B is current therefore matched nothing — and for an opt-out module,
+     * "no disabling row" reads as ON. So a portal was reported to carry modules
+     * it had explicitly switched off, and the vendor's login was granted them:
+     * a Girliyapa portal user held `ncm` despite that portal disabling it.
+     *
+     * The relation is already keyed on company_id, so the scope only ever
+     * removed correct rows.
+     */
+    private function moduleRows()
+    {
+        return $this->modules()->withoutGlobalScope('company');
     }
 
     /**
@@ -176,7 +194,9 @@ class Company extends Model
      */
     public function enabledModuleKeys(): array
     {
-        $rows = $this->relationLoaded('modules') ? $this->modules : $this->modules()->get();
+        // Same reasoning as hasModule(): the ambient company scope would hide
+        // this company's own rows whenever a different company is current.
+        $rows = $this->relationLoaded('modules') ? $this->modules : $this->moduleRows()->get();
         $byKey = $rows->keyBy('module_key');
 
         return array_values(array_filter(

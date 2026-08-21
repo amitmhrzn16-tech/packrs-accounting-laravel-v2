@@ -24,7 +24,8 @@ use Illuminate\Console\Command;
 class BackfillVendorPortals extends Command
 {
     protected $signature = 'vendors:backfill-portals
-        {--vendor= : Restrict to one vendor id}';
+        {--vendor= : Restrict to one vendor id}
+        {--tidy-modules : Also switch off every courier-only module and rename the suppliers list}';
 
     protected $description = 'Copy existing COD cashouts and verified exchange orders into vendor portals, and hide courier-only modules';
 
@@ -48,11 +49,20 @@ class BackfillVendorPortals extends Command
             $cashoutCount = $cashouts->backfillFor($vendor);
             $exchangeCount = $exchanges->backfillFor($vendor);
 
+            $company = $vendor->portalCompany()->first();
+
             // Portals attached (rather than provisioned), and any provisioned
             // before a module joined the courier-only list, still carry it.
-            $hidden = ($company = $vendor->portalCompany()->first())
-                ? $portals->hideCourierOnlyModules($company)
-                : [];
+            $hidden = $company ? $portals->hideCourierOnlyModules($company) : [];
+
+            // Opt-in, because it cannot tell a portal this app provisioned from
+            // a company somebody already runs and later attached. Switching off
+            // HR on the second kind would take away something a real business
+            // is using — so the operator asks for it rather than a scheduled
+            // backfill deciding.
+            if ($company && $this->option('tidy-modules')) {
+                $hidden = array_merge($hidden, $portals->tidyPortalForVendorUse($company));
+            }
 
             $this->line(sprintf(
                 '[%s] %d cashout(s), %d verified exchange(s)%s',

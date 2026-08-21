@@ -44,14 +44,31 @@ class VendorPortalService
      *
      * `ncm` is the courier's link to Nepal Can Move — another carrier's
      * relationship entirely. The rest are the mechanics of running a delivery
-     * fleet: riders handing in cash, their attendance and their pay.
+     * fleet: riders handing in cash, their attendance, their pay, and the
+     * complaints raised against them.
+     *
+     * The whole HR group goes, not just its payroll half. A vendor shop may
+     * well employ people, but it does not employ *these* people: the staff
+     * records, shifts and complaints in this install belong to the courier's
+     * riders. Leaving the group up offered a shop an HR area that could only
+     * ever describe somebody else's workforce. If a vendor wants HR for their
+     * own staff, it is switched back on per portal in Settings → Modules.
+     *
+     * The sidebar drops a group whose children are all hidden, so disabling
+     * these removes "HR Dashboard" outright rather than leaving an empty shell.
      */
+    /** What a vendor's own "vendors" list actually holds: who they buy from. */
+    public const PORTAL_VENDOR_LABEL = 'Suppliers';
+
     private const COURIER_ONLY_MODULES = [
         'ncm',
         'daily_cash',
         'attendance',
         'salary',
         'advances',
+        'hr',
+        'staff',
+        'complaints',
     ];
 
     /**
@@ -76,6 +93,51 @@ class VendorPortalService
      *
      * @param  string[]  $modules  accounting modules to switch on
      */
+    /**
+     * Bring an existing portal in line with how a vendor portal is provisioned
+     * today: courier-only modules off, and the suppliers list named for what it
+     * actually holds.
+     *
+     * Separate from hideCourierOnlyModules() because that one runs
+     * automatically on attach and must stay narrow. This is the full list, and
+     * it is only ever called when somebody asks for it — it can't distinguish a
+     * portal this app built from a working company that was attached, and
+     * switching HR off on the second kind would take away something real.
+     *
+     * @return string[] modules actually turned off
+     */
+    public function tidyPortalForVendorUse(Company $portal, ?User $by = null): array
+    {
+        $turnedOff = [];
+
+        foreach (self::COURIER_ONLY_MODULES as $feature) {
+            $module = CompanyModule::withoutCompanyScope()->firstOrNew([
+                'company_id' => $portal->id,
+                'module_key' => $feature,
+            ]);
+
+            if ($module->exists && ! $module->enabled) {
+                continue;
+            }
+
+            $module->fill([
+                'enabled' => false,
+                'enabled_at' => now(),
+                'enabled_by' => $by?->id ?? $portal->created_by_id,
+            ])->save();
+
+            $turnedOff[] = $feature;
+        }
+
+        // Only when it is still the inherited default — a portal whose operator
+        // has already renamed it keeps their word.
+        if (in_array(trim((string) $portal->vendor_label), ['', 'Vendors / Clients'], true)) {
+            $portal->forceFill(['vendor_label' => self::PORTAL_VENDOR_LABEL])->save();
+        }
+
+        return $turnedOff;
+    }
+
     public function provision(
         Vendor $vendor,
         string $template,
@@ -111,6 +173,14 @@ class VendorPortalService
                 'currency' => $courier?->currency ?? 'NPR',
                 'fiscal_year_start_month' => $courier?->fiscal_year_start_month ?? 4,
                 'created_by_id' => $by->id,
+                // The same word means opposite things on the two sides. To the
+                // courier a "vendor" is the shop it delivers for — the customer.
+                // To the shop it is whoever they buy stock from — the supplier.
+                // Inheriting the courier's wording would have a vendor reading
+                // "Vendors / Clients" and reasonably expecting to find
+                // themselves, or their own buyers, in a list that is actually
+                // for their suppliers. Renameable per company as before.
+                'vendor_label' => self::PORTAL_VENDOR_LABEL,
             ]);
 
             // Seeds the chart of accounts, default roles, tax rates and fiscal
@@ -146,7 +216,7 @@ class VendorPortalService
                 ['role' => 'company_admin'],
             );
 
-            $this->linkDms($vendor, $company, $courier, $by);
+            $this->linkDms($vendor, $company, $courier, $by, (bool) ($overrides['post_transactions'] ?? false));
 
             $vendor->forceFill([
                 'portal_company_id' => $company->id,
@@ -255,8 +325,13 @@ class VendorPortalService
      * the vendor supplies its own key, which is the whole point of the
      * vendor_key mode.
      */
-    private function linkDms(Vendor $vendor, Company $company, ?Company $courier, User $by): void
-    {
+    private function linkDms(
+        Vendor $vendor,
+        Company $company,
+        ?Company $courier,
+        User $by,
+        bool $postTransactions = false,
+    ): void {
         $courierConfig = $courier
             ? DmsSyncConfig::where('company_id', $courier->id)->first()
             : null;
@@ -287,7 +362,19 @@ class VendorPortalService
             // Off until the vendor enters its own key — a sync with no
             // credential would only ever fail.
             'sync_enabled' => false,
-            'post_transactions' => false,
+            // Whether this portal is the vendor's only set of books.
+            //
+            // Off means parcels are recorded but nothing is posted: no COD
+            // sales income, no delivery-charge expense. Right for a vendor
+            // running their own shop system, which already posts those sales
+            // from its own orders in more detail than we ever will — posting
+            // them here too would roughly double their revenue.
+            //
+            // Wrong for a vendor whose accounting IS this portal, who then sees
+            // a settlement land with no sale behind it and no charge anywhere.
+            // As an invisible default that reads as broken books, so the
+            // portal-creation screen now asks instead of assuming.
+            'post_transactions' => $postTransactions,
             'sync_cod_cashouts' => false,
         ]);
 
