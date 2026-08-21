@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Trash2, Truck, AlertCircle, X } from 'lucide-react';
+import { Plus, Trash2, Truck, AlertCircle, X, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
@@ -84,10 +84,45 @@ interface StaffOption {
   name: string;
 }
 
+interface DueVendor {
+  vendor_id: string;
+  name: string;
+  phone?: string | null;
+  /** Why they're due today — a weekly arrangement, an instalment, or both. */
+  reasons: string[];
+  scheduled_amount?: number | null;
+  payment_method?: string | null;
+  paid_today?: boolean;
+  cashout_status?: string | null;
+  paid_amount?: number | null;
+}
+
+interface PaymentCalendar {
+  date: string;
+  weekday: string;
+  is_today: boolean;
+  data: DueVendor[];
+  week: { date: string; weekday: string; count: number }[];
+}
+
+/**
+ * No local "today" here on purpose.
+ *
+ * The app runs UTC while Nepal is UTC+5:45, so from about 18:15 local the two
+ * are on different dates — and cashout dates are compared server-side. A
+ * browser-computed today would have "who am I paying today" quietly showing
+ * tomorrow's list for the last six hours of every day. An empty date asks the
+ * server, and whatever it answers becomes the selection.
+ */
+const ASK_SERVER = '';
+
 export default function CodCashoutPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { labelFor: pmLabel } = usePaymentMethods(companyId);
   const [cashouts, setCashouts] = useState<CodCashout[]>([]);
+  const [calendarDate, setCalendarDate] = useState<string>(ASK_SERVER);
+  const [calendar, setCalendar] = useState<PaymentCalendar | null>(null);
+  const [calendarLoading, setCalendarLoading] = useState(false);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -107,6 +142,11 @@ export default function CodCashoutPage() {
   const [perPage, setPerPage] = useState(20);
 
   useEffect(() => {
+    if (companyId) loadCalendar(calendarDate);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId, calendarDate]);
+
+  useEffect(() => {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId, vendorFilter, staffFilter, startDate, endDate, statusFilter, paymentMethodFilter]);
@@ -114,6 +154,33 @@ export default function CodCashoutPage() {
   useEffect(() => {
     setPage(1);
   }, [vendorFilter, staffFilter, startDate, endDate, statusFilter, paymentMethodFilter, perPage]);
+
+  async function loadCalendar(date: string) {
+    try {
+      setCalendarLoading(true);
+      const res = await api.get(`/companies/${companyId}/cod-cashouts/payment-calendar`, {
+        params: date ? { date } : {},
+      });
+      setCalendar(res.data);
+      // Adopt the server's answer, so the picker and the arrows work off the
+      // same date the list was built from.
+      if (!date && res.data?.date) setCalendarDate(res.data.date);
+    } catch {
+      // A failed calendar must not take the cashout list down with it — the
+      // page's actual job still works without knowing who is due.
+      setCalendar(null);
+    } finally {
+      setCalendarLoading(false);
+    }
+  }
+
+  function shiftCalendar(days: number) {
+    const from = calendarDate || calendar?.date;
+    if (!from) return;
+    const d = new Date(`${from}T00:00:00`);
+    d.setDate(d.getDate() + days);
+    setCalendarDate(d.toLocaleDateString('en-CA'));
+  }
 
   async function loadData() {
     try {
@@ -161,6 +228,25 @@ export default function CodCashoutPage() {
   function openCreate() {
     setEditingId(null);
     setForm({ ...emptyForm, date: today() });
+    setSplitMode(false);
+    setPendingFiles([]);
+    setModalOpen(true);
+  }
+
+  /**
+   * Start a cashout for somebody the calendar says is due, with the vendor and
+   * the day already filled in. The point of the list is that it is a to-do —
+   * making the operator retype the name they just read is how it stops being
+   * used.
+   */
+  function openCreateFor(v: DueVendor) {
+    setEditingId(null);
+    setForm({
+      ...emptyForm,
+      date: calendarDate || calendar?.date || '',
+      vendor_name: v.name,
+      ...(v.payment_method ? { payment_method: v.payment_method } : {}),
+    });
     setSplitMode(false);
     setPendingFiles([]);
     setModalOpen(true);
@@ -381,6 +467,123 @@ export default function CodCashoutPage() {
           <Plus className="mr-2 h-4 w-4" /> New Cashout
         </Button>
       </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-base flex items-center gap-2">
+              <CalendarDays className="h-4 w-4 text-blue-500" />
+              Vendor payments due
+              {calendar?.is_today ? (
+                <Badge>Today</Badge>
+              ) : (
+                calendar && <Badge variant="secondary">{formatDate(calendar.date)}</Badge>
+              )}
+            </CardTitle>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => shiftCalendar(-1)} title="Previous day">
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <Input
+                type="date"
+                value={calendarDate || calendar?.date || ''}
+                onChange={(e) => setCalendarDate(e.target.value || ASK_SERVER)}
+                className="h-9 w-[10.5rem]"
+              />
+              <Button size="sm" variant="outline" onClick={() => shiftCalendar(1)} title="Next day">
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+              {calendar && !calendar.is_today && (
+                <Button size="sm" variant="ghost" onClick={() => setCalendarDate(ASK_SERVER)}>
+                  Today
+                </Button>
+              )}
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {/* A week from the selected day, so somebody can look ahead without
+              a request per day. */}
+          {calendar?.week && (
+            <div className="flex flex-wrap gap-2">
+              {calendar.week.map((d) => {
+                const active = d.date === (calendarDate || calendar?.date);
+                return (
+                  <button
+                    key={d.date}
+                    type="button"
+                    onClick={() => setCalendarDate(d.date)}
+                    className={`rounded-md border px-3 py-1.5 text-xs transition-colors ${
+                      active ? 'border-primary bg-primary/10 font-medium' : 'hover:bg-muted/50'
+                    }`}
+                  >
+                    <span className="block">{d.weekday}</span>
+                    <span className={`block ${d.count ? 'text-primary font-semibold' : 'text-muted-foreground'}`}>
+                      {d.count || '—'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {calendarLoading ? (
+            <p className="text-sm text-muted-foreground">Loading…</p>
+          ) : !calendar?.data?.length ? (
+            <p className="text-sm text-muted-foreground">
+              No vendor payments scheduled for {calendar ? formatDate(calendar.date) : 'this day'}.
+              Payment days are set per vendor on the Vendors / Clients page.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-xs text-muted-foreground">
+                  <tr className="border-b">
+                    <th className="py-2 px-3 text-left font-medium">Vendor</th>
+                    <th className="py-2 px-3 text-left font-medium">Why</th>
+                    <th className="py-2 px-3 text-right font-medium">Scheduled</th>
+                    <th className="py-2 px-3 text-left font-medium">Status</th>
+                    <th className="py-2 px-3" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {calendar.data.map((v) => (
+                    <tr key={v.vendor_id} className="border-b last:border-0">
+                      <td className="py-2 px-3">
+                        <span className="font-medium">{v.name}</span>
+                        {v.phone && <span className="block text-xs text-muted-foreground">{v.phone}</span>}
+                      </td>
+                      <td className="py-2 px-3 text-xs text-muted-foreground">{v.reasons.join(' · ')}</td>
+                      <td className="py-2 px-3 text-right tabular-nums">
+                        {v.scheduled_amount ? formatCurrency(v.scheduled_amount) : '—'}
+                      </td>
+                      <td className="py-2 px-3">
+                        {v.paid_today ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-600 text-xs">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Paid {v.paid_amount ? formatCurrency(v.paid_amount) : ''}
+                          </span>
+                        ) : v.cashout_status ? (
+                          <Badge variant="secondary">{v.cashout_status}</Badge>
+                        ) : (
+                          <Badge variant="outline">Due</Badge>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-right">
+                        {!v.paid_today && (
+                          <Button size="sm" variant="outline" onClick={() => openCreateFor(v)}>
+                            Pay
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard title="Total COD Payment" value={formatCurrency(totals.cod)} icon={<Truck className="h-4 w-4 text-blue-500" />} />

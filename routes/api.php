@@ -546,6 +546,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/bank-reconciliation', [BankReconciliationController::class, 'index'])->middleware('feature:bank_recon,view');
                     Route::get('/cod-cashouts', [CodCashoutController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/cod-flow', [CodCashoutController::class, 'flow'])->middleware('feature:cod_cashout,view');
+                    // Who is due to be paid on a given day — weekly vendor
+                    // arrangements and dated scheduled payments in one list.
+                    Route::get('/cod-cashouts/payment-calendar', [CodCashoutController::class, 'paymentCalendar'])->middleware('feature:cod_cashout,view');
                     Route::get('/payment-balances', [PaymentBalanceController::class, 'index'])->middleware('feature:bank_recon,view');
                 });
                 Route::middleware('throttle:api-write')->group(function () {
