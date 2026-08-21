@@ -91,6 +91,12 @@ class CompanyProvisioningService
             $this->applyChartOfAccounts($company, $templateKey);
             $this->applyModules($company, $enabledModules, $by);
             $this->applyDefaultCategories($company, $templateKey);
+            // The permission roles (Spatie) and the roles a user is assigned
+            // when added to a company are two different tables. Only the first
+            // was provisioned, so every company created after the 2026-04
+            // seed migrations had an empty role list — and an empty role list
+            // means nobody can be added to that company at all.
+            \App\Models\CompanyRole::provisionSystemRoles($company->id);
             $this->roles->provisionForCompany($company);
             $this->taxes->provisionDefaults($company);
             $year = $this->periods->ensureYearForDate($company, now());
