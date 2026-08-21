@@ -6,7 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\PaymentMethod;
+use App\Models\ScheduledPayment;
 use App\Models\Transaction;
+use App\Models\Vendor;
+use Carbon\CarbonImmutable;
 use App\Services\MarketingCodSync;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
@@ -15,6 +18,149 @@ use Illuminate\Support\Facades\DB;
 
 class CodCashoutController extends Controller
 {
+    /** Weekday names as `vendors.payment_days` stores them. */
+    private const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+    /**
+     * Who is due to be paid on a given day.
+     *
+     * Two things schedule a vendor payment and neither knew about the other:
+     * `vendors.payment_days` is a recurring weekly arrangement ("we pay them
+     * Sundays and Wednesdays"), and `scheduled_payments` is a dated instalment
+     * with its own amount. Both had to be read by hand off different screens,
+     * so "who am I paying today" was a question the system could answer and
+     * never did.
+     *
+     * Returns the day's list plus a count for each of the surrounding seven
+     * days, so the page can show a week strip and let somebody look ahead
+     * without a request per day.
+     */
+    public function paymentCalendar(Request $request, $companyId)
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'date' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $date = isset($validated['date'])
+            ? CarbonImmutable::parse($validated['date'])->startOfDay()
+            : CarbonImmutable::now()->startOfDay();
+
+        // Every vendor with a weekly arrangement, read once. The lists are
+        // short and the exact match happens in PHP, so this stays portable
+        // rather than leaning on FIND_IN_SET.
+        $weekly = Vendor::where('company_id', $companyId)
+            ->where('is_active', true)
+            ->whereNotNull('payment_days')
+            ->where('payment_days', '!=', '')
+            ->get();
+
+        $scheduled = ScheduledPayment::where('company_id', $companyId)
+            ->where('status', 'active')
+            ->with('vendor:id,name,phone,payment_days')
+            ->get();
+
+        return response()->json([
+            'date' => $date->toDateString(),
+            'weekday' => $date->format('l'),
+            'is_today' => $date->isSameDay(CarbonImmutable::now()),
+            'data' => $this->dueOn($date, $weekly, $scheduled, $companyId),
+            // Seven days from the selected one, so the strip reads as a week
+            // starting where the operator is looking rather than on a Sunday
+            // they have already passed.
+            'week' => collect(range(0, 6))->map(function (int $offset) use ($date, $weekly, $scheduled, $companyId) {
+                $day = $date->addDays($offset);
+
+                return [
+                    'date' => $day->toDateString(),
+                    'weekday' => $day->format('D'),
+                    'count' => count($this->dueOn($day, $weekly, $scheduled, $companyId)),
+                ];
+            })->all(),
+        ]);
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, Vendor>  $weekly
+     * @param  \Illuminate\Support\Collection<int, ScheduledPayment>  $scheduled
+     * @return array<int, array<string, mixed>>
+     */
+    private function dueOn(CarbonImmutable $date, $weekly, $scheduled, string $companyId): array
+    {
+        $weekday = $date->format('l');
+        $due = [];
+
+        foreach ($weekly as $vendor) {
+            if (in_array($weekday, $vendor->payment_days_list, true)) {
+                $due[$vendor->id] = [
+                    'vendor_id' => $vendor->id,
+                    'name' => $vendor->name,
+                    'phone' => $vendor->phone,
+                    'reasons' => ['Every '.$weekday],
+                    'scheduled_amount' => null,
+                    'payment_method' => null,
+                ];
+            }
+        }
+
+        foreach ($scheduled as $payment) {
+            if (! $payment->next_run_date || ! $date->isSameDay(CarbonImmutable::parse($payment->next_run_date))) {
+                continue;
+            }
+
+            $vendor = $payment->vendor;
+            $id = $vendor?->id ?? $payment->vendor_id;
+            $reason = trim(($payment->frequency ? ucfirst($payment->frequency) : 'Scheduled')
+                .($payment->description ? " · {$payment->description}" : ''));
+
+            if (isset($due[$id])) {
+                // Both arrangements land on the same day — say so once, with
+                // both reasons, rather than listing the vendor twice.
+                $due[$id]['reasons'][] = $reason;
+                $due[$id]['scheduled_amount'] = round((float) $payment->amount, 2);
+                $due[$id]['payment_method'] = $payment->payment_method;
+
+                continue;
+            }
+
+            $due[$id] = [
+                'vendor_id' => $id,
+                'name' => $vendor?->name ?? 'Unknown vendor',
+                'phone' => $vendor?->phone,
+                'reasons' => [$reason],
+                'scheduled_amount' => round((float) $payment->amount, 2),
+                'payment_method' => $payment->payment_method,
+            ];
+        }
+
+        if ($due === []) {
+            return [];
+        }
+
+        // Whether the payment already went out. Without it the list reads as a
+        // to-do that never shrinks, and somebody pays a vendor twice.
+        $paid = CodCashout::where('company_id', $companyId)
+            ->whereDate('date', $date->toDateString())
+            ->get(['vendor_name', 'status', 'total_cod_payment', 'cashout_amount']);
+
+        foreach ($due as $id => $row) {
+            $match = $paid->first(
+                fn (CodCashout $c) => mb_strtolower(trim((string) $c->vendor_name)) === mb_strtolower(trim((string) $row['name']))
+            );
+
+            $due[$id]['paid_today'] = $match !== null && $match->status === 'completed';
+            $due[$id]['cashout_status'] = $match?->status;
+            $due[$id]['paid_amount'] = $match
+                ? round((float) ($match->total_cod_payment ?: $match->cashout_amount), 2)
+                : null;
+        }
+
+        return array_values($due);
+    }
+
     /**
      * Per-method COD flow snapshot — collected via riders vs. paid out
      * to vendors vs. still pending. Surfaces the gap between what's
