@@ -29,7 +29,7 @@ class ExchangeOrder extends Model
     private const CODE_LENGTH = 8;
 
     protected $fillable = [
-        'company_id', 'staff_id', 'code',
+        'company_id', 'staff_id', 'rider_name', 'code',
         'customer_name', 'customer_phone', 'customer_address', 'vendor_name', 'vendor_id',
         'notes', 'status', 'review_comment', 'verified_by', 'verified_at',
     ];

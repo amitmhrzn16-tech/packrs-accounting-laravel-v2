@@ -387,6 +387,124 @@ class VendorPortalTest extends TestCase
         $this->assertEqualsWithDelta(9300, $income->amount, 0.01, 'An approved receipt is theirs.');
     }
 
+    /**
+     * The rider is the one fact a vendor opens an exchange to check. `staff_id`
+     * can't be carried — that person is the courier's employee — so the name
+     * travels in its own column rather than buried in the notes, where the copy
+     * displayed "Logged by —".
+     */
+    public function test_a_mirrored_exchange_carries_the_riders_name(): void
+    {
+        $portal = $this->provision();
+
+        $rider = \App\Models\Staff::create([
+            'company_id' => $this->courier->id, 'name' => 'Ram Bahadur',
+            'position' => 'rider', 'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+
+        \App\Models\ExchangeOrder::create([
+            'company_id' => $this->courier->id, 'staff_id' => $rider->id,
+            'code' => 'EXO-RIDER', 'vendor_name' => 'ABC Company',
+            'customer_name' => 'Sita Rai', 'customer_phone' => '9801111111',
+            'customer_address' => 'Kathmandu',
+            'status' => 'verified', 'verified_at' => now(),
+        ]);
+
+        $copy = \App\Models\ExchangeOrder::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('code', 'EXO-RIDER')->sole();
+
+        $this->assertSame('Ram Bahadur', $copy->rider_name);
+        // Never the link: the rider is not the shop's employee.
+        $this->assertNull($copy->staff_id);
+    }
+
+    /**
+     * The photo is the evidence. Telling a vendor their goods came back without
+     * it is an assertion and no proof — the one thing likely to start an
+     * argument.
+     */
+    public function test_a_mirrored_exchange_carries_the_riders_photos(): void
+    {
+        $portal = $this->provision();
+
+        $order = \App\Models\ExchangeOrder::create([
+            'company_id' => $this->courier->id, 'code' => 'EXO-PHOTO',
+            'vendor_name' => 'ABC Company', 'customer_name' => 'Sita Rai',
+            'customer_phone' => '9801111111', 'customer_address' => 'Kathmandu',
+            'status' => 'verified', 'verified_at' => now(),
+        ]);
+
+        \App\Models\Attachment::withoutGlobalScopes()->create([
+            'entity_type' => 'exchange_orders', 'entity_id' => $order->id,
+            'company_id' => $this->courier->id, 'path' => 'exchanges/proof.jpg',
+            'url' => '/api/files/1', 'disk' => 'private',
+            'file_name' => 'proof.jpg', 'file_size' => 2048, 'file_type' => 'image/jpeg',
+        ]);
+
+        app(\App\Services\Vendors\ExchangeOrderMirror::class)->reflect($order->fresh());
+
+        $copy = \App\Models\ExchangeOrder::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('code', 'EXO-PHOTO')->sole();
+
+        $file = \App\Models\Attachment::withoutGlobalScopes()
+            ->where('entity_type', 'exchange_orders')
+            ->where('entity_id', $copy->id)
+            ->sole();
+
+        $this->assertSame($portal->id, $file->company_id, 'It has to be theirs to list.');
+        // The same stored file, not a second copy of it.
+        $this->assertSame('exchanges/proof.jpg', $file->path);
+
+        // Re-mirroring must not stack a row per sync.
+        app(\App\Services\Vendors\ExchangeOrderMirror::class)->reflect($order->fresh());
+        $this->assertSame(1, \App\Models\Attachment::withoutGlobalScopes()
+            ->where('entity_type', 'exchange_orders')->where('entity_id', $copy->id)->count());
+    }
+
+    /**
+     * The global role says what somebody is outside any company; a vendor's
+     * login is `viewer` there and `company_admin` on their own portal. Reading
+     * the global one locked them out of the screen that decides which buckets
+     * their own money lands in.
+     */
+    public function test_a_vendor_admin_may_manage_their_own_payment_methods(): void
+    {
+        $portal = $this->provision();
+
+        $vendorUser = \App\Models\User::create([
+            'name' => 'Shop Owner', 'email' => 'owner-pm@example.test',
+            'password_hash' => \Illuminate\Support\Facades\Hash::make('ShopPass!234'),
+            'role' => 'viewer', 'password_changed_at' => now(),
+        ]);
+        \App\Models\CompanyUser::create([
+            'company_id' => $portal->id, 'user_id' => $vendorUser->id, 'role' => 'company_admin',
+        ]);
+
+        $this->actingAs($vendorUser)
+            ->postJson("/api/companies/{$portal->id}/payment-methods", [
+                'key' => 'esewa', 'label' => 'eSewa',
+            ])
+            ->assertSuccessful();
+    }
+
+    public function test_a_viewer_still_cannot_manage_payment_methods(): void
+    {
+        $portal = $this->provision();
+
+        $onlooker = \App\Models\User::create([
+            'name' => 'Onlooker', 'email' => 'onlooker@example.test',
+            'password_hash' => \Illuminate\Support\Facades\Hash::make('ShopPass!234'),
+            'role' => 'viewer', 'password_changed_at' => now(),
+        ]);
+        \App\Models\CompanyUser::create([
+            'company_id' => $portal->id, 'user_id' => $onlooker->id, 'role' => 'viewer',
+        ]);
+
+        $this->actingAs($onlooker)
+            ->postJson("/api/companies/{$portal->id}/payment-methods", ['key' => 'x', 'label' => 'X'])
+            ->assertForbidden();
+    }
+
     /** A completed cashout on the courier's side, which the observer mirrors. */
     private function completedCashout(array $overrides = []): CodCashout
     {
@@ -494,9 +612,10 @@ class VendorPortalTest extends TestCase
             ->where('company_id', $portal->id)->sole();
         $this->assertSame('EXO-OLD', $mirrored->code);
         // The courier's rider isn't the shop's employee, so the name travels
-        // as text and the link stays empty.
+        // as text and the link stays empty. It has its own column now: in the
+        // notes it was buried in a sentence and the copy read "Logged by —".
         $this->assertNull($mirrored->staff_id);
-        $this->assertStringContainsString('Ram Bahadur', $mirrored->notes);
+        $this->assertSame('Ram Bahadur', $mirrored->rider_name);
     }
 
     public function test_only_verified_exchanges_reach_the_portal(): void
