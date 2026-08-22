@@ -3,6 +3,7 @@
 namespace App\Services\Vendors;
 
 use App\Models\CodCashout;
+use App\Models\Company;
 use App\Models\DmsSyncConfig;
 use App\Models\Transaction;
 use App\Models\Vendor;
@@ -101,6 +102,7 @@ class CashoutMirror
         // The cashout copy above still shows the vendor the payment arrived.
         if ($this->alreadyBooksCodAsSales($company->id)) {
             $this->withdrawTransaction($company->id, $reference);
+            $this->withdrawTransaction($company->id, $reference.':charges');
 
             return null;
         }
@@ -113,6 +115,8 @@ class CashoutMirror
             return null;
         }
 
+        $config = DmsSyncConfig::where('company_id', $company->id)->first();
+
         $existing = Transaction::where('company_id', $company->id)
             ->where('reference_no', $reference)
             ->first();
@@ -123,16 +127,38 @@ class CashoutMirror
             return $existing;
         }
 
+        // ─── WHAT THE VENDOR ACTUALLY EARNED ────────────────────────────────
+        // A single net figure hides the two facts the vendor's books need: the
+        // COD is their sales income, and the courier's charges are their cost
+        // of getting the goods there. Netting them states revenue at what was
+        // left after somebody else's fee.
+        //
+        // So where the cashout reconciles, it lands as two entries — gross in,
+        // charges out — which nets to the same money and reads as a real P&L.
+        // Where it doesn't reconcile it stays a single net entry: splitting
+        // figures that don't add up would state revenue the vendor never
+        // earned, and a wrong split is worse than a coarse one.
+        $charges = $this->chargesOn($cashout);
+        $gross = round((float) $cashout->collection_amount, 2);
+        $split = $gross > 0.01 && abs($gross - $charges - abs($amount)) < 0.01;
+
+        if ($split) {
+            $this->postExpense($company, $cashout, $config, $charges, $reference, $mode);
+        } else {
+            // A previous save may have split; don't leave the expense behind.
+            $this->withdrawTransaction($company->id, $reference.':charges');
+        }
+
         return Transaction::updateOrCreate(
             ['company_id' => $company->id, 'reference_no' => $reference],
             [
-                // Money in: the courier has paid over the COD it was holding.
-                // Not sales — the sale was posted when the parcel was delivered.
-                // This settles the receivable that sale created.
                 'type' => 'income',
-                'amount' => round(abs($amount), 2),
-                'category_id' => null,
-                'particulars' => "COD received from courier · {$cashout->vendor_name}"
+                'amount' => $split ? $gross : round(abs($amount), 2),
+                // Where the vendor said this belongs. Null keeps the old
+                // behaviour for a portal that has not chosen yet.
+                'category_id' => $config?->cod_category_id,
+                'particulars' => ($split ? 'COD sales collected by courier' : 'COD received from courier')
+                    ." · {$cashout->vendor_name}"
                     .($cashout->reference_no ? " · {$cashout->reference_no}" : ''),
                 'date' => $cashout->date,
                 'payment_method' => $cashout->payment_method ?: 'bank',
@@ -207,6 +233,73 @@ class CashoutMirror
                 'description' => ($cashout->status === 'completed' ? 'Settled by courier · ' : 'Awaiting payment · ')
                     .($cashout->invoice_no ?: $cashout->reference_no),
                 'created_by' => $company->created_by_id,
+            ],
+        );
+    }
+
+    /** Everything the courier kept out of the collection. */
+    private function chargesOn(CodCashout $cashout): float
+    {
+        return round(
+            (float) $cashout->commission
+            + (float) $cashout->inside_valley_charges
+            + (float) $cashout->outside_valley_charges
+            + (float) $cashout->banking_charges
+            + (float) $cashout->cancellation_charges
+            + (float) $cashout->additional_charges,
+            2,
+        );
+    }
+
+    /**
+     * The courier's charges, as the vendor's expense.
+     *
+     * Keyed on its own reference so it updates in place beside the income
+     * rather than accumulating, and so it can be withdrawn on its own if a
+     * later edit makes the cashout stop reconciling.
+     */
+    private function postExpense(
+        Company $company,
+        CodCashout $cashout,
+        ?DmsSyncConfig $config,
+        float $charges,
+        string $reference,
+        string $mode,
+    ): ?Transaction {
+        $chargeReference = $reference.':charges';
+
+        if ($charges < 0.01) {
+            $this->withdrawTransaction($company->id, $chargeReference);
+
+            return null;
+        }
+
+        $existing = Transaction::where('company_id', $company->id)
+            ->where('reference_no', $chargeReference)
+            ->first();
+
+        // Same rule as the income side: once the vendor has approved it, the
+        // courier editing its own record must not rewrite the vendor's books.
+        if ($existing && $existing->status === 'approved' && $mode !== self::MODE_AUTO_APPROVE) {
+            return $existing;
+        }
+
+        return Transaction::updateOrCreate(
+            ['company_id' => $company->id, 'reference_no' => $chargeReference],
+            [
+                'type' => 'expense',
+                'amount' => $charges,
+                // Falls back to the income category only so a half-configured
+                // portal still posts something traceable rather than dropping
+                // the expense on the floor.
+                'category_id' => $config?->charge_category_id ?: $config?->cod_category_id,
+                'particulars' => "Courier delivery charges · {$cashout->vendor_name}"
+                    .($cashout->reference_no ? " · {$cashout->reference_no}" : ''),
+                'date' => $cashout->date,
+                'payment_method' => $cashout->payment_method ?: 'bank',
+                'created_by_id' => $company->created_by_id,
+                'source' => 'courier_cashout',
+                'status' => $mode === self::MODE_AUTO_APPROVE ? 'approved' : 'pending',
             ],
         );
     }
@@ -311,10 +404,13 @@ class CashoutMirror
             ->delete();
     }
 
-    /** Remove both the receipt and the settlement copy. */
+    /** Remove the receipt, its charges entry, and the settlement copy. */
     private function withdraw(string $companyId, string $reference): void
     {
         $this->withdrawTransaction($companyId, $reference);
+        // The expense only ever described charges taken out of a payment the
+        // courier has now unmade, so it goes with the income.
+        $this->withdrawTransaction($companyId, $reference.':charges');
 
         // The settlement copy goes with it — it only ever described a payment
         // the courier has now unmade.

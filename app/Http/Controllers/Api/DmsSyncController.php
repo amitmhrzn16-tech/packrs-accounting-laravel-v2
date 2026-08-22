@@ -72,6 +72,13 @@ class DmsSyncController extends Controller
                 'nullable', 'uuid',
                 Rule::exists('categories', 'id')->where('company_id', $companyId),
             ],
+            // Where the courier's charges land as an expense. Separate from the
+            // income category because they are opposite sides of the P&L, and
+            // sending both to one bucket makes the vendor's cost invisible.
+            'charge_category_id' => [
+                'nullable', 'uuid',
+                Rule::exists('categories', 'id')->where('company_id', $companyId),
+            ],
         ]);
 
         // An empty credential field means "leave it alone" rather than "clear
