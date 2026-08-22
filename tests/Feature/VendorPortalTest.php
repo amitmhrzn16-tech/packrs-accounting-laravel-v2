@@ -546,6 +546,52 @@ class VendorPortalTest extends TestCase
         $this->assertEqualsWithDelta(8000, $rows[0]->amount, 0.01);
     }
 
+    /**
+     * Every guard in the mirror ends by writing nothing and saying nothing, so
+     * seven different reasons all looked identical from the outside: the
+     * vendor's income simply wasn't there. The app has to be able to say which.
+     */
+    public function test_it_can_say_why_a_cashout_did_not_reach_the_vendors_books(): void
+    {
+        $this->provision();
+        $mirror = app(\App\Services\Vendors\CashoutMirror::class);
+
+        // The one that bites in practice: free-text vendor name, no match.
+        $unmatched = $this->completedCashout(['vendor_name' => 'ABC Compny', 'total_cod_payment' => 500]);
+        $this->assertFalse($mirror->explain($unmatched)['mirrored']);
+        $this->assertStringContainsString('No vendor named', $mirror->explain($unmatched)['reason']);
+
+        // The other one: it never completed.
+        $draft = $this->completedCashout(['status' => 'pending', 'total_cod_payment' => 500]);
+        $this->assertStringContainsString('only a completed cashout', $mirror->explain($draft)['reason']);
+
+        $posted = $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
+        ]);
+        $this->assertTrue($mirror->explain($posted)['mirrored']);
+        $this->assertSame('Posted.', $mirror->explain($posted)['reason']);
+    }
+
+    public function test_the_mirror_status_endpoint_reports_the_reasons(): void
+    {
+        $this->provision();
+
+        // COD cashout lives under `module:banking`, which is opt-in.
+        \App\Models\CompanyModule::withoutCompanyScope()->updateOrCreate(
+            ['company_id' => $this->courier->id, 'module_key' => 'banking'],
+            ['enabled' => true, 'enabled_at' => now(), 'enabled_by' => $this->admin->id],
+        );
+        $this->completedCashout(['vendor_name' => 'Nobody At All', 'total_cod_payment' => 500]);
+
+        $body = $this->actingAs($this->admin)
+            ->getJson("/api/companies/{$this->courier->id}/cod-cashouts/mirror-status")
+            ->assertOk()
+            ->json();
+
+        $this->assertGreaterThan(0, $body['summary']['not_posted']);
+        $this->assertNotEmpty($body['summary']['reasons']);
+    }
+
     /** A completed cashout on the courier's side, which the observer mirrors. */
     private function completedCashout(array $overrides = []): CodCashout
     {

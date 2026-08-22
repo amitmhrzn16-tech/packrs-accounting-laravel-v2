@@ -259,6 +259,102 @@ class CashoutMirror
         );
     }
 
+    /**
+     * Why a cashout did or didn't reach the vendor's books.
+     *
+     * Every guard in reflect() returns null and writes nothing. That is right
+     * for a save path — a settlement must not fail because a vendor has no
+     * portal — but it means seven different reasons all look identical from the
+     * outside: nothing happened, and nothing said why. Chasing "the income
+     * isn't showing" then means reading this class instead of the screen.
+     *
+     * This runs the same checks in the same order and writes nothing, so the
+     * app can answer the question instead of somebody guessing at it.
+     *
+     * @return array{mirrored: bool, reason: string, portal: ?string}
+     */
+    public function explain(CodCashout $cashout): array
+    {
+        $vendor = Vendor::where('company_id', $cashout->company_id)
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower(trim((string) $cashout->vendor_name))])
+            ->first();
+
+        if (! $vendor) {
+            return [
+                'mirrored' => false,
+                'portal' => null,
+                'reason' => "No vendor named \"{$cashout->vendor_name}\" — the cashout's vendor name has to match "
+                    .'a vendor record exactly for its books to be found.',
+            ];
+        }
+
+        if (! $vendor->portal_company_id) {
+            return ['mirrored' => false, 'portal' => null, 'reason' => "{$vendor->name} has no portal."];
+        }
+
+        $company = $vendor->portalCompany()->first();
+
+        if (! $company) {
+            return ['mirrored' => false, 'portal' => null, 'reason' => 'The linked portal company is missing.'];
+        }
+
+        $portal = $company->name;
+        $mode = DmsSyncConfig::where('company_id', $company->id)->value('cashout_sync_mode') ?: self::MODE_PENDING;
+
+        if ($cashout->status === 'cancelled') {
+            return ['mirrored' => false, 'portal' => $portal, 'reason' => 'Cancelled — nothing to record.'];
+        }
+
+        if ($cashout->status !== 'completed') {
+            return [
+                'mirrored' => false,
+                'portal' => $portal,
+                'reason' => "Status is \"{$cashout->status}\" — only a completed cashout posts to their books.",
+            ];
+        }
+
+        if ($mode === self::MODE_NOTIFY) {
+            return [
+                'mirrored' => false,
+                'portal' => $portal,
+                'reason' => 'The vendor chose "notify only" — they enter it themselves.',
+            ];
+        }
+
+        if ($this->alreadyBooksCodAsSales($company->id)) {
+            return [
+                'mirrored' => false,
+                'portal' => $portal,
+                'reason' => 'That portal posts its own COD sales, so the payment settles a receivable '
+                    .'rather than being income again.',
+            ];
+        }
+
+        $amount = (float) $cashout->total_cod_payment ?: (float) $cashout->cashout_amount;
+
+        if (abs($amount) < 0.01) {
+            return ['mirrored' => false, 'portal' => $portal, 'reason' => 'No amount was paid over.'];
+        }
+
+        $declared = $this->chargesOn($cashout);
+        $gross = round((float) $cashout->collection_amount, 2);
+        $gap = round($gross - abs($amount), 2);
+
+        if ($gross > 0.01 && $declared > 0.01 && abs($gap - $declared) > 0.01) {
+            return [
+                'mirrored' => true,
+                'portal' => $portal,
+                'reason' => sprintf(
+                    'Posted as one net entry: %s collected less %s charges does not equal the %s paid, '
+                    .'so it cannot be split into income and expense.',
+                    number_format($gross, 2), number_format($declared, 2), number_format(abs($amount), 2),
+                ),
+            ];
+        }
+
+        return ['mirrored' => true, 'portal' => $portal, 'reason' => 'Posted.'];
+    }
+
     /** Everything the courier kept out of the collection. */
     private function chargesOn(CodCashout $cashout): float
     {

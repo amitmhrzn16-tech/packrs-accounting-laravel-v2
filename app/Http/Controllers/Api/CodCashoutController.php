@@ -22,6 +22,64 @@ class CodCashoutController extends Controller
     private const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
     /**
+     * Why each settlement did or didn't reach its vendor's books.
+     *
+     * Seven guards in CashoutMirror all end the same way — nothing written, no
+     * reason given — so "the vendor's income isn't showing" was a question only
+     * answerable by reading the code. It is answerable from the data, so the
+     * app should answer it.
+     */
+    public function mirrorStatus(Request $request, $companyId)
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'only_problems' => ['nullable', 'boolean'],
+            'limit' => ['nullable', 'integer', 'between:1,500'],
+        ]);
+
+        $mirror = app(\App\Services\Vendors\CashoutMirror::class);
+
+        $rows = CodCashout::where('company_id', $companyId)
+            ->orderByDesc('date')
+            ->limit($validated['limit'] ?? 100)
+            ->get()
+            ->map(function (CodCashout $cashout) use ($mirror) {
+                $verdict = $mirror->explain($cashout);
+
+                return [
+                    'id' => $cashout->id,
+                    'date' => $cashout->date?->toDateString(),
+                    'vendor_name' => $cashout->vendor_name,
+                    'reference_no' => $cashout->reference_no,
+                    'status' => $cashout->status,
+                    'collection_amount' => (float) $cashout->collection_amount,
+                    'total_cod_payment' => (float) $cashout->total_cod_payment,
+                    'portal' => $verdict['portal'],
+                    'mirrored' => $verdict['mirrored'],
+                    'reason' => $verdict['reason'],
+                ];
+            });
+
+        if ($validated['only_problems'] ?? false) {
+            $rows = $rows->reject(fn (array $r) => $r['mirrored'] && $r['reason'] === 'Posted.')->values();
+        }
+
+        return response()->json([
+            'data' => $rows->values(),
+            'summary' => [
+                'checked' => $rows->count(),
+                'posted' => $rows->where('mirrored', true)->count(),
+                'not_posted' => $rows->where('mirrored', false)->count(),
+                // The reasons, counted — the shape of the problem in one line.
+                'reasons' => $rows->groupBy('reason')->map->count(),
+            ],
+        ]);
+    }
+
+    /**
      * Who is due to be paid on a given day.
      *
      * Two things schedule a vendor payment and neither knew about the other:

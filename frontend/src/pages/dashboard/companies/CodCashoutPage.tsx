@@ -98,6 +98,22 @@ interface DueVendor {
   paid_amount?: number | null;
 }
 
+interface MirrorRow {
+  id: string;
+  date: string | null;
+  vendor_name: string;
+  reference_no?: string | null;
+  status: string;
+  portal?: string | null;
+  mirrored: boolean;
+  reason: string;
+}
+
+interface MirrorStatus {
+  data: MirrorRow[];
+  summary: { checked: number; posted: number; not_posted: number; reasons: Record<string, number> };
+}
+
 interface PaymentCalendar {
   date: string;
   weekday: string;
@@ -124,6 +140,8 @@ export default function CodCashoutPage() {
   const [cashouts, setCashouts] = useState<CodCashout[]>([]);
   const [calendarDate, setCalendarDate] = useState<string>(ASK_SERVER);
   const [isVendorPortal, setIsVendorPortal] = useState(false);
+  const [mirror, setMirror] = useState<MirrorStatus | null>(null);
+  const [mirrorOpen, setMirrorOpen] = useState(false);
   const [calendar, setCalendar] = useState<PaymentCalendar | null>(null);
   const [calendarLoading, setCalendarLoading] = useState(false);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
@@ -179,6 +197,24 @@ export default function CodCashoutPage() {
       setIsVendorPortal(Boolean(data?.is_vendor_portal));
     } catch {
       // Leave it false: hiding the button wrongly is worse than showing it.
+    }
+  }
+
+  /**
+   * Why each settlement did or didn't reach its vendor's books.
+   *
+   * Every guard in the mirror ends by writing nothing and saying nothing, so
+   * "the vendor's income isn't showing" had no answer on any screen. Loaded
+   * on demand: it is a diagnostic, not part of the page's job.
+   */
+  async function loadMirror() {
+    try {
+      const res = await api.get(`/companies/${companyId}/cod-cashouts/mirror-status`, {
+        params: { limit: 200 },
+      });
+      setMirror(res.data);
+    } catch {
+      setMirror(null);
     }
   }
 
@@ -621,6 +657,74 @@ export default function CodCashoutPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Courier side only: it explains what reached the vendors' books, which
+          is not a question a vendor asks about their own. */}
+      {!isVendorPortal && (
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="text-base">Vendor portal posting</CardTitle>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setMirrorOpen((o) => !o);
+                  if (!mirror) loadMirror();
+                }}
+              >
+                {mirrorOpen ? 'Hide' : 'Why isn’t a vendor seeing this?'}
+              </Button>
+            </div>
+          </CardHeader>
+          {mirrorOpen && (
+            <CardContent className="space-y-3">
+              {!mirror ? (
+                <p className="text-sm text-muted-foreground">Checking…</p>
+              ) : (
+                <>
+                  <p className="text-sm">
+                    <span className="font-medium">{mirror.summary.posted}</span> of{' '}
+                    {mirror.summary.checked} recent settlements reached a vendor&apos;s books.
+                  </p>
+                  <div className="space-y-1 text-sm">
+                    {Object.entries(mirror.summary.reasons).map(([reason, count]) => (
+                      <div key={reason} className="flex items-start gap-2 border-b py-1.5 last:border-0">
+                        <Badge variant={reason === 'Posted.' ? 'default' : 'secondary'}>{count}</Badge>
+                        <span className={reason === 'Posted.' ? '' : 'text-muted-foreground'}>{reason}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {mirror.data.filter((r) => !r.mirrored).length > 0 && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="text-muted-foreground">
+                          <tr className="border-b">
+                            <th className="py-1.5 px-2 text-left font-medium">Date</th>
+                            <th className="py-1.5 px-2 text-left font-medium">Vendor</th>
+                            <th className="py-1.5 px-2 text-left font-medium">Reference</th>
+                            <th className="py-1.5 px-2 text-left font-medium">Why not</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {mirror.data.filter((r) => !r.mirrored).slice(0, 25).map((r) => (
+                            <tr key={r.id} className="border-b last:border-0">
+                              <td className="py-1.5 px-2 whitespace-nowrap">{r.date ? formatDate(r.date) : '—'}</td>
+                              <td className="py-1.5 px-2">{r.vendor_name}</td>
+                              <td className="py-1.5 px-2">{r.reference_no || '—'}</td>
+                              <td className="py-1.5 px-2 text-muted-foreground">{r.reason}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              )}
+            </CardContent>
+          )}
+        </Card>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard title="Total COD Payment" value={formatCurrency(totals.cod)} icon={<Truck className="h-4 w-4 text-blue-500" />} />
