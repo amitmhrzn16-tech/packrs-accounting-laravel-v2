@@ -63,30 +63,29 @@ class VendorPortalService
     /**
      * What a vendor may do inside their own portal.
      *
-     * Accountant-shaped rather than administrator-shaped: they run the books,
-     * so they enter, correct and sign off their own work — but `delete` is
-     * absent. A vendor portal's records are largely copies of the courier's,
-     * rewritten from that record on every save, so a deletion either reappears
-     * or silently diverges the two sides. Correcting a figure is theirs to do;
-     * making a settlement disappear is not.
+     * Everything. They are the admin of that company — it is their business and
+     * their books — so they enter, correct, approve and remove their own work
+     * exactly as any company admin does with theirs.
      *
-     * The company role stays `company_admin`: it is what "may this person
-     * administer this company" is asked of, and it gates their own payment
-     * methods. The grants below are what they can actually reach.
+     * (An earlier version withheld `delete` everywhere on the grounds that a
+     * portal's records are copies. That reasoning only holds for the records
+     * that actually are copies, which is the list below; applied globally it
+     * stopped a vendor deleting an expense they had typed themselves.)
      */
-    public const PORTAL_ACTIONS = ['view', 'add', 'edit', 'approve', 'comments'];
+    public const PORTAL_ACTIONS = ['view', 'add', 'edit', 'delete', 'approve', 'comments'];
 
     /**
      * Actions withheld per module, on top of the list above.
      *
      * A vendor's COD Cashout rows are the courier's settlements copied over and
-     * rewritten from that record on every save. An edit here is overwritten the
-     * next time the courier touches theirs — so offering it promises a control
-     * that does not exist. Viewing, adding their own, and approving what
-     * arrives all remain.
+     * rewritten from that record on every save. An edit is overwritten the next
+     * time the courier touches theirs, and a deletion reappears — so both
+     * promise a control that does not exist.
+     *
+     * Viewing a settlement and approving what arrives are real, and stay.
      */
     public const PORTAL_WITHHELD = [
-        'cod_cashout' => ['edit'],
+        'cod_cashout' => ['edit', 'delete'],
     ];
 
     private const COURIER_ONLY_MODULES = [
