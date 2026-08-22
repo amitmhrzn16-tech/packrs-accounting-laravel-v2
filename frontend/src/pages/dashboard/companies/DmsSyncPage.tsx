@@ -10,9 +10,23 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 
+interface Provider {
+  key: string;
+  label: string;
+  description: string;
+  base_url_hint: string;
+  auth_mode: string | null;
+  credential: 'api_key' | 'either';
+  credential_hint: string;
+  paths: Record<string, string | null>;
+  extra_checks: Record<string, string>;
+}
+
 interface DmsConfig {
   id?: number;
   company_id?: number;
+  /** Which delivery system this points at. Drives the path defaults. */
+  provider?: string;
   dms_base_url?: string;
   dms_login_path?: string;
   dms_fetch_path?: string;
@@ -68,6 +82,15 @@ interface DmsTestResult {
   delivered?: number;
   cod_total?: number;
   warning?: string | null;
+  provider?: string;
+  /** Endpoints this provider serves beyond the DMS contract. */
+  extra_checks?: Array<{
+    label: string;
+    path: string;
+    ok: boolean;
+    status: number | null;
+    message: string | null;
+  }>;
   mapping?: {
     mapped: Record<string, unknown>;
     missing_fields: string[];
@@ -87,6 +110,7 @@ interface DmsLog {
 export default function DmsSyncPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [config, setConfig] = useState<DmsConfig>({});
+  const [providers, setProviders] = useState<Provider[]>([]);
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [logs, setLogs] = useState<DmsLog[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -120,6 +144,14 @@ export default function DmsSyncPage() {
       } catch {
         // Not fatal — the rest of the page still configures the sync.
       }
+
+      try {
+        const { data } = await api.get(`/companies/${companyId}/dms-sync/providers`);
+        setProviders(data.data ?? []);
+      } catch {
+        // Also not fatal: without the catalogue the form still works, it
+        // just cannot offer to fill the paths in.
+      }
     } catch {
       toast.error('Failed to load DMS sync config');
     } finally {
@@ -133,8 +165,16 @@ export default function DmsSyncPage() {
       setSaving(true);
       await api.put(`/companies/${companyId}/dms-sync/config`, {
         dms_base_url: config.dms_base_url || '',
-        dms_login_path: config.dms_login_path || '/dmsadmin/login',
-        dms_fetch_path: config.dms_fetch_path || '/dmsadmin/package/deliveries',
+        provider: config.provider || 'custom',
+        // The old hardcoded defaults belong to a generic DMS and are wrong for
+        // anything else, so they only apply when no provider was chosen. A
+        // named provider's paths come from the server, which is the one place
+        // that knows them.
+        dms_login_path:
+          config.dms_login_path || (config.provider && config.provider !== 'custom' ? '' : '/dmsadmin/login'),
+        dms_fetch_path:
+          config.dms_fetch_path ||
+          (config.provider && config.provider !== 'custom' ? '' : '/dmsadmin/package/deliveries'),
         dms_packages_path: config.dms_packages_path || '',
         dms_vendors_path: config.dms_vendors_path || '',
         dms_username: config.dms_username || '',
@@ -240,12 +280,61 @@ export default function DmsSyncPage() {
             </div>
           ) : (
             <form onSubmit={handleSaveConfig} className="space-y-4">
+              {providers.length > 0 && (
+                <div className="space-y-2">
+                  <Label htmlFor="provider">Delivery system</Label>
+                  <select
+                    id="provider"
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    value={config.provider || 'custom'}
+                    onChange={(e) => {
+                      const chosen = providers.find((p) => p.key === e.target.value);
+
+                      // Applying the preset here rather than only on save, so
+                      // the operator can see what they are about to store and
+                      // correct it — a form that silently rewrites itself on
+                      // submit is one nobody trusts twice.
+                      setConfig({
+                        ...config,
+                        provider: e.target.value,
+                        ...(chosen
+                          ? Object.fromEntries(
+                              Object.entries(chosen.paths)
+                                .filter(([, path]) => path)
+                                .map(([field, path]) => [field, path]),
+                            )
+                          : {}),
+                        ...(chosen?.auth_mode ? { auth_mode: chosen.auth_mode as DmsConfig['auth_mode'] } : {}),
+                      });
+                    }}
+                    disabled={saving}
+                  >
+                    {providers.map((p) => (
+                      <option key={p.key} value={p.key}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                  {(() => {
+                    const chosen = providers.find((p) => p.key === (config.provider || 'custom'));
+                    return chosen ? (
+                      <p className="text-xs text-muted-foreground">
+                        {chosen.description} {chosen.credential_hint}
+                      </p>
+                    ) : null;
+                  })()}
+                </div>
+              )}
+
               <div className="space-y-2">
                 <Label htmlFor="dms_base_url">Base URL</Label>
                 <Input
                   id="dms_base_url"
                   type="url"
-                  placeholder="https://dms.example.com"
+                  placeholder={
+                    providers.find((p) => p.key === (config.provider || 'custom'))?.base_url_hint ||
+                    'https://dms.example.com'
+                  }
                   value={config.dms_base_url || ''}
                   onChange={(e) => setConfig({ ...config, dms_base_url: e.target.value })}
                   disabled={saving}
@@ -564,6 +653,23 @@ export default function DmsSyncPage() {
                       Connected, but no packages came back. Either there were none on this date, or
                       the response fields aren&apos;t recognised — check the unmapped keys below.
                     </p>
+                  )}
+
+                  {/* Reported per endpoint, because a feed whose vendor list
+                      works and whose financials 404 is a specific problem —
+                      and one that would otherwise only surface at month end. */}
+                  {testResult.extra_checks && testResult.extra_checks.length > 0 && (
+                    <div className="mt-3 space-y-1">
+                      {testResult.extra_checks.map((check) => (
+                        <p
+                          key={check.path}
+                          className={check.ok ? 'text-muted-foreground' : 'text-amber-600'}
+                        >
+                          {check.ok ? '✓' : '✗'} {check.label}
+                          {check.message ? ` — ${check.message}` : ''}
+                        </p>
+                      ))}
+                    </div>
                   )}
 
                   {/* The point of the whole panel: what we read, and what we

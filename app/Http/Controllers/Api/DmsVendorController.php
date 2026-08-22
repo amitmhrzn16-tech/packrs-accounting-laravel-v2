@@ -6,9 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\DmsPackage;
 use App\Models\DmsSyncConfig;
+use App\Services\Dms\DmsProviders;
+use Illuminate\Support\Facades\Http;
 use App\Models\DmsVendorAccount;
 use App\Models\DmsVendorLedgerEntry;
 use App\Services\Dms\DmsClient;
+use App\Services\Dms\DmsClientFactory;
 use App\Services\Dms\DmsPackageSyncService;
 use App\Services\Dms\DmsVendorClient;
 use Illuminate\Http\Request;
@@ -276,7 +279,7 @@ class DmsVendorController extends Controller
         ]);
         $date = $validated['date'] ?? now()->toDateString();
 
-        $client = app(DmsClient::class);
+        $client = app(DmsClientFactory::class)->for($config);
 
         // Deliberately NOT gated on services.dms.live_sync: this is a
         // user-initiated diagnostic whose whole job is reporting whether the
@@ -320,9 +323,18 @@ class DmsVendorController extends Controller
 
         $sample = $packages[0] ?? null;
 
+        // Endpoints beyond the DMS contract that this provider also serves.
+        // A link that lists vendors but cannot read the financial position is
+        // not a working link for an accounts department — it simply fails
+        // later, at month end, when nobody is watching the screen that would
+        // have told them.
+        $extra = $this->probeExtras($config);
+
         return response()->json([
             'ok' => true,
             'date' => $date,
+            'provider' => $config->provider(),
+            'extra_checks' => $extra,
             'auth_mode' => $config->authMode(),
             'perspective' => $config->side(),
             'credential' => $this->credentialKind($config),
@@ -339,6 +351,63 @@ class DmsVendorController extends Controller
             'warning' => config('services.dms.live_sync') ? null
                 : 'Scheduled and manual syncs are switched off (DMS_LIVE_SYNC_ENABLED=false). This test still ran.',
         ]);
+    }
+
+    /**
+     * Check the endpoints a provider serves beyond the DMS contract.
+     *
+     * Reported per endpoint rather than folded into the overall result: a
+     * feed whose vendor list works and whose financials 404 is a real and
+     * specific problem, and "connection failed" would send whoever is
+     * configuring it back to the credentials, which are fine.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function probeExtras(DmsSyncConfig $config): array
+    {
+        $provider = DmsProviders::find($config->provider());
+        $checks = $provider['extra_checks'] ?? [];
+
+        if ($checks === []) {
+            return [];
+        }
+
+        $base = rtrim($config->dms_base_url, '/');
+        $key = $config->dms_api_key;
+
+        $results = [];
+
+        foreach ($checks as $path => $label) {
+            try {
+                $request = Http::connectTimeout(5)->timeout(15)->acceptJson();
+
+                if (filled($key)) {
+                    $request = $request->withToken($key)->withHeaders(['X-API-KEY' => $key]);
+                }
+
+                $response = $request->get($base.$path);
+
+                $results[] = [
+                    'label' => $label,
+                    'path' => $path,
+                    'ok' => $response->successful(),
+                    'status' => $response->status(),
+                    'message' => $response->successful()
+                        ? null
+                        : 'HTTP '.$response->status().' — check the path and that the token has access.',
+                ];
+            } catch (\Throwable $e) {
+                $results[] = [
+                    'label' => $label,
+                    'path' => $path,
+                    'ok' => false,
+                    'status' => null,
+                    'message' => $e->getMessage(),
+                ];
+            }
+        }
+
+        return $results;
     }
 
     /**
@@ -423,7 +492,8 @@ class DmsVendorController extends Controller
             ], 422);
         }
 
-        $client = app(DmsClient::class);
+        // Same client the sync will use, chosen from this company's provider.
+        $client = app(DmsClientFactory::class)->for($config);
 
         if (! $client instanceof DmsVendorClient) {
             return response()->json([
