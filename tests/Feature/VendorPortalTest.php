@@ -833,29 +833,23 @@ class VendorPortalTest extends TestCase
     }
 
     /**
-     * A vendor runs their own books: they enter, correct and sign off their own
-     * work. `delete` is absent — a portal's records are largely copies
-     * rewritten from the courier's on every save, so a deletion either
-     * reappears or silently diverges the two sides.
+     * The vendor is the admin of that company — it is their business and their
+     * books, so they enter, correct, approve and remove their own work exactly
+     * as any company admin does.
      */
-    public function test_a_vendor_may_add_edit_approve_and_view_but_not_delete(): void
+    public function test_a_vendor_has_admin_access_to_their_own_portal(): void
     {
         $portal = $this->provision('retail', ['ar']);
 
         $user = app(\App\Services\Vendors\VendorPortalService::class)
             ->grantAccess($this->vendor->fresh(), 'grants@example.test', 'ShopPass!234')['user'];
 
-        foreach (['view', 'add', 'edit', 'approve'] as $action) {
+        foreach (['view', 'add', 'edit', 'delete', 'approve'] as $action) {
             $this->assertTrue(
                 $user->hasFeatureAccess($portal->id, 'income', $action),
                 "A vendor must be able to {$action} their own income.",
             );
         }
-
-        $this->assertFalse(
-            $user->hasFeatureAccess($portal->id, 'income', 'delete'),
-            'Deleting is not theirs — the records are copies.',
-        );
     }
 
     /**
@@ -863,19 +857,26 @@ class VendorPortalTest extends TestCase
      * rewritten on every save. An edit is overwritten the next time the courier
      * touches theirs, so offering it promises a control that does not exist.
      */
-    public function test_a_vendor_cannot_edit_a_cod_cashout_but_can_still_see_and_approve_it(): void
+    public function test_a_vendor_cannot_edit_or_delete_a_cod_cashout_but_can_see_and_approve_it(): void
     {
         $portal = $this->provision('retail', ['ar']);
 
         $user = app(\App\Services\Vendors\VendorPortalService::class)
             ->grantAccess($this->vendor->fresh(), 'cashout-grants@example.test', 'ShopPass!234')['user'];
 
+        // Both are overwritten or undone by the courier's next save, so
+        // offering either promises a control that does not exist.
         $this->assertFalse($user->hasFeatureAccess($portal->id, 'cod_cashout', 'edit'));
+        $this->assertFalse($user->hasFeatureAccess($portal->id, 'cod_cashout', 'delete'));
+
+        // Seeing a settlement and approving what arrives are real.
         $this->assertTrue($user->hasFeatureAccess($portal->id, 'cod_cashout', 'view'));
         $this->assertTrue($user->hasFeatureAccess($portal->id, 'cod_cashout', 'approve'));
 
-        // The withholding is per module, not global — income stays editable.
+        // The withholding is per module, not global — their own entries stay
+        // fully theirs, including deleting one they typed by mistake.
         $this->assertTrue($user->hasFeatureAccess($portal->id, 'income', 'edit'));
+        $this->assertTrue($user->hasFeatureAccess($portal->id, 'income', 'delete'));
     }
 
     /** A completed cashout on the courier's side, which the observer mirrors. */
