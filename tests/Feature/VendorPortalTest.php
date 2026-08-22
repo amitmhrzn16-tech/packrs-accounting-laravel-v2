@@ -240,8 +240,17 @@ class VendorPortalTest extends TestCase
 
         $this->assertEqualsWithDelta(10000, $rows['income']->amount, 0.01, 'COD is the vendor\'s revenue.');
         $this->assertEqualsWithDelta(700, $rows['expense']->amount, 0.01, "The courier's fee is their cost.");
+        // The income goes where the vendor said. The charge goes to its own
+        // kind, so the P&L can break the courier cost down — sending every
+        // kind to one chosen account would collapse exactly that.
         $this->assertSame($income->id, $rows['income']->category_id);
-        $this->assertSame($expense->id, $rows['expense']->category_id);
+        $this->assertSame(
+            'Courier Commission',
+            \App\Models\Category::withoutGlobalScopes()->find($rows['expense']->category_id)?->name,
+        );
+        // The chosen account is still the fallback where there is only one
+        // number to place — an unitemised deduction.
+        $this->assertNotNull($expense->id);
 
         // Same money either way — gross in, charges out, net left.
         $this->assertEqualsWithDelta(9300, $rows['income']->amount - $rows['expense']->amount, 0.01);
@@ -511,18 +520,55 @@ class VendorPortalTest extends TestCase
         $this->assertStringContainsString('not itemised', $rows['expense']->particulars);
     }
 
-    public function test_an_itemised_deduction_is_named_as_delivery_charges(): void
+    /**
+     * One leg per charge, each in its own category — a single lumped figure
+     * makes the whole courier cost opaque, and the vendor cannot see they pay
+     * more in banking than commission.
+     */
+    public function test_charges_post_one_expense_leg_per_kind(): void
     {
         $portal = $this->provision();
+
+        $this->completedCashout([
+            'collection_amount' => 10000,
+            'commission' => 500,
+            'banking_charges' => 150,
+            'inside_valley_charges' => 50,
+            'total_cod_payment' => 9300,
+        ]);
+
+        $expenses = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('type', 'expense')->get();
+
+        $this->assertCount(3, $expenses, 'Only the charges that were actually made.');
+        $this->assertEqualsWithDelta(700, $expenses->sum('amount'), 0.01);
+
+        $byName = $expenses->mapWithKeys(fn ($t) => [
+            \App\Models\Category::withoutGlobalScopes()->find($t->category_id)?->name => (float) $t->amount,
+        ]);
+        $this->assertEqualsWithDelta(500, $byName['Courier Commission'], 0.01);
+        $this->assertEqualsWithDelta(150, $byName['Banking Charges'], 0.01);
+        $this->assertEqualsWithDelta(50, $byName['Inside Valley Delivery'], 0.01);
+    }
+
+    /**
+     * The flag says the portal books its own sales; only actually having posted
+     * one proves it. A portal set that way with no DMS credential posted
+     * nothing and was refused here too — zero income on real settled money.
+     */
+    public function test_a_portal_that_never_posted_a_sale_still_gets_the_cashout(): void
+    {
+        $portal = $this->provision();
+        DmsSyncConfig::where('company_id', $portal->id)->update(['post_transactions' => true]);
 
         $this->completedCashout([
             'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
         ]);
 
-        $expense = \App\Models\Transaction::withoutGlobalScopes()
-            ->where('company_id', $portal->id)->where('type', 'expense')->sole();
+        $income = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('type', 'income')->sole();
 
-        $this->assertStringContainsString('delivery charges', $expense->particulars);
+        $this->assertEqualsWithDelta(10000, $income->amount, 0.01);
     }
 
     /**
@@ -590,6 +636,67 @@ class VendorPortalTest extends TestCase
 
         $this->assertGreaterThan(0, $body['summary']['not_posted']);
         $this->assertNotEmpty($body['summary']['reasons']);
+    }
+
+    /** Editing the courier's cashout must move the vendor's legs, not add to them. */
+    public function test_editing_a_cashout_updates_the_postings_rather_than_duplicating(): void
+    {
+        $portal = $this->provision();
+
+        $cashout = $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
+        ]);
+
+        $cashout->update(['collection_amount' => 12000, 'commission' => 900, 'total_cod_payment' => 11100]);
+
+        $rows = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
+
+        $this->assertCount(2, $rows, 'One income, one charge leg — not four.');
+        $this->assertEqualsWithDelta(12000, $rows->firstWhere('type', 'income')->amount, 0.01);
+        $this->assertEqualsWithDelta(900, $rows->firstWhere('type', 'expense')->amount, 0.01);
+    }
+
+    /** Replaying is how existing books reach the current rules; it must be safe. */
+    public function test_replaying_a_cashout_is_idempotent(): void
+    {
+        $portal = $this->provision();
+
+        $cashout = $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 500, 'banking_charges' => 200,
+            'total_cod_payment' => 9300,
+        ]);
+
+        $mirror = app(\App\Services\Vendors\CashoutMirror::class);
+        $mirror->reflect($cashout->fresh());
+        $mirror->reflect($cashout->fresh());
+
+        $rows = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
+
+        $this->assertCount(3, $rows, 'Income plus two charge legs, however often it runs.');
+        $this->assertEqualsWithDelta(700, $rows->where('type', 'expense')->sum('amount'), 0.01);
+    }
+
+    /**
+     * A settlement that stops being settled takes its postings with it —
+     * otherwise the vendor's books keep income for money that was withdrawn.
+     */
+    public function test_cancelling_reverses_every_leg(): void
+    {
+        $portal = $this->provision();
+
+        $cashout = $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 500, 'banking_charges' => 200,
+            'total_cod_payment' => 9300,
+        ]);
+        $this->assertSame(3, \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->count());
+
+        $cashout->update(['status' => 'cancelled']);
+
+        $this->assertSame(0, \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->count());
     }
 
     /** A completed cashout on the courier's side, which the observer mirrors. */
@@ -940,10 +1047,21 @@ class VendorPortalTest extends TestCase
             'company_id' => $portal->id, 'name' => 'COD sales', 'type' => 'income',
         ]);
 
-        // This portal books its own COD sales when parcels are delivered.
+        // This portal books its own COD sales when parcels are delivered — and
+        // has actually done so. The flag alone is not enough: a portal
+        // configured to post its own sales but with no DMS credential posts
+        // nothing, and trusting the flag there left it with no income at all.
         DmsSyncConfig::where('company_id', $portal->id)->update([
             'post_transactions' => true,
             'cod_category_id' => $sales->id,
+        ]);
+        Transaction::create([
+            'company_id' => $portal->id,
+            'reference_no' => 'dms_sales:'.now()->toDateString(),
+            'type' => 'income', 'amount' => 25000, 'date' => now()->toDateString(),
+            'particulars' => 'COD sales — 3 package(s) delivered',
+            'payment_method' => 'cash', 'created_by_id' => $portal->created_by_id,
+            'source' => 'dms_sync', 'status' => 'approved',
         ]);
 
         CodCashout::create([
@@ -960,8 +1078,13 @@ class VendorPortalTest extends TestCase
         $this->assertSame(1, CodCashout::where('company_id', $portal->id)->count());
         // ...but it is not a second sale. The receivable settling moves nothing
         // through the P&L, and the ledger here cannot express that, so nothing
-        // is written rather than something wrong.
-        $this->assertSame(0, Transaction::where('company_id', $portal->id)->count());
+        // is written rather than something wrong. The portal's own sale stays;
+        // only the cashout's own postings are absent.
+        $this->assertSame(
+            0,
+            Transaction::where('company_id', $portal->id)->where('source', 'courier_cashout')->count(),
+        );
+        $this->assertSame(1, Transaction::where('company_id', $portal->id)->where('source', 'dms_sync')->count());
     }
 
     public function test_the_payment_is_income_when_the_shop_does_not_book_cod_sales(): void

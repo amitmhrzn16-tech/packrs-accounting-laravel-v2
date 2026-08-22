@@ -492,7 +492,9 @@ export default function CodCashoutPage() {
     }),
     { commission: 0, inside: 0, outside: 0, banking: 0, cancellation: 0, additional: 0 }
   );
-  // Earned charges = every COD deduction recognised as company revenue.
+  // Every COD deduction. Revenue to the courier that kept them; a cost to the
+  // vendor they were kept from — same number, opposite sign, so the labels
+  // above are driven by which side is looking.
   // Matches ReportController::profitLoss exactly (all six buckets).
   const earnedCharges =
     chargesByCategory.commission +
@@ -744,7 +746,9 @@ export default function CodCashoutPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Charges Earned by Category</CardTitle>
+          <CardTitle className="text-base">
+            {isVendorPortal ? 'Courier Charges by Category' : 'Charges Earned by Category'}
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-2 md:grid-cols-6 gap-3 text-sm">
@@ -766,7 +770,12 @@ export default function CodCashoutPage() {
           </div>
           <div className="mt-3 flex items-center justify-between rounded-md border-2 border-emerald-200 bg-emerald-50 px-3 py-2">
             <span className="text-sm font-semibold text-emerald-900">
-              Earned charges (counted as income in P&L)
+              {/* The same figures mean opposite things on the two sides: the
+                  courier earned them, the vendor paid them. Saying "earned…
+                  income" on a shop's screen contradicts its own P&L. */}
+              {isVendorPortal
+                ? 'Charges the courier kept (an expense in your P&L)'
+                : 'Earned charges (counted as income in P&L)'}
             </span>
             <span className="text-base font-bold text-emerald-700">
               {formatCurrency(earnedCharges)}
