@@ -39,9 +39,19 @@ interface DmsConfig {
   cashout_sync_mode?: 'pending' | 'auto_approve' | 'notify';
   /** Which money bucket vendor-side COD income and courier charges post into. */
   cod_payment_method?: string;
+  /** Where a vendor's COD income lands in their own chart of accounts. */
+  cod_category_id?: string | null;
+  /** And where the courier's delivery charges land as their expense. */
+  charge_category_id?: string | null;
   payment_methods?: { key: string; label: string }[];
   branch_id?: string;
   sync_enabled?: boolean;
+}
+
+interface CategoryOption {
+  id: string;
+  name: string;
+  type: string;
 }
 
 /** Result of a dry-run connection test — nothing is written by it. */
@@ -77,6 +87,7 @@ interface DmsLog {
 export default function DmsSyncPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const [config, setConfig] = useState<DmsConfig>({});
+  const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [logs, setLogs] = useState<DmsLog[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -99,6 +110,16 @@ export default function DmsSyncPage() {
       const logsPayload = logsRes.data?.data ?? logsRes.data;
       setConfig(cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {});
       setLogs(Array.isArray(logsPayload) ? logsPayload : []);
+
+      // The vendor picks where their COD income and the courier's charges land,
+      // so the page needs their own chart of accounts to offer.
+      try {
+        const catRes = await api.get(`/companies/${companyId}/categories`);
+        const list = catRes.data?.data ?? catRes.data;
+        setCategories(Array.isArray(list) ? list : []);
+      } catch {
+        // Not fatal — the rest of the page still configures the sync.
+      }
     } catch {
       toast.error('Failed to load DMS sync config');
     } finally {
@@ -127,6 +148,8 @@ export default function DmsSyncPage() {
         sync_cod_cashouts: Boolean(config.sync_cod_cashouts),
         cashout_sync_mode: config.cashout_sync_mode || 'pending',
         cod_payment_method: config.cod_payment_method || 'cash',
+        cod_category_id: config.cod_category_id || null,
+        charge_category_id: config.charge_category_id || null,
         branch_id: config.branch_id || '',
         sync_enabled: Boolean(config.sync_enabled),
       });
@@ -394,6 +417,51 @@ export default function DmsSyncPage() {
                       : 'Which bucket the commission posts into.'}
                   </p>
                 </div>
+
+                {config.perspective === 'vendor' && (
+                  <div className="space-y-2">
+                    <Label htmlFor="cod_category_id">COD income goes to</Label>
+                    <select
+                      id="cod_category_id"
+                      value={config.cod_category_id || ''}
+                      onChange={(e) => setConfig({ ...config, cod_category_id: e.target.value || null })}
+                      disabled={saving}
+                      className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    >
+                      <option value="">Uncategorised</option>
+                      {categories.filter((c) => c.type === 'income').map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-muted-foreground">
+                      The COD the courier collects is your sales revenue, so it posts as income
+                      here. Pick the account you want it to show under.
+                    </p>
+                  </div>
+                )}
+
+                {config.perspective === 'vendor' && (
+                  <div className="space-y-2">
+                    <Label htmlFor="charge_category_id">Delivery charges go to</Label>
+                    <select
+                      id="charge_category_id"
+                      value={config.charge_category_id || ''}
+                      onChange={(e) => setConfig({ ...config, charge_category_id: e.target.value || null })}
+                      disabled={saving}
+                      className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    >
+                      <option value="">Same account as COD income</option>
+                      {categories.filter((c) => c.type === 'expense').map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-muted-foreground">
+                      What the courier keeps out of each settlement is your cost of getting the
+                      goods to the customer, so it posts as an expense. Keep it separate from the
+                      income account or your delivery cost never shows up in the P&amp;L.
+                    </p>
+                  </div>
+                )}
 
                 {config.perspective === 'vendor' && (
                   <div className="space-y-2">

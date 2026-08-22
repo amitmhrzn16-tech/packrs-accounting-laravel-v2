@@ -210,6 +210,89 @@ class VendorPortalTest extends TestCase
         $this->assertSame('Suppliers', $fresh->vendor_label);
     }
 
+    /**
+     * A single net figure hides the two facts a vendor's books need: the COD is
+     * their sales income, the courier's charges are their cost of delivery.
+     * Netting them states revenue at what was left after somebody else's fee.
+     */
+    public function test_a_reconciling_cashout_lands_as_income_and_expense(): void
+    {
+        $portal = $this->provision();
+
+        $income = \App\Models\Category::create([
+            'company_id' => $portal->id, 'name' => 'COD Sales', 'type' => 'income',
+        ]);
+        $expense = \App\Models\Category::create([
+            'company_id' => $portal->id, 'name' => 'Delivery Charges', 'type' => 'expense',
+        ]);
+        \App\Models\DmsSyncConfig::where('company_id', $portal->id)->update([
+            'cod_category_id' => $income->id,
+            'charge_category_id' => $expense->id,
+        ]);
+
+        $this->completedCashout(['collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300]);
+
+        $rows = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)
+            ->where('source', 'courier_cashout')
+            ->get()
+            ->keyBy('type');
+
+        $this->assertEqualsWithDelta(10000, $rows['income']->amount, 0.01, 'COD is the vendor\'s revenue.');
+        $this->assertEqualsWithDelta(700, $rows['expense']->amount, 0.01, "The courier's fee is their cost.");
+        $this->assertSame($income->id, $rows['income']->category_id);
+        $this->assertSame($expense->id, $rows['expense']->category_id);
+
+        // Same money either way — gross in, charges out, net left.
+        $this->assertEqualsWithDelta(9300, $rows['income']->amount - $rows['expense']->amount, 0.01);
+    }
+
+    /**
+     * Splitting figures that do not add up would state revenue the vendor never
+     * earned. A coarse entry beats a wrong one.
+     */
+    public function test_a_cashout_that_does_not_reconcile_stays_a_single_net_entry(): void
+    {
+        $portal = $this->provision();
+
+        // 10000 collected, 700 declared, but only 8000 paid over: 1300 nobody
+        // has explained.
+        $this->completedCashout(['collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 8000]);
+
+        $rows = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
+
+        $this->assertCount(1, $rows);
+        $this->assertSame('income', $rows[0]->type);
+        $this->assertEqualsWithDelta(8000, $rows[0]->amount, 0.01);
+    }
+
+    public function test_a_cashout_with_no_charges_posts_income_only(): void
+    {
+        $portal = $this->provision();
+
+        $this->completedCashout(['collection_amount' => 5000, 'total_cod_payment' => 5000]);
+
+        $rows = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
+
+        $this->assertCount(1, $rows);
+        $this->assertSame('income', $rows[0]->type);
+    }
+
+    /** A completed cashout on the courier's side, which the observer mirrors. */
+    private function completedCashout(array $overrides = []): CodCashout
+    {
+        return CodCashout::create(array_merge([
+            'company_id' => $this->courier->id,
+            'vendor_name' => 'ABC Company',
+            'date' => now()->toDateString(),
+            'payment_method' => 'bank',
+            'status' => 'completed',
+            'created_by' => $this->admin->id,
+        ], $overrides));
+    }
+
     private function provision(string $template = 'retail', array $modules = ['ar', 'ap']): Company
     {
         return app(\App\Services\Vendors\VendorPortalService::class)
