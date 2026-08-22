@@ -733,6 +733,54 @@ class VendorPortalTest extends TestCase
             ->where('entity_type', 'cod_cashouts')->where('entity_id', $copy->id)->count());
     }
 
+    /**
+     * The commonest shape, and the one that reported "charges aren't coming
+     * through": payment and charges recorded, collection left blank.
+     *
+     * `collection_amount` is optional, and the COD Cashout page's own "Total
+     * COD Payment" is `total_cod_payment` — so an operator filling in what that
+     * screen shows never touches it. Requiring it posted income and no expense.
+     */
+    public function test_charges_post_even_when_the_collection_figure_is_blank(): void
+    {
+        $portal = $this->provision();
+
+        $this->completedCashout([
+            // No collection_amount at all.
+            'commission' => 400,
+            'banking_charges' => 70,
+            'total_cod_payment' => 8930,
+        ]);
+
+        $rows = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
+
+        // Collected = paid + kept. Their own declared figures, not a guess.
+        $this->assertEqualsWithDelta(9400, $rows->firstWhere('type', 'income')->amount, 0.01);
+        $this->assertEqualsWithDelta(470, $rows->where('type', 'expense')->sum('amount'), 0.01);
+        $this->assertCount(2, $rows->where('type', 'expense'), 'One leg per charge kind.');
+
+        // Still nets to what actually arrived.
+        $this->assertEqualsWithDelta(
+            8930,
+            $rows->firstWhere('type', 'income')->amount - $rows->where('type', 'expense')->sum('amount'),
+            0.01,
+        );
+    }
+
+    public function test_a_blank_collection_with_no_charges_posts_income_only(): void
+    {
+        $portal = $this->provision();
+
+        $this->completedCashout(['total_cod_payment' => 15000]);
+
+        $rows = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
+
+        $this->assertCount(1, $rows, 'Nothing was kept, so there is no cost to post.');
+        $this->assertEqualsWithDelta(15000, $rows[0]->amount, 0.01);
+    }
+
     /** A completed cashout on the courier's side, which the observer mirrors. */
     private function completedCashout(array $overrides = []): CodCashout
     {
