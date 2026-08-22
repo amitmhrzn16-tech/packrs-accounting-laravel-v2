@@ -699,6 +699,40 @@ class VendorPortalTest extends TestCase
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->count());
     }
 
+    /**
+     * The deposit slip proving a payment stayed on the courier's side, visible
+     * only to the party who already knew it had been paid.
+     */
+    public function test_a_mirrored_cashout_carries_its_paperwork(): void
+    {
+        $portal = $this->provision();
+
+        $cashout = $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
+        ]);
+
+        \App\Models\Attachment::withoutGlobalScopes()->create([
+            'entity_type' => 'cod_cashouts', 'entity_id' => $cashout->id,
+            'company_id' => $this->courier->id, 'path' => 'cashouts/slip.pdf',
+            'url' => '/api/files/9', 'disk' => 'private',
+            'file_name' => 'deposit-slip.pdf', 'file_size' => 4096, 'file_type' => 'application/pdf',
+        ]);
+
+        app(\App\Services\Vendors\CashoutMirror::class)->reflect($cashout->fresh());
+
+        $copy = CodCashout::withoutGlobalScopes()->where('company_id', $portal->id)->sole();
+        $file = \App\Models\Attachment::withoutGlobalScopes()
+            ->where('entity_type', 'cod_cashouts')->where('entity_id', $copy->id)->sole();
+
+        $this->assertSame($portal->id, $file->company_id, 'It has to be theirs to list.');
+        $this->assertSame('cashouts/slip.pdf', $file->path, 'The same stored file, not a second copy.');
+
+        // Re-mirroring must not stack a row per save.
+        app(\App\Services\Vendors\CashoutMirror::class)->reflect($cashout->fresh());
+        $this->assertSame(1, \App\Models\Attachment::withoutGlobalScopes()
+            ->where('entity_type', 'cod_cashouts')->where('entity_id', $copy->id)->count());
+    }
+
     /** A completed cashout on the courier's side, which the observer mirrors. */
     private function completedCashout(array $overrides = []): CodCashout
     {

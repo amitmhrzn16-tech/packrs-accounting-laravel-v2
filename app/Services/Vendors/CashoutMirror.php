@@ -2,6 +2,7 @@
 
 namespace App\Services\Vendors;
 
+use App\Models\Attachment;
 use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\Company;
@@ -261,7 +262,7 @@ class CashoutMirror
             'payment_method' => $cashout->payment_method,
         ], fn ($v) => $v !== null);
 
-        \App\Models\CodCashout::updateOrCreate(
+        $copy = \App\Models\CodCashout::updateOrCreate(
             [
                 'company_id' => $companyId,
                 'reference_no' => $cashout->invoice_no ?: "courier:{$cashout->id}",
@@ -278,6 +279,58 @@ class CashoutMirror
                 'created_by' => $company->created_by_id,
             ],
         );
+
+        $this->copyAttachments($cashout, $copy);
+    }
+
+    /**
+     * Give the vendor's copy the settlement's paperwork.
+     *
+     * Attachments are keyed on the row they were uploaded against, and the
+     * vendor's copy is a different row in a different company — so the deposit
+     * slip or signed statement proving the payment stayed on the courier's
+     * side, visible only to the party who already knew.
+     *
+     * The rows point at the same stored file rather than duplicating it: same
+     * disk, same path, re-keyed to the portal and its copy. Downloads are
+     * signed URLs issued to whoever can list the attachment, so owning the row
+     * is what grants access; no file moves and nothing else becomes reachable.
+     */
+    private function copyAttachments(CodCashout $cashout, CodCashout $copy): void
+    {
+        $source = Attachment::withoutGlobalScopes()
+            ->where('entity_type', 'cod_cashouts')
+            ->where('entity_id', $cashout->id)
+            ->get();
+
+        if ($source->isEmpty()) {
+            return;
+        }
+
+        foreach ($source as $file) {
+            Attachment::withoutGlobalScopes()->updateOrCreate(
+                [
+                    'entity_type' => 'cod_cashouts',
+                    'entity_id' => $copy->id,
+                    'company_id' => $copy->company_id,
+                    // Matched on the stored path so re-mirroring updates the
+                    // same row rather than stacking a copy per save.
+                    'path' => $file->path,
+                ],
+                [
+                    'url' => $file->url,
+                    'disk' => $file->disk,
+                    'file_name' => $file->file_name,
+                    'file_size' => $file->file_size,
+                    'file_type' => $file->file_type,
+                    'content_hash' => $file->content_hash,
+                    // Uploaded by the courier's staff, who have no identity in
+                    // the vendor's install.
+                    'created_by_id' => null,
+                    'created_by_staff_id' => null,
+                ],
+            );
+        }
     }
 
     /**
@@ -675,9 +728,21 @@ class CashoutMirror
         if ($source) {
             self::$mirroring = true;
             try {
-                CodCashout::where('company_id', $companyId)
+                $copies = CodCashout::where('company_id', $companyId)
                     ->where('reference_no', $source->invoice_no ?: "courier:{$source->id}")
-                    ->delete();
+                    ->get();
+
+                foreach ($copies as $copy) {
+                    // Only the copied rows go. The file itself is the
+                    // courier's and is still referenced by their own record.
+                    Attachment::withoutGlobalScopes()
+                        ->where('entity_type', 'cod_cashouts')
+                        ->where('entity_id', $copy->id)
+                        ->where('company_id', $companyId)
+                        ->delete();
+
+                    $copy->delete();
+                }
             } finally {
                 self::$mirroring = false;
             }
