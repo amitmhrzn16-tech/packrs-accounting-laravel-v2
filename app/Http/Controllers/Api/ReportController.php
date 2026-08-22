@@ -100,7 +100,21 @@ class ReportController extends Controller
             ->where('status', 'paid')
             ->sum('net_amount');
 
-        $totalIncome = $incomeTxn + $codChargesTotal;
+        // ─── WHOSE CHARGES ARE THESE? ───────────────────────────────────────
+        // Commission and the delivery charges are the courier's revenue, so on
+        // a courier's P&L they belong in income. On a vendor's they are the
+        // opposite: money the courier kept out of the vendor's own collection —
+        // a cost of getting goods to the customer, not something they earned.
+        //
+        // Counting them as the vendor's income overstated their profit by twice
+        // the fee: once by adding what they paid to what they made, and again
+        // because the same charges now post as an expense transaction when a
+        // cashout is mirrored. A vendor's P&L is their income and expense
+        // entries, and nothing else.
+        $isVendor = Company::find($companyId)?->isVendorPortal() ?? false;
+        $codChargesInIncome = $isVendor ? 0.0 : $codChargesTotal;
+
+        $totalIncome = $incomeTxn + $codChargesInIncome;
         $totalExpense = $expenseTxn;
         $netProfit = $totalIncome - $totalExpense - $advances - $salaries;
 
@@ -108,10 +122,13 @@ class ReportController extends Controller
             'period' => ['start' => $start, 'end' => $end],
             'income' => [
                 'transactions' => $incomeTxn,
-                'cod_charges' => $codChargesTotal,
-                'cod_charges_breakdown' => $codCharges,
+                'cod_charges' => $codChargesInIncome,
+                'cod_charges_breakdown' => $isVendor ? [] : $codCharges,
                 'total' => $totalIncome,
             ],
+            // Says plainly why a vendor's report has no COD charge line, rather
+            // than leaving a zero somebody has to interpret.
+            'perspective' => $isVendor ? 'vendor' : 'courier',
             'expense' => [
                 'transactions' => $expenseTxn,
                 'total' => $totalExpense,
@@ -157,7 +174,12 @@ class ReportController extends Controller
             ->orderBy('bucket')
             ->get();
 
-        $codRows = CodCashout::where('company_id', $companyId)
+        // Same rule as the summary: on a vendor's books these charges are a cost
+        // they paid, not income they earned, so the series must not carry them
+        // either — otherwise the chart contradicts the totals above it.
+        $codRows = Company::find($companyId)?->isVendorPortal()
+            ? collect()
+            : CodCashout::where('company_id', $companyId)
             ->whereBetween('date', [$start, $end])
             ->whereNotIn('status', ['cancelled'])
             ->selectRaw("$dateExpr as bucket,

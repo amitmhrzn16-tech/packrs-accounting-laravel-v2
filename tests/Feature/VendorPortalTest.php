@@ -280,6 +280,53 @@ class VendorPortalTest extends TestCase
         $this->assertSame('income', $rows[0]->type);
     }
 
+    /**
+     * Commission and delivery charges are the courier's revenue. On the
+     * vendor's books they are the opposite — money the courier kept out of the
+     * vendor's own collection. Counting them as the vendor's income overstated
+     * profit by twice the fee: once by adding what they paid to what they made,
+     * and again because the same charges now post as an expense.
+     */
+    public function test_a_vendors_profit_and_loss_ignores_the_couriers_charges(): void
+    {
+        $portal = $this->provision();
+
+        $this->completedCashout([
+            'collection_amount' => 10000,
+            'commission' => 700,
+            'total_cod_payment' => 9300,
+        ]);
+
+        $pl = $this->actingAs($this->admin)
+            ->getJson("/api/companies/{$portal->id}/reports/profit-loss?start_date="
+                .now()->subMonth()->toDateString()."&end_date=".now()->addDay()->toDateString())
+            ->assertOk()
+            ->json();
+
+        $this->assertSame('vendor', $pl['perspective']);
+        $this->assertEqualsWithDelta(0, $pl['income']['cod_charges'], 0.01);
+        // Income is what the mirror posted, not that plus the courier's fee.
+        $this->assertEqualsWithDelta($pl['income']['transactions'], $pl['income']['total'], 0.01);
+    }
+
+    public function test_the_couriers_own_profit_and_loss_still_counts_them_as_income(): void
+    {
+        $this->completedCashout([
+            'collection_amount' => 10000,
+            'commission' => 700,
+            'total_cod_payment' => 9300,
+        ]);
+
+        $pl = $this->actingAs($this->admin)
+            ->getJson("/api/companies/{$this->courier->id}/reports/profit-loss?start_date="
+                .now()->subMonth()->toDateString()."&end_date=".now()->addDay()->toDateString())
+            ->assertOk()
+            ->json();
+
+        $this->assertSame('courier', $pl['perspective']);
+        $this->assertEqualsWithDelta(700, $pl['income']['cod_charges'], 0.01);
+    }
+
     /** A completed cashout on the courier's side, which the observer mirrors. */
     private function completedCashout(array $overrides = []): CodCashout
     {

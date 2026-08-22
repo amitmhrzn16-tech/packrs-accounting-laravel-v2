@@ -15,6 +15,7 @@ export default function DashboardLayout() {
   const { user } = useAuth();
   const [companyName, setCompanyName] = useState<string | undefined>(undefined);
   const [vendorLabel, setVendorLabel] = useState<string | undefined>(undefined);
+  const [isVendorPortal, setIsVendorPortal] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   // Close the mobile drawer whenever the route changes.
@@ -35,11 +36,13 @@ export default function DashboardLayout() {
         const data = res.data?.data ?? res.data;
         setCompanyName(data?.name);
         setVendorLabel(data?.vendor_label || undefined);
+        setIsVendorPortal(Boolean(data?.is_vendor_portal));
       })
       .catch(() => {
         if (!cancelled) {
           setCompanyName(undefined);
           setVendorLabel(undefined);
+          setIsVendorPortal(false);
         }
       });
     return () => {
@@ -53,6 +56,7 @@ export default function DashboardLayout() {
         companyId={companyId}
         companyName={companyName}
         vendorLabel={vendorLabel}
+        isVendorPortal={isVendorPortal}
         mobileOpen={mobileOpen}
         onClose={() => setMobileOpen(false)}
       />
