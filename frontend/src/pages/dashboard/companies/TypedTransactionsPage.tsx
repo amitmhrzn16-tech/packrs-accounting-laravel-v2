@@ -20,6 +20,7 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { FiscalYearSelect } from '@/components/dashboard/FiscalYearSelect';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import {
   Dialog,
@@ -561,6 +562,16 @@ export default function TypedTransactionsPage({ type }: Props) {
           {/* Date range filter */}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium text-muted-foreground">Date</span>
+            {/* Shrawan–Ashad, converted from BS. Sets the same two dates the
+                inputs beside it do, so the range stays the single source. */}
+            <FiscalYearSelect
+              startDate={startDate}
+              endDate={endDate}
+              onSelect={(s, e) => {
+                setStartDate(s);
+                setEndDate(e);
+              }}
+            />
             <Input
               type="date"
               className="h-9 w-auto"
