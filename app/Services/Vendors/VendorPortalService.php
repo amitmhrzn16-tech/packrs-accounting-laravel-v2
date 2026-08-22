@@ -60,6 +60,35 @@ class VendorPortalService
     /** What a vendor's own "vendors" list actually holds: who they buy from. */
     public const PORTAL_VENDOR_LABEL = 'Suppliers';
 
+    /**
+     * What a vendor may do inside their own portal.
+     *
+     * Accountant-shaped rather than administrator-shaped: they run the books,
+     * so they enter, correct and sign off their own work — but `delete` is
+     * absent. A vendor portal's records are largely copies of the courier's,
+     * rewritten from that record on every save, so a deletion either reappears
+     * or silently diverges the two sides. Correcting a figure is theirs to do;
+     * making a settlement disappear is not.
+     *
+     * The company role stays `company_admin`: it is what "may this person
+     * administer this company" is asked of, and it gates their own payment
+     * methods. The grants below are what they can actually reach.
+     */
+    public const PORTAL_ACTIONS = ['view', 'add', 'edit', 'approve', 'comments'];
+
+    /**
+     * Actions withheld per module, on top of the list above.
+     *
+     * A vendor's COD Cashout rows are the courier's settlements copied over and
+     * rewritten from that record on every save. An edit here is overwritten the
+     * next time the courier touches theirs — so offering it promises a control
+     * that does not exist. Viewing, adding their own, and approving what
+     * arrives all remain.
+     */
+    public const PORTAL_WITHHELD = [
+        'cod_cashout' => ['edit'],
+    ];
+
     private const COURIER_ONLY_MODULES = [
         'ncm',
         'daily_cash',
@@ -500,9 +529,15 @@ class VendorPortalService
      * what exists there, so a module switched off should stop granting even if
      * an older row still says otherwise.
      */
-    private function seedGrants(Company $portal, User $user, string $role): void
+    public function seedGrants(Company $portal, User $user, string $role): void
     {
-        $allowed = CompanyFeature::actionsForRole($role);
+        // Clamped by the role as well, so a narrower role can never be widened
+        // here — the list above says what a vendor should have, the role says
+        // what anyone with it may have, and the smaller of the two wins.
+        $allowed = array_values(array_intersect(
+            self::PORTAL_ACTIONS,
+            CompanyFeature::actionsForRole($role),
+        ));
         $enabled = $portal->enabledModuleKeys();
 
         CompanyUserModule::where('company_id', $portal->id)
@@ -516,7 +551,9 @@ class VendorPortalService
             if (! in_array($module, $enabled, true)) {
                 continue;
             }
-            foreach ($allowed as $action) {
+            $withheld = self::PORTAL_WITHHELD[$module] ?? [];
+
+            foreach (array_diff($allowed, $withheld) as $action) {
                 $rows[] = [
                     'company_id' => $portal->id,
                     'user_id' => $user->id,

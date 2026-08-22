@@ -832,6 +832,52 @@ class VendorPortalTest extends TestCase
         $this->assertEqualsWithDelta(470, collect($rows)->sum(fn ($r) => (float) $r['amount']), 0.01);
     }
 
+    /**
+     * A vendor runs their own books: they enter, correct and sign off their own
+     * work. `delete` is absent — a portal's records are largely copies
+     * rewritten from the courier's on every save, so a deletion either
+     * reappears or silently diverges the two sides.
+     */
+    public function test_a_vendor_may_add_edit_approve_and_view_but_not_delete(): void
+    {
+        $portal = $this->provision('retail', ['ar']);
+
+        $user = app(\App\Services\Vendors\VendorPortalService::class)
+            ->grantAccess($this->vendor->fresh(), 'grants@example.test', 'ShopPass!234')['user'];
+
+        foreach (['view', 'add', 'edit', 'approve'] as $action) {
+            $this->assertTrue(
+                $user->hasFeatureAccess($portal->id, 'income', $action),
+                "A vendor must be able to {$action} their own income.",
+            );
+        }
+
+        $this->assertFalse(
+            $user->hasFeatureAccess($portal->id, 'income', 'delete'),
+            'Deleting is not theirs — the records are copies.',
+        );
+    }
+
+    /**
+     * Their COD Cashout rows are the courier's settlements copied over and
+     * rewritten on every save. An edit is overwritten the next time the courier
+     * touches theirs, so offering it promises a control that does not exist.
+     */
+    public function test_a_vendor_cannot_edit_a_cod_cashout_but_can_still_see_and_approve_it(): void
+    {
+        $portal = $this->provision('retail', ['ar']);
+
+        $user = app(\App\Services\Vendors\VendorPortalService::class)
+            ->grantAccess($this->vendor->fresh(), 'cashout-grants@example.test', 'ShopPass!234')['user'];
+
+        $this->assertFalse($user->hasFeatureAccess($portal->id, 'cod_cashout', 'edit'));
+        $this->assertTrue($user->hasFeatureAccess($portal->id, 'cod_cashout', 'view'));
+        $this->assertTrue($user->hasFeatureAccess($portal->id, 'cod_cashout', 'approve'));
+
+        // The withholding is per module, not global — income stays editable.
+        $this->assertTrue($user->hasFeatureAccess($portal->id, 'income', 'edit'));
+    }
+
     /** A completed cashout on the courier's side, which the observer mirrors. */
     private function completedCashout(array $overrides = []): CodCashout
     {

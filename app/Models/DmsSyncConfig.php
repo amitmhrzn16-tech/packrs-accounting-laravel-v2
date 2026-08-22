@@ -31,8 +31,17 @@ class DmsSyncConfig extends Model
 
     public const PERSPECTIVES = [self::PERSPECTIVE_COURIER, self::PERSPECTIVE_VENDOR];
 
+    /** Which delivery system this config points at. See DmsProviders. */
+    public function provider(): string
+    {
+        return \App\Services\Dms\DmsProviders::isKnown($this->provider)
+            ? $this->provider
+            : \App\Services\Dms\DmsProviders::CUSTOM;
+    }
+
     protected $fillable = [
         'company_id',
+        'provider',
         'dms_base_url',
         'dms_login_path',
         'dms_fetch_path',

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\DmsSyncConfig;
+use App\Services\Dms\DmsProviders;
 use App\Models\DmsSyncLog;
 use App\Models\Company;
 use Illuminate\Http\Request;
@@ -17,6 +18,17 @@ class DmsSyncController extends Controller
      * The password is never returned — the model hides it, and `has_password`
      * is all the UI needs to show "saved" versus "not set".
      */
+    /**
+     * The delivery systems this can be wired to.
+     *
+     * Read before the form renders, so choosing "Packrs TMS" can fill in the
+     * paths and auth mode rather than asking an accountant to know them.
+     */
+    public function providers()
+    {
+        return response()->json(['data' => array_values(DmsProviders::all())]);
+    }
+
     public function config($companyId)
     {
         $company = Company::findOrFail($companyId);
@@ -43,6 +55,7 @@ class DmsSyncController extends Controller
         $existing = DmsSyncConfig::where('company_id', $companyId)->first();
 
         $validated = $request->validate([
+            'provider' => ['nullable', Rule::in(DmsProviders::keys())],
             'dms_base_url' => 'required|url',
             'dms_login_path' => 'nullable|string|max:255',
             'dms_fetch_path' => 'nullable|string|max:255',
@@ -95,6 +108,28 @@ class DmsSyncController extends Controller
             return response()->json([
                 'message' => 'Pick a category before enabling automatic transaction posting.',
             ], 422);
+        }
+
+        /*
+         * Fill in what the chosen provider already knows.
+         *
+         * Only where the operator left the field blank: a path typed by hand
+         * is a deliberate override — an install behind a proxy, or a TMS on a
+         * non-standard mount — and silently replacing it would be the screen
+         * arguing with the person using it.
+         */
+        $provider = DmsProviders::find($validated['provider'] ?? $existing?->provider);
+
+        if ($provider !== null) {
+            foreach ($provider['paths'] as $field => $path) {
+                if ($path !== null && blank($validated[$field] ?? null) && blank($existing?->{$field})) {
+                    $validated[$field] = $path;
+                }
+            }
+
+            if ($provider['auth_mode'] !== null && blank($validated['auth_mode'] ?? null)) {
+                $validated['auth_mode'] = $provider['auth_mode'];
+            }
         }
 
         $config = DmsSyncConfig::updateOrCreate(

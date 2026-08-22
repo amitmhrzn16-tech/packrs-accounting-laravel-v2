@@ -351,6 +351,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/transactions', [TransactionController::class, 'index']);
                 Route::get('/categories', [CategoryController::class, 'index']);
                 Route::get('/categories/meta', [CategoryController::class, 'meta']);
+                // The catalogue of delivery systems, read before the form
+                // renders so choosing one can fill in its paths.
+                Route::get('/dms-sync/providers', [DmsSyncController::class, 'providers'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/config', [DmsSyncController::class, 'config'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/logs', [DmsSyncController::class, 'logs'])->middleware('feature:dms_sync,view');
                 // Vendor/package detail. Reads are served from stored rows, so
