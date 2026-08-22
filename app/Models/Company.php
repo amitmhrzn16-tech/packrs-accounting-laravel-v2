@@ -173,6 +173,20 @@ class Company extends Model
                 ->exists();
     }
 
+    /**
+     * Whether this company buys stock rather than delivering other people's.
+     *
+     * A vendor portal by definition, and the shop templates by choice: on those
+     * books a "vendor" is a supplier they pay, so the useful figure against one
+     * is what has been spent with them — not COD settled to them, which is the
+     * courier's relationship and the only thing the statement used to show.
+     */
+    public function buysFromVendors(): bool
+    {
+        return $this->isVendorPortal()
+            || in_array($this->profile, ['retail', 'clothing'], true);
+    }
+
     public function hasModule(string $key): bool
     {
         if (in_array($key, CompanyModule::CORE_MODULES, true)) {

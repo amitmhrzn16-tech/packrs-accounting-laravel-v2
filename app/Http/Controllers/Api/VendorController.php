@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Company;
+use App\Models\Transaction;
 use App\Models\Vendor;
 use App\Services\SpreadsheetImporter;
 use Illuminate\Http\Request;
@@ -53,13 +55,37 @@ class VendorController extends Controller
         $vendors = $query->orderBy('name', 'asc')
             ->paginate($perPage);
 
+        // What has been spent with each supplier, for a company that buys from
+        // them. One grouped query rather than one per row — a supplier list is
+        // exactly where an N+1 shows up as a page that quietly takes seconds.
+        $buysFromVendors = (bool) Company::find($companyId)?->buysFromVendors();
+
+        $spend = $buysFromVendors
+            ? Transaction::where('company_id', $companyId)
+                ->where('type', 'expense')
+                ->whereNotNull('vendor_id')
+                ->selectRaw('vendor_id, SUM(amount) as total, COUNT(*) as entries')
+                ->groupBy('vendor_id')
+                ->get()
+                ->keyBy('vendor_id')
+            : collect();
+
         // The login id is not a secret and is worth showing — it is what an
         // operator checks when a sync fails. The password and key never leave
         // the server, so the list only says whether one exists.
-        $vendors->getCollection()->transform(function (Vendor $vendor) {
+        $vendors->getCollection()->transform(function (Vendor $vendor) use ($spend, $buysFromVendors) {
             $vendor->setAttribute('dms_username', $vendor->dmsAccount?->username);
             $vendor->setAttribute('dms_credentials_set', $vendor->hasDmsCredential());
             $vendor->unsetRelation('dmsAccount');
+
+            // Null where the company does not buy from vendors at all, so the
+            // client can tell "not applicable" from "nothing spent yet" — a
+            // courier would otherwise show a column of zeros that means
+            // nothing, and a shop's first supplier would look the same as one
+            // it has never paid.
+            $row = $spend->get($vendor->id);
+            $vendor->setAttribute('expense_total', $buysFromVendors ? (float) ($row->total ?? 0) : null);
+            $vendor->setAttribute('expense_entries', $buysFromVendors ? (int) ($row->entries ?? 0) : null);
 
             return $vendor;
         });
@@ -478,6 +504,77 @@ class VendorController extends Controller
      * range (matched by vendor name, since cashouts store names rather
      * than FKs), with charge totals and the bills/payables position.
      */
+    /**
+     * What a shop has spent with one supplier.
+     *
+     * The same envelope as the courier statement — vendor, period, lines,
+     * totals — so the page renders either without knowing which it asked for.
+     * The lines are expense transactions tagged with this vendor, which is how
+     * an expense records who it was paid to.
+     *
+     * @return \Illuminate\Http\JsonResponse
+     */
+    private function supplierStatement(Vendor $vendor, string $companyId, ?string $start, ?string $end)
+    {
+        $lines = Transaction::where('company_id', $companyId)
+            ->where('type', 'expense')
+            ->where('vendor_id', $vendor->id)
+            ->when($start, fn ($q) => $q->whereDate('date', '>=', $start))
+            ->when($end, fn ($q) => $q->whereDate('date', '<=', $end))
+            ->with('category:id,name')
+            ->orderBy('date')
+            ->get()
+            ->map(fn (Transaction $t) => [
+                'id' => $t->id,
+                'date' => $t->date?->toDateString(),
+                'particulars' => $t->particulars,
+                'category' => $t->category?->name,
+                'amount' => (float) $t->amount,
+                'payment_method' => $t->payment_method,
+                'status' => $t->status,
+                'reference_no' => $t->reference_no,
+            ]);
+
+        // Open bills, where AP is in use — the same context the courier
+        // statement carries, and the half of "what do we owe them" that
+        // paid expenses do not answer.
+        $bills = \App\Models\Bill::where('company_id', $companyId)
+            ->where('vendor_id', $vendor->id)
+            ->when($start, fn ($q) => $q->whereDate('bill_date', '>=', $start))
+            ->when($end, fn ($q) => $q->whereDate('bill_date', '<=', $end))
+            ->selectRaw('COUNT(*) as bills, COALESCE(SUM(total), 0) as billed,
+                COALESCE(SUM(paid_total), 0) as paid, COALESCE(SUM(balance), 0) as balance')
+            ->first();
+
+        return response()->json([
+            // Says which shape this is, so the page never reads cashout fields
+            // off a supplier statement or the other way round.
+            'kind' => 'supplier',
+            'vendor' => [
+                'id' => $vendor->id,
+                'name' => $vendor->name,
+                'contact_person' => $vendor->contact_person,
+                'phone' => $vendor->phone,
+                'pan_vat' => $vendor->pan_vat,
+            ],
+            'period' => ['start' => $start, 'end' => $end],
+            'lines' => $lines,
+            'totals' => [
+                'entries' => $lines->count(),
+                'spent' => round((float) $lines->sum('amount'), 2),
+            ],
+            // The same key the courier statement uses for the same thing —
+            // two names for one concept is how a page ends up reading the one
+            // that isn't there.
+            'bills_summary' => [
+                'bills' => (int) ($bills->bills ?? 0),
+                'billed' => (float) ($bills->billed ?? 0),
+                'paid' => (float) ($bills->paid ?? 0),
+                'balance' => (float) ($bills->balance ?? 0),
+            ],
+        ]);
+    }
+
     public function statement(Request $request, $companyId, $id)
     {
         if (!$request->user()->hasCompanyAccess($companyId)) {
@@ -492,6 +589,16 @@ class VendorController extends Controller
         $end = $validated['end_date'] ?? null;
 
         $vendor = Vendor::where('company_id', $companyId)->findOrFail($id);
+
+        // ─── WHOSE STATEMENT IS THIS? ───────────────────────────────────────
+        // Built from COD cashouts, which is the courier's relationship: money
+        // settled TO the vendor for parcels carried. On a shop's books the same
+        // vendor is a supplier they pay, and cashouts against them are empty —
+        // so the statement was a page of zeros for exactly the companies whose
+        // supplier spend is the number they want.
+        if (Company::find($companyId)?->buysFromVendors()) {
+            return $this->supplierStatement($vendor, $companyId, $start, $end);
+        }
 
         $lines = \App\Models\CodCashout::where('company_id', $companyId)
             ->where('vendor_name', $vendor->name)
