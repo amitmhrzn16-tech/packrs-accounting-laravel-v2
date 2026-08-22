@@ -177,13 +177,36 @@ class CashoutMirror
         // refused — two contradictory accounts of the same money, where any
         // split would state a number nobody claimed.
         $declared = $this->chargesOn($cashout);
-        $gross = round((float) $cashout->collection_amount, 2);
-        $gap = round($gross - abs($amount), 2);
+        $recorded = round((float) $cashout->collection_amount, 2);
+        $net = abs($amount);
 
-        $itemised = $gross > 0.01 && abs($gap - $declared) < 0.01;
-        $unexplained = $gross > 0.01 && $declared < 0.01 && $gap > 0.01;
+        if ($recorded > 0.01) {
+            // The collection is on the row, so the charges have to explain the
+            // difference between it and what was paid.
+            $gap = round($recorded - $net, 2);
+            $itemised = abs($gap - $declared) < 0.01;
+            $unexplained = $declared < 0.01 && $gap > 0.01;
+            $gross = $recorded;
+            $charges = $itemised ? $declared : ($unexplained ? $gap : 0.0);
+        } else {
+            // ─── NO COLLECTION FIGURE ON THE ROW ────────────────────────────
+            // `collection_amount` is optional and often left blank: the COD
+            // Cashout page's own "Total COD Payment" is `total_cod_payment`,
+            // so an operator filling what that screen shows never touches it.
+            //
+            // Requiring it meant the commonest shape — payment and charges
+            // recorded, collection blank — posted income and no expense at
+            // all, which is precisely the "charges aren't coming through"
+            // report. The collection is not a guess here: the courier says it
+            // kept 470 and paid 8,930, so it collected 9,400. That is
+            // arithmetic on their own declared figures, not an inference about
+            // money nobody accounted for.
+            $itemised = $declared > 0.01;
+            $unexplained = false;
+            $gross = round($net + $declared, 2);
+            $charges = $itemised ? $declared : 0.0;
+        }
 
-        $charges = $itemised ? $declared : ($unexplained ? $gap : 0.0);
         $split = $itemised || $unexplained;
 
         if ($split) {
