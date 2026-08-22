@@ -53,6 +53,8 @@ interface SidebarProps {
   companyName?: string;
   /** Per-company label for the vendors/clients area (falls back to "Vendors / Clients"). */
   vendorLabel?: string;
+  /** A vendor's own portal: it runs no fleet, so courier reports don't apply. */
+  isVendorPortal?: boolean;
   /** Mobile drawer open state (ignored on lg+ where the sidebar is a fixed rail). */
   mobileOpen?: boolean;
   /** Close the mobile drawer (e.g. tapping the X). */
@@ -83,7 +85,7 @@ interface SidebarGroup {
 
 type SidebarItem = ({ kind: 'link' } & SidebarLink) | SidebarGroup;
 
-export function Sidebar({ companyId, companyName, vendorLabel, mobileOpen = false, onClose }: SidebarProps) {
+export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = false, mobileOpen = false, onClose }: SidebarProps) {
   const vendorsLabel = vendorLabel || 'Vendors / Clients';
   const location = useLocation();
   const pathname = location.pathname;
@@ -171,7 +173,13 @@ export function Sidebar({ companyId, companyName, vendorLabel, mobileOpen = fals
           children: [
             { to: `/dashboard/companies/${companyId}/reports`, label: 'Reports', icon: FileText, feature: 'reports' },
             { to: `/dashboard/companies/${companyId}/profit-loss`, label: 'Profit & Loss', icon: TrendingUp, feature: 'reports' },
-            { to: `/dashboard/companies/${companyId}/logistics-reports`, label: 'Logistics Reports', icon: Truck, feature: 'reports' },
+            // Per-vehicle running costs and rider figures — the courier's
+            // fleet, which a vendor shop does not have. It shares the `reports`
+            // module with Reports and P&L, so it can't be switched off on its
+            // own; the side of the trade decides instead.
+            ...(isVendorPortal
+              ? []
+              : [{ to: `/dashboard/companies/${companyId}/logistics-reports`, label: 'Logistics Reports', icon: Truck, feature: 'reports' }]),
             { to: `/dashboard/companies/${companyId}/attachments`, label: 'Attachments', icon: Paperclip, feature: 'reports' },
           ],
         },

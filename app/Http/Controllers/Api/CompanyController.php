@@ -154,6 +154,11 @@ class CompanyController extends Controller
 
         $company->makeHidden(['created_at', 'updated_at']);
 
+        // The client needs to know which side of the trade this company is on:
+        // a vendor portal offers no "new cashout" (it receives them) and no
+        // logistics reports (it runs no fleet).
+        $company->setAttribute('is_vendor_portal', $company->isVendorPortal());
+
         return response()->json($company);
     }
 

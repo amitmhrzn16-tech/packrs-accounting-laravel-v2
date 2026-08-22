@@ -121,6 +121,7 @@ export default function CodCashoutPage() {
   const { labelFor: pmLabel } = usePaymentMethods(companyId);
   const [cashouts, setCashouts] = useState<CodCashout[]>([]);
   const [calendarDate, setCalendarDate] = useState<string>(ASK_SERVER);
+  const [isVendorPortal, setIsVendorPortal] = useState(false);
   const [calendar, setCalendar] = useState<PaymentCalendar | null>(null);
   const [calendarLoading, setCalendarLoading] = useState(false);
   const [vendors, setVendors] = useState<VendorOption[]>([]);
@@ -142,6 +143,11 @@ export default function CodCashoutPage() {
   const [perPage, setPerPage] = useState(20);
 
   useEffect(() => {
+    if (companyId) loadPerspective();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId]);
+
+  useEffect(() => {
     if (companyId) loadCalendar(calendarDate);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId, calendarDate]);
@@ -154,6 +160,22 @@ export default function CodCashoutPage() {
   useEffect(() => {
     setPage(1);
   }, [vendorFilter, staffFilter, startDate, endDate, statusFilter, paymentMethodFilter, perPage]);
+
+  /**
+   * A vendor receives cashouts; it does not create them. The rows here are
+   * copies of the courier's own settlements, rewritten from their record on
+   * every save — so one entered on this side would either be overwritten or
+   * sit in the vendor's books describing money nobody paid.
+   */
+  async function loadPerspective() {
+    try {
+      const res = await api.get(`/companies/${companyId}`);
+      const data = res.data?.data ?? res.data;
+      setIsVendorPortal(Boolean(data?.is_vendor_portal));
+    } catch {
+      // Leave it false: hiding the button wrongly is worse than showing it.
+    }
+  }
 
   async function loadCalendar(date: string) {
     try {
@@ -463,9 +485,11 @@ export default function CodCashoutPage() {
             Track COD payments released to vendors with detailed charge breakdown
           </p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="mr-2 h-4 w-4" /> New Cashout
-        </Button>
+        {!isVendorPortal && (
+          <Button onClick={openCreate}>
+            <Plus className="mr-2 h-4 w-4" /> New Cashout
+          </Button>
+        )}
       </div>
 
       <Card>
@@ -570,7 +594,9 @@ export default function CodCashoutPage() {
                         )}
                       </td>
                       <td className="py-2 px-3 text-right">
-                        {!v.paid_today && (
+                        {/* Same reason the New Cashout button is gone here: it
+                            opens the create form, which a vendor has no use for. */}
+                        {!v.paid_today && !isVendorPortal && (
                           <Button size="sm" variant="outline" onClick={() => openCreateFor(v)}>
                             Pay
                           </Button>

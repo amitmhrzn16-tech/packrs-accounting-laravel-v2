@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Illuminate\Support\Facades\DB;
+
 use App\Models\Concerns\LogsAuditActivity;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -145,6 +147,32 @@ class Company extends Model
      *    also keeps companies created outside the full provisioning path
      *    (imports, factories, older seeds) from losing their sidebar.
      */
+    /**
+     * Whether this company is somebody's vendor portal rather than a courier.
+     *
+     * Two independent signals, because they can each exist without the other: a
+     * `vendors.portal_company_id` pointing here (how it was linked), and a DMS
+     * config on `perspective = vendor` (how it keeps its books). A company
+     * attached as a portal may never have had its config touched, and a company
+     * set to the vendor perspective by hand is telling us the same thing.
+     *
+     * It decides which side of the trade this company is on, so it changes what
+     * its P&L counts and what its sidebar offers — a vendor does not earn the
+     * courier's charges, and does not create cashouts.
+     */
+    public function isVendorPortal(): bool
+    {
+        static $cache = [];
+
+        return $cache[$this->id] ??= DB::table('vendors')
+            ->where('portal_company_id', $this->id)
+            ->exists()
+            || DB::table('dms_sync_configs')
+                ->where('company_id', $this->id)
+                ->where('perspective', 'vendor')
+                ->exists();
+    }
+
     public function hasModule(string $key): bool
     {
         if (in_array($key, CompanyModule::CORE_MODULES, true)) {
