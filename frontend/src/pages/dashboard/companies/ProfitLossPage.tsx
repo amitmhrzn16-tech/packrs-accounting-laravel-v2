@@ -40,6 +40,8 @@ interface PLReport {
   };
   expense: { transactions: number; total: number };
   deductions: { advances: number; salaries: number; total: number };
+  /** Which side of the courier↔vendor trade these books are on. */
+  perspective?: 'courier' | 'vendor';
   cod_additional_charges_excluded: number;
   net_profit: number;
   series?: Array<{
@@ -113,13 +115,18 @@ export default function ProfitLossPage() {
 
   const chart = useMemo(() => report?.series ?? [], [report]);
   const netProfit = report?.net_profit ?? 0;
+  // The report says which side it drew from, so the page doesn't need its own
+  // lookup — and can't disagree with the numbers it is rendering.
+  const isVendor = report?.perspective === 'vendor';
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Profit &amp; Loss</h1>
         <p className="text-sm text-muted-foreground">
-          Income (including COD charges earned) minus expenses, advances, and salaries.
+          {isVendor
+          ? 'Your income minus your expenses, advances, and salaries. The courier\u2019s charges are a cost here, not income.'
+          : 'Income (including COD charges earned) minus expenses, advances, and salaries.'}
         </p>
       </div>
 
@@ -171,7 +178,7 @@ export default function ProfitLossPage() {
           title="Total Income"
           value={formatCurrency(report?.income.total ?? 0)}
           icon={<TrendingUp className="h-4 w-4 text-emerald-500" />}
-          subtitle="Transactions + COD charges"
+          subtitle={isVendor ? 'Income transactions' : 'Transactions + COD charges'}
         />
         <StatCard
           title="Expenses"
@@ -196,7 +203,13 @@ export default function ProfitLossPage() {
         />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className={`grid grid-cols-1 gap-4 ${isVendor ? '' : 'lg:grid-cols-2'}`}>
+        {/* Commission and delivery charges are the courier's revenue. On a
+            vendor's books they are what they paid — already an expense entry
+            since the cashout mirror splits them — so a panel headed "Income
+            from COD Charges" is not a zero to display, it is the wrong side of
+            the ledger and has no place here. */}
+        {!isVendor && (
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
@@ -225,6 +238,7 @@ export default function ProfitLossPage() {
             </div>
           </CardContent>
         </Card>
+        )}
 
         <Card>
           <CardHeader>
@@ -233,7 +247,13 @@ export default function ProfitLossPage() {
           <CardContent>
             <div className="space-y-2 text-sm">
               <Row label="Income from transactions" value={report?.income.transactions ?? 0} tone="positive" />
-              <Row label="Income from COD charges" value={report?.income.cod_charges ?? 0} tone="positive" />
+              {/* Always zero on a vendor's books, and a zero line invites the
+                  reader to wonder what is missing. Their COD arrives as an
+                  income transaction and the courier's charges as an expense —
+                  both already on the lines around this one. */}
+              {!isVendor && (
+                <Row label="Income from COD charges" value={report?.income.cod_charges ?? 0} tone="positive" />
+              )}
               <div className="flex items-center justify-between border-t pt-2 font-semibold">
                 <span>Total income</span>
                 <span className="text-emerald-700">{formatCurrency(report?.income.total ?? 0)}</span>

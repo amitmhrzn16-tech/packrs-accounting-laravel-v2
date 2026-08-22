@@ -104,7 +104,7 @@ class PaymentMethodController extends Controller
 
     public function store(Request $request, string $companyId): JsonResponse
     {
-        $this->ensureAdmin($request);
+        $this->ensureAdmin($request, $companyId);
 
         $data = $request->validate([
             'label' => ['required', 'string', 'max:100'],
@@ -149,7 +149,7 @@ class PaymentMethodController extends Controller
 
     public function update(Request $request, string $companyId, string $id): JsonResponse
     {
-        $this->ensureAdmin($request);
+        $this->ensureAdmin($request, $companyId);
 
         $method = PaymentMethod::where('company_id', $companyId)->findOrFail($id);
 
@@ -180,7 +180,7 @@ class PaymentMethodController extends Controller
 
     public function destroy(Request $request, string $companyId, string $id): JsonResponse
     {
-        $this->ensureAdmin($request);
+        $this->ensureAdmin($request, $companyId);
 
         $method = PaymentMethod::where('company_id', $companyId)->findOrFail($id);
         $method->delete();
@@ -188,11 +188,29 @@ class PaymentMethodController extends Controller
         return response()->json(['message' => 'Deleted']);
     }
 
-    private function ensureAdmin(Request $request): void
+    /**
+     * Admin of *this* company, not of the install.
+     *
+     * The global `users.role` says what somebody is outside any company. A
+     * vendor's portal login is deliberately `viewer` there — outside their own
+     * portal a vendor is nobody — and `company_admin` on the CompanyUser row
+     * for their portal, where they run the whole business.
+     *
+     * Reading the global role locked them out of their own payment methods:
+     * the one screen that decides which buckets their money lands in, on the
+     * company they are the admin of. The company role is the one that answers
+     * "may this person administer this company".
+     */
+    private function ensureAdmin(Request $request, string $companyId): void
     {
         $user = $request->user();
         if (! $user) abort(401);
-        if (! in_array($user->role, ['super_admin', 'company_admin'], true)) {
+
+        if ($user->role === 'super_admin') {
+            return;
+        }
+
+        if ($user->companyRole($companyId) !== 'company_admin') {
             abort(403, 'Only admins can manage payment methods.');
         }
     }

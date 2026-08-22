@@ -35,6 +35,8 @@ interface ExchangeOrder {
   vendor_id?: string | null;
   vendor?: { id: string; name: string; phone?: string | null; contact_person?: string | null } | null;
   staff?: { id: string; name: string } | null;
+  /** Set on a vendor's copy: the courier's rider isn't in their staff table. */
+  rider_name?: string | null;
   verifier?: { id: string; name: string } | null;
   attachments?: Array<{ id: number | string; original_name?: string }>;
 }
@@ -310,7 +312,7 @@ export default function ExchangeOrdersPage() {
                           {!o.vendor_id && (
                             <span className="ml-1 text-amber-600">(not on file)</span>
                           )}
-                          {' · '}Logged by {o.staff?.name ?? '—'} on {formatDate(o.created_at)}
+                          {' · '}Logged by {o.staff?.name ?? o.rider_name ?? '—'} on {formatDate(o.created_at)}
                         </p>
                         {o.notes && <p className="text-xs">{o.notes}</p>}
                         {o.review_comment && (

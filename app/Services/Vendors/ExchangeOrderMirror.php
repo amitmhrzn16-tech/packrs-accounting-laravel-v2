@@ -2,6 +2,7 @@
 
 namespace App\Services\Vendors;
 
+use App\Models\Attachment;
 use App\Models\ExchangeOrder;
 use App\Models\Vendor;
 
@@ -53,22 +54,25 @@ class ExchangeOrderMirror
         self::$mirroring = true;
 
         try {
-            return ExchangeOrder::withoutGlobalScopes()->updateOrCreate(
+            $copy = ExchangeOrder::withoutGlobalScopes()->updateOrCreate(
                 [
                     'company_id' => $vendor->portal_company_id,
                     'code' => $order->code,
                 ],
                 [
-                    // The courier's rider isn't the shop's employee, so the name
-                    // travels in the notes and the link stays empty.
+                    // `staff_id` points at the courier's staff table and that
+                    // person is not the shop's employee, so the link stays
+                    // empty — but the name travels in its own column. Buried in
+                    // the notes it read as "Logged by —", hiding the one fact
+                    // the vendor wants: who collected their goods.
                     'staff_id' => null,
+                    'rider_name' => $order->staff?->name ?? $order->rider_name,
                     'customer_name' => $order->customer_name,
                     'customer_phone' => $order->customer_phone,
                     'customer_address' => $order->customer_address,
                     'vendor_name' => $order->company?->name ?? 'Courier',
                     'notes' => trim(implode(' · ', array_filter([
                         $order->notes,
-                        $order->staff?->name ? 'Rider: '.$order->staff->name : null,
                         'Verified by courier',
                     ]))),
                     'status' => $order->status,
@@ -76,8 +80,63 @@ class ExchangeOrderMirror
                     'verified_at' => $order->verified_at,
                 ],
             );
+
+            $this->copyAttachments($order, $copy);
+
+            return $copy;
         } finally {
             self::$mirroring = false;
+        }
+    }
+
+    /**
+     * Give the vendor's copy the rider's photographs.
+     *
+     * The photo is the evidence — it is what the courier checked before
+     * verifying, and the vendor is being told their goods came back. Without it
+     * they get an assertion and no proof, which is the one thing likely to
+     * start an argument.
+     *
+     * The rows point at the same stored file rather than duplicating it: same
+     * disk, same path, re-keyed to the portal's company and its copy of the
+     * order. Downloads are signed URLs issued to whoever can list the
+     * attachment, so owning the row is what grants access — no file is moved
+     * and nothing else becomes reachable.
+     */
+    private function copyAttachments(ExchangeOrder $order, ExchangeOrder $copy): void
+    {
+        $source = Attachment::withoutGlobalScopes()
+            ->where('entity_type', 'exchange_orders')
+            ->where('entity_id', $order->id)
+            ->get();
+
+        if ($source->isEmpty()) {
+            return;
+        }
+
+        foreach ($source as $file) {
+            Attachment::withoutGlobalScopes()->updateOrCreate(
+                [
+                    'entity_type' => 'exchange_orders',
+                    'entity_id' => $copy->id,
+                    'company_id' => $copy->company_id,
+                    // Matched on the stored path so re-mirroring updates the
+                    // same row instead of stacking a copy per sync.
+                    'path' => $file->path,
+                ],
+                [
+                    'url' => $file->url,
+                    'disk' => $file->disk,
+                    'file_name' => $file->file_name,
+                    'file_size' => $file->file_size,
+                    'file_type' => $file->file_type,
+                    'content_hash' => $file->content_hash,
+                    // The uploader was the courier's rider, who has no identity
+                    // in the vendor's install; the name is on the order itself.
+                    'created_by_id' => null,
+                    'created_by_staff_id' => null,
+                ],
+            );
         }
     }
 
@@ -131,10 +190,22 @@ class ExchangeOrderMirror
         self::$mirroring = true;
 
         try {
-            ExchangeOrder::withoutGlobalScopes()
+            $orders = ExchangeOrder::withoutGlobalScopes()
                 ->where('company_id', $companyId)
                 ->where('code', $code)
-                ->delete();
+                ->get();
+
+            foreach ($orders as $order) {
+                // Only the copied rows go. The file itself is the courier's and
+                // is still referenced by their own attachment record.
+                Attachment::withoutGlobalScopes()
+                    ->where('entity_type', 'exchange_orders')
+                    ->where('entity_id', $order->id)
+                    ->where('company_id', $companyId)
+                    ->delete();
+
+                $order->delete();
+            }
         } finally {
             self::$mirroring = false;
         }
