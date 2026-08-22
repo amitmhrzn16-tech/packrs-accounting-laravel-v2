@@ -9,6 +9,7 @@ import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { FiscalYearSelect } from '@/components/dashboard/FiscalYearSelect';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
@@ -338,7 +339,18 @@ export default function TransactionsPage() {
               </div>
             </div>
           </div>
-          <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="mt-3 grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="space-y-2">
+              <Label>Fiscal year</Label>
+              {/* Shrawan–Ashad, converted from BS. It fills the two dates
+                  beside it rather than filtering separately, so there is one
+                  range and the pair can never disagree. */}
+              <FiscalYearSelect
+                startDate={filters.start_date}
+                endDate={filters.end_date}
+                onSelect={(start_date, end_date) => setFilters({ ...filters, start_date, end_date })}
+              />
+            </div>
             <div className="space-y-2">
               <Label>Date From</Label>
               <Input

@@ -92,6 +92,13 @@ interface Vendor {
   citizenship_number?: string | null;
   citizenship_issued_place?: string | null;
   portal_company_id?: string | null;
+  /**
+   * What this company has spent with them, when it is a company that buys
+   * from vendors. Null means the question does not apply — a courier's
+   * vendors are its customers, so a column of zeros would mean nothing.
+   */
+  expense_total?: number | null;
+  expense_entries?: number | null;
   portal_user_id?: string | null;
   portal_user?: { id: string; name?: string; email?: string; last_login_at?: string | null } | null;
   citizenship_issued_date?: string | null;
@@ -113,7 +120,21 @@ interface StatementLine {
   status?: string;
 }
 
+interface SupplierLine {
+  id: string;
+  date: string | null;
+  particulars?: string | null;
+  category?: string | null;
+  amount: number;
+  payment_method?: string | null;
+  status?: string | null;
+  reference_no?: string | null;
+}
+
 interface Statement {
+  /** 'supplier' on a company that buys from its vendors; absent on a courier. */
+  kind?: 'supplier';
+  supplier_lines?: SupplierLine[];
   vendor: { id: number; name: string; contact_person?: string | null; phone?: string | null; pan_vat?: string | null };
   period: { start: string | null; end: string | null };
   lines: StatementLine[];
@@ -125,7 +146,8 @@ interface Statement {
     completed_cashout: number;
     pending_cashout: number;
   };
-  bills_summary: { bills: number; billed: number; paid: number; balance: number };
+  /** Optional: a supplier statement in a company with no AP in use has none. */
+  bills_summary?: { bills: number; billed: number; paid: number; balance: number };
 }
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -184,6 +206,10 @@ export default function VendorsPage() {
   const canEdit = can('vendors', 'edit');
   const canDelete = can('vendors', 'delete');
   const [vendors, setVendors] = useState<Vendor[]>([]);
+  // Whether a "spent with them" column means anything here. The server sends
+  // `expense_total` only for a company that buys from its vendors, so the
+  // payload already carries the answer — no second request to ask it.
+  const buysFromVendors = vendors.some((v) => v.expense_total !== null && v.expense_total !== undefined);
   const [vendorLabel, setVendorLabel] = useState('Vendors / Clients');
   const [codTotal, setCodTotal] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -850,6 +876,9 @@ export default function VendorsPage() {
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Contact</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Phone</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Email</th>
+                    {buysFromVendors && (
+                      <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Spent</th>
+                    )}
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Next Payment</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
@@ -865,6 +894,22 @@ export default function VendorsPage() {
                         <td className="py-3 px-3 text-muted-foreground">{v.contact_person || '—'}</td>
                         <td className="py-3 px-3 text-muted-foreground">{v.phone}</td>
                         <td className="py-3 px-3 text-muted-foreground">{v.email || '—'}</td>
+                        {buysFromVendors && (
+                          <td className="py-3 px-3 text-right tabular-nums">
+                            {v.expense_total ? (
+                              <button
+                                type="button"
+                                className="font-medium text-primary hover:underline"
+                                onClick={() => openStatement(v)}
+                                title={`${v.expense_entries} expense${v.expense_entries === 1 ? '' : 's'}`}
+                              >
+                                {formatCurrency(Number(v.expense_total))}
+                              </button>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </td>
+                        )}
                         <td className="py-3 px-3">
                           {v.active_schedule ? (
                             <div className="flex flex-col gap-0.5 text-xs">
@@ -1605,7 +1650,11 @@ export default function VendorsPage() {
       <Dialog open={statementVendor !== null} onOpenChange={(v) => !v && setStatementVendor(null)}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Settlement Statement — {statementVendor?.name}</DialogTitle>
+            <DialogTitle>
+              {/* What this company settled to them, or what it paid them —
+                  opposite relationships, so not the same word. */}
+              {statement?.kind === 'supplier' ? 'Supplier Statement' : 'Settlement Statement'} — {statementVendor?.name}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div className="flex flex-wrap items-end gap-3">
@@ -1646,14 +1695,23 @@ export default function VendorsPage() {
               </div>
             ) : !statement ? null : (
               <>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">
-                  {[
-                    { label: 'COD Payment', value: formatCurrency(statement.totals.total_cod_payment) },
-                    { label: 'Charges', value: formatCurrency(statement.totals.total_charges) },
-                    { label: 'Net Cashout', value: formatCurrency(statement.totals.net_cashout) },
-                    { label: 'Paid Out', value: formatCurrency(statement.totals.completed_cashout) },
-                    { label: 'Pending', value: formatCurrency(statement.totals.pending_cashout) },
-                  ].map((c) => (
+                <div className={`grid grid-cols-2 gap-3 text-sm ${statement.kind === 'supplier' ? 'md:grid-cols-3' : 'md:grid-cols-5'}`}>
+                  {(statement.kind === 'supplier'
+                    ? [
+                        // What they were paid, and what is still owed on open
+                        // bills — the two halves of "where do we stand".
+                        { label: 'Paid', value: formatCurrency(Number((statement.totals as any)?.spent ?? 0)) },
+                        { label: 'Entries', value: String((statement.totals as any)?.entries ?? 0) },
+                        { label: 'Bills outstanding', value: formatCurrency(Number(statement.bills_summary?.balance ?? 0)) },
+                      ]
+                    : [
+                        { label: 'COD Payment', value: formatCurrency(statement.totals.total_cod_payment) },
+                        { label: 'Charges', value: formatCurrency(statement.totals.total_charges) },
+                        { label: 'Net Cashout', value: formatCurrency(statement.totals.net_cashout) },
+                        { label: 'Paid Out', value: formatCurrency(statement.totals.completed_cashout) },
+                        { label: 'Pending', value: formatCurrency(statement.totals.pending_cashout) },
+                      ]
+                  ).map((c) => (
                     <div key={c.label} className="rounded-md border p-2.5">
                       <p className="text-xs text-muted-foreground">{c.label}</p>
                       <p className="mt-0.5 text-sm font-semibold">{c.value}</p>
@@ -1661,7 +1719,52 @@ export default function VendorsPage() {
                   ))}
                 </div>
 
-                {statement.lines.length === 0 ? (
+                {/* A supplier statement is what this company paid them; the
+                    courier one is what it settled to them. Different columns,
+                    so the shape is read off `kind` rather than guessed from
+                    whichever fields happen to be present. */}
+                {statement.kind === 'supplier' ? (
+                  ((statement.lines as unknown as SupplierLine[]) ?? []).length === 0 ? (
+                    <p className="py-6 text-center text-sm text-muted-foreground">
+                      Nothing paid to this supplier in the selected period
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="border-b">
+                            <th className="py-2 px-2 text-left font-semibold text-muted-foreground">Date</th>
+                            <th className="py-2 px-2 text-left font-semibold text-muted-foreground">Particulars</th>
+                            <th className="py-2 px-2 text-left font-semibold text-muted-foreground">Category</th>
+                            <th className="py-2 px-2 text-left font-semibold text-muted-foreground">Method</th>
+                            <th className="py-2 px-2 text-right font-semibold text-muted-foreground">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {((statement.lines as unknown as SupplierLine[]) ?? []).map((l) => (
+                            <tr key={l.id} className="border-b last:border-0">
+                              <td className="py-2 px-2 whitespace-nowrap">{l.date ? formatDate(l.date) : '—'}</td>
+                              <td className="py-2 px-2">{l.particulars || '—'}</td>
+                              <td className="py-2 px-2 text-muted-foreground">{l.category || 'Uncategorised'}</td>
+                              <td className="py-2 px-2 text-muted-foreground">{l.payment_method || '—'}</td>
+                              <td className="py-2 px-2 text-right tabular-nums font-medium">
+                                {formatCurrency(Number(l.amount))}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot>
+                          <tr className="border-t-2 font-semibold">
+                            <td className="py-2 px-2" colSpan={4}>Total paid</td>
+                            <td className="py-2 px-2 text-right tabular-nums">
+                              {formatCurrency(Number((statement.totals as any)?.spent ?? 0))}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  )
+                ) : statement.lines.length === 0 ? (
                   <p className="py-6 text-center text-sm text-muted-foreground">
                     No COD cashouts for this vendor in the selected period
                   </p>
@@ -1700,12 +1803,12 @@ export default function VendorsPage() {
                   </div>
                 )}
 
-                {statement.bills_summary.bills > 0 && (
+                {(statement.bills_summary?.bills ?? 0) > 0 && (
                   <div className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
-                    Bills in period: {statement.bills_summary.bills} · Billed{' '}
-                    {formatCurrency(statement.bills_summary.billed)} · Paid{' '}
-                    {formatCurrency(statement.bills_summary.paid)} · Balance{' '}
-                    {formatCurrency(statement.bills_summary.balance)}
+                    Bills in period: {statement.bills_summary?.bills ?? 0} · Billed{' '}
+                    {formatCurrency(statement.bills_summary?.billed ?? 0)} · Paid{' '}
+                    {formatCurrency(statement.bills_summary?.paid ?? 0)} · Balance{' '}
+                    {formatCurrency(statement.bills_summary?.balance ?? 0)}
                   </div>
                 )}
               </>
