@@ -30,14 +30,22 @@ export function getCurrencyMeta(code: string) {
   return SUPPORTED_CURRENCIES.find((c) => c.code === code) || SUPPORTED_CURRENCIES[0];
 }
 
-function abbreviateSouthAsian(amount: number): string {
+/**
+ * South-Asian digit grouping, in full.
+ *
+ * This used to abbreviate anything from a lakh upward — "58.39 L", "1.20 Cr".
+ * Compact is fine on a marketing chart and wrong in a ledger: 58.39 L is any
+ * value between 5,838,500 and 5,839,499, so two figures that differ by
+ * hundreds render identically and a total that does not add up looks like it
+ * does. In a book somebody reconciles against a bank statement, the exact
+ * number is the whole point.
+ *
+ * Grouping stays Indian — 58,39,000.00 rather than 5,839,000.00 — because that
+ * is how the amounts are read aloud and written down here.
+ */
+function formatSouthAsian(amount: number): string {
   const abs = Math.abs(amount);
   const sign = amount < 0 ? '-' : '';
-
-  if (abs >= 1e11) return `${sign}${(abs / 1e11).toFixed(2)} Kh`;
-  if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(2)} Ar`;
-  if (abs >= 1e7) return `${sign}${(abs / 1e7).toFixed(2)} Cr`;
-  if (abs >= 1e5) return `${sign}${(abs / 1e5).toFixed(2)} L`;
 
   return `${sign}${abs.toLocaleString('en-IN', {
     minimumFractionDigits: 2,
@@ -51,7 +59,7 @@ export function formatCurrency(amount: number, currency = 'NPR'): string {
   const meta = getCurrencyMeta(currency);
 
   if (SOUTH_ASIAN_CURRENCIES.includes(meta.code)) {
-    return `${meta.symbol} ${abbreviateSouthAsian(amount)}`;
+    return `${meta.symbol} ${formatSouthAsian(amount)}`;
   }
 
   try {
