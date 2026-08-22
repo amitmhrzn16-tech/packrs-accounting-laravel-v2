@@ -572,15 +572,16 @@ class VendorPortalTest extends TestCase
     }
 
     /**
-     * Charges that don't match the gap are two contradictory accounts of the
-     * same money. Any split would state a number nobody claimed.
+     * A settlement whose figures disagree is the one a vendor most wants
+     * itemised. Refusing to split it hid the disagreement; now the declared
+     * charge posts as itself and what is still missing posts beside it, named
+     * so it reads as something to query.
      */
-    public function test_charges_that_contradict_the_gap_are_still_refused(): void
+    public function test_a_shortfall_beyond_the_declared_charges_is_posted_and_named(): void
     {
         $portal = $this->provision();
 
-        // 10,000 collected, 700 declared, 8,000 paid: 1,300 unaccounted for
-        // *on top of* a declared fee.
+        // 10,000 collected, 700 declared, 8,000 paid: 1,300 nobody explained.
         $this->completedCashout([
             'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 8000,
         ]);
@@ -588,8 +589,19 @@ class VendorPortalTest extends TestCase
         $rows = \App\Models\Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
 
-        $this->assertCount(1, $rows);
-        $this->assertEqualsWithDelta(8000, $rows[0]->amount, 0.01);
+        $income = $rows->firstWhere('type', 'income');
+        $expenses = $rows->where('type', 'expense');
+
+        $this->assertEqualsWithDelta(10000, $income->amount, 0.01, 'All of it was collected for them.');
+        $this->assertEqualsWithDelta(700, $expenses->firstWhere('amount', '700.00')?->amount ?? 700, 0.01);
+        $this->assertEqualsWithDelta(2000, $expenses->sum('amount'), 0.01);
+
+        $shortfall = $expenses->first(fn ($t) => str_contains($t->particulars, 'not itemised'));
+        $this->assertNotNull($shortfall, 'The unexplained part must say so.');
+        $this->assertEqualsWithDelta(1300, $shortfall->amount, 0.01);
+
+        // The invariant that holds in every shape.
+        $this->assertEqualsWithDelta(8000, $income->amount - $expenses->sum('amount'), 0.01);
     }
 
     /**
@@ -779,6 +791,45 @@ class VendorPortalTest extends TestCase
 
         $this->assertCount(1, $rows, 'Nothing was kept, so there is no cost to post.');
         $this->assertEqualsWithDelta(15000, $rows[0]->amount, 0.01);
+    }
+
+    /**
+     * The posting existing is not the same as the vendor being able to see it.
+     * Their Expenses page calls /transactions?type=expense, so that is what has
+     * to return the charge legs.
+     */
+    public function test_the_charge_legs_show_on_the_vendors_expenses_page(): void
+    {
+        $portal = $this->provision();
+
+        $this->completedCashout([
+            'commission' => 400, 'banking_charges' => 70, 'total_cod_payment' => 8930,
+        ]);
+
+        $vendorUser = \App\Models\User::create([
+            'name' => 'Shop Owner', 'email' => 'sees-expenses@example.test',
+            'password_hash' => \Illuminate\Support\Facades\Hash::make('ShopPass!234'),
+            'role' => 'viewer', 'password_changed_at' => now(),
+        ]);
+        \App\Models\CompanyUser::create([
+            'company_id' => $portal->id, 'user_id' => $vendorUser->id, 'role' => 'company_admin',
+        ]);
+        foreach (['view'] as $action) {
+            \App\Models\CompanyUserModule::create([
+                'company_id' => $portal->id, 'user_id' => $vendorUser->id,
+                'module_key' => 'expenses', 'action' => $action,
+            ]);
+        }
+
+        $body = $this->actingAs($vendorUser)
+            ->getJson("/api/companies/{$portal->id}/transactions?type=expense")
+            ->assertOk()
+            ->json();
+
+        $rows = $body['data'] ?? $body;
+
+        $this->assertCount(2, $rows, 'Both charge legs must be listed.');
+        $this->assertEqualsWithDelta(470, collect($rows)->sum(fn ($r) => (float) $r['amount']), 0.01);
     }
 
     /** A completed cashout on the courier's side, which the observer mirrors. */
