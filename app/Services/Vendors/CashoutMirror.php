@@ -176,41 +176,35 @@ class CashoutMirror
         // A gap alongside charges that don't match it is the one case still
         // refused — two contradictory accounts of the same money, where any
         // split would state a number nobody claimed.
+        // ─── ONE RULE, EVERY SHAPE ──────────────────────────────────────────
+        // Earlier versions branched on whether the collection was recorded and
+        // whether the declared charges reconciled with it, and refused to split
+        // anything that did not. That refusal is what kept coming back as
+        // "the charges aren't showing": a settlement whose figures disagree is
+        // exactly the one a vendor most wants itemised, and refusing to post it
+        // hid the disagreement instead of surfacing it.
+        //
+        // So nothing is refused now. The gross is whatever is largest of the
+        // recorded collection and what the payment plus the declared charges
+        // implies — the two ways of knowing what was collected, taking the one
+        // that accounts for more money. Declared charges post as themselves;
+        // anything still missing between gross and the payment posts as an
+        // unitemised deduction, named so it reads as something to query.
+        //
+        // The invariant that matters holds in every case: income minus the
+        // charge legs equals what actually arrived.
         $declared = $this->chargesOn($cashout);
         $recorded = round((float) $cashout->collection_amount, 2);
         $net = abs($amount);
 
-        if ($recorded > 0.01) {
-            // The collection is on the row, so the charges have to explain the
-            // difference between it and what was paid.
-            $gap = round($recorded - $net, 2);
-            $itemised = abs($gap - $declared) < 0.01;
-            $unexplained = $declared < 0.01 && $gap > 0.01;
-            $gross = $recorded;
-            $charges = $itemised ? $declared : ($unexplained ? $gap : 0.0);
-        } else {
-            // ─── NO COLLECTION FIGURE ON THE ROW ────────────────────────────
-            // `collection_amount` is optional and often left blank: the COD
-            // Cashout page's own "Total COD Payment" is `total_cod_payment`,
-            // so an operator filling what that screen shows never touches it.
-            //
-            // Requiring it meant the commonest shape — payment and charges
-            // recorded, collection blank — posted income and no expense at
-            // all, which is precisely the "charges aren't coming through"
-            // report. The collection is not a guess here: the courier says it
-            // kept 470 and paid 8,930, so it collected 9,400. That is
-            // arithmetic on their own declared figures, not an inference about
-            // money nobody accounted for.
-            $itemised = $declared > 0.01;
-            $unexplained = false;
-            $gross = round($net + $declared, 2);
-            $charges = $itemised ? $declared : 0.0;
-        }
+        $gross = round(max($recorded, $net + $declared), 2);
+        $unitemised = round($gross - $net - $declared, 2);
 
-        $split = $itemised || $unexplained;
+        $charges = round($declared + max($unitemised, 0.0), 2);
+        $split = $charges > 0.01;
 
         if ($split) {
-            $this->postExpense($company, $cashout, $config, $charges, $reference, $mode, $itemised);
+            $this->postExpense($company, $cashout, $config, $declared, max($unitemised, 0.0), $reference, $mode);
         } else {
             // A previous save may have split; don't leave the expense behind.
             $this->withdrawChargeLegs($company->id, $reference);
@@ -503,10 +497,10 @@ class CashoutMirror
         Company $company,
         CodCashout $cashout,
         ?DmsSyncConfig $config,
-        float $charges,
+        float $declared,
+        float $unitemised,
         string $reference,
         string $mode,
-        bool $itemised = true,
     ): int {
         $status = $mode === self::MODE_AUTO_APPROVE ? 'approved' : 'pending';
         $written = 0;
@@ -521,9 +515,11 @@ class CashoutMirror
         // genuinely only one number to place.
         $fallback = $config?->charge_category_id;
 
-        $legs = $itemised
-            ? $this->itemisedLegs($cashout)
-            : ['unitemised' => ['Courier deduction (not itemised)', round($charges, 2)]];
+        // Every declared charge as itself, plus whatever is left unaccounted
+        // for. Both kinds coexist: a settlement can declare a commission and
+        // still be short by an amount nobody has explained.
+        $legs = $this->itemisedLegs($cashout);
+        $legs['unitemised'] = ['Courier deduction (not itemised)', round($unitemised, 2)];
 
         foreach ($legs as $suffix => [$label, $amount]) {
             if ($amount < 0.01) {
@@ -550,9 +546,9 @@ class CashoutMirror
                 [
                     'type' => 'expense',
                     'amount' => $amount,
-                    'category_id' => $itemised
-                        ? $this->chargeCategoryId($company, $label)
-                        : ($fallback ?: $this->chargeCategoryId($company, $label)),
+                    'category_id' => $suffix === 'unitemised'
+                        ? ($fallback ?: $this->chargeCategoryId($company, $label))
+                        : $this->chargeCategoryId($company, $label),
                     'particulars' => "{$label} · {$cashout->vendor_name}"
                         .($cashout->reference_no ? " · {$cashout->reference_no}" : ''),
                     'date' => $cashout->date,
@@ -566,22 +562,9 @@ class CashoutMirror
             $written++;
         }
 
-        // Every other shape this cashout may have been posted in previously
-        // goes, or the books carry the same charge twice. The lumped
-        // `:charges` row predates the legs and is the one that actually bit:
-        // replaying doubled every portal's expenses because the new legs were
-        // added beside it rather than replacing it.
+        // The lumped row predates the legs. Left behind it doubles the charge,
+        // which is exactly what a replay did the first time.
         $this->withdrawTransaction($company->id, "{$reference}:charges");
-        $this->withdrawTransaction(
-            $company->id,
-            $itemised ? "{$reference}:charges:unitemised" : "{$reference}:charges:none",
-        );
-
-        if (! $itemised) {
-            foreach (array_column(self::CHARGE_LINES, 1) as $suffix) {
-                $this->withdrawTransaction($company->id, "{$reference}:charges:{$suffix}");
-            }
-        }
 
         return $written;
     }
