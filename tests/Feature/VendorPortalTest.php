@@ -327,6 +327,66 @@ class VendorPortalTest extends TestCase
         $this->assertEqualsWithDelta(700, $pl['income']['cod_charges'], 0.01);
     }
 
+    /**
+     * The mirror runs on save, so the split only ever reached cashouts settled
+     * after it shipped. Every settlement already in the books kept its single
+     * uncategorised entry — which is exactly the part a vendor looks at.
+     */
+    public function test_the_migration_splits_cashouts_settled_before_it_shipped(): void
+    {
+        $portal = $this->provision();
+        $cashout = $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
+        ]);
+
+        // Wind the portal back to the single-figure form the old mirror wrote.
+        \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->delete();
+        \App\Models\Transaction::create([
+            'company_id' => $portal->id,
+            'reference_no' => "courier_cashout:{$cashout->id}",
+            'type' => 'income', 'amount' => 9300, 'date' => $cashout->date,
+            'particulars' => 'COD received from courier', 'payment_method' => 'bank',
+            'created_by_id' => $portal->created_by_id, 'source' => 'courier_cashout',
+            'status' => 'pending',
+        ]);
+
+        (require database_path('migrations/2026_08_22_000002_resplit_mirrored_vendor_cashouts.php'))->up();
+
+        $rows = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get()->keyBy('type');
+
+        $this->assertEqualsWithDelta(10000, $rows['income']->amount, 0.01);
+        $this->assertEqualsWithDelta(700, $rows['expense']->amount, 0.01);
+    }
+
+    /** Once approved the entry is the vendor's record, not ours to rewrite. */
+    public function test_the_migration_leaves_an_approved_entry_alone(): void
+    {
+        $portal = $this->provision();
+        $cashout = $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
+        ]);
+
+        \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->delete();
+        \App\Models\Transaction::create([
+            'company_id' => $portal->id,
+            'reference_no' => "courier_cashout:{$cashout->id}",
+            'type' => 'income', 'amount' => 9300, 'date' => $cashout->date,
+            'particulars' => 'COD received from courier', 'payment_method' => 'bank',
+            'created_by_id' => $portal->created_by_id, 'source' => 'courier_cashout',
+            'status' => 'approved',
+        ]);
+
+        (require database_path('migrations/2026_08_22_000002_resplit_mirrored_vendor_cashouts.php'))->up();
+
+        $income = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('type', 'income')->sole();
+
+        $this->assertEqualsWithDelta(9300, $income->amount, 0.01, 'An approved receipt is theirs.');
+    }
+
     /** A completed cashout on the courier's side, which the observer mirrors. */
     private function completedCashout(array $overrides = []): CodCashout
     {
