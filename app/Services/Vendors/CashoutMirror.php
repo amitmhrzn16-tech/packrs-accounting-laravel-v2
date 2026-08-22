@@ -2,6 +2,7 @@
 
 namespace App\Services\Vendors;
 
+use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\DmsSyncConfig;
@@ -37,6 +38,26 @@ class CashoutMirror
     public const MODE_NOTIFY = 'notify';
 
     public const MODES = [self::MODE_PENDING, self::MODE_AUTO_APPROVE, self::MODE_NOTIFY];
+
+    /**
+     * The charge columns, as the vendor's own cost lines.
+     *
+     * Posted one leg each rather than a single lumped "delivery charges": the
+     * P&L groups by category, so one bucket makes the whole courier cost a
+     * single opaque number the vendor cannot question. Split, they can see they
+     * paid more in banking charges than commission — which is the kind of thing
+     * worth renegotiating.
+     *
+     * column => [category name in the vendor's books, reference suffix]
+     */
+    public const CHARGE_LINES = [
+        'commission' => ['Courier Commission', 'commission'],
+        'inside_valley_charges' => ['Inside Valley Delivery', 'inside_valley'],
+        'outside_valley_charges' => ['Outside Valley Delivery', 'outside_valley'],
+        'banking_charges' => ['Banking Charges', 'banking'],
+        'cancellation_charges' => ['Cancellation Charges', 'cancellation'],
+        'additional_charges' => ['Other Courier Charges', 'additional'],
+    ];
 
     /**
      * Guards against a mirror mirroring itself.
@@ -102,7 +123,7 @@ class CashoutMirror
         // The cashout copy above still shows the vendor the payment arrived.
         if ($this->alreadyBooksCodAsSales($company->id)) {
             $this->withdrawTransaction($company->id, $reference);
-            $this->withdrawTransaction($company->id, $reference.':charges');
+            $this->withdrawChargeLegs($company->id, $reference);
 
             return null;
         }
@@ -168,7 +189,7 @@ class CashoutMirror
             $this->postExpense($company, $cashout, $config, $charges, $reference, $mode, $itemised);
         } else {
             // A previous save may have split; don't leave the expense behind.
-            $this->withdrawTransaction($company->id, $reference.':charges');
+            $this->withdrawChargeLegs($company->id, $reference);
         }
 
         return Transaction::updateOrCreate(
@@ -325,8 +346,8 @@ class CashoutMirror
             return [
                 'mirrored' => false,
                 'portal' => $portal,
-                'reason' => 'That portal posts its own COD sales, so the payment settles a receivable '
-                    .'rather than being income again.',
+                'reason' => 'That portal has posted its own COD sales, so this payment settles a '
+                    .'receivable rather than being income again.',
             ];
         }
 
@@ -355,6 +376,26 @@ class CashoutMirror
         return ['mirrored' => true, 'portal' => $portal, 'reason' => 'Posted.'];
     }
 
+    /**
+     * Take back every charge leg of one cashout.
+     *
+     * The legs are separate rows now, so the single `:charges` reference the
+     * old shape used no longer finds them — and a stale leg left behind is an
+     * expense in the vendor's books for money nobody kept.
+     */
+    private function withdrawChargeLegs(string $companyId, string $reference): void
+    {
+        $suffixes = array_column(self::CHARGE_LINES, 1);
+        $suffixes[] = 'unitemised';
+
+        foreach ($suffixes as $suffix) {
+            $this->withdrawTransaction($companyId, "{$reference}:charges:{$suffix}");
+        }
+
+        // The pre-split shape, for books written before the legs existed.
+        $this->withdrawTransaction($companyId, "{$reference}:charges");
+    }
+
     /** Everything the courier kept out of the collection. */
     private function chargesOn(CodCashout $cashout): float
     {
@@ -370,11 +411,17 @@ class CashoutMirror
     }
 
     /**
-     * The courier's charges, as the vendor's expense.
+     * The courier's charges, as the vendor's own cost lines.
      *
-     * Keyed on its own reference so it updates in place beside the income
-     * rather than accumulating, and so it can be withdrawn on its own if a
-     * later edit makes the cashout stop reconciling.
+     * One entry per charge that is actually non-zero, each keyed on its own
+     * reference so it updates in place, and each in its own category so the
+     * P&L breaks the courier cost down instead of showing one opaque figure.
+     *
+     * When the charges were never itemised there is only the gap to post, and
+     * it says so — a short payment must still read as something to query rather
+     * than a fee the vendor agreed to.
+     *
+     * @return int legs written
      */
     private function postExpense(
         Company $company,
@@ -384,46 +431,113 @@ class CashoutMirror
         string $reference,
         string $mode,
         bool $itemised = true,
-    ): ?Transaction {
-        $chargeReference = $reference.':charges';
+    ): int {
+        $status = $mode === self::MODE_AUTO_APPROVE ? 'approved' : 'pending';
+        $written = 0;
 
-        if ($charges < 0.01) {
-            $this->withdrawTransaction($company->id, $chargeReference);
+        // The vendor's chosen account is the fallback, not the override.
+        //
+        // Sending every leg to it would collapse the breakdown back into one
+        // figure, which is the thing the split exists to prevent — a vendor
+        // cannot see they pay more in banking charges than commission if both
+        // land in "Courier charges". Each itemised kind gets its own category;
+        // the chosen account catches the unitemised case, where there is
+        // genuinely only one number to place.
+        $fallback = $config?->charge_category_id;
 
-            return null;
+        $legs = $itemised
+            ? $this->itemisedLegs($cashout)
+            : ['unitemised' => ['Courier deduction (not itemised)', round($charges, 2)]];
+
+        foreach ($legs as $suffix => [$label, $amount]) {
+            if ($amount < 0.01) {
+                $this->withdrawTransaction($company->id, "{$reference}:charges:{$suffix}");
+
+                continue;
+            }
+
+            $legReference = "{$reference}:charges:{$suffix}";
+            $existing = Transaction::where('company_id', $company->id)
+                ->where('reference_no', $legReference)
+                ->first();
+
+            // Same rule as the income beside it: once the vendor has approved
+            // it, the courier editing its own record must not rewrite it.
+            if ($existing && $existing->status === 'approved' && $mode !== self::MODE_AUTO_APPROVE) {
+                $written++;
+
+                continue;
+            }
+
+            Transaction::updateOrCreate(
+                ['company_id' => $company->id, 'reference_no' => $legReference],
+                [
+                    'type' => 'expense',
+                    'amount' => $amount,
+                    'category_id' => $itemised
+                        ? $this->chargeCategoryId($company, $label)
+                        : ($fallback ?: $this->chargeCategoryId($company, $label)),
+                    'particulars' => "{$label} · {$cashout->vendor_name}"
+                        .($cashout->reference_no ? " · {$cashout->reference_no}" : ''),
+                    'date' => $cashout->date,
+                    'payment_method' => $cashout->payment_method ?: 'bank',
+                    'created_by_id' => $company->created_by_id,
+                    'source' => 'courier_cashout',
+                    'status' => $status,
+                ],
+            );
+
+            $written++;
         }
 
-        $existing = Transaction::where('company_id', $company->id)
-            ->where('reference_no', $chargeReference)
-            ->first();
-
-        // Same rule as the income side: once the vendor has approved it, the
-        // courier editing its own record must not rewrite the vendor's books.
-        if ($existing && $existing->status === 'approved' && $mode !== self::MODE_AUTO_APPROVE) {
-            return $existing;
-        }
-
-        return Transaction::updateOrCreate(
-            ['company_id' => $company->id, 'reference_no' => $chargeReference],
-            [
-                'type' => 'expense',
-                'amount' => $charges,
-                // Falls back to the income category only so a half-configured
-                // portal still posts something traceable rather than dropping
-                // the expense on the floor.
-                'category_id' => $config?->charge_category_id ?: $config?->cod_category_id,
-                'particulars' => ($itemised
-                        ? 'Courier delivery charges'
-                        : 'Courier deduction (not itemised)')
-                    ." · {$cashout->vendor_name}"
-                    .($cashout->reference_no ? " · {$cashout->reference_no}" : ''),
-                'date' => $cashout->date,
-                'payment_method' => $cashout->payment_method ?: 'bank',
-                'created_by_id' => $company->created_by_id,
-                'source' => 'courier_cashout',
-                'status' => $mode === self::MODE_AUTO_APPROVE ? 'approved' : 'pending',
-            ],
+        // Every other shape this cashout may have been posted in previously
+        // goes, or the books carry the same charge twice. The lumped
+        // `:charges` row predates the legs and is the one that actually bit:
+        // replaying doubled every portal's expenses because the new legs were
+        // added beside it rather than replacing it.
+        $this->withdrawTransaction($company->id, "{$reference}:charges");
+        $this->withdrawTransaction(
+            $company->id,
+            $itemised ? "{$reference}:charges:unitemised" : "{$reference}:charges:none",
         );
+
+        if (! $itemised) {
+            foreach (array_column(self::CHARGE_LINES, 1) as $suffix) {
+                $this->withdrawTransaction($company->id, "{$reference}:charges:{$suffix}");
+            }
+        }
+
+        return $written;
+    }
+
+    /**
+     * The non-zero charge columns, labelled.
+     *
+     * @return array<string, array{0: string, 1: float}> suffix => [label, amount]
+     */
+    private function itemisedLegs(CodCashout $cashout): array
+    {
+        $legs = [];
+
+        foreach (self::CHARGE_LINES as $column => [$label, $suffix]) {
+            $legs[$suffix] = [$label, round((float) $cashout->{$column}, 2)];
+        }
+
+        return $legs;
+    }
+
+    /**
+     * The vendor's own expense category for one kind of courier charge.
+     *
+     * Created on first use rather than seeded: a portal only needs the lines it
+     * is actually charged, and six empty categories on every new shop would be
+     * six things to tidy up.
+     */
+    private function chargeCategoryId(Company $company, string $name): ?string
+    {
+        return Category::withoutGlobalScopes()->firstOrCreate(
+            ['company_id' => $company->id, 'name' => $name, 'type' => 'expense'],
+        )->id;
     }
 
     /**
@@ -435,9 +549,28 @@ class CashoutMirror
     {
         $config = DmsSyncConfig::where('company_id', $companyId)->first();
 
-        return $config
-            && $config->post_transactions
-            && $config->isVendorSide();
+        if (! $config || ! $config->post_transactions || ! $config->isVendorSide()) {
+            return false;
+        }
+
+        // ─── THE FLAG IS AN INTENTION; THIS IS THE FACT ─────────────────────
+        // `post_transactions` says the portal books its own COD sales when a
+        // parcel is delivered. Only `postVendorTrade` does that, and only from
+        // inside the portal's own DMS sync — which needs the vendor's own DMS
+        // credential. A shop that never gets one posts nothing, ever.
+        //
+        // Trusting the flag alone then produced the worst outcome available:
+        // the sales pipeline posted nothing because it never ran, and this
+        // refused to post because it assumed the pipeline had. Zero income and
+        // zero expenses on a company with real settled money.
+        //
+        // So the question is not "is it configured to post its own sales" but
+        // "has it ever actually posted one". If it has, the cashout settles a
+        // receivable those sales created and must not be income again. If it
+        // has not, this settlement is the only record the money exists.
+        return Transaction::where('company_id', $companyId)
+            ->where('reference_no', 'like', 'dms_sales:%')
+            ->exists();
     }
 
     /**
@@ -530,9 +663,9 @@ class CashoutMirror
     private function withdraw(string $companyId, string $reference): void
     {
         $this->withdrawTransaction($companyId, $reference);
-        // The expense only ever described charges taken out of a payment the
-        // courier has now unmade, so it goes with the income.
-        $this->withdrawTransaction($companyId, $reference.':charges');
+        // The expenses only ever described charges taken out of a payment the
+        // courier has now unmade, so they go with the income.
+        $this->withdrawChargeLegs($companyId, $reference);
 
         // The settlement copy goes with it — it only ever described a payment
         // the courier has now unmade.
