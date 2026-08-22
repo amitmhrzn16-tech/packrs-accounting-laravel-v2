@@ -247,26 +247,6 @@ class VendorPortalTest extends TestCase
         $this->assertEqualsWithDelta(9300, $rows['income']->amount - $rows['expense']->amount, 0.01);
     }
 
-    /**
-     * Splitting figures that do not add up would state revenue the vendor never
-     * earned. A coarse entry beats a wrong one.
-     */
-    public function test_a_cashout_that_does_not_reconcile_stays_a_single_net_entry(): void
-    {
-        $portal = $this->provision();
-
-        // 10000 collected, 700 declared, but only 8000 paid over: 1300 nobody
-        // has explained.
-        $this->completedCashout(['collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 8000]);
-
-        $rows = \App\Models\Transaction::withoutGlobalScopes()
-            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
-
-        $this->assertCount(1, $rows);
-        $this->assertSame('income', $rows[0]->type);
-        $this->assertEqualsWithDelta(8000, $rows[0]->amount, 0.01);
-    }
-
     public function test_a_cashout_with_no_charges_posts_income_only(): void
     {
         $portal = $this->provision();
@@ -503,6 +483,67 @@ class VendorPortalTest extends TestCase
         $this->actingAs($onlooker)
             ->postJson("/api/companies/{$portal->id}/payment-methods", ['key' => 'x', 'label' => 'X'])
             ->assertForbidden();
+    }
+
+    /**
+     * The shape most settlements actually take: a collection, a smaller
+     * payment, and nothing filled in between. From the vendor's side that gap
+     * is unambiguously money collected on their behalf that never arrived — a
+     * cost — whether or not anybody typed it into a commission field.
+     */
+    public function test_an_unitemised_deduction_still_posts_as_the_vendors_cost(): void
+    {
+        $portal = $this->provision();
+
+        $this->completedCashout([
+            'collection_amount' => 25000,
+            'total_cod_payment' => 23500,
+            // No commission, no charge columns — exactly as it comes in.
+        ]);
+
+        $rows = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get()->keyBy('type');
+
+        $this->assertEqualsWithDelta(25000, $rows['income']->amount, 0.01);
+        $this->assertEqualsWithDelta(1500, $rows['expense']->amount, 0.01);
+        // Named so a short payment still reads as something to query rather
+        // than a fee the vendor agreed to.
+        $this->assertStringContainsString('not itemised', $rows['expense']->particulars);
+    }
+
+    public function test_an_itemised_deduction_is_named_as_delivery_charges(): void
+    {
+        $portal = $this->provision();
+
+        $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
+        ]);
+
+        $expense = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('type', 'expense')->sole();
+
+        $this->assertStringContainsString('delivery charges', $expense->particulars);
+    }
+
+    /**
+     * Charges that don't match the gap are two contradictory accounts of the
+     * same money. Any split would state a number nobody claimed.
+     */
+    public function test_charges_that_contradict_the_gap_are_still_refused(): void
+    {
+        $portal = $this->provision();
+
+        // 10,000 collected, 700 declared, 8,000 paid: 1,300 unaccounted for
+        // *on top of* a declared fee.
+        $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 8000,
+        ]);
+
+        $rows = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
+
+        $this->assertCount(1, $rows);
+        $this->assertEqualsWithDelta(8000, $rows[0]->amount, 0.01);
     }
 
     /** A completed cashout on the courier's side, which the observer mirrors. */
@@ -893,7 +934,18 @@ class VendorPortalTest extends TestCase
             'created_by' => $this->admin->id,
         ]);
 
-        $this->assertSame('23500.00', Transaction::where('company_id', $portal->id)->value('amount'));
+        $rows = Transaction::where('company_id', $portal->id)->get()->keyBy('type');
+
+        // The money arriving is still the whole point; it now reads as the
+        // sale it was, less what the courier kept out of it.
+        $this->assertEqualsWithDelta(25000, $rows['income']->amount, 0.01);
+        $this->assertEqualsWithDelta(1500, $rows['expense']->amount, 0.01);
+        $this->assertEqualsWithDelta(
+            23500,
+            $rows['income']->amount - $rows['expense']->amount,
+            0.01,
+            'Whatever the shape, it has to net to what actually arrived.',
+        );
     }
 
     public function test_the_vendor_can_choose_auto_approval(): void

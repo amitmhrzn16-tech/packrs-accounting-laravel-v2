@@ -133,17 +133,39 @@ class CashoutMirror
         // of getting the goods there. Netting them states revenue at what was
         // left after somebody else's fee.
         //
-        // So where the cashout reconciles, it lands as two entries — gross in,
-        // charges out — which nets to the same money and reads as a real P&L.
-        // Where it doesn't reconcile it stays a single net entry: splitting
-        // figures that don't add up would state revenue the vendor never
-        // earned, and a wrong split is worse than a coarse one.
-        $charges = $this->chargesOn($cashout);
+        // So where the collection is known it lands as two entries — gross in,
+        // whatever the courier kept out — which nets to the same money and
+        // reads as a real P&L.
+        //
+        // ─── WHEN THE CHARGES AREN'T ITEMISED ───────────────────────────────
+        // Requiring the charge columns to add up exactly left out the shape
+        // most settlements actually take: a collection and a smaller payment,
+        // with nothing filled in between. 25,000 collected and 23,500 paid is
+        // 1,500 the courier kept, whether or not anybody typed it into a
+        // commission field — and from the vendor's side that is unambiguously
+        // money collected on their behalf that never arrived, which is a cost.
+        // Refusing to post it left them with one netted figure and no way to
+        // see what they were charged, which is the thing they asked to see.
+        //
+        // The label carries the difference: an itemised deduction is named as
+        // delivery charges, an unexplained one says so, so a short payment
+        // still reads as something to query rather than a fee they agreed to.
+        //
+        // A gap alongside charges that don't match it is the one case still
+        // refused — two contradictory accounts of the same money, where any
+        // split would state a number nobody claimed.
+        $declared = $this->chargesOn($cashout);
         $gross = round((float) $cashout->collection_amount, 2);
-        $split = $gross > 0.01 && abs($gross - $charges - abs($amount)) < 0.01;
+        $gap = round($gross - abs($amount), 2);
+
+        $itemised = $gross > 0.01 && abs($gap - $declared) < 0.01;
+        $unexplained = $gross > 0.01 && $declared < 0.01 && $gap > 0.01;
+
+        $charges = $itemised ? $declared : ($unexplained ? $gap : 0.0);
+        $split = $itemised || $unexplained;
 
         if ($split) {
-            $this->postExpense($company, $cashout, $config, $charges, $reference, $mode);
+            $this->postExpense($company, $cashout, $config, $charges, $reference, $mode, $itemised);
         } else {
             // A previous save may have split; don't leave the expense behind.
             $this->withdrawTransaction($company->id, $reference.':charges');
@@ -265,6 +287,7 @@ class CashoutMirror
         float $charges,
         string $reference,
         string $mode,
+        bool $itemised = true,
     ): ?Transaction {
         $chargeReference = $reference.':charges';
 
@@ -293,7 +316,10 @@ class CashoutMirror
                 // portal still posts something traceable rather than dropping
                 // the expense on the floor.
                 'category_id' => $config?->charge_category_id ?: $config?->cod_category_id,
-                'particulars' => "Courier delivery charges · {$cashout->vendor_name}"
+                'particulars' => ($itemised
+                        ? 'Courier delivery charges'
+                        : 'Courier deduction (not itemised)')
+                    ." · {$cashout->vendor_name}"
                     .($cashout->reference_no ? " · {$cashout->reference_no}" : ''),
                 'date' => $cashout->date,
                 'payment_method' => $cashout->payment_method ?: 'bank',
