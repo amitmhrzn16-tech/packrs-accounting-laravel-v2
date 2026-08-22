@@ -25,6 +25,7 @@ import {
 } from 'recharts';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -158,6 +159,7 @@ function quickRange(
 
 export default function ReportsPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
   const [data, setData] = useState<ReportData | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [salary, setSalary] = useState<SalaryPayment[]>([]);
@@ -168,8 +170,12 @@ export default function ReportsPage() {
   const [endDate, setEndDate] = useState(today());
 
   useEffect(() => {
+    // `can()` is false until the grants land, so loading before then would
+    // decide the company has no payroll before anyone had said.
+    if (featuresLoading) return;
     loadAll();
-  }, [companyId, startDate, endDate]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId, startDate, endDate, featuresLoading]);
 
   async function loadAll() {
     try {
@@ -179,9 +185,12 @@ export default function ReportsPage() {
           params: { start_date: startDate, end_date: endDate },
         }),
         fetchAllPages<any>(`/companies/${companyId}/transactions`, { start_date: startDate, end_date: endDate }),
-        fetchAllPages<any>(`/companies/${companyId}/salary-payments`),
-        fetchAllPages<any>(`/companies/${companyId}/advance-payments`),
-        fetchAllPages<any>(`/companies/${companyId}/daily-cash`),
+        // Payroll and rider cash belong to the courier's operation. A vendor
+        // portal has these switched off, and `allSettled` turned each one into
+        // a silent 404 on every load rather than a visible failure.
+        can('salary', 'view') ? fetchAllPages<any>(`/companies/${companyId}/salary-payments`) : Promise.resolve([]),
+        can('advances', 'view') ? fetchAllPages<any>(`/companies/${companyId}/advance-payments`) : Promise.resolve([]),
+        can('daily_cash', 'view') ? fetchAllPages<any>(`/companies/${companyId}/daily-cash`) : Promise.resolve([]),
       ]);
 
       if (results[0].status === 'fulfilled') {

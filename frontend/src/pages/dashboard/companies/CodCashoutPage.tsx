@@ -10,6 +10,7 @@ import { StatCard } from '@/components/dashboard/StatCard';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Combobox } from '@/components/ui/combobox';
 import { usePaymentMethods } from '@/hooks/usePaymentMethods';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -119,6 +120,7 @@ const ASK_SERVER = '';
 export default function CodCashoutPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { labelFor: pmLabel } = usePaymentMethods(companyId);
+  const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
   const [cashouts, setCashouts] = useState<CodCashout[]>([]);
   const [calendarDate, setCalendarDate] = useState<string>(ASK_SERVER);
   const [isVendorPortal, setIsVendorPortal] = useState(false);
@@ -153,9 +155,12 @@ export default function CodCashoutPage() {
   }, [companyId, calendarDate]);
 
   useEffect(() => {
+    // Wait for the grants: `can()` is false while they're in flight, so loading
+    // now would decide "no staff module" before anyone had said.
+    if (featuresLoading) return;
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId, vendorFilter, staffFilter, startDate, endDate, statusFilter, paymentMethodFilter]);
+  }, [companyId, vendorFilter, staffFilter, startDate, endDate, statusFilter, paymentMethodFilter, featuresLoading]);
 
   useEffect(() => {
     setPage(1);
@@ -218,7 +223,13 @@ export default function CodCashoutPage() {
       // Vendor list still loads unfiltered for the form dropdown + filter dropdown.
       const [allVendors, allStaff, allCashouts] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/vendors`).catch(() => [] as any[]),
-        fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[]),
+        // Riders are the courier's. A vendor portal has the module switched
+        // off, so asking for them is a guaranteed 404 in their console every
+        // time the page loads — the catch swallowed it, which is why it went
+        // unnoticed rather than being harmless.
+        can('staff', 'view')
+          ? fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
         fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, params).catch(
           () => [] as any[],
         ),
@@ -850,7 +861,7 @@ export default function CodCashoutPage() {
                               approveUrl={`/companies/${companyId}/cod-cashouts/${c.id}/approve`}
                               rejectUrl={`/companies/${companyId}/cod-cashouts/${c.id}/reject`}
                               onChanged={loadData}
-                              onEdit={() => openEdit(c)}
+                              onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                               details={[
                                 { label: 'Vendor', value: c.vendor_name },
                                 { label: 'Rider', value: c.staff?.name || '—' },
@@ -863,6 +874,7 @@ export default function CodCashoutPage() {
                                 { label: 'Description', value: c.description || '—' },
                               ]}
                             />
+                            {!isVendorPortal && (
                             <Button
                               size="sm"
                               variant="ghost"
@@ -871,6 +883,7 @@ export default function CodCashoutPage() {
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -955,7 +968,7 @@ export default function CodCashoutPage() {
                         approveUrl={`/companies/${companyId}/cod-cashouts/${c.id}/approve`}
                         rejectUrl={`/companies/${companyId}/cod-cashouts/${c.id}/reject`}
                         onChanged={loadData}
-                        onEdit={() => openEdit(c)}
+                        onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                         details={[
                           { label: 'Vendor', value: c.vendor_name },
                           { label: 'Rider', value: c.staff?.name || '—' },
@@ -968,14 +981,16 @@ export default function CodCashoutPage() {
                           { label: 'Description', value: c.description || '—' },
                         ]}
                       />
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="text-red-600 hover:text-red-700"
-                        onClick={() => confirmDelete({ id: c.id, label: `${c.vendor_name} — ${formatCurrency(Number(c.cashout_amount ?? 0))}` })}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      {!isVendorPortal && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-red-600 hover:text-red-700"
+                          onClick={() => confirmDelete({ id: c.id, label: `${c.vendor_name} — ${formatCurrency(Number(c.cashout_amount ?? 0))}` })}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
                     </div>
                   </div>
                 );
