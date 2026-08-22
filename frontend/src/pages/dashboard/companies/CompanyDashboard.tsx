@@ -143,13 +143,17 @@ const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'
  */
 const SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300'];
 
-/** Axis and bar-end labels: full precision belongs in the tooltip, not the axis. */
-function compactAmount(v: number): string {
-  const abs = Math.abs(v);
-  if (abs >= 10_000_000) return `${(v / 10_000_000).toFixed(1)}Cr`;
-  if (abs >= 100_000) return `${(v / 100_000).toFixed(1)}L`;
-  if (abs >= 1_000) return `${Math.round(v / 1_000)}k`;
-  return String(Math.round(v));
+/** Axis and bar-end labels. */
+function exactAmount(v: number): string {
+  // Grouped and unrounded, without the currency symbol: an axis tick or a
+  // bar-end label repeats dozens of times, and the symbol is already on every
+  // figure the chart sits beside.
+  //
+  // This used to shorten to "58.4L". On a chart that is a readable scale; on
+  // this one it was also the number people read off the bar, and 58.4L is any
+  // value across a 50,000 range — so two bars differing by more than most
+  // entries in the ledger drew the same label.
+  return Math.round(v).toLocaleString('en-IN');
 }
 
 function categoryName(c: Transaction['category']): string {
@@ -886,13 +890,13 @@ export default function CompanyDashboard() {
                 <BarChart
                   data={topExpenseCategories}
                   layout="vertical"
-                  margin={{ top: 4, right: 56, bottom: 4, left: 8 }}
+                  margin={{ top: 4, right: 104, bottom: 4, left: 8 }}
                   barCategoryGap={6}
                 >
                   <CartesianGrid horizontal={false} stroke="currentColor" className="text-muted-foreground/15" />
                   <XAxis
                     type="number"
-                    tickFormatter={(v) => compactAmount(Number(v))}
+                    tickFormatter={(v) => exactAmount(Number(v))}
                     tick={{ fontSize: 11 }}
                     stroke="currentColor"
                     className="text-muted-foreground"
@@ -917,7 +921,7 @@ export default function CompanyDashboard() {
                       position="right"
                       fontSize={11}
                       className="fill-muted-foreground"
-                      formatter={(v: any) => compactAmount(Number(v))}
+                      formatter={(v: any) => exactAmount(Number(v))}
                     />
                   </Bar>
                 </BarChart>
