@@ -110,20 +110,46 @@ class User extends Authenticatable
     }
 
     /**
-     * Only super_admin, company_admin, and accountant can approve entries
-     * (income, expense, daily cash, cod cashout).
+     * Who may approve entries (income, expense, daily cash, cod cashout).
+     *
+     * Asked of the company being approved in, not of the install. The global
+     * `users.role` says what somebody is outside any company, and a vendor's
+     * portal login is deliberately `viewer` there — outside their own portal a
+     * vendor is nobody — while being `company_admin` on the CompanyUser row for
+     * the portal they run.
+     *
+     * Reading the global role refused them the approval of their own income and
+     * expenses, in their own books, with the message that only admins and
+     * accountants may do it — which they are, of that company.
      */
-    public function canApprove(): bool
+    public function canApprove(?string $companyId = null): bool
     {
-        return in_array($this->role, ['super_admin', 'company_admin', 'accountant']);
+        if ($this->role === 'super_admin') {
+            return true;
+        }
+
+        // No company in hand: fall back to the global role, which is the most
+        // the caller has told us. Every current caller passes one.
+        $role = $companyId === null ? $this->role : $this->companyRole($companyId);
+
+        return in_array($role, ['company_admin', 'accountant'], true);
     }
 
     /**
-     * Advances require admin sign-off — only super_admin and company_admin.
+     * Advances require admin sign-off — company_admin only, no accountant.
+     *
+     * Same scoping as canApprove(): the question is who administers this
+     * company, not who they are elsewhere.
      */
-    public function canApproveAdvances(): bool
+    public function canApproveAdvances(?string $companyId = null): bool
     {
-        return in_array($this->role, ['super_admin', 'company_admin']);
+        if ($this->role === 'super_admin') {
+            return true;
+        }
+
+        $role = $companyId === null ? $this->role : $this->companyRole($companyId);
+
+        return $role === 'company_admin';
     }
 
     public function hasCompanyAccess(string $companyId): bool

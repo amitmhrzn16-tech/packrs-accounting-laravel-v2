@@ -96,7 +96,7 @@ class AdvancePaymentController extends Controller
         $overCap = $projected > self::OUTSTANDING_CAP_PER_STAFF;
 
         if ($overCap) {
-            if (!$overrideRequested || !$request->user()->canApproveAdvances()) {
+            if (!$overrideRequested || !$request->user()->canApproveAdvances($companyId)) {
                 return response()->json([
                     'message' => sprintf(
                         'Outstanding advance for this staff would reach %s, which exceeds the %s limit. Admin approval is required.',
@@ -222,7 +222,7 @@ class AdvancePaymentController extends Controller
         if (!$request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApproveAdvances()) {
+        if (!$request->user()->canApproveAdvances($companyId)) {
             return response()->json(['message' => 'Only company admins can approve advances'], 403);
         }
         $advance = AdvancePayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
@@ -245,7 +245,7 @@ class AdvancePaymentController extends Controller
         if (!$request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApproveAdvances()) {
+        if (!$request->user()->canApproveAdvances($companyId)) {
             return response()->json(['message' => 'Only company admins can reject advances'], 403);
         }
         $advance = AdvancePayment::where('company_id', $companyId)->with('staff')->findOrFail($id);

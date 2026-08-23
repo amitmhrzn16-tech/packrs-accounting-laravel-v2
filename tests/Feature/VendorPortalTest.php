@@ -973,6 +973,65 @@ class VendorPortalTest extends TestCase
         $this->assertEqualsWithDelta(0, $pl['expense']['total'], 0.01);
     }
 
+    /**
+     * A vendor approving their own pending income and expenses.
+     *
+     * The guard asked the global `users.role`, where a portal login is
+     * deliberately `viewer` — so the person who runs those books was told only
+     * admins and accountants may approve them, which they are, of that company.
+     */
+    public function test_a_vendor_can_approve_their_own_pending_entries(): void
+    {
+        $portal = $this->provision('retail', ['ar']);
+
+        $user = app(\App\Services\Vendors\VendorPortalService::class)
+            ->grantAccess($this->vendor->fresh(), 'approver@example.test', 'ShopPass!234')['user'];
+
+        // Globally nobody; the admin of their own portal.
+        $this->assertSame('viewer', $user->role);
+        $this->assertSame('company_admin', $user->companyRole($portal->id));
+
+        foreach (['income', 'expense'] as $type) {
+            $entry = \App\Models\Transaction::create([
+                'company_id' => $portal->id, 'type' => $type, 'amount' => 250,
+                'date' => now()->toDateString(), 'particulars' => "Pending {$type}",
+                'payment_method' => 'cash', 'created_by_id' => $portal->created_by_id,
+                'status' => 'pending',
+            ]);
+
+            $this->actingAs($user)
+                ->postJson("/api/companies/{$portal->id}/transactions/{$entry->id}/approve")
+                ->assertSuccessful();
+
+            $this->assertSame('approved', $entry->fresh()->status);
+        }
+    }
+
+    /** Being an admin somewhere else must not carry into a company they do not run. */
+    public function test_approval_does_not_leak_across_companies(): void
+    {
+        $portal = $this->provision('retail', ['ar']);
+
+        $outsider = \App\Models\User::create([
+            'name' => 'Other Admin', 'email' => 'outsider@example.test',
+            'password_hash' => \Illuminate\Support\Facades\Hash::make('StrongPass!234'),
+            'role' => 'company_admin', 'password_changed_at' => now(),
+        ]);
+
+        $entry = \App\Models\Transaction::create([
+            'company_id' => $portal->id, 'type' => 'income', 'amount' => 250,
+            'date' => now()->toDateString(), 'particulars' => 'Pending',
+            'payment_method' => 'cash', 'created_by_id' => $portal->created_by_id,
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($outsider)
+            ->postJson("/api/companies/{$portal->id}/transactions/{$entry->id}/approve")
+            ->assertForbidden();
+
+        $this->assertSame('pending', $entry->fresh()->status);
+    }
+
     /** A completed cashout on the courier's side, which the observer mirrors. */
     private function completedCashout(array $overrides = []): CodCashout
     {
