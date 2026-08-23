@@ -879,6 +879,100 @@ class VendorPortalTest extends TestCase
         $this->assertTrue($user->hasFeatureAccess($portal->id, 'income', 'delete'));
     }
 
+    /**
+     * A vendor's profit is their own income and expense entries, and nothing
+     * else — no figure read straight off the courier's cashout table.
+     *
+     * Creditors already reach it the same way: collecting one writes an income
+     * transaction. Liabilities deliberately do not — borrowing money is not
+     * income and repaying principal is not an expense, so they post journal
+     * entries and stay off the P&L.
+     */
+    public function test_a_vendors_profit_is_their_transactions_and_nothing_else(): void
+    {
+        $portal = $this->provision();
+
+        // A settlement with charges: posts income and expense legs on their side.
+        $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
+        ]);
+
+        // And something they entered themselves.
+        \App\Models\Transaction::create([
+            'company_id' => $portal->id, 'type' => 'expense', 'amount' => 500,
+            'date' => now()->toDateString(), 'particulars' => 'Shop rent',
+            'payment_method' => 'cash', 'created_by_id' => $portal->created_by_id,
+            'status' => 'approved',
+        ]);
+
+        $pl = $this->actingAs($this->admin)
+            ->getJson("/api/companies/{$portal->id}/reports/profit-loss?start_date="
+                .now()->subMonth()->toDateString().'&end_date='.now()->addDay()->toDateString())
+            ->assertOk()
+            ->json();
+
+        $income = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('type', 'income')->sum('amount');
+        $expense = \App\Models\Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('type', 'expense')->sum('amount');
+
+        $this->assertSame('vendor', $pl['perspective']);
+
+        // Nothing injected from the cashout table on either side.
+        $this->assertEqualsWithDelta(0, $pl['income']['cod_charges'], 0.01);
+        $this->assertEqualsWithDelta((float) $income, $pl['income']['total'], 0.01);
+        $this->assertEqualsWithDelta((float) $expense, $pl['expense']['total'], 0.01);
+
+        // And the bottom line is exactly the difference between the two.
+        $this->assertEqualsWithDelta(
+            (float) $income - (float) $expense,
+            $pl['net_profit'],
+            0.01,
+            "A vendor's profit is their income less their expenses.",
+        );
+    }
+
+    /**
+     * Owed money sits beside the profit, never inside it.
+     *
+     * A receivable is revenue already recognised and not yet paid for; a loan's
+     * principal is not an expense. Folding either into the bottom line would
+     * misstate it — by the principal, which on a loan is usually the largest
+     * number in the system.
+     */
+    public function test_what_is_owed_is_reported_beside_the_profit_not_inside_it(): void
+    {
+        $portal = $this->provision();
+
+        \App\Models\Transaction::create([
+            'company_id' => $portal->id, 'type' => 'income', 'amount' => 1000,
+            'date' => now()->toDateString(), 'particulars' => 'A sale',
+            'payment_method' => 'cash', 'created_by_id' => $portal->created_by_id,
+            'status' => 'approved',
+        ]);
+
+        \App\Models\LiabilityEntry::create([
+            'company_id' => $portal->id, 'type' => 'loan', 'counterparty' => 'Bank',
+            'amount' => 400000, 'paid_amount' => 50000, 'date' => now()->toDateString(),
+            'status' => 'outstanding', 'payment_method' => 'bank',
+        ]);
+
+        $pl = $this->actingAs($this->admin)
+            ->getJson("/api/companies/{$portal->id}/reports/profit-loss?start_date="
+                .now()->subMonth()->toDateString().'&end_date='.now()->addDay()->toDateString())
+            ->assertOk()
+            ->json();
+
+        // Reported…
+        $this->assertEqualsWithDelta(350000, $pl['position']['payable']['amount'], 0.01);
+        $this->assertSame(1, $pl['position']['payable']['entries']);
+
+        // …and kept out of the bottom line. A 400,000 loan must not read as a
+        // 400,000 loss, nor its unpaid balance as one.
+        $this->assertEqualsWithDelta(1000, $pl['net_profit'], 0.01);
+        $this->assertEqualsWithDelta(0, $pl['expense']['total'], 0.01);
+    }
+
     /** A completed cashout on the courier's side, which the observer mirrors. */
     private function completedCashout(array $overrides = []): CodCashout
     {

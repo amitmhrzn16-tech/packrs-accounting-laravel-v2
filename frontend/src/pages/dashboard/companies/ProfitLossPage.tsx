@@ -42,6 +42,15 @@ interface PLReport {
   deductions: { advances: number; salaries: number; total: number };
   /** Which side of the courier↔vendor trade these books are on. */
   perspective?: 'courier' | 'vendor';
+  /**
+   * What is owed in both directions, as of now — not over the report's period.
+   * Reported beside the profit and never inside it: a receivable is revenue
+   * already recognised, and a loan's principal is not an expense.
+   */
+  position?: {
+    receivable: { entries: number; amount: number };
+    payable: { entries: number; amount: number };
+  };
   cod_additional_charges_excluded: number;
   net_profit: number;
   series?: Array<{
@@ -118,6 +127,10 @@ export default function ProfitLossPage() {
   // The report says which side it drew from, so the page doesn't need its own
   // lookup — and can't disagree with the numbers it is rendering.
   const isVendor = report?.perspective === 'vendor';
+  const statementPosition = {
+    receivable: Number(report?.position?.receivable.amount ?? 0),
+    payable: Number(report?.position?.payable.amount ?? 0),
+  };
 
   return (
     <div className="space-y-6">
@@ -202,6 +215,43 @@ export default function ProfitLossPage() {
           subtitle={netProfit >= 0 ? 'Profit' : 'Loss'}
         />
       </div>
+
+      {/* Beside the profit, never folded into it. "We made 29,105" and "we owe
+          400,000" are read together or not at all — the bottom line alone has
+          talked businesses into spending money they did not have. */}
+      {(statementPosition.receivable > 0 || statementPosition.payable > 0) && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Owed, as things stand</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-md border p-3">
+                <p className="text-xs text-muted-foreground">
+                  Owed to you · {report?.position?.receivable.entries ?? 0} outstanding
+                </p>
+                <p className="mt-0.5 text-lg font-semibold text-emerald-700">
+                  {formatCurrency(statementPosition.receivable)}
+                </p>
+              </div>
+              <div className="rounded-md border p-3">
+                <p className="text-xs text-muted-foreground">
+                  You owe · {report?.position?.payable.entries ?? 0} outstanding
+                </p>
+                <p className="mt-0.5 text-lg font-semibold text-red-700">
+                  {formatCurrency(statementPosition.payable)}
+                </p>
+              </div>
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">
+              A balance as of today, not a total for the period above — narrowing the dates does
+              not shrink a debt. Neither figure is counted in the profit: money owed to you was
+              already recognised as income when it was earned, and a loan&apos;s principal is not
+              an expense.
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       <div className={`grid grid-cols-1 gap-4 ${isVendor ? '' : 'lg:grid-cols-2'}`}>
         {/* Commission and delivery charges are the courier's revenue. On a
