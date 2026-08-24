@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\DailyCashPayment;
 use App\Models\DailyCollection;
 use App\Models\PaymentMethod;
-use App\Models\Staff;
 use App\Models\Transaction;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -285,6 +284,7 @@ class DailyCollectionController extends Controller
                 return $needle;
             }
         }
+
         return $fallback;
     }
 }

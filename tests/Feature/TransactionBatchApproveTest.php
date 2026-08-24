@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\Category;
 use App\Models\Company;
 use App\Models\CompanyUser;
 use App\Models\Currency;
+use App\Models\Staff;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
@@ -25,7 +27,9 @@ class TransactionBatchApproveTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private string $base;
 
     protected function setUp(): void
@@ -57,9 +61,9 @@ class TransactionBatchApproveTest extends TestCase
         $this->base = "/api/companies/{$this->company->id}";
     }
 
-    private function category(): \App\Models\Category
+    private function category(): Category
     {
-        return \App\Models\Category::firstOrCreate(
+        return Category::firstOrCreate(
             ['company_id' => $this->company->id, 'name' => 'Fuel', 'type' => 'expense'],
             ['created_by_id' => $this->user->id],
         );
@@ -153,7 +157,7 @@ class TransactionBatchApproveTest extends TestCase
             'currency' => 'NPR', 'fiscal_year_start_month' => 4,
             'created_by_id' => $this->user->id,
         ]);
-        $foreignStaff = \App\Models\Staff::create([
+        $foreignStaff = Staff::create([
             'company_id' => $other->id, 'name' => 'Not Ours',
             'position' => 'rider', 'is_active' => true, 'created_by' => $this->user->id,
         ]);
@@ -168,7 +172,7 @@ class TransactionBatchApproveTest extends TestCase
     /** A rider from this company still attaches. */
     public function test_a_staff_id_from_this_company_is_accepted(): void
     {
-        $ours = \App\Models\Staff::create([
+        $ours = Staff::create([
             'company_id' => $this->company->id, 'name' => 'Our Rider',
             'position' => 'rider', 'is_active' => true, 'created_by' => $this->user->id,
         ]);

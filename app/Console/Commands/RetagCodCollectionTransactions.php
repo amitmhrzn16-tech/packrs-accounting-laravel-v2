@@ -32,14 +32,15 @@ class RetagCodCollectionTransactions extends Command
 
     public function handle(): int
     {
-        $companyId      = $this->option('company');
-        $categoryRaw    = $this->option('category');
-        $source         = $this->option('source');
+        $companyId = $this->option('company');
+        $categoryRaw = $this->option('category');
+        $source = $this->option('source');
         $particularsLike = $this->option('particulars-like');
-        $apply          = (bool) $this->option('apply');
+        $apply = (bool) $this->option('apply');
 
         if (! $categoryRaw && ! $source && ! $particularsLike) {
             $this->error('Refusing to run with no filter. Pass at least one of --category, --source, or --particulars-like.');
+
             return self::INVALID;
         }
 
@@ -52,7 +53,8 @@ class RetagCodCollectionTransactions extends Command
         if ($categoryRaw) {
             $categoryId = $this->resolveCategoryId($categoryRaw, $companyId);
             if (! $categoryId) {
-                $this->error("Could not resolve category '{$categoryRaw}'" . ($companyId ? " for company {$companyId}" : '') . '.');
+                $this->error("Could not resolve category '{$categoryRaw}'".($companyId ? " for company {$companyId}" : '').'.');
+
                 return self::FAILURE;
             }
             $this->line("Resolved category to id: {$categoryId}");
@@ -72,11 +74,12 @@ class RetagCodCollectionTransactions extends Command
 
         $this->line('');
         $this->info("Matched rows: {$matchCount}");
-        $this->info('Total amount: ' . number_format($totalAmount, 2));
+        $this->info('Total amount: '.number_format($totalAmount, 2));
         $this->line('');
 
         if ($matchCount === 0) {
             $this->warn('Nothing to retag.');
+
             return self::SUCCESS;
         }
 
@@ -97,11 +100,13 @@ class RetagCodCollectionTransactions extends Command
 
         if (! $apply) {
             $this->warn('Dry run — no changes written. Re-run with --apply to retag.');
+
             return self::SUCCESS;
         }
 
         $updated = $query->update(['type' => 'cod_collection']);
         $this->info("Retagged {$updated} rows to type='cod_collection'.");
+
         return self::SUCCESS;
     }
 
@@ -109,11 +114,16 @@ class RetagCodCollectionTransactions extends Command
     {
         // Try as exact UUID match first.
         $direct = DB::table('categories')->where('id', $raw)->value('id');
-        if ($direct) return $direct;
+        if ($direct) {
+            return $direct;
+        }
 
         // Else look up by name (company-scoped if specified).
         $byName = DB::table('categories')->where('name', $raw);
-        if ($companyId) $byName->where('company_id', $companyId);
+        if ($companyId) {
+            $byName->where('company_id', $companyId);
+        }
+
         return $byName->value('id');
     }
 }

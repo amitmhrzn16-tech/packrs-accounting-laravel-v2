@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Company;
 use App\Models\Currency;
+use App\Models\JournalEntry;
 use App\Models\SalaryPayment;
 use App\Models\Staff;
 use App\Models\User;
@@ -20,6 +21,7 @@ class PayrollRunTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
 
     protected function setUp(): void
@@ -84,7 +86,7 @@ class PayrollRunTest extends TestCase
         $this->assertEquals(2, SalaryPayment::where('month', '2026-06')->count());
 
         // One consolidated JE, balanced.
-        $entry = \App\Models\JournalEntry::find($result['journal_entry_id'])->load('lines');
+        $entry = JournalEntry::find($result['journal_entry_id'])->load('lines');
         $this->assertTrue($entry->isBalanced());
         $this->assertEquals(5, $entry->lines->count()); // salary DR, bonus DR, deduction CR, advance CR, bank CR
     }

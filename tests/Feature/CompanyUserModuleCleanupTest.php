@@ -19,7 +19,9 @@ class CompanyUserModuleCleanupTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $viewer;
+
     private User $admin;
 
     protected function setUp(): void
@@ -84,29 +86,29 @@ class CompanyUserModuleCleanupTest extends TestCase
 
         CompanyUser::create([
             'company_id' => $this->company->id,
-            'user_id'    => $this->viewer->id,
-            'role'       => 'viewer',
+            'user_id' => $this->viewer->id,
+            'role' => 'viewer',
         ]);
 
         CompanyUser::create([
             'company_id' => $this->company->id,
-            'user_id'    => $this->admin->id,
-            'role'       => 'company_admin',
+            'user_id' => $this->admin->id,
+            'role' => 'company_admin',
         ]);
 
         foreach (['view', 'add', 'edit', 'delete', 'approve', 'comments'] as $action) {
             CompanyUserModule::create([
                 'company_id' => $this->company->id,
-                'user_id'    => $this->viewer->id,
+                'user_id' => $this->viewer->id,
                 'module_key' => 'staff',
-                'action'     => $action,
+                'action' => $action,
                 'granted_by' => null,
             ]);
             CompanyUserModule::create([
                 'company_id' => $this->company->id,
-                'user_id'    => $this->admin->id,
+                'user_id' => $this->admin->id,
                 'module_key' => 'staff',
-                'action'     => $action,
+                'action' => $action,
                 'granted_by' => null,
             ]);
         }

@@ -3,6 +3,7 @@
 namespace App\Models\Concerns;
 
 use App\Models\EntryLog;
+use Illuminate\Support\Str;
 
 /**
  * Attach to any Eloquent model with a `company_id` column to automatically
@@ -21,7 +22,9 @@ trait LogsChangesToEntryLog
         static::updated(function ($model) {
             $changes = $model->getChanges();
             unset($changes['updated_at']);
-            if (empty($changes)) return;
+            if (empty($changes)) {
+                return;
+            }
             $model->writeEntryLog('updated', $changes);
         });
 
@@ -48,7 +51,7 @@ trait LogsChangesToEntryLog
             EntryLog::create([
                 'company_id' => $this->company_id ?? null,
                 'module' => $this->entryLogModule
-                    ?? \Illuminate\Support\Str::snake(class_basename(static::class)) . 's',
+                    ?? Str::snake(class_basename(static::class)).'s',
                 'entry_id' => (string) $this->getKey(),
                 'action' => $action,
                 'field_changes' => empty($changes) ? null : $changes,

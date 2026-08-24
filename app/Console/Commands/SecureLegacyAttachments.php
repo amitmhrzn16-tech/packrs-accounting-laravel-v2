@@ -59,6 +59,7 @@ class SecureLegacyAttachments extends Command
 
             if (! $a->url) {
                 $skipped++;
+
                 continue;
             }
 
@@ -67,14 +68,16 @@ class SecureLegacyAttachments extends Command
             if (! Storage::disk('public')->exists($relative)) {
                 $missing++;
                 $this->warn("  missing file for attachment {$a->id}: {$relative}");
+
                 continue;
             }
 
-            $target = 'attachments/' . basename($relative);
+            $target = 'attachments/'.basename($relative);
 
             if ($dry) {
                 $this->line("  would move {$relative} -> local:{$target}");
                 $moved++;
+
                 continue;
             }
 
@@ -86,6 +89,7 @@ class SecureLegacyAttachments extends Command
 
             if (! Storage::disk('local')->exists($target)) {
                 $this->error("  copy failed for {$a->id}; leaving public copy in place");
+
                 continue;
             }
 
@@ -97,7 +101,7 @@ class SecureLegacyAttachments extends Command
             $moved++;
         }
 
-        $this->info(($dry ? '[dry-run] ' : '') . "Done. moved={$moved} backfilled_company={$backfilled} missing={$missing} skipped={$skipped}");
+        $this->info(($dry ? '[dry-run] ' : '')."Done. moved={$moved} backfilled_company={$backfilled} missing={$missing} skipped={$skipped}");
 
         return self::SUCCESS;
     }

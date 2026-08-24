@@ -11,6 +11,7 @@ use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
@@ -26,6 +27,7 @@ class BackfillCodIncomePaymentMethodTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
 
     protected function setUp(): void
@@ -51,9 +53,9 @@ class BackfillCodIncomePaymentMethodTest extends TestCase
         ]);
     }
 
-    private function makeCashout(string $paymentMethod, string $id = null): string
+    private function makeCashout(string $paymentMethod, ?string $id = null): string
     {
-        $id = $id ?: (string) \Illuminate\Support\Str::uuid();
+        $id = $id ?: (string) Str::uuid();
         DB::table('cod_cashouts')->insert([
             'id' => $id,
             'company_id' => $this->company->id,
@@ -63,12 +65,13 @@ class BackfillCodIncomePaymentMethodTest extends TestCase
             'cashout_amount' => 9500,
             'commission' => 500,
             'payment_method' => $paymentMethod,
-            'reference_no' => 'REF-' . substr($id, 0, 8),
+            'reference_no' => 'REF-'.substr($id, 0, 8),
             'status' => 'completed',
             'created_by' => $this->user->id,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+
         return $id;
     }
 
@@ -146,7 +149,7 @@ class BackfillCodIncomePaymentMethodTest extends TestCase
         // Income row whose source_id points at a cashout that doesn't
         // exist (e.g. deleted) — backfill must not crash and must leave
         // the row alone.
-        $txn = $this->makeOrphanIncome((string) \Illuminate\Support\Str::uuid(), 250);
+        $txn = $this->makeOrphanIncome((string) Str::uuid(), 250);
 
         $this->artisan('packrs:backfill-cod-income-payment-method', ['--apply' => true])
             ->assertSuccessful();
@@ -170,7 +173,7 @@ class BackfillCodIncomePaymentMethodTest extends TestCase
         $cashoutA = $this->makeCashout('laxmi_sunrise_bank');
         $txnA = $this->makeOrphanIncome($cashoutA, 100);
 
-        $otherCashoutId = (string) \Illuminate\Support\Str::uuid();
+        $otherCashoutId = (string) Str::uuid();
         DB::table('cod_cashouts')->insert([
             'id' => $otherCashoutId,
             'company_id' => $otherCompany->id,

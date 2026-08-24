@@ -24,7 +24,9 @@ class InventoryApiTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private string $base;
 
     protected function setUp(): void

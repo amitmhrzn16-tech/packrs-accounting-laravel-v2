@@ -14,7 +14,7 @@ class UserController extends Controller
      */
     public function index(Request $request)
     {
-        if (!$request->user()->isSuperAdmin()) {
+        if (! $request->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Only super admins can list users'], 403);
         }
 
@@ -26,7 +26,7 @@ class UserController extends Controller
 
         $query = User::query();
 
-        if (!empty($validated['search'])) {
+        if (! empty($validated['search'])) {
             $search = $validated['search'];
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
@@ -34,7 +34,7 @@ class UserController extends Controller
             });
         }
 
-        if (!empty($validated['role'])) {
+        if (! empty($validated['role'])) {
             $query->where('role', $validated['role']);
         }
 
@@ -50,7 +50,7 @@ class UserController extends Controller
      */
     public function store(Request $request)
     {
-        if (!$request->user()->isSuperAdmin()) {
+        if (! $request->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Only super admins can create users'], 403);
         }
 
@@ -78,7 +78,7 @@ class UserController extends Controller
      */
     public function destroy(Request $request, $id)
     {
-        if (!$request->user()->isSuperAdmin()) {
+        if (! $request->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Only super admins can delete users'], 403);
         }
 
@@ -96,7 +96,7 @@ class UserController extends Controller
      */
     public function show(Request $request, $id)
     {
-        if (!$request->user()->isSuperAdmin()) {
+        if (! $request->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Only super admins can view user details'], 403);
         }
 
@@ -111,7 +111,7 @@ class UserController extends Controller
      */
     public function update(Request $request, $id)
     {
-        if (!$request->user()->isSuperAdmin()) {
+        if (! $request->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Only super admins can update users'], 403);
         }
 
@@ -121,7 +121,7 @@ class UserController extends Controller
             'name' => 'sometimes|required|string|max:255',
             'phone' => 'sometimes|nullable|string|max:50',
             'role' => 'sometimes|required|in:super_admin,company_admin,accountant,viewer',
-            'email' => 'sometimes|required|email|unique:users,email,' . $id,
+            'email' => 'sometimes|required|email|unique:users,email,'.$id,
             'password' => 'sometimes|required|string|min:6',
         ]);
 
@@ -145,7 +145,7 @@ class UserController extends Controller
      */
     public function userCompanies(Request $request, $id)
     {
-        if (!$request->user()->isSuperAdmin()) {
+        if (! $request->user()->isSuperAdmin()) {
             return response()->json(['message' => 'Only super admins can view user companies'], 403);
         }
 

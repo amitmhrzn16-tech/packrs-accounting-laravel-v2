@@ -10,6 +10,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 
 /**
  * Rider live location tracking. There is no manual check-in/out: the app
@@ -225,7 +226,7 @@ class RiderAttendanceController extends Controller
 
             $total += $seg;
             $rows[] = [
-                'id' => (string) \Illuminate\Support\Str::uuid(),
+                'id' => (string) Str::uuid(),
                 'company_id' => $staff->company_id,
                 'staff_id' => $staff->id,
                 'attendance_id' => $att->id,

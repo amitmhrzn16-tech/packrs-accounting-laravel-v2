@@ -74,6 +74,7 @@ class SyncNcmOrders extends Command
                 if ($log->status === 'failed') {
                     $failures++;
                     $this->error("[{$config->company_id}] {$log->error_message}");
+
                     continue;
                 }
 

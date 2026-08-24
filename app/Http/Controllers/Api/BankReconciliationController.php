@@ -22,7 +22,7 @@ class BankReconciliationController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -37,7 +37,7 @@ class BankReconciliationController extends Controller
         $query = BankTransaction::where('company_id', $companyId)
             ->with('importBatch', 'matchedTransaction');
 
-        if (!empty($validated['bank_account_id'])) {
+        if (! empty($validated['bank_account_id'])) {
             $query->where('bank_account_id', $validated['bank_account_id']);
         }
 
@@ -45,11 +45,11 @@ class BankReconciliationController extends Controller
             $query->where('is_matched', $validated['is_matched']);
         }
 
-        if (!empty($validated['start_date'])) {
+        if (! empty($validated['start_date'])) {
             $query->whereDate('date', '>=', $validated['start_date']);
         }
 
-        if (!empty($validated['end_date'])) {
+        if (! empty($validated['end_date'])) {
             $query->whereDate('date', '<=', $validated['end_date']);
         }
 
@@ -65,7 +65,7 @@ class BankReconciliationController extends Controller
      */
     public function import(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -87,6 +87,7 @@ class BankReconciliationController extends Controller
         // are how this bug went undetected for so long.
         if ($this->isEncryptedOoxml($fullPath)) {
             Storage::disk('local')->delete($filePath);
+
             return response()->json([
                 'message' => 'This file is password-protected. Open it in Excel/LibreOffice, enter the password, then File → Save As without password protection (or export as CSV) and upload the unencrypted copy.',
                 'error_code' => 'ENCRYPTED_FILE',
@@ -109,8 +110,9 @@ class BankReconciliationController extends Controller
         } catch (\Throwable $e) {
             $importBatch->delete();
             Storage::disk('local')->delete($filePath);
+
             return response()->json([
-                'message' => 'Could not read the uploaded file: ' . $e->getMessage(),
+                'message' => 'Could not read the uploaded file: '.$e->getMessage(),
                 'error_code' => 'UNREADABLE_FILE',
             ], 422);
         }
@@ -118,6 +120,7 @@ class BankReconciliationController extends Controller
         if ($parsed['header_row'] === null) {
             $importBatch->delete();
             Storage::disk('local')->delete($filePath);
+
             return response()->json([
                 'message' => 'Could not find a header row with at least a Date column plus one of Debit / Credit / Balance / Description in the first 50 rows. Check the file structure.',
                 'error_code' => 'NO_HEADER_DETECTED',
@@ -135,6 +138,7 @@ class BankReconciliationController extends Controller
                     'row' => $row['__row_number'] ?? null,
                     'reason' => 'Missing or unparseable date',
                 ];
+
                 continue;
             }
 
@@ -156,7 +160,7 @@ class BankReconciliationController extends Controller
 
         return response()->json([
             'message' => "Imported {$transactionCount} transactions"
-                . (count($errors) ? ' (' . count($errors) . ' rows skipped)' : ''),
+                .(count($errors) ? ' ('.count($errors).' rows skipped)' : ''),
             'import_batch' => $importBatch,
             'transaction_count' => $transactionCount,
             'header_row' => $parsed['header_row'] + 1, // 1-based for humans
@@ -169,7 +173,7 @@ class BankReconciliationController extends Controller
      */
     public function match(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -201,7 +205,7 @@ class BankReconciliationController extends Controller
      */
     public function convert(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -239,7 +243,7 @@ class BankReconciliationController extends Controller
         if ($amount <= 0) {
             return response()->json([
                 'message' => 'Amount must be greater than zero. The selected bank row has no '
-                    . ($validated['type'] === 'income' ? 'credit' : 'debit') . ' amount — enter one manually.',
+                    .($validated['type'] === 'income' ? 'credit' : 'debit').' amount — enter one manually.',
             ], 422);
         }
 
@@ -280,7 +284,7 @@ class BankReconciliationController extends Controller
         app(SlackNotifier::class)->notifyForCompanyId(
             $companyId,
             SlackNotifier::MODULE_TRANSACTIONS,
-            ucfirst($transaction->type) . ' created from bank reconciliation',
+            ucfirst($transaction->type).' created from bank reconciliation',
             [
                 'Type' => $transaction->type,
                 'Amount' => number_format((float) $transaction->amount, 2),
@@ -310,7 +314,7 @@ class BankReconciliationController extends Controller
      */
     public function removeDuplicates(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -320,7 +324,7 @@ class BankReconciliationController extends Controller
 
         $query = BankTransaction::where('company_id', $companyId)
             ->where('is_matched', false);
-        if (!empty($validated['bank_account_id'])) {
+        if (! empty($validated['bank_account_id'])) {
             $query->where('bank_account_id', $validated['bank_account_id']);
         }
 
@@ -370,7 +374,7 @@ class BankReconciliationController extends Controller
      */
     public function unmatch(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -428,6 +432,7 @@ class BankReconciliationController extends Controller
             $rows[] = $cells;
         }
         fclose($f);
+
         return $rows;
     }
 
@@ -438,6 +443,7 @@ class BankReconciliationController extends Controller
     {
         $spreadsheet = IOFactory::load($path);
         $sheet = $spreadsheet->getActiveSheet();
+
         return $sheet->toArray(null, true, false, false);
     }
 
@@ -463,7 +469,9 @@ class BankReconciliationController extends Controller
             $cells = $raw[$rowIdx] ?? [];
             $map = [];
             foreach ($cells as $colIdx => $h) {
-                if (! is_string($h) && ! is_numeric($h)) continue;
+                if (! is_string($h) && ! is_numeric($h)) {
+                    continue;
+                }
                 $key = $this->canonicalKey((string) $h);
                 if ($key) {
                     $map[$colIdx] = $key;
@@ -477,6 +485,7 @@ class BankReconciliationController extends Controller
                 $bestMap = $map;
             }
         }
+
         return [$bestIdx, $bestMap];
     }
 
@@ -501,7 +510,9 @@ class BankReconciliationController extends Controller
         $errors = [];
         for ($i = $headerIdx + 1; $i < count($raw); $i++) {
             $cells = $raw[$i] ?? [];
-            if ($this->isEmptyRow($cells)) continue;
+            if ($this->isEmptyRow($cells)) {
+                continue;
+            }
 
             $row = ['__row_number' => $i + 1]; // 1-based for humans
             foreach ($colMap as $colIdx => $canon) {
@@ -546,7 +557,9 @@ class BankReconciliationController extends Controller
     private function isEncryptedOoxml(string $path): bool
     {
         $f = @fopen($path, 'rb');
-        if (! $f) return false;
+        if (! $f) {
+            return false;
+        }
         try {
             $head = fread($f, 8);
             if ($head !== "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1") {
@@ -556,9 +569,11 @@ class BankReconciliationController extends Controller
             // markers. EncryptedPackage normally lives in the OLE directory
             // within the first few KB.
             $chunk = fread($f, 65536);
-            if (! is_string($chunk)) return false;
+            if (! is_string($chunk)) {
+                return false;
+            }
 
-            $utf16 = static fn(string $s): string => mb_convert_encoding($s, 'UTF-16LE', 'UTF-8');
+            $utf16 = static fn (string $s): string => mb_convert_encoding($s, 'UTF-16LE', 'UTF-8');
 
             return str_contains($chunk, $utf16('EncryptedPackage'))
                 || str_contains($chunk, $utf16('EncryptionInfo'))
@@ -573,8 +588,11 @@ class BankReconciliationController extends Controller
     private function isEmptyRow(array $cells): bool
     {
         foreach ($cells as $c) {
-            if ($c !== null && $c !== '' && $c !== false) return false;
+            if ($c !== null && $c !== '' && $c !== false) {
+                return false;
+            }
         }
+
         return true;
     }
 
@@ -584,7 +602,9 @@ class BankReconciliationController extends Controller
      */
     private function parseDate($value): ?string
     {
-        if ($value === null || $value === '') return null;
+        if ($value === null || $value === '') {
+            return null;
+        }
         if ($value instanceof \DateTimeInterface) {
             return $value->format('Y-m-d');
         }
@@ -601,8 +621,12 @@ class BankReconciliationController extends Controller
      */
     private function parseAmount($value): float
     {
-        if ($value === null || $value === '') return 0.0;
-        if (is_numeric($value)) return (float) $value;
+        if ($value === null || $value === '') {
+            return 0.0;
+        }
+        if (is_numeric($value)) {
+            return (float) $value;
+        }
         $s = trim((string) $value);
         $negative = false;
         if (preg_match('/^\((.*)\)$/', $s, $m)) {
@@ -610,8 +634,11 @@ class BankReconciliationController extends Controller
             $s = $m[1];
         }
         $s = preg_replace('/[^0-9.\-]/', '', $s) ?? '';
-        if ($s === '' || $s === '-' || $s === '.') return 0.0;
+        if ($s === '' || $s === '-' || $s === '.') {
+            return 0.0;
+        }
         $n = (float) $s;
+
         return $negative ? -$n : $n;
     }
 }

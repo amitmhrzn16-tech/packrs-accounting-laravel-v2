@@ -32,6 +32,7 @@ class PaymentBalanceService
     public function balanceFor(string $companyId, ?string $methodKey): ?float
     {
         $b = $this->breakdownFor($companyId, $methodKey);
+
         return $b ? $b['available'] : null;
     }
 
@@ -45,14 +46,18 @@ class PaymentBalanceService
      */
     public function breakdownFor(string $companyId, ?string $methodKey): ?array
     {
-        if (! $methodKey) return null;
+        if (! $methodKey) {
+            return null;
+        }
 
         $pm = PaymentMethod::where('company_id', $companyId)
             ->where('key', $methodKey)
             ->where('is_active', true)
             ->first();
 
-        if (! $pm) return null;
+        if (! $pm) {
+            return null;
+        }
 
         // Skip cod_cashout-sourced income: the charges are already retained
         // in the bucket via the cod_collection inflow minus cashout_amount
@@ -143,14 +148,15 @@ class PaymentBalanceService
                     $share += (float) ($l['amount'] ?? 0);
                 }
             }
-            if ($share <= 0) continue;
+            if ($share <= 0) {
+                continue;
+            }
             if ($row->status === 'completed') {
                 $codCompleted += $share;
             } else {
                 $codPending += $share;
             }
         }
-
 
         $advances = (float) DB::table('advance_payments')
             ->where('company_id', $companyId)
@@ -238,7 +244,9 @@ class PaymentBalanceService
                 $contribution = (float) $row->amount;
             }
 
-            if ($contribution <= 0) continue;
+            if ($contribution <= 0) {
+                continue;
+            }
 
             if ($isInflow) {
                 $in += $contribution;
@@ -268,8 +276,11 @@ class PaymentBalanceService
      */
     private function isInflowCategory(?string $category): bool
     {
-        if ($category === null || $category === '') return false;
+        if ($category === null || $category === '') {
+            return false;
+        }
         $normalized = strtolower((string) preg_replace('/[^a-z0-9]+/i', '_', $category));
+
         return in_array($normalized, ['rider_collection', 'cod_collection'], true);
     }
 

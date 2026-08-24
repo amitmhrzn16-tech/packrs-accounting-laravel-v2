@@ -32,6 +32,7 @@ class CustomerController extends Controller
         }
 
         $customer = Customer::query()->with('currency:id,code,symbol')->findOrFail($customerId);
+
         return response()->json($customer);
     }
 
@@ -39,6 +40,7 @@ class CustomerController extends Controller
     {
         $data = $request->validated();
         $customer = Customer::create($data + ['is_active' => $data['is_active'] ?? true]);
+
         return response()->json($customer, 201);
     }
 
@@ -49,6 +51,7 @@ class CustomerController extends Controller
         }
         $customer = Customer::query()->findOrFail($customerId);
         $customer->fill($request->validated())->save();
+
         return response()->json($customer);
     }
 
@@ -62,6 +65,7 @@ class CustomerController extends Controller
             return response()->json(['error' => 'Customer has invoices; deactivate instead.'], 422);
         }
         $customer->delete();
+
         return response()->json(['deleted' => true]);
     }
 }

@@ -6,7 +6,6 @@ use App\Models\BankAccount;
 use App\Models\Company;
 use App\Models\CompanyUser;
 use App\Models\Currency;
-use App\Models\PaymentMethod;
 use App\Models\User;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
@@ -23,6 +22,7 @@ class PaymentMethodBankLinkTest extends TestCase
     use RefreshDatabase;
 
     private User $admin;
+
     private Company $company;
 
     protected function setUp(): void

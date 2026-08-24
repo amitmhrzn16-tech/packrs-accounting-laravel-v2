@@ -80,6 +80,7 @@ class StockController extends Controller
         if (! $request->user()?->can('inventory.stock.view')) {
             abort(403);
         }
+
         return response()->json($this->valuation->generate(
             app('currentCompany'),
             $request->query('warehouse_id') ? (int) $request->query('warehouse_id') : null,

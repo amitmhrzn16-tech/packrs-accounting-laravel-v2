@@ -23,7 +23,9 @@ class DmsSyncReconciliationTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $admin;
+
     private string $date = '2026-07-27';
 
     protected function setUp(): void
@@ -62,8 +64,10 @@ class DmsSyncReconciliationTest extends TestCase
     /** Bind a fake DMS client returning the given records. */
     private function fakeDms(array $records): void
     {
-        $this->app->instance(DmsClient::class, new class($records) implements DmsClient {
+        $this->app->instance(DmsClient::class, new class($records) implements DmsClient
+        {
             public function __construct(private array $records) {}
+
             public function fetchDeliveries(DmsSyncConfig $config, string $date): array
             {
                 return $this->records;

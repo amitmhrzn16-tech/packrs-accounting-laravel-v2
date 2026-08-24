@@ -216,7 +216,7 @@ class InvoicePostingService
             if ($invoice->journal_entry_id) {
                 $entry = $invoice->entry;
                 if ($entry && $entry->is_posted && ! $entry->is_reversed) {
-                    $this->posting->reverse($entry, CarbonImmutable::now(), 'Invoice void: ' . $reason, $by);
+                    $this->posting->reverse($entry, CarbonImmutable::now(), 'Invoice void: '.$reason, $by);
                 }
             }
             $invoice->status = 'void';
@@ -229,7 +229,6 @@ class InvoicePostingService
     }
 
     /**
-     * @param array $lines
      * @return array{subtotal: BigDecimal, discount: BigDecimal, tax: BigDecimal, total: BigDecimal}
      */
     private function persistLines(Invoice $invoice, array $lines): array

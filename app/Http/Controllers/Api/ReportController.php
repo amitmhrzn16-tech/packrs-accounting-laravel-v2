@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\AdvancePayment;
 use App\Models\CodCashout;
 use App\Models\Company;
+use App\Models\CreditorEntry;
+use App\Models\LiabilityEntry;
 use App\Models\SalaryPayment;
 use App\Models\Transaction;
 use Illuminate\Http\Request;
@@ -46,11 +48,11 @@ class ReportController extends Controller
      */
     private function outstandingPosition(string $companyId): array
     {
-        $creditors = \App\Models\CreditorEntry::where('company_id', $companyId)
+        $creditors = CreditorEntry::where('company_id', $companyId)
             ->where('status', 'outstanding')
             ->get();
 
-        $payables = \App\Models\LiabilityEntry::where('company_id', $companyId)
+        $payables = LiabilityEntry::where('company_id', $companyId)
             ->where('status', 'outstanding')
             ->get();
 
@@ -73,7 +75,7 @@ class ReportController extends Controller
 
     public function profitLoss(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -227,16 +229,16 @@ class ReportController extends Controller
         $codRows = Company::find($companyId)?->isVendorPortal()
             ? collect()
             : CodCashout::where('company_id', $companyId)
-            ->whereBetween('date', [$start, $end])
-            ->whereNotIn('status', ['cancelled'])
-            ->selectRaw("$dateExpr as bucket,
+                ->whereBetween('date', [$start, $end])
+                ->whereNotIn('status', ['cancelled'])
+                ->selectRaw("$dateExpr as bucket,
                 COALESCE(SUM(commission), 0) + COALESCE(SUM(inside_valley_charges), 0) +
                 COALESCE(SUM(outside_valley_charges), 0) + COALESCE(SUM(banking_charges), 0) +
                 COALESCE(SUM(cancellation_charges), 0) + COALESCE(SUM(additional_charges), 0)
                 as cod_income")
-            ->groupBy('bucket')
-            ->orderBy('bucket')
-            ->get();
+                ->groupBy('bucket')
+                ->orderBy('bucket')
+                ->get();
 
         $advanceRows = AdvancePayment::where('company_id', $companyId)
             ->whereBetween('date', [$start, $end])
@@ -249,8 +251,12 @@ class ReportController extends Controller
         $buckets = [];
         foreach ($txnRows as $r) {
             $buckets[$r->bucket] ??= ['bucket' => $r->bucket, 'income' => 0, 'cod_income' => 0, 'expense' => 0, 'advances' => 0, 'net' => 0];
-            if ($r->type === 'income') $buckets[$r->bucket]['income'] = (float) $r->total;
-            if ($r->type === 'expense') $buckets[$r->bucket]['expense'] = (float) $r->total;
+            if ($r->type === 'income') {
+                $buckets[$r->bucket]['income'] = (float) $r->total;
+            }
+            if ($r->type === 'expense') {
+                $buckets[$r->bucket]['expense'] = (float) $r->total;
+            }
         }
         foreach ($codRows as $r) {
             $buckets[$r->bucket] ??= ['bucket' => $r->bucket, 'income' => 0, 'cod_income' => 0, 'expense' => 0, 'advances' => 0, 'net' => 0];
@@ -265,6 +271,7 @@ class ReportController extends Controller
         }
 
         ksort($buckets);
+
         return array_values($buckets);
     }
 
@@ -273,7 +280,7 @@ class ReportController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 

@@ -52,6 +52,7 @@ class DailyCashPayment extends Model
         if ($rel) {
             return $rel->name;
         }
+
         return optional($this->staff()->first())->name;
     }
 

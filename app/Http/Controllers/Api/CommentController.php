@@ -3,8 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\TransactionComment;
 use App\Models\Transaction;
+use App\Models\TransactionComment;
 use Illuminate\Http\Request;
 
 class CommentController extends Controller

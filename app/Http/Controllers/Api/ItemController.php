@@ -20,6 +20,7 @@ class ItemController extends Controller
             ->when($request->query('q'), fn ($q, $v) => $q->where(fn ($x) => $x->where('code', 'like', "%{$v}%")->orWhere('name', 'like', "%{$v}%")))
             ->orderBy('code')
             ->paginate((int) $request->query('per_page', 50));
+
         return response()->json($items);
     }
 
@@ -28,6 +29,7 @@ class ItemController extends Controller
         if (! $request->user()?->can('inventory.item.view')) {
             abort(403);
         }
+
         return response()->json(Item::query()->findOrFail($itemId));
     }
 
@@ -35,6 +37,7 @@ class ItemController extends Controller
     {
         $data = $request->validated();
         $item = Item::create($data + ['is_active' => $data['is_active'] ?? true]);
+
         return response()->json($item, 201);
     }
 
@@ -45,6 +48,7 @@ class ItemController extends Controller
         }
         $item = Item::query()->findOrFail($itemId);
         $item->fill($request->validated())->save();
+
         return response()->json($item);
     }
 
@@ -59,6 +63,7 @@ class ItemController extends Controller
         }
         $item->deletionReason = $request->input('reason');
         $item->delete();
+
         return response()->json(['deleted' => true]);
     }
 }

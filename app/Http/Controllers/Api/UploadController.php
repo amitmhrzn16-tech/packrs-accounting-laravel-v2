@@ -58,7 +58,7 @@ class UploadController extends Controller
         $contentHash = @hash_file('sha256', $file->getRealPath()) ?: null;
         // Never trust the client filename for the stored path — random name,
         // extension derived from the validated upload.
-        $storedName = Str::uuid() . '.' . strtolower($file->getClientOriginalExtension() ?: $file->extension());
+        $storedName = Str::uuid().'.'.strtolower($file->getClientOriginalExtension() ?: $file->extension());
         $path = $file->storeAs('attachments', $storedName, 'local');
 
         $attachment = Attachment::create([
@@ -174,7 +174,7 @@ class UploadController extends Controller
 
             return response()->file($absolute, [
                 'Content-Type' => $attachment->file_type ?: 'application/octet-stream',
-                'Content-Disposition' => 'inline; filename="' . $name . '"',
+                'Content-Disposition' => 'inline; filename="'.$name.'"',
                 'X-Content-Type-Options' => 'nosniff',
             ]);
         }

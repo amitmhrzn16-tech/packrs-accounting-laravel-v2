@@ -40,7 +40,7 @@ class DashboardSnapshotController extends Controller
         $netMargin = $revenue > 0 ? round(($netProfit / $revenue) * 100, 1) : 0;
 
         return response()->json([
-            'health'       => $this->deriveHealth(),
+            'health' => $this->deriveHealth(),
             'last_sync_at' => $today->toIso8601String(),
             'kpis' => [
                 ['label' => 'Revenue (MTD)',        'value' => (int) $revenue,  'unit' => 'NPR', 'delta_pct' => $this->revenueDelta($monthStart)],
@@ -48,19 +48,19 @@ class DashboardSnapshotController extends Controller
                 ['label' => 'Expenses (MTD)',       'value' => (int) $expenses, 'unit' => 'NPR'],
                 ['label' => 'Net Margin',           'value' => (string) $netMargin, 'unit' => '%', 'hint' => 'Net profit / revenue'],
             ],
-            'open_tasks'      => $this->openTasksFromOverdueInvoices(),
+            'open_tasks' => $this->openTasksFromOverdueInvoices(),
             'recent_activity' => $this->recentActivity(),
             'report' => [
-                'period'             => $today->format('F Y').' (MTD)',
-                'currency'           => 'NPR',
-                'income'             => $this->incomeBreakdown($monthStart, $today),
-                'cod_cashout'        => $this->codSummary($monthStart, $today),
-                'contra_entries'     => $this->contraEntriesRecent(),
-                'pnl'                => $this->profitAndLoss($revenue, $expensesOpex, $expensesPayroll, $netProfit),
-                'invoices'           => $this->invoiceBuckets($monthStart, $today),
+                'period' => $today->format('F Y').' (MTD)',
+                'currency' => 'NPR',
+                'income' => $this->incomeBreakdown($monthStart, $today),
+                'cod_cashout' => $this->codSummary($monthStart, $today),
+                'contra_entries' => $this->contraEntriesRecent(),
+                'pnl' => $this->profitAndLoss($revenue, $expensesOpex, $expensesPayroll, $netProfit),
+                'invoices' => $this->invoiceBuckets($monthStart, $today),
                 'expense_categories' => $this->expensesByCategory($expensesOpex, $expensesPayroll, $expenses),
-                'bank_reconciliation'=> $this->bankReconciliation(),
-                'hr'                 => $this->hrReport($monthStart, $today),
+                'bank_reconciliation' => $this->bankReconciliation(),
+                'hr' => $this->hrReport($monthStart, $today),
             ],
         ]);
     }
@@ -88,16 +88,17 @@ class DashboardSnapshotController extends Controller
 
         $accountsOut = $accounts->map(function (BankAccount $a) use ($latestRecons) {
             $r = $latestRecons[$a->id] ?? null;
+
             return [
-                'account_id'        => $a->id,
-                'bank'              => $a->bank_name,
-                'account_name'      => $a->account_name,
-                'account_number'    => $a->account_number,
-                'book_balance'      => $r ? (int) $r->book_balance : (int) $a->opening_balance,
+                'account_id' => $a->id,
+                'bank' => $a->bank_name,
+                'account_name' => $a->account_name,
+                'account_number' => $a->account_number,
+                'book_balance' => $r ? (int) $r->book_balance : (int) $a->opening_balance,
                 'statement_balance' => $r ? (int) $r->statement_balance : null,
-                'difference'        => $r ? (int) $r->difference : null,
-                'last_reconciled'   => $r?->reconciliation_date?->toDateString(),
-                'status'            => $r?->status ?? 'never_reconciled',
+                'difference' => $r ? (int) $r->difference : null,
+                'last_reconciled' => $r?->reconciliation_date?->toDateString(),
+                'status' => $r?->status ?? 'never_reconciled',
             ];
         })->all();
 
@@ -107,13 +108,13 @@ class DashboardSnapshotController extends Controller
             ->limit(10)
             ->get()
             ->map(fn (BankReconciliation $r) => [
-                'date'              => $r->reconciliation_date?->toDateString(),
-                'bank'              => $r->bankAccount?->bank_name,
-                'account_name'      => $r->bankAccount?->account_name,
+                'date' => $r->reconciliation_date?->toDateString(),
+                'bank' => $r->bankAccount?->bank_name,
+                'account_name' => $r->bankAccount?->account_name,
                 'statement_balance' => (int) $r->statement_balance,
-                'book_balance'      => (int) $r->book_balance,
-                'difference'        => (int) $r->difference,
-                'status'            => $r->status,
+                'book_balance' => (int) $r->book_balance,
+                'difference' => (int) $r->difference,
+                'status' => $r->status,
             ])->all();
 
         $unreconciled = collect($accountsOut)->where('status', '!=', 'reconciled')->count();
@@ -121,13 +122,13 @@ class DashboardSnapshotController extends Controller
 
         return [
             'summary' => [
-                'accounts'              => count($accountsOut),
-                'unreconciled'          => $unreconciled,
-                'total_abs_difference'  => $totalDiff,
+                'accounts' => count($accountsOut),
+                'unreconciled' => $unreconciled,
+                'total_abs_difference' => $totalDiff,
                 'last_reconciled_overall' => collect($accountsOut)->pluck('last_reconciled')->filter()->max(),
             ],
             'accounts' => $accountsOut,
-            'recent'   => $recent,
+            'recent' => $recent,
         ];
     }
 
@@ -143,14 +144,18 @@ class DashboardSnapshotController extends Controller
             ->where('balance', '>', 0)
             ->where('due_date', '<', $today->copy()->subDays(7))
             ->count();
-        if ($overdueOld > 0) return 'red';
+        if ($overdueOld > 0) {
+            return 'red';
+        }
 
         $overdueAny = Invoice::query()
             ->whereIn('status', ['sent', 'partial', 'overdue'])
             ->where('balance', '>', 0)
             ->where('due_date', '<', $today)
             ->count();
-        if ($overdueAny > 0) return 'yellow';
+        if ($overdueAny > 0) {
+            return 'yellow';
+        }
 
         return 'green';
     }
@@ -188,7 +193,10 @@ class DashboardSnapshotController extends Controller
             ->whereBetween('issue_date', [$prevStart, $prevEnd])
             ->sum('total');
         $curr = $this->revenueMtd($monthStart, Carbon::now());
-        if ($prev <= 0) return 0.0;
+        if ($prev <= 0) {
+            return 0.0;
+        }
+
         return round((($curr - $prev) / $prev) * 100, 1);
     }
 
@@ -215,11 +223,11 @@ class DashboardSnapshotController extends Controller
             ->limit(15)
             ->get()
             ->map(fn (Invoice $i) => [
-                'id'         => 'inv-'.$i->id,
-                'title'      => "Follow up on overdue invoice {$i->invoice_no}",
-                'priority'   => $i->due_date->lt(Carbon::today()->subDays(7)) ? 'urgent' : 'high',
-                'owner'      => null,
-                'due_at'     => $i->due_date?->toIso8601String(),
+                'id' => 'inv-'.$i->id,
+                'title' => "Follow up on overdue invoice {$i->invoice_no}",
+                'priority' => $i->due_date->lt(Carbon::today()->subDays(7)) ? 'urgent' : 'high',
+                'owner' => null,
+                'due_at' => $i->due_date?->toIso8601String(),
                 'source_url' => url("/invoices/{$i->id}"),
             ])->all();
     }
@@ -231,10 +239,10 @@ class DashboardSnapshotController extends Controller
             ->limit(20)
             ->get()
             ->map(fn (Activity $a) => [
-                'ts'         => $a->created_at?->toIso8601String(),
-                'verb'       => $a->event ?? $a->description ?? 'updated',
-                'object'     => (string) ($a->description ?? ''),
-                'actor'      => $a->causer?->name ?? null,
+                'ts' => $a->created_at?->toIso8601String(),
+                'verb' => $a->event ?? $a->description ?? 'updated',
+                'object' => (string) ($a->description ?? ''),
+                'actor' => $a->causer?->name ?? null,
                 'source_url' => null,
             ])->all();
     }
@@ -254,10 +262,10 @@ class DashboardSnapshotController extends Controller
             ->get();
 
         return [
-            'total'   => (int) $rows->sum('amount'),
+            'total' => (int) $rows->sum('amount'),
             'sources' => $rows->map(fn ($r) => [
                 'source' => (string) ($r->source ?? 'Uncategorised'),
-                'count'  => (int) $r->count,
+                'count' => (int) $r->count,
                 'amount' => (int) $r->amount,
             ])->all(),
         ];
@@ -283,18 +291,18 @@ class DashboardSnapshotController extends Controller
             ->limit(10)
             ->get()
             ->map(fn (CodCashout $s) => [
-                'date'     => optional($s->approved_at ?? $s->date)->toDateTimeString(),
+                'date' => optional($s->approved_at ?? $s->date)->toDateTimeString(),
                 'merchant' => $s->vendor_name,
-                'amount'   => (int) $s->cashout_amount,
-                'ref'      => $s->reference_no,
-                'method'   => $s->payment_method ?? 'Bank Transfer',
-                'status'   => $s->status,
+                'amount' => (int) $s->cashout_amount,
+                'ref' => $s->reference_no,
+                'method' => $s->payment_method ?? 'Bank Transfer',
+                'status' => $s->status,
             ])->all();
 
         return [
-            'pending'            => ['count' => (int) ($pending->c ?? 0),   'amount' => (int) ($pending->s ?? 0)],
-            'ready_to_settle'    => ['count' => (int) ($approved->c ?? 0),  'amount' => (int) ($approved->s ?? 0)],
-            'settled_mtd'        => ['count' => (int) ($paidMtd->c ?? 0),   'amount' => (int) ($paidMtd->s ?? 0)],
+            'pending' => ['count' => (int) ($pending->c ?? 0),   'amount' => (int) ($pending->s ?? 0)],
+            'ready_to_settle' => ['count' => (int) ($approved->c ?? 0),  'amount' => (int) ($approved->s ?? 0)],
+            'settled_mtd' => ['count' => (int) ($paidMtd->c ?? 0),   'amount' => (int) ($paidMtd->s ?? 0)],
             'recent_settlements' => $recent,
         ];
     }
@@ -312,12 +320,12 @@ class DashboardSnapshotController extends Controller
             ->limit(20)
             ->get()
             ->map(fn (ContraEntry $e) => [
-                'date'   => $e->date?->toDateString(),
-                'from'   => $e->fromAccount->name ?? $e->from_method ?? '(unknown)',
-                'to'     => $e->toAccount->name ?? $e->to_method ?? '(unknown)',
+                'date' => $e->date?->toDateString(),
+                'from' => $e->fromAccount->name ?? $e->from_method ?? '(unknown)',
+                'to' => $e->toAccount->name ?? $e->to_method ?? '(unknown)',
                 'amount' => (int) $e->amount,
-                'ref'    => $e->reference,
-                'note'   => $e->notes ?? '',
+                'ref' => $e->reference,
+                'note' => $e->notes ?? '',
             ])->all();
     }
 
@@ -332,6 +340,7 @@ class DashboardSnapshotController extends Controller
         // until the team wires it. P&L still balances: rev - opex - payroll = net.
         $cos = 0;
         $grossProfit = $revenue - $cos;
+
         return [
             ['label' => 'Gross Revenue',      'value' => (int) $revenue],
             ['label' => 'Cost of Sales',      'value' => -$cos],
@@ -366,9 +375,9 @@ class DashboardSnapshotController extends Controller
             ->selectRaw('COUNT(*) c, SUM(balance) s')->first();
 
         return [
-            'paid'        => ['count' => (int) ($paid->c ?? 0),        'amount' => (int) ($paid->s ?? 0)],
+            'paid' => ['count' => (int) ($paid->c ?? 0),        'amount' => (int) ($paid->s ?? 0)],
             'outstanding' => ['count' => (int) ($outstanding->c ?? 0), 'amount' => (int) ($outstanding->s ?? 0)],
-            'overdue'     => ['count' => (int) ($overdue->c ?? 0),     'amount' => (int) ($overdue->s ?? 0)],
+            'overdue' => ['count' => (int) ($overdue->c ?? 0),     'amount' => (int) ($overdue->s ?? 0)],
         ];
     }
 
@@ -379,6 +388,7 @@ class DashboardSnapshotController extends Controller
     protected function expensesByCategory(float $opex, float $payroll, float $total): array
     {
         $pct = fn (float $n) => $total > 0 ? round(($n / $total) * 100, 1) : 0;
+
         return [
             ['label' => 'Salaries & Benefits', 'value' => (int) $payroll, 'pct' => $pct($payroll)],
             ['label' => 'Operating Expenses',  'value' => (int) $opex,    'pct' => $pct($opex)],
@@ -417,12 +427,12 @@ class DashboardSnapshotController extends Controller
             ->limit(3)
             ->get()
             ->map(fn ($r) => [
-                'date'      => optional(Carbon::parse($r->paid_date))->toDateString(),
-                'period'    => $r->month,
-                'gross'     => (int) $r->gross,
-                'net'       => (int) $r->net,
+                'date' => optional(Carbon::parse($r->paid_date))->toDateString(),
+                'period' => $r->month,
+                'gross' => (int) $r->gross,
+                'net' => (int) $r->net,
                 'employees' => (int) $r->cnt,
-                'status'    => 'paid',
+                'status' => 'paid',
             ])->all();
 
         $topComp = SalaryPayment::query()
@@ -443,12 +453,12 @@ class DashboardSnapshotController extends Controller
             ->get()
             ->map(fn ($r) => [
                 'employee_id' => 'EMP-'.str_pad((string) $r->employee_id, 3, '0', STR_PAD_LEFT),
-                'name'        => $r->name,
-                'role'        => $r->role,
-                'dept'        => $r->dept,
-                'gross'       => (int) $r->gross,
-                'tds'         => (int) $r->tds,
-                'net'         => (int) $r->net,
+                'name' => $r->name,
+                'role' => $r->role,
+                'dept' => $r->dept,
+                'gross' => (int) $r->gross,
+                'tds' => (int) $r->tds,
+                'net' => (int) $r->net,
             ])->all();
 
         $todayDate = Carbon::today();
@@ -469,34 +479,34 @@ class DashboardSnapshotController extends Controller
 
         return [
             'headcount' => [
-                'total'            => $totalHc,
-                'full_time'        => $totalHc, // TODO: split FT/PT/Contract once Staff has employment_type
-                'part_time'        => 0,
-                'contract'         => 0,
-                'new_this_month'   => $newHc,
+                'total' => $totalHc,
+                'full_time' => $totalHc, // TODO: split FT/PT/Contract once Staff has employment_type
+                'part_time' => 0,
+                'contract' => 0,
+                'new_this_month' => $newHc,
                 'exits_this_month' => 0,        // TODO: requires terminated_at on Staff
             ],
             'payroll_summary' => [
-                'gross_payroll'    => (int) ($payroll->gross ?? 0),
-                'tds_withheld'     => 0, // TODO: requires TDS column on salary_payments
-                'pf_contribution'  => 0, // TODO: requires PF column
+                'gross_payroll' => (int) ($payroll->gross ?? 0),
+                'tds_withheld' => 0, // TODO: requires TDS column on salary_payments
+                'pf_contribution' => 0, // TODO: requires PF column
                 'cit_contribution' => 0, // TODO: requires CIT column
-                'net_payout'       => (int) ($payroll->net ?? 0),
-                'next_payrun_at'   => $end->copy()->endOfMonth()->toDateString(),
+                'net_payout' => (int) ($payroll->net ?? 0),
+                'next_payrun_at' => $end->copy()->endOfMonth()->toDateString(),
             ],
             'by_department' => $byDept->map(fn ($r) => [
-                'dept'      => $r->dept ?? 'Unassigned',
+                'dept' => $r->dept ?? 'Unassigned',
                 'headcount' => (int) $r->headcount,
-                'cost'      => (int) $r->cost,
-                'avg'       => (int) $r->avg,
+                'cost' => (int) $r->cost,
+                'avg' => (int) $r->avg,
             ])->all(),
-            'recent_payruns'   => $recentPayruns,
+            'recent_payruns' => $recentPayruns,
             'top_compensation' => $topComp,
-            'leave_balance'    => [], // TODO: requires leave_balances table
+            'leave_balance' => [], // TODO: requires leave_balances table
             'attendance' => [
-                'present_today'      => (int) ($att['present'] ?? 0),
-                'absent_today'       => (int) ($att['absent'] ?? 0),
-                'on_leave_today'     => (int) (($att['leave'] ?? 0) + ($att['on_leave'] ?? 0)),
+                'present_today' => (int) ($att['present'] ?? 0),
+                'absent_today' => (int) ($att['absent'] ?? 0),
+                'on_leave_today' => (int) (($att['leave'] ?? 0) + ($att['on_leave'] ?? 0)),
                 'avg_attendance_pct' => $avgPct,
             ],
         ];

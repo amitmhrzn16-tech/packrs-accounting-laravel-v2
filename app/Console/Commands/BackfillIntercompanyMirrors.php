@@ -31,6 +31,7 @@ class BackfillIntercompanyMirrors extends Command
             // Already has a paired row → skip.
             if ($ref !== '' && $partners->where('id', '!=', $txn->id)->isNotEmpty()) {
                 $skipped++;
+
                 continue;
             }
 
@@ -49,6 +50,7 @@ class BackfillIntercompanyMirrors extends Command
             if (! $name) {
                 $this->warn("[{$txn->id}] could not parse counterparty from particulars: {$txn->particulars}");
                 $skipped++;
+
                 continue;
             }
 
@@ -56,6 +58,7 @@ class BackfillIntercompanyMirrors extends Command
             if (! $other) {
                 $this->warn("[{$txn->id}] counterparty '{$name}' not found");
                 $skipped++;
+
                 continue;
             }
 
@@ -64,12 +67,13 @@ class BackfillIntercompanyMirrors extends Command
             $linkId = (string) Str::uuid();
             $linkRef = $ref !== ''
                 ? $ref
-                : 'IC-' . substr($linkId, 0, 8);
+                : 'IC-'.substr($linkId, 0, 8);
 
             $from = Company::find($txn->company_id);
 
             if ($dry) {
-                $this->line("[DRY] would mirror {$txn->id} ({$txn->type}) → {$other->id} as " . ($isLoan ? 'income' : 'expense') . " — link {$linkRef}");
+                $this->line("[DRY] would mirror {$txn->id} ({$txn->type}) → {$other->id} as ".($isLoan ? 'income' : 'expense')." — link {$linkRef}");
+
                 continue;
             }
 

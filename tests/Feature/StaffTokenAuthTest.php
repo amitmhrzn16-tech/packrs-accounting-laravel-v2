@@ -22,6 +22,7 @@ class StaffTokenAuthTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private Staff $staff;
 
     protected function setUp(): void

@@ -9,12 +9,15 @@ use App\Models\PaymentMethod;
 use App\Models\ScheduledPayment;
 use App\Models\Transaction;
 use App\Models\Vendor;
-use Carbon\CarbonImmutable;
 use App\Services\MarketingCodSync;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
+use App\Services\Vendors\CashoutMirror;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class CodCashoutController extends Controller
 {
@@ -40,7 +43,7 @@ class CodCashoutController extends Controller
             'limit' => ['nullable', 'integer', 'between:1,500'],
         ]);
 
-        $mirror = app(\App\Services\Vendors\CashoutMirror::class);
+        $mirror = app(CashoutMirror::class);
 
         $rows = CodCashout::where('company_id', $companyId)
             ->orderByDesc('date')
@@ -142,8 +145,8 @@ class CodCashoutController extends Controller
     }
 
     /**
-     * @param  \Illuminate\Support\Collection<int, Vendor>  $weekly
-     * @param  \Illuminate\Support\Collection<int, ScheduledPayment>  $scheduled
+     * @param  Collection<int, Vendor>  $weekly
+     * @param  Collection<int, ScheduledPayment>  $scheduled
      * @return array<int, array<string, mixed>>
      */
     private function dueOn(CarbonImmutable $date, $weekly, $scheduled, string $companyId): array
@@ -275,13 +278,17 @@ class CodCashoutController extends Controller
         // For mixed rows the top-level payment_method = 'mixed', amount = total.
         // Subtract that catch-all and re-add per the per-method `lines` split.
         foreach ($linesRows as $r) {
-            if ($r->payment_method !== 'mixed') continue;
+            if ($r->payment_method !== 'mixed') {
+                continue;
+            }
             $collectedByMethod['mixed'] = ($collectedByMethod['mixed'] ?? 0) - (float) $r->amount;
             $lines = is_string($r->lines) ? (json_decode($r->lines, true) ?: []) : [];
             foreach ($lines as $l) {
                 $key = (string) ($l['payment_method'] ?? '');
                 $amt = (float) ($l['amount'] ?? 0);
-                if ($key === '' || $amt <= 0) continue;
+                if ($key === '' || $amt <= 0) {
+                    continue;
+                }
                 $collectedByMethod[$key] = ($collectedByMethod[$key] ?? 0) + $amt;
             }
         }
@@ -310,7 +317,9 @@ class CodCashoutController extends Controller
                 foreach ($lines as $l) {
                     $key = (string) ($l['payment_method'] ?? '');
                     $amt = (float) ($l['amount'] ?? 0);
-                    if ($key === '' || $amt <= 0) continue;
+                    if ($key === '' || $amt <= 0) {
+                        continue;
+                    }
                     $contributions[$key] = ($contributions[$key] ?? 0) + $amt;
                 }
             } else {
@@ -366,7 +375,7 @@ class CodCashoutController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -383,27 +392,27 @@ class CodCashoutController extends Controller
         $query = CodCashout::where('company_id', $companyId)
             ->with(['createdByUser', 'staff:id,name']);
 
-        if (!empty($validated['start_date'])) {
+        if (! empty($validated['start_date'])) {
             $query->whereDate('date', '>=', $validated['start_date']);
         }
 
-        if (!empty($validated['end_date'])) {
+        if (! empty($validated['end_date'])) {
             $query->whereDate('date', '<=', $validated['end_date']);
         }
 
-        if (!empty($validated['status'])) {
+        if (! empty($validated['status'])) {
             $query->where('status', $validated['status']);
         }
 
-        if (!empty($validated['vendor_name'])) {
+        if (! empty($validated['vendor_name'])) {
             $query->where('vendor_name', 'like', "%{$validated['vendor_name']}%");
         }
 
-        if (!empty($validated['staff_id'])) {
+        if (! empty($validated['staff_id'])) {
             $query->where('staff_id', $validated['staff_id']);
         }
 
-        if (!empty($validated['payment_method'])) {
+        if (! empty($validated['payment_method'])) {
             $query->where('payment_method', $validated['payment_method']);
         }
 
@@ -420,13 +429,13 @@ class CodCashoutController extends Controller
      */
     public function store(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
         $validated = $request->validate([
             'vendor_name' => 'required|string|max:255',
-            'staff_id' => ['nullable', 'uuid', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
+            'staff_id' => ['nullable', 'uuid', Rule::exists('staff', 'id')->where('company_id', $companyId)],
             'date' => 'required|date_format:Y-m-d',
             'collection_amount' => 'required|numeric|min:0',
             'cashout_amount' => 'required|numeric|min:0',
@@ -456,7 +465,7 @@ class CodCashoutController extends Controller
         // methods) and block the entry when a chosen method lacks balance.
         $this->applyPaymentAllocation($validated, $companyId, checkBalance: true);
 
-        $codCashout = DB::transaction(function () use ($validated, $companyId, $request) {
+        $codCashout = DB::transaction(function () use ($validated, $request) {
             $cashout = CodCashout::create($validated);
             // Emit the matching "Delivery charges" income Transaction so the
             // service-charge revenue shows up on P&L and on the per-method
@@ -466,6 +475,7 @@ class CodCashoutController extends Controller
             // gap between cod_collection inflow and cashout_amount outflow,
             // so counting income on top would double-count.
             $this->syncIncomeTransaction($cashout, $request->user()->id);
+
             return $cashout;
         });
 
@@ -488,7 +498,7 @@ class CodCashoutController extends Controller
      */
     public function show(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -504,7 +514,7 @@ class CodCashoutController extends Controller
      */
     public function update(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -513,7 +523,7 @@ class CodCashoutController extends Controller
 
         $validated = $request->validate([
             'vendor_name' => 'sometimes|required|string|max:255',
-            'staff_id' => ['sometimes', 'nullable', 'uuid', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
+            'staff_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('staff', 'id')->where('company_id', $companyId)],
             'date' => 'sometimes|required|date_format:Y-m-d',
             'collection_amount' => 'sometimes|required|numeric|min:0',
             'cashout_amount' => 'sometimes|required|numeric|min:0',
@@ -556,10 +566,10 @@ class CodCashoutController extends Controller
 
     public function approve(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove($companyId)) {
+        if (! $request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
@@ -579,15 +589,16 @@ class CodCashoutController extends Controller
         // same service: best-effort, a silent no-op until MARKETING_SYNC_URL is
         // set, and never throws into the approve response.
         app(MarketingCodSync::class)->run();
+
         return response()->json($entry->fresh());
     }
 
     public function reject(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove($companyId)) {
+        if (! $request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
         }
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
@@ -598,6 +609,7 @@ class CodCashoutController extends Controller
             'Cashout amount' => number_format((float) $entry->cashout_amount, 2),
             'Rejected by' => $request->user()->name ?? $request->user()->email,
         ], '#ef4444');
+
         return response()->json($entry->fresh());
     }
 
@@ -606,7 +618,7 @@ class CodCashoutController extends Controller
      */
     public function destroy(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -621,7 +633,7 @@ class CodCashoutController extends Controller
             // income stays on the books even though its source is gone.
             // Reason propagates so the audit log shows why both rows were
             // removed in the same admin action.
-            $linked = \App\Models\Transaction::where('company_id', $companyId)
+            $linked = Transaction::where('company_id', $companyId)
                 ->where('source', 'cod_cashout')
                 ->where('source_id', $codCashout->id)
                 ->get();
@@ -676,14 +688,15 @@ class CodCashoutController extends Controller
                     $cashout,
                 );
             }
+
             return;
         }
 
         $sum = round(array_sum(array_column($norm, 'amount')), 2);
         if (abs($sum - $cashout) > 0.01) {
             abort(response()->json([
-                'message' => 'Payment method amounts (' . number_format($sum, 2)
-                    . ') must add up to the net cashout (' . number_format($cashout, 2) . ').',
+                'message' => 'Payment method amounts ('.number_format($sum, 2)
+                    .') must add up to the net cashout ('.number_format($cashout, 2).').',
             ], 422));
         }
 
@@ -713,8 +726,10 @@ class CodCashoutController extends Controller
         $lines = is_array($cashout->payment_lines) ? $cashout->payment_lines : [];
         if (! empty($lines)) {
             usort($lines, fn ($a, $b) => (float) ($b['amount'] ?? 0) <=> (float) ($a['amount'] ?? 0));
+
             return ((string) ($lines[0]['payment_method'] ?? '')) ?: null;
         }
+
         return $cashout->payment_method ?: null;
     }
 
@@ -751,11 +766,12 @@ class CodCashoutController extends Controller
             if ($existing) {
                 $existing->delete();
             }
+
             return;
         }
 
         $categoryId = $this->resolveDeliveryChargesCategoryId($cashout->company_id);
-        $particulars = 'COD service charges — ' . ($cashout->vendor_name ?: 'vendor');
+        $particulars = 'COD service charges — '.($cashout->vendor_name ?: 'vendor');
         $payload = [
             'type' => 'income',
             'amount' => round($charges, 2),
@@ -768,6 +784,7 @@ class CodCashoutController extends Controller
 
         if ($existing) {
             $existing->update($payload);
+
             return;
         }
 
@@ -793,6 +810,7 @@ class CodCashoutController extends Controller
         if ($existing) {
             return $existing->id;
         }
+
         return Category::create([
             'company_id' => $companyId,
             'name' => 'Delivery charges',

@@ -32,8 +32,11 @@ class PaymentBalanceServiceTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private Staff $staff;
+
     private PaymentBalanceService $service;
 
     protected function setUp(): void
@@ -69,7 +72,7 @@ class PaymentBalanceServiceTest extends TestCase
         $this->service = app(PaymentBalanceService::class);
     }
 
-    private function makeMethod(string $key, string $label = null, float $opening = 0): PaymentMethod
+    private function makeMethod(string $key, ?string $label = null, float $opening = 0): PaymentMethod
     {
         return PaymentMethod::create([
             'company_id' => $this->company->id,
@@ -80,7 +83,7 @@ class PaymentBalanceServiceTest extends TestCase
         ]);
     }
 
-    private function makeDailyCash(string $category, string $methodKey, float $amount, array $lines = null): DailyCashPayment
+    private function makeDailyCash(string $category, string $methodKey, float $amount, ?array $lines = null): DailyCashPayment
     {
         return DailyCashPayment::create([
             'company_id' => $this->company->id,
@@ -174,7 +177,7 @@ class PaymentBalanceServiceTest extends TestCase
             'cashout_amount' => $net,
             'payment_method' => $method,
             'payment_lines' => $lines,
-            'reference_no' => 'REF-' . $status,
+            'reference_no' => 'REF-'.$status,
             'status' => $status,
             'created_by' => $this->user->id,
         ]);

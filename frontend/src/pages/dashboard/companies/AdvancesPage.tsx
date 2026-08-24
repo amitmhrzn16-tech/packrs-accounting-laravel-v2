@@ -32,7 +32,6 @@ import AttachmentManager from '@/components/AttachmentManager';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import EntryLogDialog from '@/components/EntryLogDialog';
-import { useCanApproveAdvances } from '@/contexts/AuthContext';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { CheckCircle2 } from 'lucide-react';
 
@@ -86,7 +85,10 @@ const OUTSTANDING_CAP_PER_STAFF = 3000;
 
 export default function AdvancesPage() {
   const { companyId } = useParams<{ companyId: string }>();
-  const roleCanApprove = useCanApproveAdvances();
+  // The role in this company, not the global one — same reason as every other
+  // approval gate.
+  const { canApproveAdvancesHere } = useCompanyFeatures(companyId);
+  const roleCanApprove = canApproveAdvancesHere();
   const { can } = useCompanyFeatures(companyId);
   const canAdd = can('advances', 'add');
   const canEdit = can('advances', 'edit');

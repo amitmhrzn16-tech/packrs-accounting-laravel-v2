@@ -5,9 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Companies\CreateCompanyRequest;
 use App\Http\Requests\Companies\UpdateCompanySettingsRequest;
+use App\Models\Account;
 use App\Models\Company;
-use App\Models\CompanyModule;
 use App\Models\CompanyUser;
+use App\Models\Currency;
 use App\Models\PaymentMethod;
 use App\Models\Transaction;
 use App\Services\Accounting\CompanyProvisioningService;
@@ -18,6 +19,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class CompanyController extends Controller
 {
@@ -58,7 +60,7 @@ class CompanyController extends Controller
                 'vat_number' => $data['vat_number'] ?? null,
                 'is_vat_registered' => $data['is_vat_registered'] ?? false,
                 'base_currency_id' => $data['base_currency_id'],
-                'currency' => optional(\App\Models\Currency::find($data['base_currency_id']))->code ?? 'NPR',
+                'currency' => optional(Currency::find($data['base_currency_id']))->code ?? 'NPR',
                 'fiscal_year_start_month' => $data['fiscal_year_start_month'] ?? 4,
                 'date_preference' => $data['date_preference'] ?? 'both',
                 'locale' => $data['locale'] ?? 'en',
@@ -112,7 +114,7 @@ class CompanyController extends Controller
                     ? CarbonImmutable::parse($data['opening_balance_date'])
                     : CarbonImmutable::now()->startOfDay();
 
-                $codeMap = \App\Models\Account::withoutGlobalScope('company')
+                $codeMap = Account::withoutGlobalScope('company')
                     ->where('company_id', $company->id)
                     ->pluck('id', 'code');
 
@@ -120,7 +122,7 @@ class CompanyController extends Controller
                 foreach ($data['opening_balances'] as $ob) {
                     $id = $codeMap[$ob['account_code']] ?? null;
                     if (! $id) {
-                        throw \Illuminate\Validation\ValidationException::withMessages([
+                        throw ValidationException::withMessages([
                             'opening_balances' => ["Account code '{$ob['account_code']}' not found in provisioned CoA."],
                         ]);
                     }
@@ -198,7 +200,7 @@ class CompanyController extends Controller
             $netByMethod[$m] = ($incomeByMethod[$m] ?? 0) - ($expenseByMethod[$m] ?? 0);
         }
 
-        $openingByMethod = \App\Models\PaymentMethod::where('company_id', $id)
+        $openingByMethod = PaymentMethod::where('company_id', $id)
             ->where('is_active', true)
             ->pluck('opening_balance', 'key')
             ->map(fn ($v) => (float) $v)

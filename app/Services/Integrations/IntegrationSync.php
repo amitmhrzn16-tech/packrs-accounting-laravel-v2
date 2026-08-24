@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Http;
 class IntegrationSync
 {
     public const SIGNATURE_HEADER = 'X-Packrs-Signature';
+
     public const TIMEOUT_SECONDS = 10;
 
     /**
@@ -150,6 +151,7 @@ class IntegrationSync
                         'http_status' => $response->status(),
                         'message' => $response->body(),
                     ]);
+
                     continue;
                 }
 

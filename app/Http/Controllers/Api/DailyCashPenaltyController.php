@@ -5,7 +5,6 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\DailyCashPenalty;
-use App\Models\DailyCashPenaltySetting;
 use App\Services\DailyCashPenaltyService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -13,9 +12,7 @@ use Illuminate\Http\Request;
 
 class DailyCashPenaltyController extends Controller
 {
-    public function __construct(private readonly DailyCashPenaltyService $service)
-    {
-    }
+    public function __construct(private readonly DailyCashPenaltyService $service) {}
 
     public function getSettings(Request $request, string $companyId): JsonResponse
     {
@@ -25,6 +22,7 @@ class DailyCashPenaltyController extends Controller
         }
 
         $company = Company::findOrFail($companyId);
+
         return response()->json($this->service->settingsFor($company));
     }
 

@@ -52,6 +52,7 @@ class GlReportController extends Controller
             'from' => ['required', 'date'],
             'to' => ['required', 'date', 'after_or_equal:from'],
         ]);
+
         return response()->json($this->incomeStatement->generate(
             app('currentCompany'),
             CarbonImmutable::parse($data['from']),
@@ -67,6 +68,7 @@ class GlReportController extends Controller
         $data = $request->validate([
             'as_of' => ['required', 'date'],
         ]);
+
         return response()->json($this->balanceSheet->generate(
             app('currentCompany'),
             CarbonImmutable::parse($data['as_of']),
@@ -82,6 +84,7 @@ class GlReportController extends Controller
             'from' => ['required', 'date'],
             'to' => ['required', 'date', 'after_or_equal:from'],
         ]);
+
         return response()->json($this->vat->generate(
             app('currentCompany'),
             CarbonImmutable::parse($data['from']),
@@ -98,6 +101,7 @@ class GlReportController extends Controller
             'from' => ['required', 'date'],
             'to' => ['required', 'date', 'after_or_equal:from'],
         ]);
+
         return response()->json($this->vat->salesBook(
             app('currentCompany'),
             CarbonImmutable::parse($data['from']),
@@ -114,6 +118,7 @@ class GlReportController extends Controller
             'from' => ['required', 'date'],
             'to' => ['required', 'date', 'after_or_equal:from'],
         ]);
+
         return response()->json($this->vat->purchaseBook(
             app('currentCompany'),
             CarbonImmutable::parse($data['from']),
@@ -131,6 +136,7 @@ class GlReportController extends Controller
             'to' => ['required', 'date', 'after_or_equal:from'],
         ]);
         $account = Account::query()->findOrFail($accountId);
+
         return response()->json($this->ledger->forAccount(
             app('currentCompany'),
             $account,
@@ -148,6 +154,7 @@ class GlReportController extends Controller
             'from' => ['required', 'date'],
             'to' => ['required', 'date', 'after_or_equal:from'],
         ]);
+
         return response()->json($this->cashFlow->generate(
             app('currentCompany'),
             CarbonImmutable::parse($data['from']),

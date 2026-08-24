@@ -27,6 +27,7 @@ class MarketingCodSyncTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
 
     protected function setUp(): void

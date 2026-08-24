@@ -11,6 +11,7 @@ use App\Services\Ncm\NcmClient;
 use App\Services\Ncm\NcmSyncService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Nepal Can Move vendor-API integration: credentials, manual sync, the pulled
@@ -191,7 +192,7 @@ class NcmController extends Controller
             // so a large backlog is walked over successive runs.
             $codPosition['details'] = $this->sync->syncTransferDetails($config);
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::warning('NCM COD position refresh failed', [
+            Log::warning('NCM COD position refresh failed', [
                 'company_id' => $companyId, 'error' => $e->getMessage(),
             ]);
         }

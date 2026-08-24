@@ -1,4 +1,5 @@
 import { ReactNode, useState } from 'react';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
 import {
   MoreVertical,
   CheckCircle2,
@@ -20,7 +21,6 @@ import AttachmentManager from '@/components/AttachmentManager';
 import AttachmentsList from '@/components/AttachmentsList';
 import EntryLogDialog from '@/components/EntryLogDialog';
 import { DeleteWithReasonDialog } from '@/components/DeleteWithReasonDialog';
-import { useCanApprove } from '@/contexts/AuthContext';
 
 interface Props {
   title: string;
@@ -72,7 +72,10 @@ export default function EntryActionsSheet({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rejectOpen, setRejectOpen] = useState(false);
-  const canApprove = useCanApprove();
+  // The role in this company, not the global one: a vendor's portal login is
+  // `viewer` everywhere else and the admin of the books being approved.
+  const { canApproveHere } = useCompanyFeatures(companyId);
+  const canApprove = canApproveHere();
 
   async function approve() {
     if (!approveUrl) return;

@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\DB;
 class BankStatementImporter
 {
     /**
-     * @param array<int, array{date:string, description?:string, debit?:string, credit?:string, balance?:string}> $lines
+     * @param  array<int, array{date:string, description?:string, debit?:string, credit?:string, balance?:string}>  $lines
      */
     public function import(
         Company $company,

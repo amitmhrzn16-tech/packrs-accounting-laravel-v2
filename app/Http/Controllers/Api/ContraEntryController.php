@@ -21,6 +21,7 @@ class ContraEntryController extends Controller
             ->pluck('key')
             ->all();
         $defaults = ['cash', 'bank', 'esewa', 'fonepay', 'cheque'];
+
         return array_values(array_unique(array_merge($defaults, $fromPm)));
     }
 
@@ -86,8 +87,12 @@ class ContraEntryController extends Controller
         $this->assertBankAccountProvided($validated, 'to');
         $this->assertDistinctEndpoints($validated);
 
-        if ($validated['from_method'] !== 'bank') $validated['from_account_id'] = null;
-        if ($validated['to_method'] !== 'bank') $validated['to_account_id'] = null;
+        if ($validated['from_method'] !== 'bank') {
+            $validated['from_account_id'] = null;
+        }
+        if ($validated['to_method'] !== 'bank') {
+            $validated['to_account_id'] = null;
+        }
 
         app(PaymentBalanceService::class)
             ->assertSufficient($companyId, $validated['from_method'], (float) $validated['amount']);
@@ -98,8 +103,8 @@ class ContraEntryController extends Controller
         $entry = ContraEntry::create($validated)->load('fromAccount', 'toAccount');
 
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_CONTRA, 'Contra entry created', [
-            'From' => $entry->from_method . ($entry->fromAccount ? ' (' . ($entry->fromAccount->bank_name ?? $entry->fromAccount->account_name) . ')' : ''),
-            'To' => $entry->to_method . ($entry->toAccount ? ' (' . ($entry->toAccount->bank_name ?? $entry->toAccount->account_name) . ')' : ''),
+            'From' => $entry->from_method.($entry->fromAccount ? ' ('.($entry->fromAccount->bank_name ?? $entry->fromAccount->account_name).')' : ''),
+            'To' => $entry->to_method.($entry->toAccount ? ' ('.($entry->toAccount->bank_name ?? $entry->toAccount->account_name).')' : ''),
             'Amount' => number_format((float) $entry->amount, 2),
             'Date' => $entry->date,
             'Created by' => $request->user()->name ?? $request->user()->email,
@@ -133,8 +138,12 @@ class ContraEntryController extends Controller
         $this->assertBankAccountProvided($merged, 'to');
         $this->assertDistinctEndpoints($merged);
 
-        if (($merged['from_method'] ?? null) !== 'bank') $validated['from_account_id'] = null;
-        if (($merged['to_method'] ?? null) !== 'bank') $validated['to_account_id'] = null;
+        if (($merged['from_method'] ?? null) !== 'bank') {
+            $validated['from_account_id'] = null;
+        }
+        if (($merged['to_method'] ?? null) !== 'bank') {
+            $validated['to_account_id'] = null;
+        }
 
         $entry->update($validated);
         $entry->load('fromAccount', 'toAccount');
@@ -153,8 +162,8 @@ class ContraEntryController extends Controller
 
     private function assertDistinctEndpoints(array $data): void
     {
-        $fromKey = $data['from_method'] . ':' . ($data['from_account_id'] ?? '');
-        $toKey = $data['to_method'] . ':' . ($data['to_account_id'] ?? '');
+        $fromKey = $data['from_method'].':'.($data['from_account_id'] ?? '');
+        $toKey = $data['to_method'].':'.($data['to_account_id'] ?? '');
         if ($fromKey === $toKey) {
             throw ValidationException::withMessages([
                 'to_method' => ['From and To must be different payment methods or accounts.'],

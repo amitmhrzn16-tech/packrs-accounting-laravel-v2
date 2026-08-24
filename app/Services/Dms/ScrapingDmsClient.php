@@ -4,6 +4,7 @@ namespace App\Services\Dms;
 
 use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
+use Carbon\CarbonImmutable;
 use GuzzleHttp\Cookie\CookieJar;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
@@ -53,6 +54,7 @@ class ScrapingDmsClient implements DmsVendorClient
     private const VENDOR_LOOKBACK_DAYS = 30;
 
     private const DEFAULT_LOGIN_PATH = '/dmsadmin/login';
+
     private const DEFAULT_FETCH_PATH = '/dmsadmin/package/deliveries';
 
     /** Header text → canonical field, matched case-insensitively on substring. */
@@ -236,7 +238,7 @@ class ScrapingDmsClient implements DmsVendorClient
      */
     private function login(DmsSyncConfig $config, string $base): PendingRequest
     {
-        $jar = new CookieJar();
+        $jar = new CookieJar;
         $client = Http::connectTimeout(10)->timeout(60)
             ->withOptions(['cookies' => $jar])
             ->withHeaders(['User-Agent' => 'PackrsAccounting/1.0 (+dms-sync)']);
@@ -309,7 +311,7 @@ class ScrapingDmsClient implements DmsVendorClient
     private function parseTable(string $html, DmsSyncConfig $config): ?array
     {
         $prev = libxml_use_internal_errors(true);
-        $doc = new \DOMDocument();
+        $doc = new \DOMDocument;
         $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
         libxml_clear_errors();
         libxml_use_internal_errors($prev);
@@ -413,7 +415,7 @@ class ScrapingDmsClient implements DmsVendorClient
             return null;
         }
         try {
-            return \Carbon\CarbonImmutable::parse(str_replace('/', '-', $v))->toDateString();
+            return CarbonImmutable::parse(str_replace('/', '-', $v))->toDateString();
         } catch (\Throwable) {
             return null;
         }

@@ -74,6 +74,7 @@ class CreditorEntry extends Model
             + (float) $this->out_of_country_charges
             + (float) $this->cancellation_charges
             + (float) $this->additional_charges;
+
         return $charges - (float) $this->total_cod_amount;
     }
 }

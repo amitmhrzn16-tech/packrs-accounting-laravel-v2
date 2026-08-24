@@ -5,16 +5,20 @@ namespace Tests\Feature;
 use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\Currency;
+use App\Models\NcmCodTransfer;
 use App\Models\NcmConfig;
 use App\Models\NcmOrder;
+use App\Models\NcmSyncLog;
 use App\Models\User;
 use App\Services\Ncm\NcmClient;
 use App\Services\Ncm\NcmOrderRecord;
 use App\Services\Ncm\NcmSyncService;
+use App\Services\Ncm\PortalNcmClient;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class NcmSyncTest extends TestCase
@@ -22,7 +26,9 @@ class NcmSyncTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $admin;
+
     private NcmConfig $config;
 
     protected function setUp(): void
@@ -52,10 +58,11 @@ class NcmSyncTest extends TestCase
     /** Bind a fake NCM client returning the given records. */
     private function fakeNcm(array $records): void
     {
-        $this->app->instance(NcmClient::class, new class($records) implements NcmClient {
+        $this->app->instance(NcmClient::class, new class($records) implements NcmClient
+        {
             public function __construct(private array $records) {}
 
-            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+            public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
             {
                 return null;
             }
@@ -84,7 +91,7 @@ class NcmSyncTest extends TestCase
         ], $overrides));
     }
 
-    private function sync(): \App\Models\NcmSyncLog
+    private function sync(): NcmSyncLog
     {
         return app(NcmSyncService::class)->sync($this->config, '2026-07-01', '2026-07-31');
     }
@@ -97,7 +104,7 @@ class NcmSyncTest extends TestCase
     public function test_sent_to_vendor_is_classified_as_cancelled(): void
     {
         $this->assertSame(
-            \App\Models\NcmOrder::BUCKET_CANCELLED,
+            NcmOrder::BUCKET_CANCELLED,
             app(NcmSyncService::class)->classify('Sent to Vendor', $this->config->statusMap()),
         );
     }
@@ -110,11 +117,11 @@ class NcmSyncTest extends TestCase
      */
     public function test_summary_flags_that_no_release_feed_is_active(): void
     {
-        \App\Models\NcmOrder::create([
+        NcmOrder::create([
             'company_id' => $this->company->id, 'ncm_order_id' => 'D1',
             'cod_amount' => 1000, 'delivery_charge' => 0, 'other_charges' => 0,
             'payable_amount' => 1000, 'ncm_status' => 'Delivered',
-            'payment_bucket' => \App\Models\NcmOrder::BUCKET_COD_PENDING,
+            'payment_bucket' => NcmOrder::BUCKET_COD_PENDING,
             'match_status' => 'unmatched', 'order_date' => '2026-07-01',
         ]);
 
@@ -128,11 +135,11 @@ class NcmSyncTest extends TestCase
     /** Once a release exists the warning goes away on its own. */
     public function test_summary_stops_warning_once_a_release_is_recorded(): void
     {
-        \App\Models\NcmOrder::create([
+        NcmOrder::create([
             'company_id' => $this->company->id, 'ncm_order_id' => 'R1',
             'cod_amount' => 500, 'delivery_charge' => 0, 'other_charges' => 0,
             'payable_amount' => 500, 'ncm_status' => 'COD Released',
-            'payment_bucket' => \App\Models\NcmOrder::BUCKET_RELEASED,
+            'payment_bucket' => NcmOrder::BUCKET_RELEASED,
             'match_status' => 'unmatched', 'order_date' => '2026-07-01',
         ]);
 
@@ -144,11 +151,11 @@ class NcmSyncTest extends TestCase
 
     private function pendingOrder(float $payable, string $id): void
     {
-        \App\Models\NcmOrder::create([
+        NcmOrder::create([
             'company_id' => $this->company->id, 'ncm_order_id' => $id,
             'cod_amount' => $payable, 'delivery_charge' => 0, 'other_charges' => 0,
             'payable_amount' => $payable, 'ncm_status' => 'Delivered',
-            'payment_bucket' => \App\Models\NcmOrder::BUCKET_COD_PENDING,
+            'payment_bucket' => NcmOrder::BUCKET_COD_PENDING,
             'match_status' => 'unmatched', 'order_date' => '2026-07-01',
         ]);
     }
@@ -163,7 +170,8 @@ class NcmSyncTest extends TestCase
     {
         config(['services.ncm.live_sync' => true]);
 
-        $this->app->instance(NcmClient::class, new class extends \App\Services\Ncm\PortalNcmClient {
+        $this->app->instance(NcmClient::class, new class extends PortalNcmClient
+        {
             public function __construct() {}
 
             public function fetchOrders(NcmConfig $config, string $from, string $to): array
@@ -174,7 +182,7 @@ class NcmSyncTest extends TestCase
             public function fetchPendingCod(NcmConfig $config): array
             {
                 return ['orders' => 578, 'cod' => 614135.0, 'returned' => 17927.0,
-                        'charge' => 108470.25, 'net' => 487737.75];
+                    'charge' => 108470.25, 'net' => 487737.75];
             }
 
             public function fetchCodTransfers(NcmConfig $config, ?string $from = null, ?string $to = null): array
@@ -218,7 +226,7 @@ class NcmSyncTest extends TestCase
         $this->pendingOrder(5688, '23949203');
         $this->pendingOrder(999, 'UNRELATED');
 
-        $transfer = \App\Models\NcmCodTransfer::create([
+        $transfer = NcmCodTransfer::create([
             'company_id' => $this->company->id,
             'cod_id' => 'COD811485',
             'transfer_date' => '2026-07-26',
@@ -227,7 +235,8 @@ class NcmSyncTest extends TestCase
             'match_status' => 'unmatched',
         ]);
 
-        $this->app->instance(NcmClient::class, new class extends \App\Services\Ncm\PortalNcmClient {
+        $this->app->instance(NcmClient::class, new class extends PortalNcmClient
+        {
             public function __construct() {}
 
             public function fetchTransferOrders(NcmConfig $config, string $codId): array
@@ -247,14 +256,14 @@ class NcmSyncTest extends TestCase
         $this->assertSame(2, $counts['orders_released']);
         $this->assertSame(0, $counts['failed']);
 
-        $released = \App\Models\NcmOrder::where('ncm_order_id', '23948982')->firstOrFail();
-        $this->assertSame(\App\Models\NcmOrder::BUCKET_RELEASED, $released->payment_bucket);
+        $released = NcmOrder::where('ncm_order_id', '23948982')->firstOrFail();
+        $this->assertSame(NcmOrder::BUCKET_RELEASED, $released->payment_bucket);
         $this->assertSame('2026-07-26', $released->released_at->toDateString());
 
         // Untouched, because that settlement didn't include it.
         $this->assertSame(
-            \App\Models\NcmOrder::BUCKET_COD_PENDING,
-            \App\Models\NcmOrder::where('ncm_order_id', 'UNRELATED')->firstOrFail()->payment_bucket,
+            NcmOrder::BUCKET_COD_PENDING,
+            NcmOrder::where('ncm_order_id', 'UNRELATED')->firstOrFail()->payment_bucket,
         );
 
         $transfer->refresh();
@@ -265,13 +274,14 @@ class NcmSyncTest extends TestCase
     /** Detailed settlements are not walked again on the next run. */
     public function test_already_detailed_transfers_are_skipped(): void
     {
-        \App\Models\NcmCodTransfer::create([
+        NcmCodTransfer::create([
             'company_id' => $this->company->id, 'cod_id' => 'COD1',
             'transfer_date' => '2026-07-26', 'orders_count' => 1, 'amount' => 100,
             'match_status' => 'unmatched', 'details_synced_at' => now(),
         ]);
 
-        $this->app->instance(NcmClient::class, new class extends \App\Services\Ncm\PortalNcmClient {
+        $this->app->instance(NcmClient::class, new class extends PortalNcmClient
+        {
             public function __construct() {}
 
             public function fetchTransferOrders(NcmConfig $config, string $codId): array
@@ -383,7 +393,7 @@ class NcmSyncTest extends TestCase
         $this->assertSame('completed', $log->status);
         $this->assertSame(0, $log->fetched_count);
         $this->assertNotNull($log->completed_at);
-        $this->assertSame(1, \App\Models\NcmSyncLog::count());
+        $this->assertSame(1, NcmSyncLog::count());
         // Distinguished from the old range pulls in the history list.
         $this->assertSame('refresh', $log->sync_type);
         // "Last sync" reads from the config, not the log — it stayed on
@@ -394,23 +404,27 @@ class NcmSyncTest extends TestCase
     /** A run where every lookup failed must not claim a successful last sync. */
     public function test_a_wholly_failed_refresh_does_not_stamp_last_sync(): void
     {
-        \App\Models\NcmOrder::create([
+        NcmOrder::create([
             'company_id' => $this->company->id,
             'ncm_order_id' => 'NCM-F1',
             'cod_amount' => 100, 'delivery_charge' => 0, 'other_charges' => 0,
             'payable_amount' => 100,
             'ncm_status' => 'Pickup Complete',
-            'payment_bucket' => \App\Models\NcmOrder::BUCKET_IN_TRANSIT,
+            'payment_bucket' => NcmOrder::BUCKET_IN_TRANSIT,
             'match_status' => 'unmatched',
         ]);
 
-        $this->app->instance(NcmClient::class, new class implements NcmClient {
-            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+        $this->app->instance(NcmClient::class, new class implements NcmClient
+        {
+            public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
             {
                 throw new \RuntimeException('NCM unreachable');
             }
 
-            public function fetchOrders(NcmConfig $config, string $from, string $to): array { return []; }
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array
+            {
+                return [];
+            }
 
             public function testConnection(NcmConfig $config): array
             {
@@ -427,26 +441,30 @@ class NcmSyncTest extends TestCase
     /** A refresh that updates an order records what it touched. */
     public function test_refresh_logs_what_it_updated(): void
     {
-        \App\Models\NcmOrder::create([
+        NcmOrder::create([
             'company_id' => $this->company->id,
             'ncm_order_id' => 'NCM-R1',
             'cod_amount' => 1000, 'delivery_charge' => 100, 'other_charges' => 0,
             'payable_amount' => 900,
             'ncm_status' => 'Pickup Complete',
-            'payment_bucket' => \App\Models\NcmOrder::BUCKET_IN_TRANSIT,
+            'payment_bucket' => NcmOrder::BUCKET_IN_TRANSIT,
             'match_status' => 'unmatched',
         ]);
 
-        $this->app->instance(NcmClient::class, new class implements NcmClient {
-            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+        $this->app->instance(NcmClient::class, new class implements NcmClient
+        {
+            public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
             {
-                return new \App\Services\Ncm\NcmOrderRecord(
+                return new NcmOrderRecord(
                     orderId: $orderId, codAmount: 1000.0, deliveryCharge: 100.0,
                     status: 'Delivered',
                 );
             }
 
-            public function fetchOrders(NcmConfig $config, string $from, string $to): array { return []; }
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array
+            {
+                return [];
+            }
 
             public function testConnection(NcmConfig $config): array
             {
@@ -460,8 +478,8 @@ class NcmSyncTest extends TestCase
         $this->assertSame(1, $log->fetched_count);
         $this->assertSame(1, $log->updated_count);
         $this->assertSame(
-            \App\Models\NcmOrder::BUCKET_COD_PENDING,
-            \App\Models\NcmOrder::first()->payment_bucket,
+            NcmOrder::BUCKET_COD_PENDING,
+            NcmOrder::first()->payment_bucket,
         );
     }
 
@@ -480,20 +498,25 @@ class NcmSyncTest extends TestCase
     {
         config(['services.ncm.live_sync' => true]);
 
-        $this->app->instance(NcmClient::class, new class implements NcmClient {
-            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+        $this->app->instance(NcmClient::class, new class implements NcmClient
+        {
+            public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
             {
                 return null;
             }
 
-            public function fetchOrders(NcmConfig $config, string $from, string $to): array { return []; }
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array
+            {
+                return [];
+            }
+
             public function testConnection(NcmConfig $config): array
             {
                 return ['ok' => true, 'message' => 'Connected'];
             }
         });
 
-        \Laravel\Sanctum\Sanctum::actingAs($this->admin);
+        Sanctum::actingAs($this->admin);
         app()->instance('currentCompany', $this->company);
         setPermissionsTeamId($this->company->id);
 
@@ -513,20 +536,25 @@ class NcmSyncTest extends TestCase
     {
         config(['services.ncm.live_sync' => false]);
 
-        $this->app->instance(NcmClient::class, new class implements NcmClient {
-            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+        $this->app->instance(NcmClient::class, new class implements NcmClient
+        {
+            public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
             {
                 return null;
             }
 
-            public function fetchOrders(NcmConfig $config, string $from, string $to): array { return []; }
+            public function fetchOrders(NcmConfig $config, string $from, string $to): array
+            {
+                return [];
+            }
+
             public function testConnection(NcmConfig $config): array
             {
                 return ['ok' => true, 'message' => 'Connected'];
             }
         });
 
-        \Laravel\Sanctum\Sanctum::actingAs($this->admin);
+        Sanctum::actingAs($this->admin);
         app()->instance('currentCompany', $this->company);
         setPermissionsTeamId($this->company->id);
 
@@ -542,7 +570,7 @@ class NcmSyncTest extends TestCase
     {
         config(['services.ncm.live_sync' => false]);
 
-        \Laravel\Sanctum\Sanctum::actingAs($this->admin);
+        Sanctum::actingAs($this->admin);
         app()->instance('currentCompany', $this->company);
         setPermissionsTeamId($this->company->id);
 
@@ -694,8 +722,9 @@ class NcmSyncTest extends TestCase
 
     public function test_a_failing_fetch_is_recorded_on_the_log_rather_than_thrown(): void
     {
-        $this->app->instance(NcmClient::class, new class implements NcmClient {
-            public function fetchOrder(NcmConfig $config, string $orderId): ?\App\Services\Ncm\NcmOrderRecord
+        $this->app->instance(NcmClient::class, new class implements NcmClient
+        {
+            public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
             {
                 return null;
             }
@@ -705,7 +734,7 @@ class NcmSyncTest extends TestCase
                 throw new \RuntimeException('NCM orders request failed: HTTP 401.');
             }
 
-            public function testConnection(NcmConfig $config): array
+            public function test_connection(NcmConfig $config): array
             {
                 return ['ok' => false, 'status' => 401, 'message' => 'nope', 'sample' => null];
             }

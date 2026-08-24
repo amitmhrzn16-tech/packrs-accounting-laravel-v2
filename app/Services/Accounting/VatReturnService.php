@@ -90,6 +90,7 @@ class VatReturnService
             $totalBase = $totalBase->plus((string) $r->subtotal);
             $totalTax = $totalTax->plus((string) $r->tax_total);
             $totalGross = $totalGross->plus((string) $r->total);
+
             return (array) $r;
         });
 
@@ -125,6 +126,7 @@ class VatReturnService
             $totalBase = $totalBase->plus((string) $r->subtotal);
             $totalTax = $totalTax->plus((string) $r->tax_total);
             $totalGross = $totalGross->plus((string) $r->total);
+
             return (array) $r;
         });
 

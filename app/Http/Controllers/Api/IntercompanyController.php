@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\Transaction;
+use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -53,7 +54,7 @@ class IntercompanyController extends Controller
         $isLoan = $validated['transfer_type'] === 'loan';
 
         if ($isLoan) {
-            app(\App\Services\PaymentBalanceService::class)
+            app(PaymentBalanceService::class)
                 ->assertSufficient($companyId, $validated['payment_method'] ?? 'bank', (float) $validated['amount']);
         }
 
@@ -61,8 +62,8 @@ class IntercompanyController extends Controller
         // counterpart if we ever need to update or unwind the pair.
         $linkId = (string) Str::uuid();
         $linkRef = ($validated['reference_no'] ?? '') !== ''
-            ? trim($validated['reference_no']) . ' [ic:' . substr($linkId, 0, 8) . ']'
-            : 'IC-' . substr($linkId, 0, 8);
+            ? trim($validated['reference_no']).' [ic:'.substr($linkId, 0, 8).']'
+            : 'IC-'.substr($linkId, 0, 8);
 
         $payload = [
             'amount' => $validated['amount'],
@@ -83,7 +84,7 @@ class IntercompanyController extends Controller
                     '%s %s%s',
                     $isLoan ? 'Loan to' : 'Repayment from',
                     $to->name,
-                    !empty($validated['description']) ? ': ' . $validated['description'] : '',
+                    ! empty($validated['description']) ? ': '.$validated['description'] : '',
                 ),
             ]);
 
@@ -96,7 +97,7 @@ class IntercompanyController extends Controller
                     '%s %s%s',
                     $isLoan ? 'Loan from' : 'Repayment to',
                     $from->name,
-                    !empty($validated['description']) ? ': ' . $validated['description'] : '',
+                    ! empty($validated['description']) ? ': '.$validated['description'] : '',
                 ),
             ]);
 
@@ -105,7 +106,7 @@ class IntercompanyController extends Controller
 
         $txn->load('company', 'category');
 
-        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_INTERCOMPANY, 'Intercompany ' . $validated['transfer_type'], [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_INTERCOMPANY, 'Intercompany '.$validated['transfer_type'], [
             'From' => optional($txn->company)->name ?? $companyId,
             'To' => $to->name,
             'Amount' => number_format((float) $txn->amount, 2),

@@ -23,9 +23,7 @@ use Illuminate\Http\Request;
  */
 class IntegrationWebhookController extends Controller
 {
-    public function __construct(private readonly IntegrationSync $sync)
-    {
-    }
+    public function __construct(private readonly IntegrationSync $sync) {}
 
     public function handle(Request $request, string $secret): JsonResponse
     {

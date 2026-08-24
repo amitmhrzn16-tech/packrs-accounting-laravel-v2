@@ -71,6 +71,7 @@ class IncomeStatementService
     public function netProfit(Company $company, CarbonInterface $from, CarbonInterface $to): BigDecimal
     {
         $statement = $this->generate($company, $from, $to);
+
         return BigDecimal::of($statement['net_profit']);
     }
 
@@ -111,6 +112,7 @@ class IncomeStatementService
             }
             $presented[$subtype] = $rows;
         }
+
         return [
             'lines' => $presented,
             'total' => (string) $section['total']->toScale(4, RoundingMode::HALF_UP),

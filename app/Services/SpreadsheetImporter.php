@@ -61,6 +61,7 @@ class SpreadsheetImporter
         $h = strtolower(trim($raw));
         $h = preg_replace('/[^\p{L}\p{N}_ ]+/u', '', $h) ?? '';
         $h = preg_replace('/\s+/', '_', $h) ?? '';
+
         return trim($h, '_');
     }
 }

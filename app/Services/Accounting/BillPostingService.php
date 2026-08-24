@@ -184,7 +184,7 @@ class BillPostingService
             if ($bill->journal_entry_id) {
                 $entry = $bill->entry;
                 if ($entry && $entry->is_posted && ! $entry->is_reversed) {
-                    $this->posting->reverse($entry, CarbonImmutable::now(), 'Bill void: ' . $reason, $by);
+                    $this->posting->reverse($entry, CarbonImmutable::now(), 'Bill void: '.$reason, $by);
                 }
             }
             $bill->status = 'void';
@@ -272,6 +272,7 @@ class BillPostingService
             $parts = explode('-', $latest);
             $next = ((int) end($parts)) + 1;
         }
+
         return sprintf('BILL-%s-%05d', $year, $next);
     }
 }

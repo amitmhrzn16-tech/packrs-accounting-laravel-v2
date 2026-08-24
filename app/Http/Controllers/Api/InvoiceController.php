@@ -51,6 +51,7 @@ class InvoiceController extends Controller
         $invoice = Invoice::query()
             ->with('customer', 'lines.taxRate', 'lines.revenueAccount:id,code,name_en', 'currency')
             ->findOrFail($invoiceId);
+
         return response()->json($invoice);
     }
 
@@ -89,6 +90,7 @@ class InvoiceController extends Controller
         } catch (PostingException $e) {
             return response()->json(['error' => $e->getMessage()], 422);
         }
+
         return response()->json($invoice->fresh(['lines']));
     }
 
@@ -104,6 +106,7 @@ class InvoiceController extends Controller
         } catch (PostingException $e) {
             return response()->json(['error' => $e->getMessage()], 422);
         }
+
         return response()->json($invoice->fresh());
     }
 
@@ -114,6 +117,7 @@ class InvoiceController extends Controller
         }
         $data = $request->validate(['as_of' => ['nullable', 'date']]);
         $asOf = isset($data['as_of']) ? CarbonImmutable::parse($data['as_of']) : CarbonImmutable::now();
+
         return response()->json($this->aging->generate(app('currentCompany'), $asOf));
     }
 }

@@ -25,6 +25,7 @@ class CategoryModuleTypesTest extends TestCase
     use RefreshDatabase;
 
     private User $user;
+
     private Company $company;
 
     protected function setUp(): void
@@ -100,7 +101,7 @@ class CategoryModuleTypesTest extends TestCase
             'name' => 'Bogus',
             'type' => 'not-a-real-module',
         ])->assertStatus(422)
-          ->assertJsonValidationErrors('type');
+            ->assertJsonValidationErrors('type');
     }
 
     public function test_index_returns_all_types_when_unfiltered(): void

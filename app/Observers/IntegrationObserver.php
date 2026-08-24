@@ -18,9 +18,7 @@ use Illuminate\Database\Eloquent\Model;
  */
 class IntegrationObserver
 {
-    public function __construct(private readonly IntegrationSync $sync)
-    {
-    }
+    public function __construct(private readonly IntegrationSync $sync) {}
 
     public function created(Model $model): void
     {

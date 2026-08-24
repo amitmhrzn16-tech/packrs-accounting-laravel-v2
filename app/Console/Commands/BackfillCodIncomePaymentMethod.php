@@ -59,6 +59,7 @@ class BackfillCodIncomePaymentMethod extends Command
 
         if ($rows->isEmpty()) {
             $this->info('No matching rows. Nothing to backfill.');
+
             return self::SUCCESS;
         }
 
@@ -69,13 +70,14 @@ class BackfillCodIncomePaymentMethod extends Command
             'sum' => round((float) $g->sum('amount'), 2),
         ]);
 
-        $this->line('Will update ' . $rows->count() . ' transaction(s). Breakdown by target payment_method:');
+        $this->line('Will update '.$rows->count().' transaction(s). Breakdown by target payment_method:');
         foreach ($byMethod as $pm => $stats) {
             $this->line(sprintf('  %-30s %5d rows  %15s', $pm, $stats['rows'], number_format($stats['sum'], 2)));
         }
 
         if (! $apply) {
             $this->warn('Dry-run only. Re-run with --apply to write the change.');
+
             return self::SUCCESS;
         }
 
@@ -94,6 +96,7 @@ class BackfillCodIncomePaymentMethod extends Command
         }
 
         $this->info("Backfilled payment_method on {$updated} transaction(s).");
+
         return self::SUCCESS;
     }
 }

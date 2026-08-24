@@ -34,6 +34,7 @@ class BackfillAccountingCommand extends Command
 
         if ($companies->isEmpty()) {
             $this->warn('No companies matched.');
+
             return self::SUCCESS;
         }
 

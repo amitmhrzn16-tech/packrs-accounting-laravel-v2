@@ -7,11 +7,11 @@ use App\Models\Currency;
 use App\Models\NcmConfig;
 use App\Models\NcmOrder;
 use App\Models\User;
+use App\Services\Ncm\NcmClient;
+use App\Services\Ncm\NcmOrderRecord;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use App\Services\Ncm\NcmClient;
-use App\Services\Ncm\NcmOrderRecord;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -25,6 +25,7 @@ class NcmWebhookTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private NcmConfig $config;
 
     protected function setUp(): void
@@ -58,7 +59,8 @@ class NcmWebhookTest extends TestCase
 
     private function fakeClient(?NcmOrderRecord $record): void
     {
-        $this->app->instance(NcmClient::class, new class($record) implements NcmClient {
+        $this->app->instance(NcmClient::class, new class($record) implements NcmClient
+        {
             public function __construct(private ?NcmOrderRecord $record) {}
 
             public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
@@ -229,7 +231,8 @@ class NcmWebhookTest extends TestCase
     /** If NCM can't be reached, keep the order rather than losing the event. */
     public function test_unknown_order_is_still_recorded_when_enrichment_fails(): void
     {
-        $this->app->instance(NcmClient::class, new class implements NcmClient {
+        $this->app->instance(NcmClient::class, new class implements NcmClient
+        {
             public function fetchOrder(NcmConfig $config, string $orderId): ?NcmOrderRecord
             {
                 throw new \RuntimeException('NCM unreachable');
@@ -240,7 +243,7 @@ class NcmWebhookTest extends TestCase
                 return [];
             }
 
-            public function testConnection(NcmConfig $config): array
+            public function test_connection(NcmConfig $config): array
             {
                 return ['ok' => true, 'status' => 200, 'message' => '', 'sample' => null];
             }

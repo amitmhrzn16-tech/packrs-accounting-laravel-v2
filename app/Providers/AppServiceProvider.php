@@ -2,8 +2,24 @@
 
 namespace App\Providers;
 
+use App\Models\CodCashout;
+use App\Models\DmsPackage;
+use App\Models\ExchangeOrder;
 use App\Models\Vendor;
+use App\Observers\CodCashoutLedgerObserver;
+use App\Observers\DmsPackageWebhookObserver;
+use App\Observers\ExchangeOrderPortalObserver;
+use App\Observers\IntegrationObserver;
 use App\Observers\VendorObserver;
+use App\Services\Dms\DmsClient;
+use App\Services\Dms\DmsVendorClient;
+use App\Services\Dms\FakeDmsClient;
+use App\Services\Dms\HttpDmsClient;
+use App\Services\Dms\ScrapingDmsClient;
+use App\Services\Ncm\HttpNcmClient;
+use App\Services\Ncm\NcmClient;
+use App\Services\Ncm\PortalNcmClient;
+use App\Support\IntegrationModules;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -25,21 +41,21 @@ class AppServiceProvider extends ServiceProvider
         // the fix would be an env var nobody knew to set. DMS_CLIENT=http opts
         // into the JSON client for a DMS that does expose one.
         $this->app->bind(
-            \App\Services\Dms\DmsClient::class,
+            DmsClient::class,
             fn () => match (config('services.dms.client')) {
-                'http' => $this->app->make(\App\Services\Dms\HttpDmsClient::class),
+                'http' => $this->app->make(HttpDmsClient::class),
                 // Local demos and manual QA. Generates packages instead of
                 // calling a DMS, and refuses to construct in production.
-                'fake' => $this->app->make(\App\Services\Dms\FakeDmsClient::class),
-                default => $this->app->make(\App\Services\Dms\ScrapingDmsClient::class),
+                'fake' => $this->app->make(FakeDmsClient::class),
+                default => $this->app->make(ScrapingDmsClient::class),
             },
         );
 
         // Resolving the richer contract directly yields the same instance, so a
         // caller that needs package-level access doesn't have to type-check.
         $this->app->bind(
-            \App\Services\Dms\DmsVendorClient::class,
-            fn () => $this->app->make(\App\Services\Dms\DmsClient::class),
+            DmsVendorClient::class,
+            fn () => $this->app->make(DmsClient::class),
         );
 
         // Nepal Can Move. Same arrangement: one contract, a fake bound in tests.
@@ -50,10 +66,10 @@ class AppServiceProvider extends ServiceProvider
         // delegates per-id reads and the connection test to the API client.
         // NCM_CLIENT=http uses the API alone: per-id reads, no history.
         $this->app->bind(
-            \App\Services\Ncm\NcmClient::class,
+            NcmClient::class,
             fn () => config('services.ncm.client') === 'http'
-                ? $this->app->make(\App\Services\Ncm\HttpNcmClient::class)
-                : $this->app->make(\App\Services\Ncm\PortalNcmClient::class),
+                ? $this->app->make(HttpNcmClient::class)
+                : $this->app->make(PortalNcmClient::class),
         );
     }
 
@@ -67,21 +83,21 @@ class AppServiceProvider extends ServiceProvider
         // A completed COD cashout settles part of what the DMS sync says we owe
         // that vendor, so it has to land on the same ledger the statement is
         // built from — otherwise the balance only ever grows.
-        \App\Models\CodCashout::observe(\App\Observers\CodCashoutLedgerObserver::class);
+        CodCashout::observe(CodCashoutLedgerObserver::class);
 
         // A verified exchange is the vendor's goods coming back, so their own
         // portal should show it alongside the courier's record.
-        \App\Models\ExchangeOrder::observe(\App\Observers\ExchangeOrderPortalObserver::class);
+        ExchangeOrder::observe(ExchangeOrderPortalObserver::class);
 
         // A parcel moving is news the vendor's shop cannot get any other way —
         // its own ledger is stale from handover until it next polls us.
-        \App\Models\DmsPackage::observe(\App\Observers\DmsPackageWebhookObserver::class);
+        DmsPackage::observe(DmsPackageWebhookObserver::class);
 
         // Every model a connection can carry gets the same observer. Driven off
         // IntegrationModules so adding a module doesn't mean remembering to
         // come back here and wire it up.
-        foreach (\App\Support\IntegrationModules::all() as $definition) {
-            $definition['model']::observe(\App\Observers\IntegrationObserver::class);
+        foreach (IntegrationModules::all() as $definition) {
+            $definition['model']::observe(IntegrationObserver::class);
         }
     }
 }

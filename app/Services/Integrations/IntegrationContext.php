@@ -20,6 +20,7 @@ class IntegrationContext
      * Run $callback with echo-suppression on for $connectionId.
      *
      * @template T
+     *
      * @param  callable(): T  $callback
      * @return T
      */

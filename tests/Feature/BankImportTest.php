@@ -36,7 +36,9 @@ class BankImportTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private BankAccount $bank;
 
     protected function setUp(): void
@@ -93,9 +95,9 @@ class BankImportTest extends TestCase
         $this->actingAs($this->user);
 
         $csv = "date,description,debit,credit,balance\n"
-            . "2026-06-01,Opening Deposit,0,1000,1000\n"
-            . "2026-06-02,ATM Withdrawal,200,0,800\n"
-            . "2026-06-03,Salary,0,5000,5800\n";
+            ."2026-06-01,Opening Deposit,0,1000,1000\n"
+            ."2026-06-02,ATM Withdrawal,200,0,800\n"
+            ."2026-06-03,Salary,0,5000,5800\n";
 
         $resp = $this->post(
             "/api/companies/{$this->company->id}/bank-reconciliation/import",
@@ -129,12 +131,12 @@ class BankImportTest extends TestCase
         // Laxmi Sunrise format observed in prod is ~18 rows of header
         // junk; see test_header_row_autodetect_handles_18_row_preamble.
         $csv = "NIC ASIA BANK,,,,\n"
-            . "Account: 1234567890,,,,\n"
-            . "Period: 2026-06-01 to 2026-06-30,,,,\n"
-            . ",,,,\n"
-            . "Date,Narration,Withdrawal,Deposit,Balance\n"
-            . "2026-06-01,Opening,0,1000,1000\n"
-            . "2026-06-02,POS Spend,250,0,750\n";
+            ."Account: 1234567890,,,,\n"
+            ."Period: 2026-06-01 to 2026-06-30,,,,\n"
+            .",,,,\n"
+            ."Date,Narration,Withdrawal,Deposit,Balance\n"
+            ."2026-06-01,Opening,0,1000,1000\n"
+            ."2026-06-02,POS Spend,250,0,750\n";
 
         $resp = $this->post(
             "/api/companies/{$this->company->id}/bank-reconciliation/import",
@@ -173,9 +175,9 @@ class BankImportTest extends TestCase
             $preamble .= "Laxmi Sunrise Bank Account Statement row $i,,,,,\n";
         }
         $csv = $preamble
-            . "Date,Value Date,Description,Debit Amount,Credit Amount,Balance\n"
-            . "2026-06-01,2026-06-01,FPQR-1,0,4230.00,144674.59\n"
-            . "2026-06-02,2026-06-02,FPQR-2,0,3780.00,148454.59\n";
+            ."Date,Value Date,Description,Debit Amount,Credit Amount,Balance\n"
+            ."2026-06-01,2026-06-01,FPQR-1,0,4230.00,144674.59\n"
+            ."2026-06-02,2026-06-02,FPQR-2,0,3780.00,148454.59\n";
 
         $resp = $this->post(
             "/api/companies/{$this->company->id}/bank-reconciliation/import",
@@ -201,7 +203,7 @@ class BankImportTest extends TestCase
     {
         $this->actingAs($this->user);
 
-        $spreadsheet = new Spreadsheet();
+        $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->fromArray([
             ['Date', 'Description', 'Debit', 'Credit', 'Balance'],
@@ -210,7 +212,7 @@ class BankImportTest extends TestCase
             [45810, 'ATM', 200, 0, 800],
         ], null, 'A1');
 
-        $tmp = tempnam(sys_get_temp_dir(), 'bank') . '.xlsx';
+        $tmp = tempnam(sys_get_temp_dir(), 'bank').'.xlsx';
         IOFactory::createWriter($spreadsheet, 'Xlsx')->save($tmp);
         $bytes = file_get_contents($tmp);
         unlink($tmp);
@@ -238,9 +240,9 @@ class BankImportTest extends TestCase
         $this->actingAs($this->user);
 
         $csv = "date,description,debit,credit,balance\n"
-            . "2026-06-01,Good,0,1000,1000\n"
-            . "not-a-date,Bad,100,0,900\n"
-            . "2026-06-03,Also Good,50,0,850\n";
+            ."2026-06-01,Good,0,1000,1000\n"
+            ."not-a-date,Bad,100,0,900\n"
+            ."2026-06-03,Also Good,50,0,850\n";
 
         $resp = $this->post(
             "/api/companies/{$this->company->id}/bank-reconciliation/import",
@@ -294,9 +296,9 @@ class BankImportTest extends TestCase
         // can't generate a fully valid encrypted xlsx from PhpSpreadsheet,
         // but the sniffer only inspects the magic + marker.
         $payload = "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
-            . str_repeat("\x00", 256)
-            . mb_convert_encoding('EncryptedPackage', 'UTF-16LE', 'UTF-8')
-            . str_repeat("\x00", 1024);
+            .str_repeat("\x00", 256)
+            .mb_convert_encoding('EncryptedPackage', 'UTF-16LE', 'UTF-8')
+            .str_repeat("\x00", 1024);
 
         $resp = $this->post(
             "/api/companies/{$this->company->id}/bank-reconciliation/import",

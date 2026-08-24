@@ -72,6 +72,7 @@ class ApAgingService
 
         $vendors = array_values(array_map(function ($v) {
             $v['total'] = (string) $v['total']->toScale(4, RoundingMode::HALF_UP);
+
             return $v;
         }, $byVendor));
 
@@ -101,6 +102,7 @@ class ApAgingService
                 return $name;
             }
         }
+
         return '90_plus';
     }
 }

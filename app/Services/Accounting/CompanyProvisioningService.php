@@ -6,6 +6,7 @@ use App\Models\Account;
 use App\Models\Category;
 use App\Models\Company;
 use App\Models\CompanyModule;
+use App\Models\CompanyRole;
 use App\Models\User;
 use App\Services\RoleProvisionService;
 use Illuminate\Support\Facades\DB;
@@ -96,7 +97,7 @@ class CompanyProvisioningService
             // was provisioned, so every company created after the 2026-04
             // seed migrations had an empty role list — and an empty role list
             // means nobody can be added to that company at all.
-            \App\Models\CompanyRole::provisionSystemRoles($company->id);
+            CompanyRole::provisionSystemRoles($company->id);
             $this->roles->provisionForCompany($company);
             $this->taxes->provisionDefaults($company);
             $year = $this->periods->ensureYearForDate($company, now());
@@ -188,11 +189,12 @@ class CompanyProvisioningService
             if ($code[$i] === '0') {
                 continue;
             }
-            $candidate = substr($code, 0, $i) . str_repeat('0', $len - $i);
+            $candidate = substr($code, 0, $i).str_repeat('0', $len - $i);
             if (isset($byCode[$candidate])) {
                 return $byCode[$candidate];
             }
         }
+
         return null;
     }
 
@@ -237,5 +239,4 @@ class CompanyProvisioningService
             );
         }
     }
-
 }

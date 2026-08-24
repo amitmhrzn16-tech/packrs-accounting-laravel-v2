@@ -4,8 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\ChatMessage;
-use App\Models\User;
 use App\Models\Company;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
@@ -40,6 +40,7 @@ class ChatController extends Controller
             ->get()
             ->map(function ($msg) use ($userId) {
                 $otherId = $msg->user_id == $userId ? $msg->other_user_id : $msg->user_id;
+
                 return [
                     'type' => 'dm',
                     'user_id' => $otherId,

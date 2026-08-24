@@ -22,8 +22,11 @@ class DmsVendorLedgerEntry extends Model
     use HasUuids;
 
     public const TYPE_COD_COLLECTED = 'cod_collected';
+
     public const TYPE_COMMISSION = 'commission';
+
     public const TYPE_CASHOUT = 'cashout';
+
     public const TYPE_ADJUSTMENT = 'adjustment';
 
     protected $fillable = [

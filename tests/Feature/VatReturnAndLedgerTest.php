@@ -15,6 +15,7 @@ use App\Services\Accounting\BillPostingService;
 use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Accounting\InvoicePostingService;
 use App\Services\Accounting\LedgerReportService;
+use App\Services\Accounting\PaymentAllocationService;
 use App\Services\Accounting\VatReturnService;
 use Carbon\CarbonImmutable;
 use Database\Seeders\CurrencySeeder;
@@ -28,10 +29,15 @@ class VatReturnAndLedgerTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private Customer $customer;
+
     private Vendor $vendor;
+
     private TaxRate $vat;
+
     private Currency $npr;
 
     protected function setUp(): void
@@ -156,7 +162,7 @@ class VatReturnAndLedgerTest extends TestCase
             currencyId: $this->npr->id, post: true, by: $this->user,
         );
         // Simulate receiving payment to cash.
-        app(\App\Services\Accounting\PaymentAllocationService::class)->recordCustomerPayment(
+        app(PaymentAllocationService::class)->recordCustomerPayment(
             company: $this->company, customer: $this->customer,
             paymentDate: CarbonImmutable::create(2026, 6, 3),
             method: 'cash', amount: '1000', currencyId: $this->npr->id,

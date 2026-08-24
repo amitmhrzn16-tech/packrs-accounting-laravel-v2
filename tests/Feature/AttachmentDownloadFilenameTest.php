@@ -30,7 +30,7 @@ class AttachmentDownloadFilenameTest extends TestCase
         Storage::fake('local');
 
         $user = User::create([
-            'name' => 'A', 'email' => uniqid('a') . '@example.test',
+            'name' => 'A', 'email' => uniqid('a').'@example.test',
             'password_hash' => Hash::make('StrongPass!234'),
             'role' => 'company_admin', 'password_changed_at' => now(),
         ]);

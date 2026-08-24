@@ -43,6 +43,7 @@ class AccountController extends Controller
             foreach ($nodes as &$node) {
                 $node['children'] = $build($node['id']);
             }
+
             return $nodes;
         };
 
@@ -66,6 +67,7 @@ class AccountController extends Controller
     {
         $this->authorizeFor($request, 'gl.account.view');
         $account = Account::query()->with(['parent', 'children'])->findOrFail($accountId);
+
         return response()->json($account);
     }
 
@@ -76,6 +78,7 @@ class AccountController extends Controller
             return response()->json(['error' => 'System accounts cannot be renamed.'], 422);
         }
         $account->fill($request->validated())->save();
+
         return response()->json($account);
     }
 
@@ -97,6 +100,7 @@ class AccountController extends Controller
         }
 
         $account->delete();
+
         return response()->json(['deleted' => true]);
     }
 

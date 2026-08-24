@@ -158,11 +158,13 @@ class NcmSyncService
                     'ncm_order_id' => $order->ncm_order_id,
                     'error' => $e->getMessage(),
                 ]);
+
                 continue;
             }
 
             if (! $record) {
                 $counts['missing']++;
+
                 continue;
             }
 
@@ -221,7 +223,7 @@ class NcmSyncService
      * "Returned to vendor - payment released" classifies as cancelled, which is
      * the conservative reading (it is not money NCM owes on that order).
      *
-     * @param array<string, string[]> $map
+     * @param  array<string, string[]>  $map
      */
     public function classify(?string $status, array $map): string
     {
@@ -425,6 +427,7 @@ class NcmSyncService
                     'orders_count' => $t['orders_count'],
                     'amount' => $t['amount'],
                 ]);
+
                 continue;
             }
 
@@ -480,6 +483,7 @@ class NcmSyncService
                     'cod_id' => $transfer->cod_id,
                     'error' => $e->getMessage(),
                 ]);
+
                 continue;
             }
 

@@ -72,6 +72,7 @@ class ArAgingService
 
         $customers = array_values(array_map(function ($c) {
             $c['total'] = (string) $c['total']->toScale(4, RoundingMode::HALF_UP);
+
             return $c;
         }, $byCustomer));
 
@@ -101,6 +102,7 @@ class ArAgingService
                 return $name;
             }
         }
+
         return '90_plus';
     }
 }

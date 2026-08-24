@@ -17,7 +17,9 @@ class ExchangeOrder extends Model
     public string $entryLogModule = 'exchange_orders';
 
     public const STATUS_PENDING = 'pending';
+
     public const STATUS_VERIFIED = 'verified';
+
     public const STATUS_REJECTED = 'rejected';
 
     /**

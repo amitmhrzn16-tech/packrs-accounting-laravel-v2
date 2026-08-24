@@ -5,6 +5,8 @@ namespace App\Services\Dms;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
 use Carbon\CarbonImmutable;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 use RuntimeException;
 
 /**
@@ -105,7 +107,7 @@ class FakeDmsClient implements DmsVendorClient
 
         // Seeded off the date so a re-fetch returns the same day, the same way
         // a real DMS would.
-        $rng = new \Random\Randomizer(new \Random\Engine\Mt19937(crc32($date)));
+        $rng = new Randomizer(new Mt19937(crc32($date)));
 
         $packages = [];
         for ($i = 1; $i <= self::PER_DAY; $i++) {

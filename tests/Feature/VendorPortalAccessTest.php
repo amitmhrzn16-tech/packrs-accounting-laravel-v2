@@ -13,6 +13,7 @@ use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
@@ -27,7 +28,9 @@ class VendorPortalAccessTest extends TestCase
     use RefreshDatabase;
 
     private User $admin;
+
     private Company $courier;
+
     private Vendor $vendor;
 
     protected function setUp(): void
@@ -234,7 +237,7 @@ class VendorPortalAccessTest extends TestCase
     {
         $this->provisionPortal();
 
-        \Laravel\Sanctum\Sanctum::actingAs($this->admin);
+        Sanctum::actingAs($this->admin);
         app()->instance('currentCompany', $this->courier);
         setPermissionsTeamId($this->courier->id);
 
@@ -251,7 +254,7 @@ class VendorPortalAccessTest extends TestCase
 
     public function test_the_endpoint_refuses_a_vendor_with_no_portal(): void
     {
-        \Laravel\Sanctum\Sanctum::actingAs($this->admin);
+        Sanctum::actingAs($this->admin);
         app()->instance('currentCompany', $this->courier);
         setPermissionsTeamId($this->courier->id);
 
@@ -265,7 +268,7 @@ class VendorPortalAccessTest extends TestCase
     {
         $this->provisionPortal();
 
-        \Laravel\Sanctum\Sanctum::actingAs($this->admin);
+        Sanctum::actingAs($this->admin);
         app()->instance('currentCompany', $this->courier);
         setPermissionsTeamId($this->courier->id);
 

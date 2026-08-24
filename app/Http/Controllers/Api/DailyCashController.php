@@ -18,7 +18,7 @@ class DailyCashController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -32,15 +32,15 @@ class DailyCashController extends Controller
         $query = DailyCash::where('company_id', $companyId)
             ->with('staff', 'createdByUser');
 
-        if (!empty($validated['date'])) {
+        if (! empty($validated['date'])) {
             $query->whereDate('date', $validated['date']);
         }
 
-        if (!empty($validated['staff_id'])) {
+        if (! empty($validated['staff_id'])) {
             $query->where('staff_id', $validated['staff_id']);
         }
 
-        if (!empty($validated['status'])) {
+        if (! empty($validated['status'])) {
             $query->where('status', $validated['status']);
         }
 
@@ -57,7 +57,7 @@ class DailyCashController extends Controller
      */
     public function store(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -78,7 +78,7 @@ class DailyCashController extends Controller
             'lines.*.amount' => 'required_with:lines|numeric|min:0.01',
         ]);
 
-        if (!empty($validated['lines'])) {
+        if (! empty($validated['lines'])) {
             $validated['amount'] = array_sum(array_map(fn ($l) => (float) $l['amount'], $validated['lines']));
         }
         if (empty($validated['amount']) || $validated['amount'] <= 0) {
@@ -125,7 +125,7 @@ class DailyCashController extends Controller
      */
     public function show(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -138,10 +138,10 @@ class DailyCashController extends Controller
 
     public function approve(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove($companyId)) {
+        if (! $request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
         $entry = DailyCash::where('company_id', $companyId)->findOrFail($id);
@@ -156,15 +156,16 @@ class DailyCashController extends Controller
             'Date' => $entry->date,
             'Approved by' => $request->user()->name ?? $request->user()->email,
         ], '#22c55e');
+
         return response()->json($entry->fresh());
     }
 
     public function reject(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove($companyId)) {
+        if (! $request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
         }
         $entry = DailyCash::where('company_id', $companyId)->findOrFail($id);
@@ -179,6 +180,7 @@ class DailyCashController extends Controller
             'Date' => $entry->date,
             'Rejected by' => $request->user()->name ?? $request->user()->email,
         ], '#ef4444');
+
         return response()->json($entry->fresh());
     }
 
@@ -187,7 +189,7 @@ class DailyCashController extends Controller
      */
     public function update(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -211,7 +213,7 @@ class DailyCashController extends Controller
             'lines.*.amount' => 'required_with:lines|numeric|min:0.01',
         ]);
 
-        if (array_key_exists('lines', $validated) && is_array($validated['lines']) && !empty($validated['lines'])) {
+        if (array_key_exists('lines', $validated) && is_array($validated['lines']) && ! empty($validated['lines'])) {
             $validated['amount'] = array_sum(array_map(fn ($l) => (float) $l['amount'], $validated['lines']));
         }
 
@@ -238,7 +240,7 @@ class DailyCashController extends Controller
      */
     public function destroy(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 

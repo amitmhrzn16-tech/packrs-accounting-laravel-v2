@@ -31,10 +31,10 @@ class PinController extends Controller
 
         // If PIN exists, require current PIN to change
         if ($existing && $existing->is_set) {
-            if (!$request->current_pin) {
+            if (! $request->current_pin) {
                 return response()->json(['error' => 'Current PIN is required to change PIN'], 400);
             }
-            if (!Hash::check($request->current_pin, $existing->pin_hash)) {
+            if (! Hash::check($request->current_pin, $existing->pin_hash)) {
                 return response()->json(['error' => 'Current PIN is incorrect'], 403);
             }
         }
@@ -60,11 +60,11 @@ class PinController extends Controller
 
         $userPin = UserPin::where('user_id', $request->user()->id)->first();
 
-        if (!$userPin || !$userPin->is_set) {
+        if (! $userPin || ! $userPin->is_set) {
             return response()->json(['verified' => true, 'pinNotSet' => true]);
         }
 
-        if (!Hash::check($request->pin, $userPin->pin_hash)) {
+        if (! Hash::check($request->pin, $userPin->pin_hash)) {
             return response()->json(['verified' => false, 'error' => 'Incorrect PIN'], 403);
         }
 
@@ -77,7 +77,7 @@ class PinController extends Controller
 
         $user = $request->user();
 
-        if (!in_array($user->role, ['super_admin', 'company_admin'])) {
+        if (! in_array($user->role, ['super_admin', 'company_admin'])) {
             return response()->json(['error' => 'Only admins can reset user PINs'], 403);
         }
 

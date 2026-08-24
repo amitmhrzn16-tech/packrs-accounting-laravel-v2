@@ -35,6 +35,7 @@ class NotificationController extends Controller
 
         $notifications = $comments->map(function ($c) {
             $t = $c->transaction;
+
             return [
                 'id' => $c->id,
                 'transaction_id' => $c->transaction_id,

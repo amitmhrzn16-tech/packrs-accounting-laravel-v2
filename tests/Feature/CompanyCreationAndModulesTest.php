@@ -3,12 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\Account;
+use App\Models\Category;
 use App\Models\Company;
 use App\Models\CompanyModule;
 use App\Models\Currency;
 use App\Models\JournalEntry;
 use App\Models\User;
-use App\Services\PermissionCatalog;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -39,6 +39,7 @@ class CompanyCreationAndModulesTest extends TestCase
     private function createCompanyPayload(array $overrides = []): array
     {
         $npr = Currency::where('code', 'NPR')->firstOrFail();
+
         return array_merge([
             'name' => 'Packrs Courier',
             'base_currency_id' => $npr->id,
@@ -180,8 +181,8 @@ class CompanyCreationAndModulesTest extends TestCase
         $this->assertSame('Freelance & Side Income', $accounts['4110'] ?? null);
 
         // Default personal categories were seeded (income + expense).
-        $incomeCats = \App\Models\Category::where('company_id', $companyId)->where('type', 'income')->pluck('name');
-        $expenseCats = \App\Models\Category::where('company_id', $companyId)->where('type', 'expense')->pluck('name');
+        $incomeCats = Category::where('company_id', $companyId)->where('type', 'income')->pluck('name');
+        $expenseCats = Category::where('company_id', $companyId)->where('type', 'expense')->pluck('name');
         $this->assertContains('Salary & Wages', $incomeCats->all());
         $this->assertContains('Food & Dining', $expenseCats->all());
         $this->assertGreaterThanOrEqual(6, $incomeCats->count());

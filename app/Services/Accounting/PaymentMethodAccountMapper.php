@@ -66,7 +66,7 @@ class PaymentMethodAccountMapper
 
         $parent = $this->bankParent($company);
         $code = $this->nextCodeUnder($company, 1120);
-        $nickname = trim(($bank->bank_name ?: '') . ' ' . $bank->account_name) ?: 'Bank Account';
+        $nickname = trim(($bank->bank_name ?: '').' '.$bank->account_name) ?: 'Bank Account';
 
         return Account::create([
             'company_id' => $company->id,

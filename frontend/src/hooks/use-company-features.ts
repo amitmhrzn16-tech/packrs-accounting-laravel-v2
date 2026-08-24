@@ -4,6 +4,8 @@ import api from '@/lib/api';
 interface MyFeaturesResponse {
   modules: Record<string, string[]>;
   is_super_admin: boolean;
+  /** Their role in THIS company, which is what decides approval rights. */
+  company_role?: string | null;
 }
 
 export type ModuleAction = 'view' | 'add' | 'edit' | 'delete' | 'approve' | 'comments';
@@ -11,6 +13,7 @@ export type ModuleAction = 'view' | 'add' | 'edit' | 'delete' | 'approve' | 'com
 export function useCompanyFeatures(companyId: string | undefined) {
   const [modules, setModules] = useState<Record<string, string[]> | null>(null);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [companyRole, setCompanyRole] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -32,6 +35,7 @@ export function useCompanyFeatures(companyId: string | undefined) {
         if (cancelled) return;
         setModules(res.data.modules ?? {});
         setIsSuperAdmin(res.data.is_super_admin);
+        setCompanyRole(res.data.company_role ?? null);
       })
       .catch(() => {
         if (cancelled) return;
@@ -67,5 +71,25 @@ export function useCompanyFeatures(companyId: string | undefined) {
     return can(module, 'view');
   }
 
-  return { modules, isSuperAdmin, loading, can, has };
+  /**
+   * May this person approve entries in this company?
+   *
+   * The role here, not the global one. A vendor's portal login is `viewer`
+   * globally — outside their own portal a vendor is nobody — and
+   * `company_admin` on the company they run. Asking the global role disabled
+   * the button for the admin of those books.
+   */
+  function canApproveHere(): boolean {
+    return isSuperAdmin || ['company_admin', 'accountant'].includes(companyRole ?? '');
+  }
+
+  /** Advances need admin sign-off — company_admin only, no accountant. */
+  function canApproveAdvancesHere(): boolean {
+    return isSuperAdmin || companyRole === 'company_admin';
+  }
+
+  return {
+    modules, isSuperAdmin, companyRole, loading, can, has,
+    canApproveHere, canApproveAdvancesHere,
+  };
 }

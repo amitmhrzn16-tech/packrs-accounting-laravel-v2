@@ -54,7 +54,7 @@ class BalanceSheetService
             }
 
             $section = $row->type;
-            $subtype = $row->subtype ?? ($row->type . '_misc');
+            $subtype = $row->subtype ?? ($row->type.'_misc');
 
             if (! isset($sections[$section]['subtypes'][$subtype])) {
                 $sections[$section]['subtypes'][$subtype] = [];
@@ -140,6 +140,7 @@ class BalanceSheetService
         if ($d->lt($candidate)) {
             $candidate = $candidate->subYear();
         }
+
         return $candidate;
     }
 
@@ -152,6 +153,7 @@ class BalanceSheetService
             }
             $presented[$subtype] = $rows;
         }
+
         return [
             'sections' => $presented,
             'total' => (string) $section['total']->toScale(4, RoundingMode::HALF_UP),

@@ -15,6 +15,7 @@ class WarehouseController extends Controller
         if (! $request->user()?->can('inventory.item.view')) {
             abort(403);
         }
+
         return response()->json(['data' => Warehouse::query()->orderBy('name')->get()]);
     }
 
@@ -32,6 +33,7 @@ class WarehouseController extends Controller
             'is_active' => ['nullable', 'boolean'],
         ]);
         $wh = Warehouse::create($data + ['is_active' => $data['is_active'] ?? true]);
+
         return response()->json($wh, 201);
     }
 }

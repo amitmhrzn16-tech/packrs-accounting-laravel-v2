@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 /**
  * Per-company Nepal Can Move vendor-API credentials and endpoint layout.
@@ -20,6 +21,7 @@ class NcmConfig extends Model
     use HasUuids;
 
     public const ENV_DEMO = 'demo';
+
     public const ENV_PRODUCTION = 'production';
 
     public const BASE_URLS = [
@@ -117,7 +119,7 @@ class NcmConfig extends Model
         // Every config gets a callback secret up front, so the URL is ready to
         // hand to NCM without a separate "generate" step.
         static::creating(function (self $config) {
-            $config->webhook_secret ??= \Illuminate\Support\Str::random(48);
+            $config->webhook_secret ??= Str::random(48);
         });
     }
 

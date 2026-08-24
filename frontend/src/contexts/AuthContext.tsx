@@ -138,8 +138,15 @@ export function useAuth() {
 }
 
 /**
- * Only super_admin, company_admin, and accountant roles can approve
- * income / expense / daily cash / cod cashout entries.
+ * @deprecated Reads the GLOBAL role, which answers the wrong question.
+ *
+ * Approval is about the company being approved in. A vendor's portal login is
+ * `viewer` globally — outside their own portal a vendor is nobody — and
+ * `company_admin` on the books they run, so this disabled the button for the
+ * only person entitled to press it.
+ *
+ * Use `useCompanyFeatures(companyId).canApproveHere()`, which mirrors the
+ * server's own check.
  */
 export function useCanApprove(): boolean {
   const { user } = useAuth();
@@ -150,6 +157,7 @@ export function useCanApprove(): boolean {
 /**
  * Advances require admin sign-off — only super_admin and company_admin.
  */
+/** @deprecated Global role — use `useCompanyFeatures(companyId).canApproveAdvancesHere()`. */
 export function useCanApproveAdvances(): boolean {
   const { user } = useAuth();
   if (!user) return false;

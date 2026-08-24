@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\CodCashout;
 use App\Models\DmsPackage;
+use App\Models\ExchangeOrder;
 use App\Models\IntegrationConnection;
 use App\Models\Vendor;
+use App\Models\VendorShopOrder;
 use App\Services\Vendors\VendorShopStatement;
 use App\Services\Vendors\VendorShopWebhookNotifier;
 use Carbon\CarbonImmutable;
@@ -293,7 +295,7 @@ class VendorShopApiController extends Controller
         $matched = 0;
 
         foreach ($validated['orders'] as $row) {
-            $order = \App\Models\VendorShopOrder::updateOrCreate(
+            $order = VendorShopOrder::updateOrCreate(
                 [
                     'company_id' => $connection->company_id,
                     'vendor_id' => $vendor->id,
@@ -371,7 +373,7 @@ class VendorShopApiController extends Controller
 
         [$from, $to] = $this->window($filters);
 
-        $orders = \App\Models\VendorShopOrder::where('company_id', $connection->company_id)
+        $orders = VendorShopOrder::where('company_id', $connection->company_id)
             ->forVendor($vendor->id)
             ->whereDate('order_date', '>=', $from->toDateString())
             ->whereDate('order_date', '<=', $to->toDateString())
@@ -390,7 +392,7 @@ class VendorShopApiController extends Controller
         $byPackage = $packages->keyBy('package_number');
         $byOrderRef = $packages->keyBy('order_ref');
 
-        $rows = $orders->map(function (\App\Models\VendorShopOrder $order) use ($byPackage, $byOrderRef) {
+        $rows = $orders->map(function (VendorShopOrder $order) use ($byPackage, $byOrderRef) {
             $package = ($order->package_number ? $byPackage->get($order->package_number) : null)
                 ?? $byOrderRef->get($order->order_serial_no);
 
@@ -480,7 +482,7 @@ class VendorShopApiController extends Controller
         [$from, $to] = $this->window($filters);
         $includeUnverified = (bool) ($filters['include_unverified'] ?? false);
 
-        $orders = \App\Models\ExchangeOrder::where('company_id', $connection->company_id)
+        $orders = ExchangeOrder::where('company_id', $connection->company_id)
             ->where(fn ($q) => $q
                 ->where('vendor_id', $vendor->id)
                 ->orWhereRaw('LOWER(vendor_name) = ?', [mb_strtolower(trim($vendor->name))]))

@@ -6,7 +6,6 @@ use App\Models\Account;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\Customer;
-use App\Models\Invoice;
 use App\Models\TaxRate;
 use App\Models\User;
 use App\Services\Accounting\ArAgingService;
@@ -25,10 +24,15 @@ class ArInvoiceFlowTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private Customer $customer;
+
     private Account $revenue;
+
     private TaxRate $vat;
+
     private Currency $npr;
 
     protected function setUp(): void

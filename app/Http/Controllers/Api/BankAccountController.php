@@ -13,7 +13,7 @@ class BankAccountController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -30,7 +30,7 @@ class BankAccountController extends Controller
      */
     public function store(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -56,7 +56,7 @@ class BankAccountController extends Controller
      */
     public function show(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -72,7 +72,7 @@ class BankAccountController extends Controller
      */
     public function update(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -82,7 +82,7 @@ class BankAccountController extends Controller
         $validated = $request->validate([
             'account_name' => 'sometimes|required|string|max:255',
             'bank_name' => 'sometimes|required|string|max:255',
-            'account_number' => 'sometimes|required|string|max:50|unique:bank_accounts,account_number,' . $id,
+            'account_number' => 'sometimes|required|string|max:50|unique:bank_accounts,account_number,'.$id,
             'branch' => 'sometimes|nullable|string|max:255',
             'account_type' => 'sometimes|required|string|max:50',
             'opening_balance' => 'sometimes|required|numeric|min:0',
@@ -99,7 +99,7 @@ class BankAccountController extends Controller
      */
     public function destroy(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 

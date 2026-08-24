@@ -36,6 +36,7 @@ class LedgerReportService
             $running = $account->normal_balance === 'debit'
                 ? $running->plus($debit)->minus($credit)
                 : $running->plus($credit)->minus($debit);
+
             return [
                 'entry_id' => (int) $r->entry_id,
                 'entry_no' => $r->entry_no,

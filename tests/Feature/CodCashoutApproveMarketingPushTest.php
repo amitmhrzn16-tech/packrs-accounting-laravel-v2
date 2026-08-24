@@ -30,6 +30,7 @@ class CodCashoutApproveMarketingPushTest extends TestCase
     private const SYNC_URL = 'https://marketing.test/webhook';
 
     private Company $company;
+
     private User $user;
 
     protected function setUp(): void
@@ -92,7 +93,7 @@ class CodCashoutApproveMarketingPushTest extends TestCase
 
     private function createPendingCashout(): CodCashout
     {
-        $reference = 'COD-' . uniqid();
+        $reference = 'COD-'.uniqid();
         $this->postJson("/api/companies/{$this->company->id}/cod-cashouts", [
             'vendor_name' => 'Acme Vendor',
             'date' => '2026-05-01',

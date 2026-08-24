@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Carbon;
 
 /**
  * One notification we owe a vendor's shop, and the history of trying to send it.
@@ -86,7 +87,7 @@ class VendorShopWebhookDelivery extends Model
     }
 
     /** When to try again after the attempt that just failed, or null if that was the last. */
-    public function nextBackoff(): ?\Illuminate\Support\Carbon
+    public function nextBackoff(): ?Carbon
     {
         // Guarded on the count as well as the table, so shortening one without
         // the other can't leave a row retrying forever instead of going dead.

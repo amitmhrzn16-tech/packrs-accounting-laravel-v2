@@ -3,10 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\DmsSyncConfig;
-use App\Services\Dms\DmsProviders;
-use App\Models\DmsSyncLog;
 use App\Models\Company;
+use App\Models\DmsSyncConfig;
+use App\Models\DmsSyncLog;
+use App\Models\PaymentMethod;
+use App\Services\Dms\DmsProviders;
+use App\Services\Dms\DmsSyncService;
+use App\Services\Vendors\CashoutMirror;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -74,7 +77,7 @@ class DmsSyncController extends Controller
             'post_transactions' => 'nullable|boolean',
             'sync_cod_cashouts' => 'nullable|boolean',
             // The vendor's own choice of how a courier's cashout lands here.
-            'cashout_sync_mode' => ['nullable', Rule::in(\App\Services\Vendors\CashoutMirror::MODES)],
+            'cashout_sync_mode' => ['nullable', Rule::in(CashoutMirror::MODES)],
             // Must be one the company actually has, or the posted money would
             // land in a bucket that shows up nowhere.
             'cod_payment_method' => [
@@ -153,7 +156,7 @@ class DmsSyncController extends Controller
             'reconciles_riders' => $config->reconcilesRiders(),
             // The buckets this company can post COD into, so the settings page
             // offers real choices rather than a free-text field.
-            'payment_methods' => \App\Models\PaymentMethod::where('company_id', $config->company_id)
+            'payment_methods' => PaymentMethod::where('company_id', $config->company_id)
                 ->where('is_active', true)
                 ->orderBy('label')
                 ->get(['key', 'label']),
@@ -226,7 +229,7 @@ class DmsSyncController extends Controller
         ]);
         $date = $validated['date'] ?? now()->toDateString();
 
-        $log = app(\App\Services\Dms\DmsSyncService::class)->sync($config, $date, 'manual');
+        $log = app(DmsSyncService::class)->sync($config, $date, 'manual');
 
         // A DMS that's unreachable or misconfigured is a recorded failure, not
         // a gateway error: the log carries the reason and the page renders it

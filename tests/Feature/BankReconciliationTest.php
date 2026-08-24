@@ -2,9 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\Account;
 use App\Models\BankAccount;
-use App\Models\BankReconciliation;
+use App\Models\BankTransaction;
 use App\Models\Category;
 use App\Models\Company;
 use App\Models\Currency;
@@ -26,7 +25,9 @@ class BankReconciliationTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private BankAccount $bank;
 
     protected function setUp(): void
@@ -79,7 +80,7 @@ class BankReconciliationTest extends TestCase
         );
 
         $this->assertEquals(2, $batch->row_count);
-        $this->assertEquals(2, \App\Models\BankTransaction::where('import_batch_id', $batch->id)->count());
+        $this->assertEquals(2, BankTransaction::where('import_batch_id', $batch->id)->count());
     }
 
     public function test_book_balance_reflects_ledger(): void

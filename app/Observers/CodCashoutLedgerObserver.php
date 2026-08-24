@@ -5,6 +5,8 @@ namespace App\Observers;
 use App\Models\CodCashout;
 use App\Models\DmsVendorAccount;
 use App\Models\DmsVendorLedgerEntry;
+use App\Services\Vendors\CashoutMirror;
+use App\Services\Vendors\VendorShopWebhookNotifier;
 
 /**
  * Mirrors a COD cashout onto the vendor's DMS ledger, so paying a vendor
@@ -28,23 +30,23 @@ class CodCashoutLedgerObserver
         // The vendor's own books, if it has a portal. Separate concern from the
         // courier's ledger above — that tracks what we owe, this records what
         // they received.
-        app(\App\Services\Vendors\CashoutMirror::class)->reflect($cashout);
+        app(CashoutMirror::class)->reflect($cashout);
 
         // And the vendor's shop, if it is a separate system. Same fact, third
         // audience: the mirror writes into a portal we host, this tells a system
         // we don't. Queued, not sent — see VendorShopWebhookNotifier.
-        app(\App\Services\Vendors\VendorShopWebhookNotifier::class)->cashoutSettled($cashout);
+        app(VendorShopWebhookNotifier::class)->cashoutSettled($cashout);
     }
 
     public function deleted(CodCashout $cashout): void
     {
         $this->remove($cashout);
-        app(\App\Services\Vendors\CashoutMirror::class)->withdrawFor($cashout);
+        app(CashoutMirror::class)->withdrawFor($cashout);
 
         // Anything not yet handed to the shop is withdrawn. One already sent
         // stands: there is no "unsettle" event, and inventing one would have
         // the shop reverse a payment it can see in its bank.
-        app(\App\Services\Vendors\VendorShopWebhookNotifier::class)
+        app(VendorShopWebhookNotifier::class)
             ->withdrawUnsent('cod_cashout', (string) $cashout->getKey());
     }
 

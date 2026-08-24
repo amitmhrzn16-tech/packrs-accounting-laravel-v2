@@ -70,6 +70,7 @@ class SyncDmsDeliveries extends Command
                     if ($log->status === 'failed') {
                         $failures++;
                         $this->error("[{$config->company_id}] {$date}: {$log->error_message}");
+
                         continue;
                     }
 

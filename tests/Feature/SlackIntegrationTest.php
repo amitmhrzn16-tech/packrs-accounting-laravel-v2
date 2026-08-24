@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\Company;
-use App\Models\CompanyUser;
 use App\Models\Currency;
 use App\Models\User;
 use App\Services\SlackNotifier;
@@ -38,6 +37,7 @@ class SlackIntegrationTest extends TestCase
     private function makeCompany(array $overrides = []): Company
     {
         $npr = Currency::where('code', 'NPR')->firstOrFail();
+
         return Company::create(array_merge([
             'name' => 'Test Co',
             'base_currency_id' => $npr->id,

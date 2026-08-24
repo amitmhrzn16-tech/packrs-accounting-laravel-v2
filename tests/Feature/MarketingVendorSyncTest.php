@@ -22,9 +22,11 @@ class MarketingVendorSyncTest extends TestCase
     use RefreshDatabase;
 
     private const TOKEN = 'marketing-api-token';
+
     private const CLIENTS_URL = 'https://marketing.test/api/webhooks/partner-clients';
 
     private Company $company;
+
     private User $user;
 
     protected function setUp(): void

@@ -65,6 +65,7 @@ class PermissionCatalog
                 $out[] = "{$module}.{$resource}.{$action}";
             }
         }
+
         return $out;
     }
 }

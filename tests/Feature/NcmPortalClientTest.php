@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\Company;
 use App\Models\NcmConfig;
 use App\Services\Ncm\PortalNcmClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ResponseSequence;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -33,7 +35,7 @@ class NcmPortalClientTest extends TestCase
     }
 
     /** GET returns the form; POST returns the dashboard on success. */
-    private function loginSequence(): \Illuminate\Http\Client\ResponseSequence
+    private function loginSequence(): ResponseSequence
     {
         return Http::sequence()
             ->push($this->loginPage(), 200)
@@ -217,8 +219,7 @@ class NcmPortalClientTest extends TestCase
 
         Http::fake([
             'portal.nepalcanmove.com/login/' => $this->loginSequence(),
-            'portal.nepalcanmove.com/accounts/vendor/codPending*' =>
-                Http::response('<html><body>'.$invoiceHeader.$pending.'</body></html>', 200),
+            'portal.nepalcanmove.com/accounts/vendor/codPending*' => Http::response('<html><body>'.$invoiceHeader.$pending.'</body></html>', 200),
         ]);
 
         $totals = app(PortalNcmClient::class)->fetchPendingCod($this->config());
@@ -278,8 +279,7 @@ class NcmPortalClientTest extends TestCase
     {
         Http::fake([
             'portal.nepalcanmove.com/login/' => $this->loginSequence(),
-            'portal.nepalcanmove.com/accounts/vendor/codPending*' =>
-                Http::response('<html><body><table><tbody><tr><td>redesigned</td></tr></tbody></table></body></html>', 200),
+            'portal.nepalcanmove.com/accounts/vendor/codPending*' => Http::response('<html><body><table><tbody><tr><td>redesigned</td></tr></tbody></table></body></html>', 200),
         ]);
 
         $this->expectException(\RuntimeException::class);
@@ -320,8 +320,7 @@ class NcmPortalClientTest extends TestCase
     {
         Http::fake([
             'portal.nepalcanmove.com/login/' => $this->loginSequence(),
-            'portal.nepalcanmove.com/accounts/vendor/codExport/*' =>
-                Http::response('<!doctype html><html><body>Sign in</body></html>', 200),
+            'portal.nepalcanmove.com/accounts/vendor/codExport/*' => Http::response('<!doctype html><html><body>Sign in</body></html>', 200),
         ]);
 
         $this->expectException(\RuntimeException::class);
@@ -332,7 +331,7 @@ class NcmPortalClientTest extends TestCase
 
     public function test_portal_password_is_encrypted_at_rest(): void
     {
-        $company = \App\Models\Company::factory()->create();
+        $company = Company::factory()->create();
 
         $config = NcmConfig::create([
             'company_id' => $company->id,

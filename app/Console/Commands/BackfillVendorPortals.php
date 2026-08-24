@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Vendor;
 use App\Services\Vendors\CashoutMirror;
 use App\Services\Vendors\ExchangeOrderMirror;
+use App\Services\Vendors\VendorPortalService;
 use Illuminate\Console\Command;
 
 /**
@@ -32,7 +33,7 @@ class BackfillVendorPortals extends Command
     public function handle(
         CashoutMirror $cashouts,
         ExchangeOrderMirror $exchanges,
-        \App\Services\Vendors\VendorPortalService $portals,
+        VendorPortalService $portals,
     ): int {
         $vendors = Vendor::withoutGlobalScopes()
             ->whereNotNull('portal_company_id')

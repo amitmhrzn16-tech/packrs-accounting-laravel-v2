@@ -87,6 +87,7 @@ class JournalEntry extends Model
     {
         $debit = (string) $this->lines()->sum('debit_base');
         $credit = (string) $this->lines()->sum('credit_base');
+
         return bccomp($debit, $credit, 4) === 0;
     }
 }

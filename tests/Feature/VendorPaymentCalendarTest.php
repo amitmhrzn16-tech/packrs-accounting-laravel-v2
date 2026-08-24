@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\CodCashout;
 use App\Models\Company;
+use App\Models\CompanyModule;
 use App\Models\CompanyUser;
 use App\Models\Currency;
 use App\Models\ScheduledPayment;
@@ -62,7 +63,7 @@ class VendorPaymentCalendarTest extends TestCase
 
         // COD cashout lives under `module:banking`, which is opt-in — a company
         // built straight from the model carries no modules at all.
-        \App\Models\CompanyModule::withoutCompanyScope()->updateOrCreate(
+        CompanyModule::withoutCompanyScope()->updateOrCreate(
             ['company_id' => $this->company->id, 'module_key' => 'banking'],
             ['enabled' => true, 'enabled_at' => now(), 'enabled_by' => $this->admin->id],
         );

@@ -77,11 +77,14 @@ class AttendanceController extends Controller
         $entries = $request->input('entries', []);
         if (is_array($entries)) {
             foreach ($entries as $i => $entry) {
-                if (! is_array($entry)) continue;
+                if (! is_array($entry)) {
+                    continue;
+                }
                 foreach (['check_in', 'check_out'] as $tf) {
                     $val = $entry[$tf] ?? null;
                     if ($val === '' || $val === null) {
                         $entries[$i][$tf] = null;
+
                         continue;
                     }
                     if (is_string($val) && preg_match('/^(\d{1,2}):(\d{2})(?::\d{2})?$/', $val, $m)) {
@@ -183,7 +186,9 @@ class AttendanceController extends Controller
 
         $payload = $request->all();
         foreach (['check_in', 'check_out'] as $tf) {
-            if (! array_key_exists($tf, $payload)) continue;
+            if (! array_key_exists($tf, $payload)) {
+                continue;
+            }
             $val = $payload[$tf];
             if ($val === '' || $val === null) {
                 $payload[$tf] = null;
@@ -191,8 +196,12 @@ class AttendanceController extends Controller
                 $payload[$tf] = sprintf('%02d:%02d', (int) $m[1], (int) $m[2]);
             }
         }
-        if (isset($payload['hours']) && $payload['hours'] === '') $payload['hours'] = null;
-        if (isset($payload['notes']) && $payload['notes'] === '') $payload['notes'] = null;
+        if (isset($payload['hours']) && $payload['hours'] === '') {
+            $payload['hours'] = null;
+        }
+        if (isset($payload['notes']) && $payload['notes'] === '') {
+            $payload['notes'] = null;
+        }
         $request->merge($payload);
 
         $data = $request->validate([
@@ -228,6 +237,7 @@ class AttendanceController extends Controller
         $row = Attendance::where('company_id', $companyId)->findOrFail($id);
         $row->deletionReason = $request->input('reason');
         $row->delete();
+
         return response()->json(['deleted' => true]);
     }
 

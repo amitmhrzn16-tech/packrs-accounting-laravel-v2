@@ -5,13 +5,16 @@ namespace Tests\Feature;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\DmsSyncConfig;
+use App\Models\DmsVendorAccount;
 use App\Models\User;
 use App\Services\Dms\HttpDmsClient;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
@@ -24,6 +27,7 @@ class DmsHttpClientTest extends TestCase
     use RefreshDatabase;
 
     private DmsSyncConfig $config;
+
     private string $date = '2026-07-27';
 
     protected function setUp(): void
@@ -67,15 +71,15 @@ class DmsHttpClientTest extends TestCase
     public function test_vendor_key_mode_falls_back_to_the_configs_own_login(): void
     {
         $this->config->update([
-            'auth_mode' => \App\Models\DmsSyncConfig::AUTH_VENDOR_KEY,
-            'perspective' => \App\Models\DmsSyncConfig::PERSPECTIVE_VENDOR,
+            'auth_mode' => DmsSyncConfig::AUTH_VENDOR_KEY,
+            'perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR,
             'dms_username' => 'abc-shop',
             'dms_password' => 'shop-pass',
             'dms_packages_path' => '/api/packages',
         ]);
 
         // The vendor row exists for scoping, but holds no credential of its own.
-        $account = \App\Models\DmsVendorAccount::create([
+        $account = DmsVendorAccount::create([
             'company_id' => $this->config->company_id,
             'config_id' => $this->config->id,
             'dms_vendor_ref' => 'V-1',
@@ -98,13 +102,13 @@ class DmsHttpClientTest extends TestCase
     public function test_a_vendor_rows_own_credential_takes_precedence(): void
     {
         $this->config->update([
-            'auth_mode' => \App\Models\DmsSyncConfig::AUTH_VENDOR_KEY,
+            'auth_mode' => DmsSyncConfig::AUTH_VENDOR_KEY,
             'dms_username' => 'master',
             'dms_password' => 'master-pass',
             'dms_packages_path' => '/api/packages',
         ]);
 
-        $account = \App\Models\DmsVendorAccount::create([
+        $account = DmsVendorAccount::create([
             'company_id' => $this->config->company_id,
             'config_id' => $this->config->id,
             'dms_vendor_ref' => 'V-1',
@@ -230,7 +234,7 @@ class DmsHttpClientTest extends TestCase
     public function test_config_endpoint_never_returns_the_password(): void
     {
         $user = User::where('email', 'dms-http@example.test')->firstOrFail();
-        \Laravel\Sanctum\Sanctum::actingAs($user);
+        Sanctum::actingAs($user);
 
         app()->instance('currentCompany', $this->config->company);
         setPermissionsTeamId($this->config->company_id);
@@ -246,7 +250,7 @@ class DmsHttpClientTest extends TestCase
     /** A legacy plaintext row must stay readable rather than throwing. */
     public function test_legacy_plaintext_password_is_still_readable(): void
     {
-        \Illuminate\Support\Facades\DB::table('dms_sync_configs')
+        DB::table('dms_sync_configs')
             ->where('id', $this->config->id)
             ->update(['dms_password' => 'legacy-plaintext']);
 

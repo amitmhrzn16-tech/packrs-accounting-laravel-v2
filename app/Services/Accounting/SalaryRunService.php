@@ -4,7 +4,6 @@ namespace App\Services\Accounting;
 
 use App\Models\Account;
 use App\Models\Company;
-use App\Models\JournalEntry;
 use App\Models\SalaryPayment;
 use App\Models\Staff;
 use App\Models\User;
@@ -57,7 +56,7 @@ class SalaryRunService
             $aggAdvance = BigDecimal::zero();
             $aggNet = BigDecimal::zero();
 
-            $payDate = CarbonImmutable::parse($month . '-01')->endOfMonth();
+            $payDate = CarbonImmutable::parse($month.'-01')->endOfMonth();
             $salaryPayments = [];
 
             foreach ($lines as $line) {

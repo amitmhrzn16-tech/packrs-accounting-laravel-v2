@@ -26,7 +26,9 @@ class BankAccountCrudTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private BankAccount $bank;
 
     protected function setUp(): void

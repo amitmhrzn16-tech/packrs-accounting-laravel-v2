@@ -3,7 +3,24 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\AdvancePayment;
+use App\Models\Attendance;
+use App\Models\Category;
+use App\Models\CodCashout;
+use App\Models\Complaint;
+use App\Models\Customer;
+use App\Models\DailyCashPayment;
+use App\Models\DailyCollection;
 use App\Models\EntryLog;
+use App\Models\FixedAsset;
+use App\Models\FixedAssetCategory;
+use App\Models\LeaveRequest;
+use App\Models\Payment;
+use App\Models\SalaryPayment;
+use App\Models\Staff;
+use App\Models\Transaction;
+use App\Models\Vendor;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -60,7 +77,7 @@ class DeletedEntriesController extends Controller
         }
 
         if (! empty($validated['search'])) {
-            $term = '%' . $validated['search'] . '%';
+            $term = '%'.$validated['search'].'%';
             $query->where(function ($q) use ($term) {
                 $q->where('entry_id', 'like', $term)
                     ->orWhere('performed_by_name', 'like', $term)
@@ -175,8 +192,9 @@ class DeletedEntriesController extends Controller
                 ], 422);
             }
             $row->update(['status' => $snapshot['status'] ?? 'pending']);
+
             return response()->json([
-                'message' => 'Restored — status reverted to ' . ($snapshot['status'] ?? 'pending'),
+                'message' => 'Restored — status reverted to '.($snapshot['status'] ?? 'pending'),
                 'row' => $row->fresh(),
                 'caveats' => [],
             ]);
@@ -194,8 +212,8 @@ class DeletedEntriesController extends Controller
         $caveats = [];
         try {
             DB::transaction(function () use ($modelClass, $snapshot, $log) {
-                /** @var \Illuminate\Database\Eloquent\Model $model */
-                $model = new $modelClass();
+                /** @var Model $model */
+                $model = new $modelClass;
                 foreach ($snapshot as $col => $val) {
                     $model->setAttribute($col, $val);
                 }
@@ -205,7 +223,7 @@ class DeletedEntriesController extends Controller
             });
         } catch (\Throwable $e) {
             return response()->json([
-                'message' => 'Restore failed: ' . $e->getMessage(),
+                'message' => 'Restore failed: '.$e->getMessage(),
             ], 422);
         }
 
@@ -232,13 +250,14 @@ class DeletedEntriesController extends Controller
     /**
      * Shape a raw entry-log row for the API response.
      *
-     * @param array<string, array<string, string>> $maps id -> friendly-name lookups,
-     *   keyed by table (users, staff, vendors, customers, categories, bank_accounts,
-     *   payment_methods, companies). Built once per page in index().
+     * @param  array<string, array<string, string>>  $maps  id -> friendly-name lookups,
+     *                                                      keyed by table (users, staff, vendors, customers, categories, bank_accounts,
+     *                                                      payment_methods, companies). Built once per page in index().
      */
     private function shape(EntryLog $log, array $maps = []): array
     {
         $snapshot = is_array($log->field_changes) ? $log->field_changes : [];
+
         return [
             'id' => $log->id,
             'module' => $log->module,
@@ -291,7 +310,7 @@ class DeletedEntriesController extends Controller
                 $table = $idToTable[$key];
                 $resolved = $maps[$table][$value] ?? null;
                 $out[$key] = $resolved
-                    ?? (strlen($value) > 12 ? substr($value, 0, 8) . '…' : $value);
+                    ?? (strlen($value) > 12 ? substr($value, 0, 8).'…' : $value);
             } elseif (in_array($key, $methodKeys, true) && is_string($value) && $value !== '') {
                 $out[$key] = $maps['payment_methods'][$value]
                     ?? $this->formatBuiltInMethod($value);
@@ -299,6 +318,7 @@ class DeletedEntriesController extends Controller
                 $out[$key] = $value;
             }
         }
+
         return $out;
     }
 
@@ -338,7 +358,9 @@ class DeletedEntriesController extends Controller
 
         foreach ($logs as $log) {
             // Always resolve the user who performed the action.
-            if (! empty($log->performed_by)) $collect['users'][$log->performed_by] = true;
+            if (! empty($log->performed_by)) {
+                $collect['users'][$log->performed_by] = true;
+            }
             $snap = is_array($log->field_changes) ? $log->field_changes : [];
             foreach ($snap as $k => $v) {
                 if (isset($idFields[$k]) && is_string($v) && $v !== '') {
@@ -385,7 +407,7 @@ class DeletedEntriesController extends Controller
             $maps['bank_accounts'] = [];
             foreach ($rows as $r) {
                 $maps['bank_accounts'][$r->id] = $r->bank_name
-                    ?: ($r->account_name ?: ('Account ' . $r->account_number));
+                    ?: ($r->account_name ?: ('Account '.$r->account_number));
             }
         }
         if (! empty($collect['companies'])) {
@@ -399,6 +421,7 @@ class DeletedEntriesController extends Controller
                 ->whereIn('key', array_keys($collect['payment_methods']))
                 ->pluck('label', 'key')->all();
         }
+
         return $maps;
     }
 
@@ -412,6 +435,7 @@ class DeletedEntriesController extends Controller
             'fonepay' => 'Fonepay QR',
             'cheque' => 'Cheque',
         ];
+
         return $built[$key] ?? ucwords(str_replace('_', ' ', $key));
     }
 
@@ -442,7 +466,8 @@ class DeletedEntriesController extends Controller
                 return implode(' · ', $hits);
             }
         }
-        return $module . ' #' . substr((string) ($snapshot['id'] ?? ''), 0, 8);
+
+        return $module.' #'.substr((string) ($snapshot['id'] ?? ''), 0, 8);
     }
 
     private function isRestorable(string $module): bool
@@ -458,23 +483,24 @@ class DeletedEntriesController extends Controller
     private function resolveModelClass(string $module): ?string
     {
         static $map = [
-            'transactions' => \App\Models\Transaction::class,
-            'salary_payments' => \App\Models\SalaryPayment::class,
-            'advance_payments' => \App\Models\AdvancePayment::class,
-            'daily_cash_payments' => \App\Models\DailyCashPayment::class,
-            'daily_collections' => \App\Models\DailyCollection::class,
-            'cod_cashouts' => \App\Models\CodCashout::class,
-            'payments' => \App\Models\Payment::class,
-            'vendors' => \App\Models\Vendor::class,
-            'customers' => \App\Models\Customer::class,
-            'staff' => \App\Models\Staff::class,
-            'fixed_assets' => \App\Models\FixedAsset::class,
-            'fixed_asset_categories' => \App\Models\FixedAssetCategory::class,
-            'categories' => \App\Models\Category::class,
-            'attendances' => \App\Models\Attendance::class,
-            'leave_requests' => \App\Models\LeaveRequest::class,
-            'complaints' => \App\Models\Complaint::class,
+            'transactions' => Transaction::class,
+            'salary_payments' => SalaryPayment::class,
+            'advance_payments' => AdvancePayment::class,
+            'daily_cash_payments' => DailyCashPayment::class,
+            'daily_collections' => DailyCollection::class,
+            'cod_cashouts' => CodCashout::class,
+            'payments' => Payment::class,
+            'vendors' => Vendor::class,
+            'customers' => Customer::class,
+            'staff' => Staff::class,
+            'fixed_assets' => FixedAsset::class,
+            'fixed_asset_categories' => FixedAssetCategory::class,
+            'categories' => Category::class,
+            'attendances' => Attendance::class,
+            'leave_requests' => LeaveRequest::class,
+            'complaints' => Complaint::class,
         ];
+
         return $map[$module] ?? null;
     }
 
@@ -484,8 +510,12 @@ class DeletedEntriesController extends Controller
         if (! $user) {
             abort(401);
         }
-        if ($user->role === 'super_admin') return;
-        if ($user->role === 'company_admin' && $user->hasCompanyAccess($companyId)) return;
+        if ($user->role === 'super_admin') {
+            return;
+        }
+        if ($user->role === 'company_admin' && $user->hasCompanyAccess($companyId)) {
+            return;
+        }
         abort(403, 'Deleted Entries are restricted to company admins.');
     }
 }

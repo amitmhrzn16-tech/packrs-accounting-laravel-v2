@@ -12,7 +12,6 @@ use App\Models\PaymentAllocation;
 use App\Models\User;
 use App\Models\Vendor;
 use Brick\Math\BigDecimal;
-use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -30,7 +29,7 @@ class PaymentAllocationService
     ) {}
 
     /**
-     * @param array<int, array{invoice_id?:int, bill_id?:int, amount:string}> $allocations
+     * @param  array<int, array{invoice_id?:int, bill_id?:int, amount:string}>  $allocations
      */
     public function recordCustomerPayment(
         Company $company,
@@ -145,7 +144,7 @@ class PaymentAllocationService
      * Record a vendor payment and allocate it across bills.
      * Posts DR Accounts Payable / CR Cash/Bank.
      *
-     * @param array<int, array{bill_id?:int, amount:string}> $allocations
+     * @param  array<int, array{bill_id?:int, amount:string}>  $allocations
      */
     public function recordVendorPayment(
         Company $company,
@@ -265,6 +264,7 @@ class PaymentAllocationService
             $parts = explode('-', $latest);
             $next = ((int) end($parts)) + 1;
         }
+
         return sprintf('PMT-%s-%05d', $year, $next);
     }
 }

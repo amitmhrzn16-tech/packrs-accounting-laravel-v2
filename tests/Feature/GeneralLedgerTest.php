@@ -5,11 +5,10 @@ namespace Tests\Feature;
 use App\Exceptions\Accounting\PostingException;
 use App\Models\Account;
 use App\Models\Company;
-use App\Models\FiscalPeriod;
-use App\Models\JournalEntry;
+use App\Models\Currency;
 use App\Models\User;
-use App\Services\Accounting\ChartOfAccountsTemplates;
 use App\Services\Accounting\CompanyProvisioningService;
+use App\Services\Accounting\FiscalPeriodService;
 use App\Services\Accounting\JournalLineDraft;
 use App\Services\Accounting\PostingService;
 use App\Services\Accounting\TrialBalanceService;
@@ -25,9 +24,13 @@ class GeneralLedgerTest extends TestCase
     use RefreshDatabase;
 
     private User $user;
+
     private Company $company;
+
     private Account $cash;
+
     private Account $salesRevenue;
+
     private Account $salaryExpense;
 
     protected function setUp(): void
@@ -43,7 +46,7 @@ class GeneralLedgerTest extends TestCase
             'password_changed_at' => now(),
         ]);
 
-        $npr = \App\Models\Currency::where('code', 'NPR')->first();
+        $npr = Currency::where('code', 'NPR')->first();
 
         $this->company = Company::create([
             'name' => 'Packrs Test Co',
@@ -146,7 +149,7 @@ class GeneralLedgerTest extends TestCase
 
     public function test_posting_enforces_period_lock(): void
     {
-        $fpService = app(\App\Services\Accounting\FiscalPeriodService::class);
+        $fpService = app(FiscalPeriodService::class);
         $date = CarbonImmutable::create(2026, 6, 1);
         $period = $fpService->findForDate($this->company, $date);
         $fpService->lock($period, $this->user);
@@ -247,7 +250,7 @@ class GeneralLedgerTest extends TestCase
 
     public function test_draft_entry_does_not_enforce_period_lock(): void
     {
-        $fpService = app(\App\Services\Accounting\FiscalPeriodService::class);
+        $fpService = app(FiscalPeriodService::class);
         $date = CarbonImmutable::create(2026, 6, 1);
         $period = $fpService->findForDate($this->company, $date);
         $fpService->lock($period, $this->user);
@@ -274,7 +277,7 @@ class GeneralLedgerTest extends TestCase
 
     public function test_fx_conversion_to_base_currency_is_correct(): void
     {
-        $usd = \App\Models\Currency::where('code', 'USD')->firstOrFail();
+        $usd = Currency::where('code', 'USD')->firstOrFail();
 
         $entry = app(PostingService::class)->post(
             company: $this->company,

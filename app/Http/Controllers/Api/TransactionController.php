@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use Illuminate\Support\Facades\DB;
 use App\Models\Transaction;
+use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class TransactionController extends Controller
 {
@@ -15,7 +17,7 @@ class TransactionController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -53,31 +55,31 @@ class TransactionController extends Controller
         }
 
         // Filter by type
-        if (!empty($validated['type'])) {
+        if (! empty($validated['type'])) {
             $query->where('type', $validated['type']);
         }
 
         // Filter by category
-        if (!empty($validated['category_id'])) {
+        if (! empty($validated['category_id'])) {
             $query->where('category_id', $validated['category_id']);
         }
 
         // Filter by payment method
-        if (!empty($validated['payment_method'])) {
+        if (! empty($validated['payment_method'])) {
             $query->where('payment_method', $validated['payment_method']);
         }
 
         // Filter by date range
-        if (!empty($validated['start_date'])) {
+        if (! empty($validated['start_date'])) {
             $query->whereDate('date', '>=', $validated['start_date']);
         }
 
-        if (!empty($validated['end_date'])) {
+        if (! empty($validated['end_date'])) {
             $query->whereDate('date', '<=', $validated['end_date']);
         }
 
         // Search in particulars and reference_no
-        if (!empty($validated['search'])) {
+        if (! empty($validated['search'])) {
             $search = $validated['search'];
             $query->where(function ($q) use ($search) {
                 $q->where('particulars', 'like', "%{$search}%")
@@ -97,7 +99,7 @@ class TransactionController extends Controller
      */
     public function store(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -115,25 +117,25 @@ class TransactionController extends Controller
             // Scoped to the company, as vehicle_id already was: an unscoped
             // exists rule accepts a staff id from any other company and ties
             // the entry to someone who doesn't work here.
-            'staff_id' => ['nullable', 'string', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
-            'vehicle_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('fixed_assets', 'id')->where('company_id', $companyId)],
+            'staff_id' => ['nullable', 'string', Rule::exists('staff', 'id')->where('company_id', $companyId)],
+            'vehicle_id' => ['nullable', 'integer', Rule::exists('fixed_assets', 'id')->where('company_id', $companyId)],
             // Same company scoping as staff_id: an unscoped exists rule would
             // accept a supplier belonging to another tenant.
-            'vendor_id' => ['nullable', 'string', \Illuminate\Validation\Rule::exists('vendors', 'id')->where('company_id', $companyId)],
+            'vendor_id' => ['nullable', 'string', Rule::exists('vendors', 'id')->where('company_id', $companyId)],
         ]);
 
         $validated['company_id'] = $companyId;
         $validated['created_by_id'] = $request->user()->id;
 
         if ($validated['type'] === 'expense') {
-            app(\App\Services\PaymentBalanceService::class)
+            app(PaymentBalanceService::class)
                 ->assertSufficient($companyId, $validated['payment_method'] ?? null, (float) $validated['amount']);
         }
 
         $transaction = Transaction::create($validated);
         $transaction->load('category', 'creator', 'vendor:id,name');
 
-        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_TRANSACTIONS, ucfirst($transaction->type) . ' transaction created', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_TRANSACTIONS, ucfirst($transaction->type).' transaction created', [
             'Type' => $transaction->type,
             'Amount' => number_format((float) $transaction->amount, 2),
             'Date' => $transaction->date,
@@ -152,7 +154,7 @@ class TransactionController extends Controller
      */
     public function update(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -170,9 +172,9 @@ class TransactionController extends Controller
             'attachment_url' => 'sometimes|nullable|url',
             'bank_account_id' => 'sometimes|nullable|string',
             'status' => 'sometimes|string',
-            'staff_id' => ['sometimes', 'nullable', 'string', \Illuminate\Validation\Rule::exists('staff', 'id')->where('company_id', $companyId)],
-            'vehicle_id' => ['sometimes', 'nullable', 'integer', \Illuminate\Validation\Rule::exists('fixed_assets', 'id')->where('company_id', $companyId)],
-            'vendor_id' => ['sometimes', 'nullable', 'string', \Illuminate\Validation\Rule::exists('vendors', 'id')->where('company_id', $companyId)],
+            'staff_id' => ['sometimes', 'nullable', 'string', Rule::exists('staff', 'id')->where('company_id', $companyId)],
+            'vehicle_id' => ['sometimes', 'nullable', 'integer', Rule::exists('fixed_assets', 'id')->where('company_id', $companyId)],
+            'vendor_id' => ['sometimes', 'nullable', 'string', Rule::exists('vendors', 'id')->where('company_id', $companyId)],
         ]);
 
         $transaction->update($validated);
@@ -186,7 +188,7 @@ class TransactionController extends Controller
      */
     public function destroy(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -194,7 +196,7 @@ class TransactionController extends Controller
             ->findOrFail($id);
 
         $moduleKey = $transaction->type === 'income' ? 'income' : 'expenses';
-        if (!$request->user()->hasFeatureAccess($companyId, $moduleKey, 'delete')) {
+        if (! $request->user()->hasFeatureAccess($companyId, $moduleKey, 'delete')) {
             return response()->json([
                 'message' => "You do not have permission to delete {$moduleKey} entries.",
             ], 403);
@@ -211,10 +213,10 @@ class TransactionController extends Controller
      */
     public function approve(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove($companyId)) {
+        if (! $request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
         $txn = Transaction::where('company_id', $companyId)->with('category')->findOrFail($id);
@@ -224,11 +226,12 @@ class TransactionController extends Controller
             'approved_at' => now(),
         ]);
         $txn->writeEntryLog('approved');
-        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_TRANSACTIONS, ucfirst($txn->type) . ' approved', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_TRANSACTIONS, ucfirst($txn->type).' approved', [
             'Amount' => number_format((float) $txn->amount, 2),
             'Category' => optional($txn->category)->name,
             'Approved by' => $request->user()->name ?? $request->user()->email,
         ], '#22c55e');
+
         return response()->json($txn->fresh());
     }
 
@@ -245,10 +248,10 @@ class TransactionController extends Controller
      */
     public function batchApprove(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove($companyId)) {
+        if (! $request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
 
@@ -275,7 +278,7 @@ class TransactionController extends Controller
         // approve income is not automatically allowed to approve expenses.
         foreach (['income' => 'income', 'expense' => 'expense'] as $type => $feature) {
             $has = $transactions->contains(fn ($t) => $type === 'income' ? $t->type === 'income' : $t->type !== 'income');
-            if ($has && !$request->user()->hasFeatureAccess($companyId, $feature, 'approve')) {
+            if ($has && ! $request->user()->hasFeatureAccess($companyId, $feature, 'approve')) {
                 return response()->json([
                     'message' => "You do not have permission to approve {$type} entries.",
                 ], 403);
@@ -317,10 +320,10 @@ class TransactionController extends Controller
 
     public function reject(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove($companyId)) {
+        if (! $request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
         }
         $txn = Transaction::where('company_id', $companyId)->with('category')->findOrFail($id);
@@ -330,17 +333,18 @@ class TransactionController extends Controller
             'approved_at' => now(),
         ]);
         $txn->writeEntryLog('rejected', [], $request->input('reason'));
-        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_TRANSACTIONS, ucfirst($txn->type) . ' rejected', [
+        app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_TRANSACTIONS, ucfirst($txn->type).' rejected', [
             'Amount' => number_format((float) $txn->amount, 2),
             'Category' => optional($txn->category)->name,
             'Rejected by' => $request->user()->name ?? $request->user()->email,
         ], '#ef4444');
+
         return response()->json($txn->fresh());
     }
 
     public function batchDelete(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -356,10 +360,10 @@ class TransactionController extends Controller
         $needsIncomeDelete = $transactions->contains(fn ($t) => $t->type === 'income');
         $needsExpenseDelete = $transactions->contains(fn ($t) => $t->type !== 'income');
 
-        if ($needsIncomeDelete && !$request->user()->hasFeatureAccess($companyId, 'income', 'delete')) {
+        if ($needsIncomeDelete && ! $request->user()->hasFeatureAccess($companyId, 'income', 'delete')) {
             return response()->json(['message' => 'You do not have permission to delete income entries.'], 403);
         }
-        if ($needsExpenseDelete && !$request->user()->hasFeatureAccess($companyId, 'expenses', 'delete')) {
+        if ($needsExpenseDelete && ! $request->user()->hasFeatureAccess($companyId, 'expenses', 'delete')) {
             return response()->json(['message' => 'You do not have permission to delete expense entries.'], 403);
         }
 

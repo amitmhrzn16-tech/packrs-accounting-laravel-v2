@@ -184,6 +184,7 @@ class DailyCashPenaltyService
                 return true;
             }
         }
+
         return false;
     }
 }

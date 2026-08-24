@@ -47,6 +47,7 @@ class GlBankReconciliationController extends Controller
             app('currentCompany'), $bank, $data['lines'],
             $request->user(), $data['file_name'] ?? null,
         );
+
         return response()->json($batch, 201);
     }
 
@@ -66,6 +67,7 @@ class GlBankReconciliationController extends Controller
         } catch (\RuntimeException $e) {
             return response()->json(['error' => $e->getMessage()], 422);
         }
+
         return response()->json($bankTxn->fresh());
     }
 
@@ -76,6 +78,7 @@ class GlBankReconciliationController extends Controller
         }
         $bankTxn = BankTransaction::query()->findOrFail($bankTransactionId);
         $this->recon->unmatch($bankTxn);
+
         return response()->json($bankTxn->fresh());
     }
 
@@ -95,6 +98,7 @@ class GlBankReconciliationController extends Controller
             CarbonImmutable::parse($data['as_of']),
             (string) $data['statement_balance'],
         );
+
         return response()->json($recon, 201);
     }
 
@@ -110,6 +114,7 @@ class GlBankReconciliationController extends Controller
         } catch (\RuntimeException $e) {
             return response()->json(['error' => $e->getMessage()], 422);
         }
+
         return response()->json($recon);
     }
 }

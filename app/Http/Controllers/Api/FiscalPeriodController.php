@@ -52,6 +52,7 @@ class FiscalPeriodController extends Controller
             abort(403);
         }
         $period = FiscalPeriod::query()->findOrFail($periodId);
+
         return response()->json($this->service->lock($period, $request->user()));
     }
 
@@ -61,6 +62,7 @@ class FiscalPeriodController extends Controller
             abort(403);
         }
         $period = FiscalPeriod::query()->findOrFail($periodId);
+
         return response()->json($this->service->unlock($period));
     }
 

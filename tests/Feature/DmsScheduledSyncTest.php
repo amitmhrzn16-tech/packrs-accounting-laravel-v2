@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\DmsSyncConfig;
+use App\Models\DmsSyncedTransaction;
 use App\Models\DmsSyncLog;
 use App\Models\User;
 use App\Services\Dms\DmsClient;
@@ -12,6 +13,7 @@ use App\Services\Dms\DmsDeliveryRecord;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -59,7 +61,8 @@ class DmsScheduledSyncTest extends TestCase
 
     private function fakeClient(array $records = []): void
     {
-        $this->app->bind(DmsClient::class, fn () => new class($records) implements DmsClient {
+        $this->app->bind(DmsClient::class, fn () => new class($records) implements DmsClient
+        {
             public function __construct(private array $records) {}
 
             public function fetchDeliveries(DmsSyncConfig $config, string $date): array
@@ -103,7 +106,7 @@ class DmsScheduledSyncTest extends TestCase
         $this->artisan('dms:sync', ['--date' => '2026-07-27'])->assertSuccessful();
         $this->artisan('dms:sync', ['--date' => '2026-07-27'])->assertSuccessful();
 
-        $this->assertSame(1, \App\Models\DmsSyncedTransaction::where('company_id', $this->company->id)->count());
+        $this->assertSame(1, DmsSyncedTransaction::where('company_id', $this->company->id)->count());
     }
 
     /** sync_enabled off means the scheduler leaves that company alone. */
@@ -121,7 +124,7 @@ class DmsScheduledSyncTest extends TestCase
     public function test_company_without_a_credential_is_skipped(): void
     {
         $c = $this->config();
-        \Illuminate\Support\Facades\DB::table('dms_sync_configs')
+        DB::table('dms_sync_configs')
             ->where('id', $c->id)->update(['dms_password' => '']);
         $this->fakeClient([]);
 
@@ -143,7 +146,8 @@ class DmsScheduledSyncTest extends TestCase
     public function test_client_failure_is_recorded_and_exits_non_zero(): void
     {
         $this->config();
-        $this->app->bind(DmsClient::class, fn () => new class implements DmsClient {
+        $this->app->bind(DmsClient::class, fn () => new class implements DmsClient
+        {
             public function fetchDeliveries(DmsSyncConfig $config, string $date): array
             {
                 throw new \RuntimeException('DMS login was rejected');

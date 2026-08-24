@@ -12,6 +12,7 @@ use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
@@ -57,7 +58,7 @@ class AttachmentCspTest extends TestCase
         $this->assertNull($download->headers->get('Content-Security-Policy'));
 
         // A regular (200) API response still carries the CSP.
-        \Laravel\Sanctum\Sanctum::actingAs($user);
+        Sanctum::actingAs($user);
         $api = $this->getJson('/api/auth/me');
         $api->assertOk();
         $this->assertNotNull($api->headers->get('Content-Security-Policy'));

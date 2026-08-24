@@ -8,6 +8,7 @@ use App\Models\Currency;
 use App\Models\ExchangeOrder;
 use App\Models\Staff;
 use App\Models\User;
+use App\Models\Vendor;
 use App\Services\Accounting\CompanyProvisioningService;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
@@ -24,8 +25,11 @@ class ExchangeOrderTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $admin;
+
     private Staff $rider;
+
     private string $base;
 
     protected function setUp(): void
@@ -105,7 +109,7 @@ class ExchangeOrderTest extends TestCase
     /** Riders pick from the company's vendor list; the name is taken from it. */
     public function test_picking_a_vendor_links_it_and_uses_its_name(): void
     {
-        $vendor = \App\Models\Vendor::create([
+        $vendor = Vendor::create([
             'company_id' => $this->company->id, 'name' => 'Shoesmandu',
             'is_active' => true, 'created_by' => $this->admin->id,
         ]);
@@ -149,7 +153,7 @@ class ExchangeOrderTest extends TestCase
             'currency' => 'NPR', 'fiscal_year_start_month' => 4,
             'created_by_id' => $this->admin->id,
         ]);
-        $foreign = \App\Models\Vendor::create([
+        $foreign = Vendor::create([
             'company_id' => $other->id, 'name' => 'Not Ours',
             'is_active' => true, 'created_by' => $this->admin->id,
         ]);
@@ -164,11 +168,11 @@ class ExchangeOrderTest extends TestCase
     /** The picker lists only this company's active vendors. */
     public function test_the_rider_vendor_list_is_scoped_and_active_only(): void
     {
-        \App\Models\Vendor::create([
+        Vendor::create([
             'company_id' => $this->company->id, 'name' => 'Active Vendor',
             'is_active' => true, 'created_by' => $this->admin->id,
         ]);
-        \App\Models\Vendor::create([
+        Vendor::create([
             'company_id' => $this->company->id, 'name' => 'Retired Vendor',
             'is_active' => false, 'created_by' => $this->admin->id,
         ]);
@@ -354,7 +358,7 @@ class ExchangeOrderTest extends TestCase
      */
     public function test_filter_options_list_only_what_has_been_used(): void
     {
-        $unusedVendor = \App\Models\Vendor::create([
+        $unusedVendor = Vendor::create([
             'company_id' => $this->company->id, 'name' => 'Never Used Vendor',
             'is_active' => true, 'created_by' => $this->admin->id,
         ]);

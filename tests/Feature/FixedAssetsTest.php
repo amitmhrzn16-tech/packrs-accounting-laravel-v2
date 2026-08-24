@@ -6,6 +6,7 @@ use App\Models\Company;
 use App\Models\Currency;
 use App\Models\DepreciationSchedule;
 use App\Models\FixedAsset;
+use App\Models\JournalEntry;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Accounting\DepreciationService;
@@ -21,6 +22,7 @@ class FixedAssetsTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
 
     protected function setUp(): void
@@ -132,7 +134,7 @@ class FixedAssetsTest extends TestCase
 
         $this->assertNotNull($disposed->disposed_at);
         $this->assertEquals(0.0, (float) $disposed->current_book_value);
-        $entry = \App\Models\JournalEntry::find($disposed->disposal_journal_entry_id);
+        $entry = JournalEntry::find($disposed->disposal_journal_entry_id);
         $this->assertTrue($entry->isBalanced());
     }
 }

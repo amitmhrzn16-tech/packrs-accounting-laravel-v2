@@ -7,9 +7,7 @@ use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\CompanyUser;
 use App\Models\Currency;
-use App\Models\DailyCashPayment;
 use App\Models\PaymentMethod;
-use App\Models\Staff;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
@@ -38,6 +36,7 @@ class CodCashoutIncomeMirrorTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
 
     protected function setUp(): void
@@ -100,7 +99,7 @@ class CodCashoutIncomeMirrorTest extends TestCase
             'cancellation_charges' => 0,
             'additional_charges' => 25,
             'payment_method' => 'laxmi_sunrise_bank',
-            'reference_no' => 'COD-' . uniqid(),
+            'reference_no' => 'COD-'.uniqid(),
             'status' => 'completed',
         ], $overrides);
 

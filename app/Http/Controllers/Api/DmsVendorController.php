@@ -6,15 +6,15 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\DmsPackage;
 use App\Models\DmsSyncConfig;
-use App\Services\Dms\DmsProviders;
-use Illuminate\Support\Facades\Http;
 use App\Models\DmsVendorAccount;
 use App\Models\DmsVendorLedgerEntry;
-use App\Services\Dms\DmsClient;
 use App\Services\Dms\DmsClientFactory;
+use App\Services\Dms\DmsPackageRecord;
 use App\Services\Dms\DmsPackageSyncService;
+use App\Services\Dms\DmsProviders;
 use App\Services\Dms\DmsVendorClient;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\Rule;
 
 /**
@@ -417,7 +417,7 @@ class DmsVendorController extends Controller
      * `unmapped_keys` is the useful half — a key sitting there unread is
      * usually the one that should have been in PACKAGE_FIELDS.
      */
-    private function mappingReport(\App\Services\Dms\DmsPackageRecord $package): array
+    private function mappingReport(DmsPackageRecord $package): array
     {
         $mapped = [
             'package_number' => $package->packageNumber,

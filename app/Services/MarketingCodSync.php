@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\CodCashout;
 use App\Models\Vendor;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -78,6 +79,7 @@ class MarketingCodSync
             $response = $request->post($url, $payload);
         } catch (\Throwable $e) {
             Log::warning('MarketingCodSync request failed', ['error' => $e->getMessage()]);
+
             return $result;
         }
 
@@ -86,6 +88,7 @@ class MarketingCodSync
                 'status' => $response->status(),
                 'body' => mb_substr($response->body(), 0, 500),
             ]);
+
             return $result;
         }
 
@@ -95,6 +98,7 @@ class MarketingCodSync
             ->update(['marketing_synced_at' => now()]);
 
         $result['sent'] = $pending->count();
+
         return $result;
     }
 
@@ -104,7 +108,7 @@ class MarketingCodSync
      * vendor is resolved by company + case-insensitive name (the same key the
      * inbound lookup endpoint uses). Resolved once per (company, name) pair.
      *
-     * @param  \Illuminate\Support\Collection<int, CodCashout>  $cashouts
+     * @param  Collection<int, CodCashout>  $cashouts
      * @return array<int, array<string, mixed>>
      */
     private function buildRecords($cashouts): array
@@ -112,7 +116,7 @@ class MarketingCodSync
         $vendorCache = [];
 
         return $cashouts->map(function (CodCashout $c) use (&$vendorCache) {
-            $key = $c->company_id . '|' . mb_strtolower(trim((string) $c->vendor_name));
+            $key = $c->company_id.'|'.mb_strtolower(trim((string) $c->vendor_name));
             if (! array_key_exists($key, $vendorCache)) {
                 $vendorCache[$key] = Vendor::where('company_id', $c->company_id)
                     ->whereRaw('LOWER(name) = ?', [mb_strtolower(trim((string) $c->vendor_name))])

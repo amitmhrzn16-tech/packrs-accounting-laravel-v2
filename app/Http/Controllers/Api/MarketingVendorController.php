@@ -47,6 +47,7 @@ class MarketingVendorController extends Controller
             $canonical = PhoneNormalizer::canonical($row['phone']);
             if ($canonical === null) {
                 $skipped++; // unusable phone → can't dedupe safely, skip
+
                 continue;
             }
 

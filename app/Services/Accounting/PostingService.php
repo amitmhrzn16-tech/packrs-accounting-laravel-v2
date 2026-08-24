@@ -40,7 +40,7 @@ class PostingService
      * Create a draft journal entry. No period-lock enforcement; entry can be
      * edited or deleted later. Not visible to ledger reports.
      *
-     * @param JournalLineDraft[] $lines
+     * @param  JournalLineDraft[]  $lines
      */
     public function draft(
         Company $company,
@@ -72,7 +72,7 @@ class PostingService
      * the fiscal period, enforces period lock, writes entry + lines, flips
      * is_posted=true.
      *
-     * @param JournalLineDraft[] $lines
+     * @param  JournalLineDraft[]  $lines
      */
     public function post(
         Company $company,
@@ -175,7 +175,7 @@ class PostingService
     }
 
     /**
-     * @param JournalLineDraft[] $lines
+     * @param  JournalLineDraft[]  $lines
      */
     private function createEntry(
         Company $company,

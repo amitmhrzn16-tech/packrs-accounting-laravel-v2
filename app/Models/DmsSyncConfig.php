@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Casts\EncryptedLegacyString;
+use App\Services\Dms\DmsProviders;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -34,9 +35,9 @@ class DmsSyncConfig extends Model
     /** Which delivery system this config points at. See DmsProviders. */
     public function provider(): string
     {
-        return \App\Services\Dms\DmsProviders::isKnown($this->provider)
+        return DmsProviders::isKnown($this->provider)
             ? $this->provider
-            : \App\Services\Dms\DmsProviders::CUSTOM;
+            : DmsProviders::CUSTOM;
     }
 
     protected $fillable = [

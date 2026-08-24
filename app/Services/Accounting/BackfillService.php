@@ -2,6 +2,7 @@
 
 namespace App\Services\Accounting;
 
+use App\Models\Account;
 use App\Models\AdvancePayment;
 use App\Models\AdvanceRecovery;
 use App\Models\CodCashout;
@@ -12,7 +13,6 @@ use App\Models\SalaryPayment;
 use App\Models\Transaction;
 use App\Models\User;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Converts legacy single-entry rows into proper double-entry journal entries.
@@ -55,6 +55,7 @@ class BackfillService
                 foreach ($rows as $txn) {
                     if ($this->alreadyPosted('Transaction', $txn->id)) {
                         $skipped++;
+
                         continue;
                     }
 
@@ -93,7 +94,7 @@ class BackfillService
                 new JournalLineDraft(accountId: $debitAccount->id, debit: $amount, memo: $txn->particulars),
                 new JournalLineDraft(accountId: $creditAccount->id, credit: $amount, memo: $txn->particulars),
             ],
-            memo: $txn->particulars ?: ('Migrated ' . ucfirst($txn->type)),
+            memo: $txn->particulars ?: ('Migrated '.ucfirst($txn->type)),
             sourceType: 'Transaction',
             sourceId: $this->legacyToSourceId($txn->id),
             createdBy: $by,
@@ -114,6 +115,7 @@ class BackfillService
                 foreach ($rows as $sp) {
                     if ($this->alreadyPosted('SalaryPayment', $sp->id)) {
                         $skipped++;
+
                         continue;
                     }
                     try {
@@ -183,6 +185,7 @@ class BackfillService
                 foreach ($rows as $adv) {
                     if ($this->alreadyPosted('AdvancePayment', $adv->id)) {
                         $skipped++;
+
                         continue;
                     }
                     try {
@@ -198,7 +201,7 @@ class BackfillService
                                 new JournalLineDraft(accountId: $advances->id, debit: (string) $adv->amount, memo: $adv->reason),
                                 new JournalLineDraft(accountId: $asset->id, credit: (string) $adv->amount, memo: $adv->reason),
                             ],
-                            memo: 'Advance to staff #' . $adv->staff_id,
+                            memo: 'Advance to staff #'.$adv->staff_id,
                             sourceType: 'AdvancePayment',
                             sourceId: $this->legacyToSourceId($adv->id),
                             createdBy: $by,
@@ -226,6 +229,7 @@ class BackfillService
                 foreach ($rows as $rec) {
                     if ($this->alreadyPosted('AdvanceRecovery', $rec->id)) {
                         $skipped++;
+
                         continue;
                     }
                     try {
@@ -270,6 +274,7 @@ class BackfillService
                 foreach ($rows as $dc) {
                     if ($this->alreadyPosted('DailyCashPayment', $dc->id)) {
                         $skipped++;
+
                         continue;
                     }
                     try {
@@ -285,7 +290,7 @@ class BackfillService
                                 new JournalLineDraft(accountId: $expenseAccount->id, debit: (string) $dc->amount, memo: $dc->description),
                                 new JournalLineDraft(accountId: $cash->id, credit: (string) $dc->amount, memo: $dc->description),
                             ],
-                            memo: 'Daily cash: ' . ($dc->category ?: 'uncategorised'),
+                            memo: 'Daily cash: '.($dc->category ?: 'uncategorised'),
                             sourceType: 'DailyCashPayment',
                             sourceId: $this->legacyToSourceId($dc->id),
                             createdBy: $by,
@@ -314,6 +319,7 @@ class BackfillService
                 foreach ($rows as $cod) {
                     if ($this->alreadyPosted('CodCashout', $cod->id)) {
                         $skipped++;
+
                         continue;
                     }
                     try {
@@ -420,12 +426,13 @@ class BackfillService
     {
         // 15 hex chars = 60 bits, well within 63-bit signed int range.
         $hash = substr(hash('sha256', $uuid), 0, 15);
+
         return (int) hexdec($hash);
     }
 
     private function accountByCode(Company $company, string $code)
     {
-        return \App\Models\Account::withoutGlobalScope('company')
+        return Account::withoutGlobalScope('company')
             ->where('company_id', $company->id)
             ->where('code', $code)
             ->firstOrFail();
@@ -433,7 +440,7 @@ class BackfillService
 
     private function accountByCodeOrNull(Company $company, string $code)
     {
-        return \App\Models\Account::withoutGlobalScope('company')
+        return Account::withoutGlobalScope('company')
             ->where('company_id', $company->id)
             ->where('code', $code)
             ->first();

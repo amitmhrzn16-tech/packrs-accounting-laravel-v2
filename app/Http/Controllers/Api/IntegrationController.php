@@ -23,8 +23,7 @@ class IntegrationController extends Controller
     public function __construct(
         private readonly IntegrationSync $sync,
         private readonly VendorShopWebhookNotifier $webhooks,
-    ) {
-    }
+    ) {}
 
     /** The module catalogue, so the UI doesn't hardcode its own copy. */
     public function modules(Request $request, string $companyId): JsonResponse

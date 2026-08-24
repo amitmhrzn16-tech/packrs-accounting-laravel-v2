@@ -10,6 +10,7 @@ use App\Models\Vendor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 
 /**
  * Exchange orders: logged by a rider in the field, verified by the office.
@@ -83,7 +84,7 @@ class ExchangeOrderController extends Controller
             // attached; null when they typed a name instead of picking.
             'vendor_id' => [
                 'nullable', 'string',
-                \Illuminate\Validation\Rule::exists('vendors', 'id')->where('company_id', $staff->company_id),
+                Rule::exists('vendors', 'id')->where('company_id', $staff->company_id),
             ],
         ]);
 

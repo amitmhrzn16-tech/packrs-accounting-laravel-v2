@@ -30,6 +30,7 @@ class VendorImportSmokeTest extends TestCase
     use RefreshDatabase;
 
     private User $user;
+
     private Company $company;
 
     protected function setUp(): void
@@ -68,9 +69,9 @@ class VendorImportSmokeTest extends TestCase
         $this->actingAs($this->user);
 
         $csv = "name,vendor_type,phone,email\n"
-            . "Smoke Vendor A,vendor,+977-1-1111111,a@example.test\n"
-            . "Smoke Vendor B,vendor,+977-1-2222222,b@example.test\n"
-            . "Smoke Client C,client,+977-1-3333333,c@example.test\n";
+            ."Smoke Vendor A,vendor,+977-1-1111111,a@example.test\n"
+            ."Smoke Vendor B,vendor,+977-1-2222222,b@example.test\n"
+            ."Smoke Client C,client,+977-1-3333333,c@example.test\n";
 
         $file = UploadedFile::fake()->createWithContent('vendors.csv', $csv);
 
@@ -111,8 +112,8 @@ class VendorImportSmokeTest extends TestCase
         $this->actingAs($this->user);
 
         $csv = "name,vendor_type,phone,email\n"
-            . "Smoke Vendor A,vendor,+977-1-1111111,a@example.test\n"
-            . "Smoke Vendor B,vendor,+977-1-2222222,b@example.test\n";
+            ."Smoke Vendor A,vendor,+977-1-1111111,a@example.test\n"
+            ."Smoke Vendor B,vendor,+977-1-2222222,b@example.test\n";
 
         $first = UploadedFile::fake()->createWithContent('vendors.csv', $csv);
         $this->post(
@@ -123,7 +124,7 @@ class VendorImportSmokeTest extends TestCase
 
         // Re-upload the exact same file plus one new row — only the new row
         // should land, the two existing rows must be reported as duplicates.
-        $csv2 = $csv . "Smoke Vendor C,vendor,+977-1-3333333,c@example.test\n";
+        $csv2 = $csv."Smoke Vendor C,vendor,+977-1-3333333,c@example.test\n";
         $second = UploadedFile::fake()->createWithContent('vendors.csv', $csv2);
 
         $this->post(
@@ -143,9 +144,9 @@ class VendorImportSmokeTest extends TestCase
 
         // Same name+phone repeated three times in one upload — should land once.
         $csv = "name,vendor_type,phone,email\n"
-            . "Smoke Vendor A,vendor,+977-1-1111111,a@example.test\n"
-            . "Smoke Vendor A,vendor,+977-1-1111111,a@example.test\n"
-            . "Smoke Vendor A,vendor,+977-1-1111111,a@example.test\n";
+            ."Smoke Vendor A,vendor,+977-1-1111111,a@example.test\n"
+            ."Smoke Vendor A,vendor,+977-1-1111111,a@example.test\n"
+            ."Smoke Vendor A,vendor,+977-1-1111111,a@example.test\n";
 
         $file = UploadedFile::fake()->createWithContent('vendors.csv', $csv);
 
@@ -167,7 +168,7 @@ class VendorImportSmokeTest extends TestCase
         // Header row with no `name` column — should 422 with a clear message,
         // not crash the importer.
         $csv = "vendor_type,phone\n"
-            . "vendor,+977-1-9999999\n";
+            ."vendor,+977-1-9999999\n";
 
         $file = UploadedFile::fake()->createWithContent('vendors.csv', $csv);
 
@@ -176,7 +177,7 @@ class VendorImportSmokeTest extends TestCase
             ['file' => $file],
             ['Accept' => 'application/json'],
         )->assertStatus(422)
-          ->assertJsonFragment(['message' => 'Missing required "name" column. Headers found: vendor_type, phone']);
+            ->assertJsonFragment(['message' => 'Missing required "name" column. Headers found: vendor_type, phone']);
 
         $this->assertSame(0, Vendor::where('company_id', $this->company->id)->count());
     }

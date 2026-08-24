@@ -28,6 +28,7 @@ class DmsScrapingClientTest extends TestCase
     use RefreshDatabase;
 
     private DmsSyncConfig $config;
+
     private string $date = '2026-07-27';
 
     protected function setUp(): void

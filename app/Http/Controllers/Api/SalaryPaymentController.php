@@ -20,7 +20,7 @@ class SalaryPaymentController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -42,19 +42,19 @@ class SalaryPaymentController extends Controller
             });
         }
 
-        if (!empty($validated['staff_id'])) {
+        if (! empty($validated['staff_id'])) {
             $query->where('staff_id', $validated['staff_id']);
         }
 
-        if (!empty($validated['month'])) {
+        if (! empty($validated['month'])) {
             $query->where('month', $validated['month']);
         }
 
-        if (!empty($validated['status'])) {
+        if (! empty($validated['status'])) {
             $query->where('status', $validated['status']);
         }
 
-        if (!empty($validated['search'])) {
+        if (! empty($validated['search'])) {
             $search = $validated['search'];
             $query->whereHas('staff', function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%");
@@ -74,7 +74,7 @@ class SalaryPaymentController extends Controller
      */
     public function store(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -106,12 +106,12 @@ class SalaryPaymentController extends Controller
 
         // Normalise period + month so we have all three even if the caller only
         // sent one of them. Range overrides month if both arrive.
-        if (!empty($validated['period_start'])) {
+        if (! empty($validated['period_start'])) {
             $start = Carbon::parse($validated['period_start']);
             $end = Carbon::parse($validated['period_end']);
             $validated['month'] = $start->format('Y-m');
         } else {
-            $start = Carbon::parse($validated['month'] . '-01')->startOfMonth();
+            $start = Carbon::parse($validated['month'].'-01')->startOfMonth();
             $end = $start->copy()->endOfMonth();
             $validated['period_start'] = $start->toDateString();
             $validated['period_end'] = $end->toDateString();
@@ -131,8 +131,9 @@ class SalaryPaymentController extends Controller
 
         if ($clash) {
             $staffName = optional($clash->staff)->name ?? 'this staff member';
-            $existingRange = optional($clash->period_start)->format('Y-m-d') . ' → '
-                . optional($clash->period_end)->format('Y-m-d');
+            $existingRange = optional($clash->period_start)->format('Y-m-d').' → '
+                .optional($clash->period_end)->format('Y-m-d');
+
             return response()->json([
                 'message' => "Already paid/generated for {$staffName} for {$existingRange}. Pick a different period.",
                 'error_code' => 'SALARY_PERIOD_OVERLAP',
@@ -223,7 +224,7 @@ class SalaryPaymentController extends Controller
      */
     public function show(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -239,7 +240,7 @@ class SalaryPaymentController extends Controller
      */
     public function update(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -275,12 +276,12 @@ class SalaryPaymentController extends Controller
             || array_key_exists('staff_id', $validated);
 
         if ($rangeChanging) {
-            $start = !empty($validated['period_start'])
+            $start = ! empty($validated['period_start'])
                 ? Carbon::parse($validated['period_start'])
                 : ($salaryPayment->period_start
                     ? Carbon::parse($salaryPayment->period_start)
-                    : Carbon::parse(($validated['month'] ?? $salaryPayment->month) . '-01')->startOfMonth());
-            $end = !empty($validated['period_end'])
+                    : Carbon::parse(($validated['month'] ?? $salaryPayment->month).'-01')->startOfMonth());
+            $end = ! empty($validated['period_end'])
                 ? Carbon::parse($validated['period_end'])
                 : ($salaryPayment->period_end
                     ? Carbon::parse($salaryPayment->period_end)
@@ -298,8 +299,9 @@ class SalaryPaymentController extends Controller
 
             if ($clash) {
                 $staffName = optional($clash->staff)->name ?? 'this staff member';
-                $existingRange = optional($clash->period_start)->format('Y-m-d') . ' → '
-                    . optional($clash->period_end)->format('Y-m-d');
+                $existingRange = optional($clash->period_start)->format('Y-m-d').' → '
+                    .optional($clash->period_end)->format('Y-m-d');
+
                 return response()->json([
                     'message' => "Already paid/generated for {$staffName} for {$existingRange}. Pick a different period.",
                     'error_code' => 'SALARY_PERIOD_OVERLAP',
@@ -331,10 +333,10 @@ class SalaryPaymentController extends Controller
 
     public function approve(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove($companyId)) {
+        if (! $request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
         $entry = SalaryPayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
@@ -346,15 +348,16 @@ class SalaryPaymentController extends Controller
             'Net' => number_format((float) $entry->net_amount, 2),
             'Approved by' => $request->user()->name ?? $request->user()->email,
         ], '#22c55e');
+
         return response()->json($entry->fresh());
     }
 
     public function reject(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove($companyId)) {
+        if (! $request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
         }
         $entry = SalaryPayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
@@ -367,6 +370,7 @@ class SalaryPaymentController extends Controller
             'Month' => $entry->month,
             'Rejected by' => $request->user()->name ?? $request->user()->email,
         ], '#ef4444');
+
         return response()->json($entry->fresh());
     }
 
@@ -375,7 +379,7 @@ class SalaryPaymentController extends Controller
      */
     public function payrollSummary(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -386,11 +390,11 @@ class SalaryPaymentController extends Controller
 
         $query = SalaryPayment::where('company_id', $companyId);
 
-        if (!empty($validated['start_month'])) {
+        if (! empty($validated['start_month'])) {
             $query->where('month', '>=', $validated['start_month']);
         }
 
-        if (!empty($validated['end_month'])) {
+        if (! empty($validated['end_month'])) {
             $query->where('month', '<=', $validated['end_month']);
         }
 

@@ -3,10 +3,18 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Bill;
+use App\Models\CodCashout;
 use App\Models\Company;
+use App\Models\CompanyModule;
+use App\Models\DmsSyncConfig;
+use App\Models\DmsVendorAccount;
 use App\Models\Transaction;
 use App\Models\Vendor;
+use App\Services\Accounting\ChartOfAccountsTemplates;
 use App\Services\SpreadsheetImporter;
+use App\Services\Vendors\VendorPortalService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -19,7 +27,7 @@ class VendorController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -33,7 +41,7 @@ class VendorController extends Controller
         $query = Vendor::where('company_id', $companyId)
             ->with(['createdByUser', 'activeSchedule', 'dmsAccount', 'portalUser:id,name,email,last_login_at']);
 
-        if (!empty($validated['vendor_type'])) {
+        if (! empty($validated['vendor_type'])) {
             $query->where('vendor_type', $validated['vendor_type']);
         }
 
@@ -41,7 +49,7 @@ class VendorController extends Controller
             $query->where('is_active', $validated['is_active']);
         }
 
-        if (!empty($validated['search'])) {
+        if (! empty($validated['search'])) {
             $search = $validated['search'];
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
@@ -109,12 +117,12 @@ class VendorController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $vendor = \App\Models\Vendor::where('company_id', $companyId)->findOrFail($vendorId);
+        $vendor = Vendor::where('company_id', $companyId)->findOrFail($vendorId);
 
         $validated = $request->validate([
-            'template' => ['required', Rule::in(\App\Services\Accounting\ChartOfAccountsTemplates::TEMPLATES)],
+            'template' => ['required', Rule::in(ChartOfAccountsTemplates::TEMPLATES)],
             'modules' => ['nullable', 'array'],
-            'modules.*' => [Rule::in(\App\Models\CompanyModule::OPTIONAL_MODULES)],
+            'modules.*' => [Rule::in(CompanyModule::OPTIONAL_MODULES)],
             'name' => ['nullable', 'string', 'max:255'],
             'pan' => ['nullable', 'string', 'max:50', 'unique:companies,pan'],
             // Does this portal become the vendor's only set of books? Decides
@@ -131,7 +139,7 @@ class VendorController extends Controller
         }
 
         try {
-            $company = app(\App\Services\Vendors\VendorPortalService::class)->provision(
+            $company = app(VendorPortalService::class)->provision(
                 $vendor,
                 $validated['template'],
                 $validated['modules'] ?? [],
@@ -177,7 +185,7 @@ class VendorController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $vendor = \App\Models\Vendor::where('company_id', $companyId)->findOrFail($vendorId);
+        $vendor = Vendor::where('company_id', $companyId)->findOrFail($vendorId);
 
         if (! $vendor->hasPortal()) {
             return response()->json([
@@ -195,7 +203,7 @@ class VendorController extends Controller
         ]);
 
         try {
-            $result = app(\App\Services\Vendors\VendorPortalService::class)->grantAccess(
+            $result = app(VendorPortalService::class)->grantAccess(
                 $vendor,
                 $validated['email'],
                 $validated['password'] ?? null,
@@ -220,9 +228,9 @@ class VendorController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $vendor = \App\Models\Vendor::where('company_id', $companyId)->findOrFail($vendorId);
+        $vendor = Vendor::where('company_id', $companyId)->findOrFail($vendorId);
 
-        app(\App\Services\Vendors\VendorPortalService::class)->revokeAccess($vendor);
+        app(VendorPortalService::class)->revokeAccess($vendor);
 
         return response()->json([
             'message' => 'Portal access revoked.',
@@ -231,7 +239,7 @@ class VendorController extends Controller
     }
 
     /** Never the password hash — only whether a login exists and who holds it. */
-    private function portalAccessPayload(\App\Models\Vendor $vendor): array
+    private function portalAccessPayload(Vendor $vendor): array
     {
         $user = $vendor->portalUser;
 
@@ -251,7 +259,7 @@ class VendorController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $vendor = \App\Models\Vendor::where('company_id', $companyId)->findOrFail($vendorId);
+        $vendor = Vendor::where('company_id', $companyId)->findOrFail($vendorId);
 
         $validated = $request->validate([
             'company_id' => ['required', 'uuid', Rule::exists('companies', 'id')],
@@ -265,10 +273,10 @@ class VendorController extends Controller
             ], 422);
         }
 
-        $company = \App\Models\Company::findOrFail($validated['company_id']);
+        $company = Company::findOrFail($validated['company_id']);
 
         try {
-            $result = app(\App\Services\Vendors\VendorPortalService::class)->attach($vendor, $company);
+            $result = app(VendorPortalService::class)->attach($vendor, $company);
         } catch (\Throwable $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -316,7 +324,7 @@ class VendorController extends Controller
             'clear' => ['nullable', 'boolean'],
         ]);
 
-        $config = \App\Models\DmsSyncConfig::where('company_id', $companyId)->first();
+        $config = DmsSyncConfig::where('company_id', $companyId)->first();
 
         if (! $config) {
             return response()->json([
@@ -324,7 +332,7 @@ class VendorController extends Controller
             ], 422);
         }
 
-        $account = \App\Models\DmsVendorAccount::firstOrNew([
+        $account = DmsVendorAccount::firstOrNew([
             'company_id' => $companyId,
             'vendor_id' => $vendor->id,
         ]);
@@ -367,7 +375,7 @@ class VendorController extends Controller
             // Said plainly: the credential is stored either way, but it is only
             // consulted under vendor_key. Silently accepting it under `master`
             // would leave somebody wondering why the sync ignores it.
-            'note' => $config->authMode() === \App\Models\DmsSyncConfig::AUTH_VENDOR_KEY
+            'note' => $config->authMode() === DmsSyncConfig::AUTH_VENDOR_KEY
                 ? null
                 : "DMS Sync is on '{$config->authMode()}' auth, which uses the company's master credential. "
                     ."This login is saved but won't be used until auth mode is 'vendor_key'.",
@@ -376,7 +384,7 @@ class VendorController extends Controller
 
     public function store(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -400,6 +408,7 @@ class VendorController extends Controller
     {
         $core = $required ? 'required' : 'sometimes|required';
         $opt = $required ? 'nullable' : 'sometimes|nullable';
+
         return [
             'name' => "{$core}|string|max:255",
             'contact_person' => "{$opt}|string|max:255",
@@ -409,7 +418,7 @@ class VendorController extends Controller
             'pan_vat' => "{$opt}|string|max:100",
             'vendor_type' => "{$opt}|string|max:100",
             'notes' => "{$opt}|string|max:1000",
-            'is_active' => ($required ? 'required' : 'sometimes|required') . '|boolean',
+            'is_active' => ($required ? 'required' : 'sometimes|required').'|boolean',
             'payment_days' => "{$opt}|array|max:7",
             'payment_days.*' => 'in:Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday',
             'bank_name' => "{$opt}|string|max:100",
@@ -434,13 +443,15 @@ class VendorController extends Controller
             return $validated;
         }
         $in = $validated['payment_days'];
-        if (!is_array($in)) {
+        if (! is_array($in)) {
             $validated['payment_days'] = null;
+
             return $validated;
         }
         $order = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
         $days = array_values(array_intersect($order, array_unique($in)));
         $validated['payment_days'] = $days ? implode(',', $days) : null;
+
         return $validated;
     }
 
@@ -449,7 +460,7 @@ class VendorController extends Controller
      */
     public function show(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -465,7 +476,7 @@ class VendorController extends Controller
      */
     public function update(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -486,7 +497,7 @@ class VendorController extends Controller
      */
     public function destroy(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -512,7 +523,7 @@ class VendorController extends Controller
      * The lines are expense transactions tagged with this vendor, which is how
      * an expense records who it was paid to.
      *
-     * @return \Illuminate\Http\JsonResponse
+     * @return JsonResponse
      */
     private function supplierStatement(Vendor $vendor, string $companyId, ?string $start, ?string $end)
     {
@@ -538,7 +549,7 @@ class VendorController extends Controller
         // Open bills, where AP is in use — the same context the courier
         // statement carries, and the half of "what do we owe them" that
         // paid expenses do not answer.
-        $bills = \App\Models\Bill::where('company_id', $companyId)
+        $bills = Bill::where('company_id', $companyId)
             ->where('vendor_id', $vendor->id)
             ->when($start, fn ($q) => $q->whereDate('bill_date', '>=', $start))
             ->when($end, fn ($q) => $q->whereDate('bill_date', '<=', $end))
@@ -577,7 +588,7 @@ class VendorController extends Controller
 
     public function statement(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -600,7 +611,7 @@ class VendorController extends Controller
             return $this->supplierStatement($vendor, $companyId, $start, $end);
         }
 
-        $lines = \App\Models\CodCashout::where('company_id', $companyId)
+        $lines = CodCashout::where('company_id', $companyId)
             ->where('vendor_name', $vendor->name)
             ->whereNotIn('status', ['cancelled', 'rejected'])
             ->when($start, fn ($q) => $q->whereDate('date', '>=', $start))
@@ -616,6 +627,7 @@ class VendorController extends Controller
                     + (float) ($c->banking_charges ?? 0)
                     + (float) ($c->cancellation_charges ?? 0)
                     + (float) ($c->additional_charges ?? 0);
+
                 return [
                     'id' => $c->id,
                     'date' => $c->date?->format('Y-m-d'),
@@ -636,7 +648,7 @@ class VendorController extends Controller
             });
 
         // Payables context: open bills for this vendor (when AP is in use).
-        $billsSummary = \App\Models\Bill::where('company_id', $companyId)
+        $billsSummary = Bill::where('company_id', $companyId)
             ->where('vendor_id', $vendor->id)
             ->when($start, fn ($q) => $q->whereDate('bill_date', '>=', $start))
             ->when($end, fn ($q) => $q->whereDate('bill_date', '<=', $end))
@@ -680,7 +692,7 @@ class VendorController extends Controller
      */
     public function removeDuplicates(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -692,7 +704,7 @@ class VendorController extends Controller
         $seen = [];
         $duplicateIds = [];
         foreach ($vendors as $v) {
-            $key = strtolower(trim((string) $v->name)) . '|' . strtolower(trim((string) $v->phone));
+            $key = strtolower(trim((string) $v->name)).'|'.strtolower(trim((string) $v->phone));
             if (isset($seen[$key])) {
                 $duplicateIds[] = $v->id;
             } else {
@@ -701,7 +713,7 @@ class VendorController extends Controller
         }
 
         $removed = 0;
-        if (!empty($duplicateIds)) {
+        if (! empty($duplicateIds)) {
             $removed = Vendor::where('company_id', $companyId)
                 ->whereIn('id', $duplicateIds)
                 ->delete();
@@ -718,7 +730,7 @@ class VendorController extends Controller
      */
     public function importTemplate(Request $request, $companyId): StreamedResponse
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             abort(403, 'Unauthorized');
         }
 
@@ -740,7 +752,7 @@ class VendorController extends Controller
      */
     public function import(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -751,16 +763,16 @@ class VendorController extends Controller
         try {
             $parsed = SpreadsheetImporter::parse($request->file('file'));
         } catch (\Throwable $e) {
-            return response()->json(['message' => 'Failed to read spreadsheet: ' . $e->getMessage()], 422);
+            return response()->json(['message' => 'Failed to read spreadsheet: '.$e->getMessage()], 422);
         }
 
         if (empty($parsed['rows'])) {
             return response()->json(['message' => 'Spreadsheet is empty or missing a header row.'], 422);
         }
 
-        if (!in_array('name', $parsed['headers'], true)) {
+        if (! in_array('name', $parsed['headers'], true)) {
             return response()->json([
-                'message' => 'Missing required "name" column. Headers found: ' . implode(', ', $parsed['headers']),
+                'message' => 'Missing required "name" column. Headers found: '.implode(', ', $parsed['headers']),
             ], 422);
         }
 
@@ -774,7 +786,7 @@ class VendorController extends Controller
         // is the single biggest source of duplicate clutter in production.
         $existingKeys = Vendor::where('company_id', $companyId)
             ->get(['name', 'phone'])
-            ->map(fn ($v) => strtolower(trim((string) $v->name)) . '|' . strtolower(trim((string) $v->phone)))
+            ->map(fn ($v) => strtolower(trim((string) $v->name)).'|'.strtolower(trim((string) $v->phone)))
             ->flip();
         $seenInThisFile = [];
 
@@ -803,14 +815,16 @@ class VendorController extends Controller
             ]);
 
             if ($validator->fails()) {
-                $errors[] = "Row {$lineNo}: " . $validator->errors()->first();
+                $errors[] = "Row {$lineNo}: ".$validator->errors()->first();
                 $skipped++;
+
                 continue;
             }
 
-            $key = strtolower(trim($payload['name'])) . '|' . strtolower(trim($payload['phone']));
+            $key = strtolower(trim($payload['name'])).'|'.strtolower(trim($payload['phone']));
             if ($existingKeys->has($key) || isset($seenInThisFile[$key])) {
                 $duplicates++;
+
                 continue;
             }
             $seenInThisFile[$key] = true;
@@ -824,7 +838,7 @@ class VendorController extends Controller
         }
 
         return response()->json([
-            'message' => "Imported {$created} vendors, skipped {$duplicates} duplicates (" . count($errors) . ' errors).',
+            'message' => "Imported {$created} vendors, skipped {$duplicates} duplicates (".count($errors).' errors).',
             'created' => $created,
             'skipped' => $skipped,
             'duplicates' => $duplicates,

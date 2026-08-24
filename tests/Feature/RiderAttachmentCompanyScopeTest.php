@@ -27,7 +27,9 @@ class RiderAttachmentCompanyScopeTest extends TestCase
     use RefreshDatabase;
 
     private User $admin;
+
     private Company $company;
+
     private Staff $rider;
 
     protected function setUp(): void

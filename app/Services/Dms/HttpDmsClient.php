@@ -322,7 +322,7 @@ class HttpDmsClient implements DmsVendorClient
      */
     private function clientFor(DmsSyncConfig $config, ?DmsVendorAccount $vendor, string $base): PendingRequest
     {
-        $jar = new CookieJar();
+        $jar = new CookieJar;
         $client = Http::connectTimeout(5)->timeout(30)->acceptJson()
             ->withOptions(['cookies' => $jar])
             ->withHeaders(['User-Agent' => 'PackrsAccounting/1.0 (+dms-sync)']);

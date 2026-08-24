@@ -11,7 +11,9 @@ use Illuminate\Support\Facades\Auth;
 class ComplaintController extends Controller
 {
     private const CATEGORIES = ['workplace', 'payroll', 'equipment', 'harassment', 'safety', 'other'];
+
     private const PRIORITIES = ['low', 'normal', 'high'];
+
     private const STATUSES = ['open', 'acknowledged', 'resolved', 'dismissed'];
 
     /**
@@ -44,8 +46,8 @@ class ComplaintController extends Controller
 
         $data = $request->validate([
             'subject' => ['required', 'string', 'max:255'],
-            'category' => ['nullable', 'string', 'in:' . implode(',', self::CATEGORIES)],
-            'priority' => ['nullable', 'string', 'in:' . implode(',', self::PRIORITIES)],
+            'category' => ['nullable', 'string', 'in:'.implode(',', self::CATEGORIES)],
+            'priority' => ['nullable', 'string', 'in:'.implode(',', self::PRIORITIES)],
             'body' => ['required', 'string', 'max:5000'],
         ]);
 
@@ -73,9 +75,9 @@ class ComplaintController extends Controller
         }
 
         $validated = $request->validate([
-            'status' => ['nullable', 'in:' . implode(',', self::STATUSES)],
+            'status' => ['nullable', 'in:'.implode(',', self::STATUSES)],
             'staff_id' => ['nullable', 'string'],
-            'priority' => ['nullable', 'in:' . implode(',', self::PRIORITIES)],
+            'priority' => ['nullable', 'in:'.implode(',', self::PRIORITIES)],
             'per_page' => ['nullable', 'integer', 'between:1,100'],
         ]);
 

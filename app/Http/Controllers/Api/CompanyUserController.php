@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Support\CompanyFeature;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class CompanyUserController extends Controller
@@ -76,7 +77,9 @@ class CompanyUserController extends Controller
     public function myFeatures(Request $request, string $companyId): JsonResponse
     {
         $user = $request->user();
-        if (! $user) abort(401);
+        if (! $user) {
+            abort(401);
+        }
 
         if ($user->role === 'super_admin') {
             $all = [];
@@ -86,9 +89,11 @@ class CompanyUserController extends Controller
             foreach (CompanyModule::ADMIN_MODULES as $m) {
                 $all[$m] = CompanyFeature::ACTIONS;
             }
+
             return response()->json([
                 'modules' => $this->stripDisabledModules($all, $companyId),
                 'is_super_admin' => true,
+                'company_role' => 'company_admin',
             ]);
         }
 
@@ -108,7 +113,9 @@ class CompanyUserController extends Controller
             $allowed = CompanyFeature::actionsForRole($cu->role);
             foreach ($modules as $key => $actions) {
                 $modules[$key] = array_values(array_intersect($actions, $allowed));
-                if (empty($modules[$key])) unset($modules[$key]);
+                if (empty($modules[$key])) {
+                    unset($modules[$key]);
+                }
             }
         }
 
@@ -130,7 +137,16 @@ class CompanyUserController extends Controller
             $modules[$m] = CompanyFeature::ACTIONS;
         }
 
-        return response()->json(['modules' => $modules, 'is_super_admin' => false]);
+        return response()->json([
+            'modules' => $modules,
+            'is_super_admin' => false,
+            // The role *in this company*, which is what decides whether they may
+            // approve here. The client had only the global `users.role`, and a
+            // vendor's portal login is deliberately `viewer` there — so it
+            // disabled the approve button for the admin of those books, and the
+            // backend fix alone could not be reached.
+            'company_role' => $cu?->role,
+        ]);
     }
 
     /**
@@ -178,7 +194,7 @@ class CompanyUserController extends Controller
         $roles = $this->availableRoleKeys($companyId);
         $data = $request->validate([
             'user_id' => ['required', 'string', 'exists:users,id'],
-            'role' => ['required', 'string', 'in:' . implode(',', $roles)],
+            'role' => ['required', 'string', 'in:'.implode(',', $roles)],
             'modules' => ['array'],
         ]);
 
@@ -207,7 +223,7 @@ class CompanyUserController extends Controller
 
         $roles = $this->availableRoleKeys($companyId);
         $data = $request->validate([
-            'role' => ['required', 'string', 'in:' . implode(',', $roles)],
+            'role' => ['required', 'string', 'in:'.implode(',', $roles)],
             'modules' => ['array'],
         ]);
 
@@ -270,7 +286,9 @@ class CompanyUserController extends Controller
         $allowedActions = CompanyFeature::actionsForRole($cu->role);
         $modules = [];
         foreach ($defaults as $key) {
-            if (! in_array($key, CompanyFeature::GRANTABLE, true)) continue;
+            if (! in_array($key, CompanyFeature::GRANTABLE, true)) {
+                continue;
+            }
             $modules[$key] = $allowedActions;
         }
 
@@ -284,7 +302,9 @@ class CompanyUserController extends Controller
                         ->where('module_key', $key)
                         ->where('action', $action)
                         ->exists();
-                    if ($existed) continue;
+                    if ($existed) {
+                        continue;
+                    }
 
                     CompanyUserModule::create([
                         'company_id' => $companyId,
@@ -321,7 +341,7 @@ class CompanyUserController extends Controller
         return response()->json(['data' => $users]);
     }
 
-    /** @param \Illuminate\Support\Collection<CompanyUserModule> $grants */
+    /** @param Collection<CompanyUserModule> $grants */
     private function collapseGrants($grants): array
     {
         $out = [];
@@ -331,6 +351,7 @@ class CompanyUserController extends Controller
                 $out[$g->module_key][] = $g->action;
             }
         }
+
         return $out;
     }
 
@@ -346,8 +367,12 @@ class CompanyUserController extends Controller
 
         $out = [];
         foreach ($requested as $module => $actions) {
-            if (! is_string($module) || ! in_array($module, CompanyFeature::GRANTABLE, true)) continue;
-            if (! is_array($actions)) continue;
+            if (! is_string($module) || ! in_array($module, CompanyFeature::GRANTABLE, true)) {
+                continue;
+            }
+            if (! is_array($actions)) {
+                continue;
+            }
 
             $clean = array_values(array_unique(array_filter(
                 $actions,
@@ -360,6 +385,7 @@ class CompanyUserController extends Controller
                 $out[$module] = $clean;
             }
         }
+
         return $out;
     }
 

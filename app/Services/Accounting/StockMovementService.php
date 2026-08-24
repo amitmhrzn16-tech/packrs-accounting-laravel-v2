@@ -48,6 +48,7 @@ class StockMovementService
         if ($q->isNegativeOrZero()) {
             throw new \InvalidArgumentException('Inbound qty must be positive.');
         }
+
         return $this->apply($company, $item, $q, BigDecimal::of($unitCost), $date, $warehouse, $memo, $sourceType, $sourceId, $by, $postJournal);
     }
 
@@ -73,6 +74,7 @@ class StockMovementService
         }
         $item->refresh();
         $avg = BigDecimal::of((string) $item->current_avg_cost);
+
         return $this->apply($company, $item, $q->negated(), $avg, $date, $warehouse, $memo, $sourceType, $sourceId, $by, $postJournal);
     }
 
@@ -109,7 +111,7 @@ class StockMovementService
                 // Outbound doesn't change unit cost.
                 $newAvg = $prevAvg;
                 if ($newQty->isNegative()) {
-                    throw new PostingException('Insufficient stock: on-hand ' . $prevQty . ', requested ' . $qtyDelta->abs() . '.');
+                    throw new PostingException('Insufficient stock: on-hand '.$prevQty.', requested '.$qtyDelta->abs().'.');
                 }
             }
 

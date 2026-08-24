@@ -30,7 +30,9 @@ class LogisticsReportsTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private Staff $rider;
 
     protected function setUp(): void
@@ -97,7 +99,7 @@ class LogisticsReportsTest extends TestCase
             'cancellation_charges' => 0,
             'additional_charges' => 25,
             'payment_method' => 'cash',
-            'reference_no' => 'COD-' . uniqid(),
+            'reference_no' => 'COD-'.uniqid(),
             'status' => 'completed',
             'created_by' => $this->user->id,
         ], $overrides));

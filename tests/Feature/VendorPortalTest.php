@@ -2,16 +2,27 @@
 
 namespace Tests\Feature;
 
+use App\Models\Account;
+use App\Models\Attachment;
+use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\Company;
+use App\Models\CompanyModule;
 use App\Models\CompanyUser;
+use App\Models\CompanyUserModule;
 use App\Models\Currency;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
+use App\Models\ExchangeOrder;
+use App\Models\LiabilityEntry;
+use App\Models\Staff;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Vendor;
 use App\Services\Vendors\CashoutMirror;
+use App\Services\Vendors\ExchangeOrderMirror;
+use App\Services\Vendors\VendorPortalService;
+use App\Support\CompanyProfile;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -87,7 +98,7 @@ class VendorPortalTest extends TestCase
         $portal = $this->provision();
 
         $this->assertFalse(
-            (bool) \App\Models\DmsSyncConfig::where('company_id', $portal->id)->value('post_transactions'),
+            (bool) DmsSyncConfig::where('company_id', $portal->id)->value('post_transactions'),
             'Defaulting this on would roughly double the revenue of a vendor that keeps its own books.',
         );
     }
@@ -102,7 +113,7 @@ class VendorPortalTest extends TestCase
         $portalId = $response->json('company.id');
 
         $this->assertTrue(
-            (bool) \App\Models\DmsSyncConfig::where('company_id', $portalId)->value('post_transactions'),
+            (bool) DmsSyncConfig::where('company_id', $portalId)->value('post_transactions'),
         );
     }
 
@@ -115,7 +126,7 @@ class VendorPortalTest extends TestCase
         )->assertCreated();
 
         $this->assertFalse(
-            (bool) \App\Models\DmsSyncConfig::where('company_id', $response->json('company.id'))->value('post_transactions'),
+            (bool) DmsSyncConfig::where('company_id', $response->json('company.id'))->value('post_transactions'),
         );
     }
 
@@ -153,7 +164,7 @@ class VendorPortalTest extends TestCase
         $portal = $this->provision();
         $portal->forceFill(['vendor_label' => 'Fabric Mills'])->save();
 
-        app(\App\Services\Vendors\VendorPortalService::class)
+        app(VendorPortalService::class)
             ->tidyPortalForVendorUse($portal->fresh());
 
         $this->assertSame('Fabric Mills', $portal->fresh()->vendor_label);
@@ -194,7 +205,7 @@ class VendorPortalTest extends TestCase
 
         // Wind it back to how a pre-change portal looked.
         foreach (['hr', 'staff', 'complaints'] as $feature) {
-            \App\Models\CompanyModule::withoutCompanyScope()->updateOrCreate(
+            CompanyModule::withoutCompanyScope()->updateOrCreate(
                 ['company_id' => $portal->id, 'module_key' => $feature],
                 ['enabled' => true, 'enabled_at' => now(), 'enabled_by' => $this->admin->id],
             );
@@ -219,20 +230,20 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision();
 
-        $income = \App\Models\Category::create([
+        $income = Category::create([
             'company_id' => $portal->id, 'name' => 'COD Sales', 'type' => 'income',
         ]);
-        $expense = \App\Models\Category::create([
+        $expense = Category::create([
             'company_id' => $portal->id, 'name' => 'Delivery Charges', 'type' => 'expense',
         ]);
-        \App\Models\DmsSyncConfig::where('company_id', $portal->id)->update([
+        DmsSyncConfig::where('company_id', $portal->id)->update([
             'cod_category_id' => $income->id,
             'charge_category_id' => $expense->id,
         ]);
 
         $this->completedCashout(['collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300]);
 
-        $rows = \App\Models\Transaction::withoutGlobalScopes()
+        $rows = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)
             ->where('source', 'courier_cashout')
             ->get()
@@ -246,7 +257,7 @@ class VendorPortalTest extends TestCase
         $this->assertSame($income->id, $rows['income']->category_id);
         $this->assertSame(
             'Courier Commission',
-            \App\Models\Category::withoutGlobalScopes()->find($rows['expense']->category_id)?->name,
+            Category::withoutGlobalScopes()->find($rows['expense']->category_id)?->name,
         );
         // The chosen account is still the fallback where there is only one
         // number to place — an unitemised deduction.
@@ -262,7 +273,7 @@ class VendorPortalTest extends TestCase
 
         $this->completedCashout(['collection_amount' => 5000, 'total_cod_payment' => 5000]);
 
-        $rows = \App\Models\Transaction::withoutGlobalScopes()
+        $rows = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
 
         $this->assertCount(1, $rows);
@@ -288,7 +299,7 @@ class VendorPortalTest extends TestCase
 
         $pl = $this->actingAs($this->admin)
             ->getJson("/api/companies/{$portal->id}/reports/profit-loss?start_date="
-                .now()->subMonth()->toDateString()."&end_date=".now()->addDay()->toDateString())
+                .now()->subMonth()->toDateString().'&end_date='.now()->addDay()->toDateString())
             ->assertOk()
             ->json();
 
@@ -308,7 +319,7 @@ class VendorPortalTest extends TestCase
 
         $pl = $this->actingAs($this->admin)
             ->getJson("/api/companies/{$this->courier->id}/reports/profit-loss?start_date="
-                .now()->subMonth()->toDateString()."&end_date=".now()->addDay()->toDateString())
+                .now()->subMonth()->toDateString().'&end_date='.now()->addDay()->toDateString())
             ->assertOk()
             ->json();
 
@@ -329,9 +340,9 @@ class VendorPortalTest extends TestCase
         ]);
 
         // Wind the portal back to the single-figure form the old mirror wrote.
-        \App\Models\Transaction::withoutGlobalScopes()
+        Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->delete();
-        \App\Models\Transaction::create([
+        Transaction::create([
             'company_id' => $portal->id,
             'reference_no' => "courier_cashout:{$cashout->id}",
             'type' => 'income', 'amount' => 9300, 'date' => $cashout->date,
@@ -342,7 +353,7 @@ class VendorPortalTest extends TestCase
 
         (require database_path('migrations/2026_08_22_000002_resplit_mirrored_vendor_cashouts.php'))->up();
 
-        $rows = \App\Models\Transaction::withoutGlobalScopes()
+        $rows = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get()->keyBy('type');
 
         $this->assertEqualsWithDelta(10000, $rows['income']->amount, 0.01);
@@ -357,9 +368,9 @@ class VendorPortalTest extends TestCase
             'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
         ]);
 
-        \App\Models\Transaction::withoutGlobalScopes()
+        Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->delete();
-        \App\Models\Transaction::create([
+        Transaction::create([
             'company_id' => $portal->id,
             'reference_no' => "courier_cashout:{$cashout->id}",
             'type' => 'income', 'amount' => 9300, 'date' => $cashout->date,
@@ -370,7 +381,7 @@ class VendorPortalTest extends TestCase
 
         (require database_path('migrations/2026_08_22_000002_resplit_mirrored_vendor_cashouts.php'))->up();
 
-        $income = \App\Models\Transaction::withoutGlobalScopes()
+        $income = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('type', 'income')->sole();
 
         $this->assertEqualsWithDelta(9300, $income->amount, 0.01, 'An approved receipt is theirs.');
@@ -386,12 +397,12 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision();
 
-        $rider = \App\Models\Staff::create([
+        $rider = Staff::create([
             'company_id' => $this->courier->id, 'name' => 'Ram Bahadur',
             'position' => 'rider', 'is_active' => true, 'created_by' => $this->admin->id,
         ]);
 
-        \App\Models\ExchangeOrder::create([
+        ExchangeOrder::create([
             'company_id' => $this->courier->id, 'staff_id' => $rider->id,
             'code' => 'EXO-RIDER', 'vendor_name' => 'ABC Company',
             'customer_name' => 'Sita Rai', 'customer_phone' => '9801111111',
@@ -399,7 +410,7 @@ class VendorPortalTest extends TestCase
             'status' => 'verified', 'verified_at' => now(),
         ]);
 
-        $copy = \App\Models\ExchangeOrder::withoutGlobalScopes()
+        $copy = ExchangeOrder::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('code', 'EXO-RIDER')->sole();
 
         $this->assertSame('Ram Bahadur', $copy->rider_name);
@@ -416,26 +427,26 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision();
 
-        $order = \App\Models\ExchangeOrder::create([
+        $order = ExchangeOrder::create([
             'company_id' => $this->courier->id, 'code' => 'EXO-PHOTO',
             'vendor_name' => 'ABC Company', 'customer_name' => 'Sita Rai',
             'customer_phone' => '9801111111', 'customer_address' => 'Kathmandu',
             'status' => 'verified', 'verified_at' => now(),
         ]);
 
-        \App\Models\Attachment::withoutGlobalScopes()->create([
+        Attachment::withoutGlobalScopes()->create([
             'entity_type' => 'exchange_orders', 'entity_id' => $order->id,
             'company_id' => $this->courier->id, 'path' => 'exchanges/proof.jpg',
             'url' => '/api/files/1', 'disk' => 'private',
             'file_name' => 'proof.jpg', 'file_size' => 2048, 'file_type' => 'image/jpeg',
         ]);
 
-        app(\App\Services\Vendors\ExchangeOrderMirror::class)->reflect($order->fresh());
+        app(ExchangeOrderMirror::class)->reflect($order->fresh());
 
-        $copy = \App\Models\ExchangeOrder::withoutGlobalScopes()
+        $copy = ExchangeOrder::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('code', 'EXO-PHOTO')->sole();
 
-        $file = \App\Models\Attachment::withoutGlobalScopes()
+        $file = Attachment::withoutGlobalScopes()
             ->where('entity_type', 'exchange_orders')
             ->where('entity_id', $copy->id)
             ->sole();
@@ -445,8 +456,8 @@ class VendorPortalTest extends TestCase
         $this->assertSame('exchanges/proof.jpg', $file->path);
 
         // Re-mirroring must not stack a row per sync.
-        app(\App\Services\Vendors\ExchangeOrderMirror::class)->reflect($order->fresh());
-        $this->assertSame(1, \App\Models\Attachment::withoutGlobalScopes()
+        app(ExchangeOrderMirror::class)->reflect($order->fresh());
+        $this->assertSame(1, Attachment::withoutGlobalScopes()
             ->where('entity_type', 'exchange_orders')->where('entity_id', $copy->id)->count());
     }
 
@@ -460,12 +471,12 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision();
 
-        $vendorUser = \App\Models\User::create([
+        $vendorUser = User::create([
             'name' => 'Shop Owner', 'email' => 'owner-pm@example.test',
-            'password_hash' => \Illuminate\Support\Facades\Hash::make('ShopPass!234'),
+            'password_hash' => Hash::make('ShopPass!234'),
             'role' => 'viewer', 'password_changed_at' => now(),
         ]);
-        \App\Models\CompanyUser::create([
+        CompanyUser::create([
             'company_id' => $portal->id, 'user_id' => $vendorUser->id, 'role' => 'company_admin',
         ]);
 
@@ -480,12 +491,12 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision();
 
-        $onlooker = \App\Models\User::create([
+        $onlooker = User::create([
             'name' => 'Onlooker', 'email' => 'onlooker@example.test',
-            'password_hash' => \Illuminate\Support\Facades\Hash::make('ShopPass!234'),
+            'password_hash' => Hash::make('ShopPass!234'),
             'role' => 'viewer', 'password_changed_at' => now(),
         ]);
-        \App\Models\CompanyUser::create([
+        CompanyUser::create([
             'company_id' => $portal->id, 'user_id' => $onlooker->id, 'role' => 'viewer',
         ]);
 
@@ -510,7 +521,7 @@ class VendorPortalTest extends TestCase
             // No commission, no charge columns — exactly as it comes in.
         ]);
 
-        $rows = \App\Models\Transaction::withoutGlobalScopes()
+        $rows = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get()->keyBy('type');
 
         $this->assertEqualsWithDelta(25000, $rows['income']->amount, 0.01);
@@ -537,14 +548,14 @@ class VendorPortalTest extends TestCase
             'total_cod_payment' => 9300,
         ]);
 
-        $expenses = \App\Models\Transaction::withoutGlobalScopes()
+        $expenses = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('type', 'expense')->get();
 
         $this->assertCount(3, $expenses, 'Only the charges that were actually made.');
         $this->assertEqualsWithDelta(700, $expenses->sum('amount'), 0.01);
 
         $byName = $expenses->mapWithKeys(fn ($t) => [
-            \App\Models\Category::withoutGlobalScopes()->find($t->category_id)?->name => (float) $t->amount,
+            Category::withoutGlobalScopes()->find($t->category_id)?->name => (float) $t->amount,
         ]);
         $this->assertEqualsWithDelta(500, $byName['Courier Commission'], 0.01);
         $this->assertEqualsWithDelta(150, $byName['Banking Charges'], 0.01);
@@ -565,7 +576,7 @@ class VendorPortalTest extends TestCase
             'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
         ]);
 
-        $income = \App\Models\Transaction::withoutGlobalScopes()
+        $income = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('type', 'income')->sole();
 
         $this->assertEqualsWithDelta(10000, $income->amount, 0.01);
@@ -586,7 +597,7 @@ class VendorPortalTest extends TestCase
             'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 8000,
         ]);
 
-        $rows = \App\Models\Transaction::withoutGlobalScopes()
+        $rows = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
 
         $income = $rows->firstWhere('type', 'income');
@@ -612,7 +623,7 @@ class VendorPortalTest extends TestCase
     public function test_it_can_say_why_a_cashout_did_not_reach_the_vendors_books(): void
     {
         $this->provision();
-        $mirror = app(\App\Services\Vendors\CashoutMirror::class);
+        $mirror = app(CashoutMirror::class);
 
         // The one that bites in practice: free-text vendor name, no match.
         $unmatched = $this->completedCashout(['vendor_name' => 'ABC Compny', 'total_cod_payment' => 500]);
@@ -635,7 +646,7 @@ class VendorPortalTest extends TestCase
         $this->provision();
 
         // COD cashout lives under `module:banking`, which is opt-in.
-        \App\Models\CompanyModule::withoutCompanyScope()->updateOrCreate(
+        CompanyModule::withoutCompanyScope()->updateOrCreate(
             ['company_id' => $this->courier->id, 'module_key' => 'banking'],
             ['enabled' => true, 'enabled_at' => now(), 'enabled_by' => $this->admin->id],
         );
@@ -661,7 +672,7 @@ class VendorPortalTest extends TestCase
 
         $cashout->update(['collection_amount' => 12000, 'commission' => 900, 'total_cod_payment' => 11100]);
 
-        $rows = \App\Models\Transaction::withoutGlobalScopes()
+        $rows = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
 
         $this->assertCount(2, $rows, 'One income, one charge leg — not four.');
@@ -679,11 +690,11 @@ class VendorPortalTest extends TestCase
             'total_cod_payment' => 9300,
         ]);
 
-        $mirror = app(\App\Services\Vendors\CashoutMirror::class);
+        $mirror = app(CashoutMirror::class);
         $mirror->reflect($cashout->fresh());
         $mirror->reflect($cashout->fresh());
 
-        $rows = \App\Models\Transaction::withoutGlobalScopes()
+        $rows = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
 
         $this->assertCount(3, $rows, 'Income plus two charge legs, however often it runs.');
@@ -702,12 +713,12 @@ class VendorPortalTest extends TestCase
             'collection_amount' => 10000, 'commission' => 500, 'banking_charges' => 200,
             'total_cod_payment' => 9300,
         ]);
-        $this->assertSame(3, \App\Models\Transaction::withoutGlobalScopes()
+        $this->assertSame(3, Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->count());
 
         $cashout->update(['status' => 'cancelled']);
 
-        $this->assertSame(0, \App\Models\Transaction::withoutGlobalScopes()
+        $this->assertSame(0, Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->count());
     }
 
@@ -723,25 +734,25 @@ class VendorPortalTest extends TestCase
             'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
         ]);
 
-        \App\Models\Attachment::withoutGlobalScopes()->create([
+        Attachment::withoutGlobalScopes()->create([
             'entity_type' => 'cod_cashouts', 'entity_id' => $cashout->id,
             'company_id' => $this->courier->id, 'path' => 'cashouts/slip.pdf',
             'url' => '/api/files/9', 'disk' => 'private',
             'file_name' => 'deposit-slip.pdf', 'file_size' => 4096, 'file_type' => 'application/pdf',
         ]);
 
-        app(\App\Services\Vendors\CashoutMirror::class)->reflect($cashout->fresh());
+        app(CashoutMirror::class)->reflect($cashout->fresh());
 
         $copy = CodCashout::withoutGlobalScopes()->where('company_id', $portal->id)->sole();
-        $file = \App\Models\Attachment::withoutGlobalScopes()
+        $file = Attachment::withoutGlobalScopes()
             ->where('entity_type', 'cod_cashouts')->where('entity_id', $copy->id)->sole();
 
         $this->assertSame($portal->id, $file->company_id, 'It has to be theirs to list.');
         $this->assertSame('cashouts/slip.pdf', $file->path, 'The same stored file, not a second copy.');
 
         // Re-mirroring must not stack a row per save.
-        app(\App\Services\Vendors\CashoutMirror::class)->reflect($cashout->fresh());
-        $this->assertSame(1, \App\Models\Attachment::withoutGlobalScopes()
+        app(CashoutMirror::class)->reflect($cashout->fresh());
+        $this->assertSame(1, Attachment::withoutGlobalScopes()
             ->where('entity_type', 'cod_cashouts')->where('entity_id', $copy->id)->count());
     }
 
@@ -764,7 +775,7 @@ class VendorPortalTest extends TestCase
             'total_cod_payment' => 8930,
         ]);
 
-        $rows = \App\Models\Transaction::withoutGlobalScopes()
+        $rows = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
 
         // Collected = paid + kept. Their own declared figures, not a guess.
@@ -786,7 +797,7 @@ class VendorPortalTest extends TestCase
 
         $this->completedCashout(['total_cod_payment' => 15000]);
 
-        $rows = \App\Models\Transaction::withoutGlobalScopes()
+        $rows = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
 
         $this->assertCount(1, $rows, 'Nothing was kept, so there is no cost to post.');
@@ -806,16 +817,16 @@ class VendorPortalTest extends TestCase
             'commission' => 400, 'banking_charges' => 70, 'total_cod_payment' => 8930,
         ]);
 
-        $vendorUser = \App\Models\User::create([
+        $vendorUser = User::create([
             'name' => 'Shop Owner', 'email' => 'sees-expenses@example.test',
-            'password_hash' => \Illuminate\Support\Facades\Hash::make('ShopPass!234'),
+            'password_hash' => Hash::make('ShopPass!234'),
             'role' => 'viewer', 'password_changed_at' => now(),
         ]);
-        \App\Models\CompanyUser::create([
+        CompanyUser::create([
             'company_id' => $portal->id, 'user_id' => $vendorUser->id, 'role' => 'company_admin',
         ]);
         foreach (['view'] as $action) {
-            \App\Models\CompanyUserModule::create([
+            CompanyUserModule::create([
                 'company_id' => $portal->id, 'user_id' => $vendorUser->id,
                 'module_key' => 'expenses', 'action' => $action,
             ]);
@@ -841,7 +852,7 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision('retail', ['ar']);
 
-        $user = app(\App\Services\Vendors\VendorPortalService::class)
+        $user = app(VendorPortalService::class)
             ->grantAccess($this->vendor->fresh(), 'grants@example.test', 'ShopPass!234')['user'];
 
         foreach (['view', 'add', 'edit', 'delete', 'approve'] as $action) {
@@ -861,7 +872,7 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision('retail', ['ar']);
 
-        $user = app(\App\Services\Vendors\VendorPortalService::class)
+        $user = app(VendorPortalService::class)
             ->grantAccess($this->vendor->fresh(), 'cashout-grants@example.test', 'ShopPass!234')['user'];
 
         // Both are overwritten or undone by the courier's next save, so
@@ -898,7 +909,7 @@ class VendorPortalTest extends TestCase
         ]);
 
         // And something they entered themselves.
-        \App\Models\Transaction::create([
+        Transaction::create([
             'company_id' => $portal->id, 'type' => 'expense', 'amount' => 500,
             'date' => now()->toDateString(), 'particulars' => 'Shop rent',
             'payment_method' => 'cash', 'created_by_id' => $portal->created_by_id,
@@ -911,9 +922,9 @@ class VendorPortalTest extends TestCase
             ->assertOk()
             ->json();
 
-        $income = \App\Models\Transaction::withoutGlobalScopes()
+        $income = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('type', 'income')->sum('amount');
-        $expense = \App\Models\Transaction::withoutGlobalScopes()
+        $expense = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('type', 'expense')->sum('amount');
 
         $this->assertSame('vendor', $pl['perspective']);
@@ -944,14 +955,14 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision();
 
-        \App\Models\Transaction::create([
+        Transaction::create([
             'company_id' => $portal->id, 'type' => 'income', 'amount' => 1000,
             'date' => now()->toDateString(), 'particulars' => 'A sale',
             'payment_method' => 'cash', 'created_by_id' => $portal->created_by_id,
             'status' => 'approved',
         ]);
 
-        \App\Models\LiabilityEntry::create([
+        LiabilityEntry::create([
             'company_id' => $portal->id, 'type' => 'loan', 'counterparty' => 'Bank',
             'amount' => 400000, 'paid_amount' => 50000, 'date' => now()->toDateString(),
             'status' => 'outstanding', 'payment_method' => 'bank',
@@ -984,7 +995,7 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision('retail', ['ar']);
 
-        $user = app(\App\Services\Vendors\VendorPortalService::class)
+        $user = app(VendorPortalService::class)
             ->grantAccess($this->vendor->fresh(), 'approver@example.test', 'ShopPass!234')['user'];
 
         // Globally nobody; the admin of their own portal.
@@ -992,7 +1003,7 @@ class VendorPortalTest extends TestCase
         $this->assertSame('company_admin', $user->companyRole($portal->id));
 
         foreach (['income', 'expense'] as $type) {
-            $entry = \App\Models\Transaction::create([
+            $entry = Transaction::create([
                 'company_id' => $portal->id, 'type' => $type, 'amount' => 250,
                 'date' => now()->toDateString(), 'particulars' => "Pending {$type}",
                 'payment_method' => 'cash', 'created_by_id' => $portal->created_by_id,
@@ -1007,18 +1018,40 @@ class VendorPortalTest extends TestCase
         }
     }
 
+    /**
+     * The screen has to be told the company role, or the button stays greyed.
+     *
+     * Fixing the server's guard alone changed nothing a vendor could see: the
+     * page ran the same global-role test in the browser and disabled Approve
+     * before any request was sent, so the request that would now succeed was
+     * never made. `/my-features` is where the frontend learns who it is
+     * talking to about this company.
+     */
+    public function test_my_features_reports_the_role_within_this_company(): void
+    {
+        $portal = $this->provision('retail', ['ar']);
+
+        $user = app(VendorPortalService::class)
+            ->grantAccess($this->vendor->fresh(), 'features@example.test', 'ShopPass!234')['user'];
+
+        $this->actingAs($user)
+            ->getJson("/api/companies/{$portal->id}/my-features")
+            ->assertOk()
+            ->assertJsonPath('company_role', 'company_admin');
+    }
+
     /** Being an admin somewhere else must not carry into a company they do not run. */
     public function test_approval_does_not_leak_across_companies(): void
     {
         $portal = $this->provision('retail', ['ar']);
 
-        $outsider = \App\Models\User::create([
+        $outsider = User::create([
             'name' => 'Other Admin', 'email' => 'outsider@example.test',
-            'password_hash' => \Illuminate\Support\Facades\Hash::make('StrongPass!234'),
+            'password_hash' => Hash::make('StrongPass!234'),
             'role' => 'company_admin', 'password_changed_at' => now(),
         ]);
 
-        $entry = \App\Models\Transaction::create([
+        $entry = Transaction::create([
             'company_id' => $portal->id, 'type' => 'income', 'amount' => 250,
             'date' => now()->toDateString(), 'particulars' => 'Pending',
             'payment_method' => 'cash', 'created_by_id' => $portal->created_by_id,
@@ -1047,7 +1080,7 @@ class VendorPortalTest extends TestCase
 
     private function provision(string $template = 'retail', array $modules = ['ar', 'ap']): Company
     {
-        return app(\App\Services\Vendors\VendorPortalService::class)
+        return app(VendorPortalService::class)
             ->provision($this->vendor, $template, $modules, $this->admin);
     }
 
@@ -1063,7 +1096,7 @@ class VendorPortalTest extends TestCase
 
         // withoutGlobalScope: the request context is still the courier, and the
         // company scope would otherwise filter the portal's accounts away.
-        $this->assertGreaterThan(0, \App\Models\Account::withoutGlobalScope('company')
+        $this->assertGreaterThan(0, Account::withoutGlobalScope('company')
             ->where('company_id', $portal->id)->count());
         $this->assertSame($portal->id, $this->vendor->fresh()->portal_company_id);
         $this->assertSame('retail', $this->vendor->fresh()->portal_profile);
@@ -1111,12 +1144,12 @@ class VendorPortalTest extends TestCase
             'created_by' => $this->admin->id,
         ]);
 
-        $rider = \App\Models\Staff::create([
+        $rider = Staff::create([
             'company_id' => $this->courier->id, 'name' => 'Ram Bahadur',
             'position' => 'rider', 'is_active' => true, 'created_by' => $this->admin->id,
         ]);
 
-        \App\Models\ExchangeOrder::create([
+        ExchangeOrder::create([
             'company_id' => $this->courier->id,
             'code' => 'EXO-OLD',
             'vendor_id' => $this->vendor->id,
@@ -1135,7 +1168,7 @@ class VendorPortalTest extends TestCase
         // of trading behind them.
         $this->assertSame(1, CodCashout::where('company_id', $portal->id)->count());
 
-        $mirrored = \App\Models\ExchangeOrder::withoutGlobalScopes()
+        $mirrored = ExchangeOrder::withoutGlobalScopes()
             ->where('company_id', $portal->id)->sole();
         $this->assertSame('EXO-OLD', $mirrored->code);
         // The courier's rider isn't the shop's employee, so the name travels
@@ -1149,7 +1182,7 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision();
 
-        $order = \App\Models\ExchangeOrder::create([
+        $order = ExchangeOrder::create([
             'company_id' => $this->courier->id,
             'code' => 'EXO-CLAIM',
             'vendor_id' => $this->vendor->id,
@@ -1160,7 +1193,7 @@ class VendorPortalTest extends TestCase
             'status' => 'pending',
         ]);
 
-        $portalOrders = fn () => \App\Models\ExchangeOrder::withoutGlobalScopes()
+        $portalOrders = fn () => ExchangeOrder::withoutGlobalScopes()
             ->where('company_id', $portal->id)->count();
 
         // An unchecked rider claim stays on the courier's side.
@@ -1199,7 +1232,7 @@ class VendorPortalTest extends TestCase
 
         $shop = $this->standaloneShop();
 
-        $result = app(\App\Services\Vendors\VendorPortalService::class)->attach($this->vendor, $shop);
+        $result = app(VendorPortalService::class)->attach($this->vendor, $shop);
 
         $this->assertSame($shop->id, $this->vendor->fresh()->portal_company_id);
         $this->assertSame(1, $result['cashouts']);
@@ -1210,22 +1243,22 @@ class VendorPortalTest extends TestCase
     public function test_attaching_leaves_the_existing_companys_setup_alone(): void
     {
         $shop = $this->standaloneShop();
-        $accountsBefore = \App\Models\Account::withoutGlobalScope('company')
+        $accountsBefore = Account::withoutGlobalScope('company')
             ->where('company_id', $shop->id)->count();
 
-        app(\App\Services\Vendors\VendorPortalService::class)->attach($this->vendor, $shop);
+        app(VendorPortalService::class)->attach($this->vendor, $shop);
 
         // It is somebody's working company, not a blank to provision over.
         $this->assertSame('ABC Shop Books', $shop->fresh()->name);
         $this->assertSame('retail', $shop->fresh()->profile);
-        $this->assertSame($accountsBefore, \App\Models\Account::withoutGlobalScope('company')
+        $this->assertSame($accountsBefore, Account::withoutGlobalScope('company')
             ->where('company_id', $shop->id)->count());
     }
 
     public function test_one_company_cannot_be_two_vendors_books(): void
     {
         $shop = $this->standaloneShop();
-        app(\App\Services\Vendors\VendorPortalService::class)->attach($this->vendor, $shop);
+        app(VendorPortalService::class)->attach($this->vendor, $shop);
 
         $other = Vendor::create([
             'company_id' => $this->courier->id, 'name' => 'XYZ Traders',
@@ -1233,7 +1266,7 @@ class VendorPortalTest extends TestCase
         ]);
 
         $this->expectExceptionMessageMatches('/already the portal for ABC Company/');
-        app(\App\Services\Vendors\VendorPortalService::class)->attach($other, $shop);
+        app(VendorPortalService::class)->attach($other, $shop);
     }
 
     public function test_a_company_cannot_be_its_own_vendor_portal(): void
@@ -1249,7 +1282,7 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision();
 
-        $state = \App\Support\CompanyProfile::moduleState($portal->id);
+        $state = CompanyProfile::moduleState($portal->id);
 
         // Feature modules default to ON unless a row says otherwise, so these
         // would appear in a shop's sidebar unless explicitly disabled. NCM is
@@ -1376,7 +1409,7 @@ class VendorPortalTest extends TestCase
     {
         $portal = $this->provision();
 
-        $sales = \App\Models\Category::create([
+        $sales = Category::create([
             'company_id' => $portal->id, 'name' => 'COD sales', 'type' => 'income',
         ]);
 

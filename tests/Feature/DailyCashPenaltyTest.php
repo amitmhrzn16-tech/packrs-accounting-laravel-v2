@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\DailyCashPenalty;
-use App\Models\DailyCashPenaltySetting;
 use App\Models\DailyCollection;
 use App\Models\LeaveRequest;
 use App\Models\Staff;
@@ -24,7 +23,9 @@ class DailyCashPenaltyTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private Staff $rider;
 
     protected function setUp(): void

@@ -28,7 +28,7 @@ class CategoryAccountMapper
             return $this->fallback($company, $isIncome);
         }
 
-        $key = $company->id . ':' . $categoryId;
+        $key = $company->id.':'.$categoryId;
         if (isset($this->cache[$key])) {
             return $this->cache[$key];
         }

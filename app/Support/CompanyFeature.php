@@ -91,9 +91,9 @@ class CompanyFeature
      */
     public const ROLE_ACTIONS = [
         'company_admin' => ['view', 'add', 'edit', 'delete', 'approve', 'comments'],
-        'accountant'    => ['view', 'add', 'edit', 'comments'],
-        'hr_manager'    => ['view', 'add', 'edit', 'approve', 'comments'],
-        'viewer'        => ['view'],
+        'accountant' => ['view', 'add', 'edit', 'comments'],
+        'hr_manager' => ['view', 'add', 'edit', 'approve', 'comments'],
+        'viewer' => ['view'],
     ];
 
     /**

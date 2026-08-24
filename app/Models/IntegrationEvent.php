@@ -21,11 +21,15 @@ class IntegrationEvent extends Model
     public const UPDATED_AT = null;
 
     public const DIRECTION_PUSH = 'push';
+
     public const DIRECTION_INBOUND = 'inbound';
+
     public const DIRECTION_PULL = 'pull';
 
     public const STATUS_OK = 'ok';
+
     public const STATUS_FAILED = 'failed';
+
     public const STATUS_SKIPPED = 'skipped';
 
     /** Partner error bodies can be entire HTML pages; keep the tail off the disk. */

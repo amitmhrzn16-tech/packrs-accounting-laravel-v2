@@ -9,6 +9,7 @@ use App\Services\Ncm\NcmClient;
 use App\Services\Ncm\NcmSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -201,7 +202,7 @@ class NcmWebhookController extends Controller
     }
 
     /** @param array<string, mixed> $payload */
-    private function timestamp(array $payload): ?\Illuminate\Support\Carbon
+    private function timestamp(array $payload): ?Carbon
     {
         $raw = $this->firstString($payload, ['timestamp', 'updated_at', 'time', 'date']);
         if ($raw === null) {
@@ -209,7 +210,7 @@ class NcmWebhookController extends Controller
         }
 
         try {
-            return \Illuminate\Support\Carbon::parse($raw);
+            return Carbon::parse($raw);
         } catch (\Throwable) {
             return null;
         }

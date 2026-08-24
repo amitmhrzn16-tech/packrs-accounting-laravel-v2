@@ -34,16 +34,19 @@ class SyncCodCashoutsToMarketing extends Command
 
         if (! $result['configured'] && ! $dryRun) {
             $this->warn('MARKETING_SYNC_URL is not set — skipped. '
-                . "{$result['found']} cashout(s) are waiting and will flush once the URL is configured.");
+                ."{$result['found']} cashout(s) are waiting and will flush once the URL is configured.");
+
             return self::SUCCESS;
         }
 
         if ($dryRun) {
             $this->info("Dry run: {$result['found']} cashout(s) would be pushed (nothing posted or marked).");
+
             return self::SUCCESS;
         }
 
         $this->info("Pushed {$result['sent']} of {$result['found']} pending cashout(s) to the marketing site.");
+
         return self::SUCCESS;
     }
 }

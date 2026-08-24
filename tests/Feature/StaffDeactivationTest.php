@@ -23,6 +23,7 @@ class StaffDeactivationTest extends TestCase
     use RefreshDatabase;
 
     private User $admin;
+
     private Company $company;
 
     protected function setUp(): void

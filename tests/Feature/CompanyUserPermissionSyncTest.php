@@ -24,7 +24,9 @@ class CompanyUserPermissionSyncTest extends TestCase
     use RefreshDatabase;
 
     private User $superAdmin;
+
     private User $member;
+
     private Company $company;
 
     protected function setUp(): void

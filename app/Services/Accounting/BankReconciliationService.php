@@ -2,6 +2,7 @@
 
 namespace App\Services\Accounting;
 
+use App\Models\Account;
 use App\Models\BankAccount;
 use App\Models\BankReconciliation;
 use App\Models\BankTransaction;
@@ -62,6 +63,7 @@ class BankReconciliationService
             ->first();
 
         $opening = BigDecimal::of((string) ($bankAccount->opening_balance ?? '0'));
+
         return $opening
             ->plus((string) ($row?->d ?? '0'))
             ->minus((string) ($row?->c ?? '0'));
@@ -100,15 +102,17 @@ class BankReconciliationService
             $recon->notes = $notes;
         }
         $recon->save();
+
         return $recon;
     }
 
     private function accountIdForBank(Company $company, BankAccount $bankAccount): ?int
     {
-        $account = \App\Models\Account::withoutGlobalScope('company')
+        $account = Account::withoutGlobalScope('company')
             ->where('company_id', $company->id)
             ->where('description', 'like', "__bank_account:{$bankAccount->id}%")
             ->first();
+
         return $account?->id;
     }
 }

@@ -36,7 +36,7 @@ class CompanyProfile
         'inventory',         // stock value and movement
         'top_items',         // best-selling items
         'top_customers',     // revenue by customer
-        'expense_categories',// spend split by category
+        'expense_categories', // spend split by category
         'cash_forecast',     // forecast cash position
         'recent_activity',   // latest transactions
     ];

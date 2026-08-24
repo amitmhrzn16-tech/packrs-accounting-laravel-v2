@@ -102,7 +102,7 @@ class AttachmentUploadTest extends TestCase
         $this->assertSame('application/pdf', $download->headers->get('content-type'));
 
         // Tampered/unsigned requests are rejected.
-        $this->get('/api/files/' . $attachment->id)->assertStatus(403);
+        $this->get('/api/files/'.$attachment->id)->assertStatus(403);
     }
 
     public function test_uploader_can_list_then_delete_their_attachment(): void

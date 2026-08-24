@@ -205,6 +205,7 @@ class DepreciationService
         if ($preferredId) {
             return Account::withoutGlobalScope('company')->find($preferredId);
         }
+
         return Account::withoutGlobalScope('company')
             ->where('company_id', $company->id)->where('code', $fallbackCode)->first();
     }

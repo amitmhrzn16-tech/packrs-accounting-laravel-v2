@@ -89,6 +89,7 @@ class FixedAssetController extends Controller
         $asset = FixedAsset::query()->where('company_id', $companyId)->findOrFail($assetId);
         $asset->deletionReason = $request->input('reason');
         $asset->delete();
+
         return response()->json(['message' => 'Deleted']);
     }
 
@@ -97,6 +98,7 @@ class FixedAssetController extends Controller
         $data = $request->validate(['as_of' => ['required', 'date']]);
         $asset = FixedAsset::query()->where('company_id', $companyId)->findOrFail($assetId);
         $count = $this->depreciation->postDue($asset, CarbonImmutable::parse($data['as_of']), $request->user());
+
         return response()->json(['posted' => $count, 'asset' => $asset->fresh()]);
     }
 
@@ -112,6 +114,7 @@ class FixedAssetController extends Controller
         } catch (\RuntimeException $e) {
             return response()->json(['error' => $e->getMessage()], 422);
         }
+
         return response()->json($asset->fresh());
     }
 
@@ -127,6 +130,7 @@ class FixedAssetController extends Controller
         $total = 0.0;
         $lines = $assets->map(function ($a) use (&$total) {
             $total += (float) $a->current_book_value;
+
             return [
                 'asset_id' => $a->id,
                 'code' => $a->code,

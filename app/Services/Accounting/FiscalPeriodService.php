@@ -8,6 +8,7 @@ use App\Models\FiscalYear;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class FiscalPeriodService
@@ -31,6 +32,7 @@ class FiscalPeriodService
         }
 
         $year = $this->ensureYearForDate($company, $date);
+
         return $this->createPeriodsForYear($year)
             ->firstWhere(fn (FiscalPeriod $p) => $p->start_date <= $dateStr && $p->end_date >= $dateStr);
     }
@@ -79,9 +81,9 @@ class FiscalPeriodService
     /**
      * Create 12 monthly periods for a fiscal year. Idempotent.
      *
-     * @return \Illuminate\Support\Collection<int, FiscalPeriod>
+     * @return Collection<int, FiscalPeriod>
      */
-    public function createPeriodsForYear(FiscalYear $year): \Illuminate\Support\Collection
+    public function createPeriodsForYear(FiscalYear $year): Collection
     {
         return DB::transaction(function () use ($year) {
             $existing = FiscalPeriod::withoutGlobalScope('company')
@@ -98,6 +100,7 @@ class FiscalPeriodService
 
                 if ($existing->has($i)) {
                     $periods->push($existing[$i]);
+
                     continue;
                 }
 

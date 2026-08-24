@@ -5,6 +5,7 @@ namespace App\Services\Ncm;
 use App\Models\NcmConfig;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -109,7 +110,7 @@ class HttpNcmClient implements NcmClient
     /**
      * Map one NCM row onto the shape the rest of the sync works against.
      *
-     * @param array<string, mixed> $row
+     * @param  array<string, mixed>  $row
      */
     private function toRecord(array $row, ?string $fallbackId = null): ?NcmOrderRecord
     {
@@ -319,7 +320,7 @@ class HttpNcmClient implements NcmClient
         }
 
         try {
-            return \Illuminate\Support\Carbon::parse($s)->toDateString();
+            return Carbon::parse($s)->toDateString();
         } catch (\Throwable) {
             return null;
         }

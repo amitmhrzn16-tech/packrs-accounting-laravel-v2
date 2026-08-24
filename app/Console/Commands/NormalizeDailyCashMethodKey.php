@@ -40,10 +40,12 @@ class NormalizeDailyCashMethodKey extends Command
 
         if (! $companyId || ! $from || ! $to) {
             $this->error('--company, --from and --to are all required.');
+
             return self::INVALID;
         }
         if ($from === $to) {
             $this->error('--from and --to are identical; nothing to do.');
+
             return self::INVALID;
         }
 
@@ -56,6 +58,7 @@ class NormalizeDailyCashMethodKey extends Command
             ->exists();
         if (! $exists) {
             $this->error("Target method key '{$to}' is not registered/active for company {$companyId}.");
+
             return self::FAILURE;
         }
 
@@ -63,11 +66,11 @@ class NormalizeDailyCashMethodKey extends Command
             ->where('company_id', $companyId)
             ->where(function ($q) use ($from) {
                 $q->where('payment_method', $from)
-                  ->orWhere('lines', 'like', '%"payment_method":"' . $from . '"%');
+                    ->orWhere('lines', 'like', '%"payment_method":"'.$from.'"%');
             })
             ->get();
 
-        $this->line('Matched ' . $rows->count() . " row(s) referencing '{$from}'.");
+        $this->line('Matched '.$rows->count()." row(s) referencing '{$from}'.");
 
         $touched = 0;
         $sumAmount = 0.0;
@@ -109,10 +112,11 @@ class NormalizeDailyCashMethodKey extends Command
         }
 
         $verb = $apply ? 'Updated' : 'Would update';
-        $this->info("{$verb} {$touched} row(s); approximately " . number_format($sumAmount, 2) . " in matched line items.");
+        $this->info("{$verb} {$touched} row(s); approximately ".number_format($sumAmount, 2).' in matched line items.');
         if (! $apply) {
             $this->warn('Dry-run only. Re-run with --apply to write the change.');
         }
+
         return self::SUCCESS;
     }
 }

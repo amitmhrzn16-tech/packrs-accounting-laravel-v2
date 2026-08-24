@@ -88,6 +88,7 @@ class ScheduledPaymentController extends Controller
         $in = $days ?? ($single ? [$single] : []);
         $order = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
         $set = array_values(array_intersect($order, array_unique($in)));
+
         return $set;
     }
 
@@ -114,7 +115,9 @@ class ScheduledPaymentController extends Controller
         $start = CarbonImmutable::parse($date);
         $candidates = [];
         foreach ($dayNames as $name) {
-            if (! isset($map[$name])) continue;
+            if (! isset($map[$name])) {
+                continue;
+            }
             $candidates[] = $start->dayOfWeek === $map[$name]
                 ? $start
                 : $start->next($map[$name]);
@@ -123,6 +126,7 @@ class ScheduledPaymentController extends Controller
             return $date;
         }
         usort($candidates, fn ($a, $b) => $a <=> $b);
+
         return $candidates[0]->format('Y-m-d');
     }
 

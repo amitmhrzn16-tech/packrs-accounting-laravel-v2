@@ -245,7 +245,7 @@ class CashoutMirror
      */
     private function mirrorCashout(CodCashout $cashout, string $companyId): void
     {
-        $company = \App\Models\Company::find($companyId);
+        $company = Company::find($companyId);
 
         if (! $company?->created_by_id) {
             return;
@@ -260,7 +260,7 @@ class CashoutMirror
         }
     }
 
-    private function writeMirror(CodCashout $cashout, string $companyId, \App\Models\Company $company): void
+    private function writeMirror(CodCashout $cashout, string $companyId, Company $company): void
     {
         // The money columns are NOT NULL with defaults, so a figure the courier
         // never filled in is omitted rather than copied as null — the column
@@ -279,7 +279,7 @@ class CashoutMirror
             'payment_method' => $cashout->payment_method,
         ], fn ($v) => $v !== null);
 
-        $copy = \App\Models\CodCashout::updateOrCreate(
+        $copy = CodCashout::updateOrCreate(
             [
                 'company_id' => $companyId,
                 'reference_no' => $cashout->invoice_no ?: "courier:{$cashout->id}",
@@ -682,7 +682,7 @@ class CashoutMirror
      * The vendor's portal company and its chosen mode, or null when this
      * cashout has no vendor portal behind it.
      *
-     * @return array{0: \App\Models\Company, 1: string}|null
+     * @return array{0: Company, 1: string}|null
      */
     private function portalFor(CodCashout $cashout): ?array
     {

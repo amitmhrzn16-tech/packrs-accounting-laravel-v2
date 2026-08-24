@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class StaffAuthController extends Controller
 {
@@ -74,7 +75,7 @@ class StaffAuthController extends Controller
         // replayed (the staff guard set its user via setUser, so there's no
         // currentAccessToken() — resolve it from the header instead).
         if ($bearer = $request->bearerToken()) {
-            $token = \Laravel\Sanctum\PersonalAccessToken::findToken($bearer);
+            $token = PersonalAccessToken::findToken($bearer);
             if ($token && $token->tokenable instanceof Staff) {
                 $token->delete();
             }

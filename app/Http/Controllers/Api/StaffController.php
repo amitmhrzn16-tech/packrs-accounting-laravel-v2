@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\SalaryPayment;
 use App\Models\Staff;
 use App\Services\SpreadsheetImporter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use PhpOffice\PhpSpreadsheet\Shared\Date;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StaffController extends Controller
@@ -47,6 +49,7 @@ class StaffController extends Controller
             $hit = (clone $query)->where('phone', $phone)->first();
             if ($hit) {
                 $hit->matchedOn = 'phone number';
+
                 return $hit;
             }
         }
@@ -54,6 +57,7 @@ class StaffController extends Controller
             $hit = (clone $query)->whereRaw('LOWER(email) = ?', [$email])->first();
             if ($hit) {
                 $hit->matchedOn = 'email';
+
                 return $hit;
             }
         }
@@ -66,7 +70,7 @@ class StaffController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -85,7 +89,7 @@ class StaffController extends Controller
             $query->where('is_active', true);
         }
 
-        if (!empty($validated['search'])) {
+        if (! empty($validated['search'])) {
             $search = $validated['search'];
             $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%")
@@ -101,8 +105,8 @@ class StaffController extends Controller
         // Annotate each staff with the most recent salary paid_date + month so
         // the frontend can render a "Last Salary" column.
         $staffIds = collect($staff->items())->pluck('id')->all();
-        if (!empty($staffIds)) {
-            $latest = \App\Models\SalaryPayment::whereIn('staff_id', $staffIds)
+        if (! empty($staffIds)) {
+            $latest = SalaryPayment::whereIn('staff_id', $staffIds)
                 ->selectRaw('staff_id, MAX(paid_date) as last_paid_date, MAX(month) as last_month')
                 ->groupBy('staff_id')
                 ->get()
@@ -124,7 +128,7 @@ class StaffController extends Controller
      */
     public function store(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -149,7 +153,7 @@ class StaffController extends Controller
         $validated['is_active'] = true;
         $validated['created_by'] = $request->user()->id;
 
-        if (!empty($validated['email'])) {
+        if (! empty($validated['email'])) {
             $validated['email'] = strtolower(trim($validated['email']));
         }
 
@@ -180,7 +184,7 @@ class StaffController extends Controller
      */
     public function show(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -196,7 +200,7 @@ class StaffController extends Controller
      */
     public function update(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -221,7 +225,7 @@ class StaffController extends Controller
             'password' => 'sometimes|nullable|string|min:6',
         ]);
 
-        if (array_key_exists('email', $validated) && !empty($validated['email'])) {
+        if (array_key_exists('email', $validated) && ! empty($validated['email'])) {
             $validated['email'] = strtolower(trim($validated['email']));
         }
 
@@ -263,7 +267,7 @@ class StaffController extends Controller
      */
     public function destroy(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -282,7 +286,7 @@ class StaffController extends Controller
      */
     public function importTemplate(Request $request, $companyId): StreamedResponse
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             abort(403, 'Unauthorized');
         }
 
@@ -305,7 +309,7 @@ class StaffController extends Controller
      */
     public function import(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -316,16 +320,16 @@ class StaffController extends Controller
         try {
             $parsed = SpreadsheetImporter::parse($request->file('file'));
         } catch (\Throwable $e) {
-            return response()->json(['message' => 'Failed to read spreadsheet: ' . $e->getMessage()], 422);
+            return response()->json(['message' => 'Failed to read spreadsheet: '.$e->getMessage()], 422);
         }
 
         if (empty($parsed['rows'])) {
             return response()->json(['message' => 'Spreadsheet is empty or missing a header row.'], 422);
         }
 
-        if (!in_array('name', $parsed['headers'], true)) {
+        if (! in_array('name', $parsed['headers'], true)) {
             return response()->json([
-                'message' => 'Missing required "name" column. Headers found: ' . implode(', ', $parsed['headers']),
+                'message' => 'Missing required "name" column. Headers found: '.implode(', ', $parsed['headers']),
             ], 422);
         }
 
@@ -361,7 +365,7 @@ class StaffController extends Controller
             $joinDate = $row['join_date'] ?? null;
             if (is_numeric($joinDate)) {
                 try {
-                    $joinDate = \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject((float) $joinDate)->format('Y-m-d');
+                    $joinDate = Date::excelToDateTimeObject((float) $joinDate)->format('Y-m-d');
                 } catch (\Throwable $e) {
                     $joinDate = null;
                 }
@@ -398,8 +402,9 @@ class StaffController extends Controller
             ]);
 
             if ($validator->fails()) {
-                $errors[] = "Row {$lineNo}: " . $validator->errors()->first();
+                $errors[] = "Row {$lineNo}: ".$validator->errors()->first();
                 $skipped++;
+
                 continue;
             }
 
@@ -414,6 +419,7 @@ class StaffController extends Controller
 
             if ($isDup) {
                 $duplicates++;
+
                 continue;
             }
             if ($phoneKey !== null) {
@@ -432,7 +438,7 @@ class StaffController extends Controller
         }
 
         return response()->json([
-            'message' => "Imported {$created} staff, skipped {$duplicates} duplicates (" . count($errors) . ' errors).',
+            'message' => "Imported {$created} staff, skipped {$duplicates} duplicates (".count($errors).' errors).',
             'created' => $created,
             'skipped' => $skipped,
             'duplicates' => $duplicates,

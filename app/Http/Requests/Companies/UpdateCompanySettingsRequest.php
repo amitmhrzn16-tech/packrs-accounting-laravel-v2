@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Companies;
 
+use App\Services\Accounting\ChartOfAccountsTemplates;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -10,9 +11,14 @@ class UpdateCompanySettingsRequest extends FormRequest
     public function authorize(): bool
     {
         $user = $this->user();
-        if (! $user) return false;
-        if (method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) return true;
+        if (! $user) {
+            return false;
+        }
+        if (method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) {
+            return true;
+        }
         $companyId = $this->route('id') ?? $this->route('companyId');
+
         return $companyId && method_exists($user, 'hasCompanyAccess')
             && $user->hasCompanyAccess((string) $companyId);
     }
@@ -27,7 +33,7 @@ class UpdateCompanySettingsRequest extends FormRequest
             // template shouldn't be stuck with the wrong dashboard. Changing it
             // only affects which sections render — the chart of accounts that
             // was already seeded is deliberately left alone.
-            'profile' => ['sometimes', Rule::in(\App\Services\Accounting\ChartOfAccountsTemplates::TEMPLATES)],
+            'profile' => ['sometimes', Rule::in(ChartOfAccountsTemplates::TEMPLATES)],
             'legal_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'pan' => ['sometimes', 'nullable', 'string', 'max:50', Rule::unique('companies', 'pan')->ignore($companyId)],
             'pan_vat' => ['sometimes', 'nullable', 'string', 'max:50'],

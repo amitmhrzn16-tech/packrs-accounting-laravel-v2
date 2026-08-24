@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsAuditActivity;
+use App\Support\CompanyFeature;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -13,7 +14,7 @@ use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable
 {
-    use HasApiTokens, HasFactory, HasUuids, HasRoles, LogsAuditActivity, Notifiable, SoftDeletes;
+    use HasApiTokens, HasFactory, HasRoles, HasUuids, LogsAuditActivity, Notifiable, SoftDeletes;
 
     protected $fillable = [
         'email',
@@ -182,7 +183,7 @@ class User extends Authenticatable
         if (! $cu) {
             return false;
         }
-        if (! in_array($action, \App\Support\CompanyFeature::actionsForRole($cu->role), true)) {
+        if (! in_array($action, CompanyFeature::actionsForRole($cu->role), true)) {
             return false;
         }
 
@@ -196,6 +197,7 @@ class User extends Authenticatable
     public function companyRole(string $companyId): ?string
     {
         $cu = $this->companyUsers()->where('company_id', $companyId)->first();
+
         return $cu?->role;
     }
 

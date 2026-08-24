@@ -3,11 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\Category;
+use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\DmsPackage;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsSyncedTransaction;
+use App\Models\DmsSyncLog;
 use App\Models\DmsVendorAccount;
 use App\Models\DmsVendorLedgerEntry;
 use App\Models\Transaction;
@@ -340,7 +342,7 @@ class DmsVendorPackageSyncTest extends TestCase
 
         $this->sync();
 
-        $log = \App\Models\DmsSyncLog::where('config_id', $this->config->id)->sole();
+        $log = DmsSyncLog::where('config_id', $this->config->id)->sole();
         $this->assertSame('failed', $log->status);
         $this->assertStringContainsString('no vendor accounts', $log->error_message);
     }
@@ -433,7 +435,7 @@ class DmsVendorPackageSyncTest extends TestCase
 
         $this->sync();
 
-        $log = \App\Models\DmsSyncLog::where('config_id', $this->config->id)->sole();
+        $log = DmsSyncLog::where('config_id', $this->config->id)->sole();
 
         $this->assertSame(3, DmsVendorLedgerEntry::where('company_id', $this->company->id)->count());
         $this->assertSame(2, $log->vendor_count);
@@ -454,7 +456,7 @@ class DmsVendorPackageSyncTest extends TestCase
 
         $this->assertSame(2000.0, DmsVendorLedgerEntry::balanceFor($this->company->id, 'Girliyapa'));
 
-        $cashout = \App\Models\CodCashout::create([
+        $cashout = CodCashout::create([
             'company_id' => $this->company->id,
             'vendor_name' => 'Girliyapa',
             'date' => $this->date,
@@ -479,7 +481,7 @@ class DmsVendorPackageSyncTest extends TestCase
         $this->fakeVendorDms([$this->package(['codAmount' => 2000.0])]);
         $this->sync();
 
-        \App\Models\CodCashout::create([
+        CodCashout::create([
             'company_id' => $this->company->id,
             'vendor_name' => 'Girliyapa',
             'date' => $this->date,
@@ -694,7 +696,7 @@ class DmsVendorPackageSyncTest extends TestCase
 
         $this->sync();
 
-        $cashouts = \App\Models\CodCashout::where('company_id', $this->company->id)->get()->keyBy('vendor_name');
+        $cashouts = CodCashout::where('company_id', $this->company->id)->get()->keyBy('vendor_name');
         $this->assertCount(2, $cashouts);
 
         $g = $cashouts['Girliyapa'];
@@ -713,7 +715,7 @@ class DmsVendorPackageSyncTest extends TestCase
         $this->sync();
         $this->sync();
 
-        $this->assertSame(1, \App\Models\CodCashout::where('company_id', $this->company->id)->count());
+        $this->assertSame(1, CodCashout::where('company_id', $this->company->id)->count());
     }
 
     public function test_a_settled_cashout_is_never_rewritten_by_a_later_sync(): void
@@ -722,7 +724,7 @@ class DmsVendorPackageSyncTest extends TestCase
         $this->fakeVendorDms([$this->package(['codAmount' => 2000.0])]);
         $this->sync();
 
-        $cashout = \App\Models\CodCashout::where('company_id', $this->company->id)->sole();
+        $cashout = CodCashout::where('company_id', $this->company->id)->sole();
         $cashout->update([
             'cashout_amount' => 1800,
             'total_cod_payment' => 1800,
@@ -750,7 +752,7 @@ class DmsVendorPackageSyncTest extends TestCase
         $this->sync();
 
         // A vendor shop doesn't cash out to itself; the courier pays it.
-        $this->assertSame(0, \App\Models\CodCashout::where('company_id', $this->company->id)->count());
+        $this->assertSame(0, CodCashout::where('company_id', $this->company->id)->count());
     }
 
     public function test_drafting_is_off_unless_switched_on(): void
@@ -758,7 +760,7 @@ class DmsVendorPackageSyncTest extends TestCase
         $this->fakeVendorDms([$this->package(['codAmount' => 2000.0])]);
         $this->sync();
 
-        $this->assertSame(0, \App\Models\CodCashout::where('company_id', $this->company->id)->count());
+        $this->assertSame(0, CodCashout::where('company_id', $this->company->id)->count());
     }
 
     public function test_vendor_discovery_creates_accounts_and_keeps_mappings(): void

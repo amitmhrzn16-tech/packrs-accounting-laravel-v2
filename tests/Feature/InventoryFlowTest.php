@@ -7,6 +7,7 @@ use App\Models\Account;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\Item;
+use App\Models\JournalEntry;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Accounting\StockMovementService;
@@ -23,7 +24,9 @@ class InventoryFlowTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private Item $item;
 
     protected function setUp(): void
@@ -165,7 +168,7 @@ class InventoryFlowTest extends TestCase
         );
 
         $this->assertNotNull($outbound->journal_entry_id);
-        $entry = \App\Models\JournalEntry::find($outbound->journal_entry_id)->load('lines.account');
+        $entry = JournalEntry::find($outbound->journal_entry_id)->load('lines.account');
         $this->assertTrue($entry->isBalanced());
 
         // Should be DR COGS 400 / CR Inventory 400.

@@ -14,7 +14,7 @@ trait BelongsToCompany
             $company = app()->bound('currentCompany') ? app('currentCompany') : null;
 
             if ($company instanceof Company) {
-                $builder->where($builder->getModel()->getTable() . '.company_id', $company->id);
+                $builder->where($builder->getModel()->getTable().'.company_id', $company->id);
             }
         });
 

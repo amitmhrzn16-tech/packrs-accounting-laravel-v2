@@ -204,6 +204,7 @@ class LeaveRequestController extends Controller
         }
         $start = Carbon::parse($data['start_date']);
         $end = Carbon::parse($data['end_date']);
+
         return (float) ($start->diffInDays($end) + 1);
     }
 }

@@ -22,7 +22,7 @@ class OpeningBalanceService
     public function __construct(private readonly PostingService $posting) {}
 
     /**
-     * @param array<array-key, array{account_id:int, amount:string}> $entries
+     * @param  array<array-key, array{account_id:int, amount:string}>  $entries
      */
     public function postOpeningBalances(
         Company $company,
@@ -100,7 +100,7 @@ class OpeningBalanceService
             ->first();
 
         if (! $candidate) {
-            throw new \RuntimeException("Company has no equity account (3100 or 3200) to balance opening entries against.");
+            throw new \RuntimeException('Company has no equity account (3100 or 3200) to balance opening entries against.');
         }
 
         return $candidate;

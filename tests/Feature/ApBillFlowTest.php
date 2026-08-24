@@ -25,10 +25,15 @@ class ApBillFlowTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
+
     private Vendor $vendor;
+
     private Account $rentExpense;
+
     private TaxRate $vat;
+
     private Currency $npr;
 
     protected function setUp(): void

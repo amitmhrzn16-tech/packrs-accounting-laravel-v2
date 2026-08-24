@@ -46,7 +46,7 @@ class CompanyRoleController extends Controller
         $key = $base;
         $suffix = 1;
         while (CompanyRole::where('company_id', $companyId)->where('key', $key)->exists()) {
-            $key = $base . '_' . (++$suffix);
+            $key = $base.'_'.(++$suffix);
         }
 
         $role = CompanyRole::create([
@@ -97,6 +97,7 @@ class CompanyRoleController extends Controller
         }
 
         $role->delete();
+
         return response()->json(['message' => 'Deleted']);
     }
 }

@@ -5,7 +5,6 @@ namespace App\Services\Accounting;
 use App\Models\Company;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
-use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
@@ -149,6 +148,7 @@ class CashFlowService
         if ($type === 'equity') {
             return 'financing';
         }
+
         return 'operating';
     }
 

@@ -2,13 +2,18 @@
 
 namespace Tests\Feature;
 
+use App\Models\Account;
 use App\Models\Category;
 use App\Models\Company;
 use App\Models\CompanyModule;
 use App\Models\CompanyUser;
 use App\Models\Currency;
+use App\Models\FiscalPeriod;
+use App\Models\JournalEntry;
+use App\Models\JournalLine;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\Accounting\CompanyProvisioningService;
 use App\Support\CompanyProfile;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
@@ -228,22 +233,22 @@ class CompanyDashboardProfileTest extends TestCase
         $this->enable($company, 'ar');
         $this->enable($company, 'ap');
 
-        app(\App\Services\Accounting\CompanyProvisioningService::class)
+        app(CompanyProvisioningService::class)
             ->provision($company, 'service', ['ar', 'ap'], $this->admin);
 
-        $ar = \App\Models\Account::where('company_id', $company->id)
+        $ar = Account::where('company_id', $company->id)
             ->where('control_type', 'ar')->firstOrFail();
-        $ap = \App\Models\Account::where('company_id', $company->id)
+        $ap = Account::where('company_id', $company->id)
             ->where('control_type', 'ap')->firstOrFail();
 
         // Provisioning created the fiscal year and its periods; an entry has to
         // land inside one.
-        $period = \App\Models\FiscalPeriod::whereHas(
+        $period = FiscalPeriod::whereHas(
             'fiscalYear',
             fn ($q) => $q->where('company_id', $company->id),
         )->orderBy('start_date')->firstOrFail();
 
-        $entry = \App\Models\JournalEntry::create([
+        $entry = JournalEntry::create([
             'company_id' => $company->id,
             'entry_no' => 'JE-TEST-1',
             'fiscal_period_id' => $period->id,
@@ -255,11 +260,11 @@ class CompanyDashboardProfileTest extends TestCase
         ]);
 
         // Customer owes us 3,000; we owe a supplier 1,250.
-        \App\Models\JournalLine::create([
+        JournalLine::create([
             'journal_entry_id' => $entry->id, 'line_no' => 1,
             'account_id' => $ar->id, 'debit' => 3000, 'credit' => 0,
         ]);
-        \App\Models\JournalLine::create([
+        JournalLine::create([
             'journal_entry_id' => $entry->id, 'line_no' => 2,
             'account_id' => $ap->id, 'debit' => 0, 'credit' => 1250,
         ]);

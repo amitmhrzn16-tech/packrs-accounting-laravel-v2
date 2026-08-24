@@ -10,6 +10,7 @@ use App\Models\Vendor;
 use App\Models\VendorShopWebhookDelivery;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -103,9 +104,7 @@ class VendorShopWebhookNotifier
         self::EVENT_HANDOVER => ['dispatch', 'in transit', 'on the way', 'picked', 'pickup', 'handover', 'received'],
     ];
 
-    public function __construct(private readonly VendorShopStatement $statements)
-    {
-    }
+    public function __construct(private readonly VendorShopStatement $statements) {}
 
     // ── Enqueue ─────────────────────────────────────────────────────────────
 
@@ -319,7 +318,7 @@ class VendorShopWebhookNotifier
      * a company-wide token: each of these carries one vendor's money, and there
      * is no safe default for "which".
      *
-     * @return \Illuminate\Support\Collection<int, IntegrationConnection>
+     * @return Collection<int, IntegrationConnection>
      */
     private function webhookConnections(?string $companyId)
     {
@@ -337,8 +336,8 @@ class VendorShopWebhookNotifier
     }
 
     /**
-     * @param  \Illuminate\Support\Collection<int, IntegrationConnection>  $connections
-     * @return \Illuminate\Support\Collection<int, IntegrationConnection>
+     * @param  Collection<int, IntegrationConnection>  $connections
+     * @return Collection<int, IntegrationConnection>
      */
     private function forVendor($connections, ?Vendor $vendor, string $event)
     {

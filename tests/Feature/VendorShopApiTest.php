@@ -4,15 +4,19 @@ namespace Tests\Feature;
 
 use App\Models\CodCashout;
 use App\Models\Company;
+use App\Models\CompanyUser;
 use App\Models\Currency;
 use App\Models\DmsPackage;
+use App\Models\ExchangeOrder;
 use App\Models\IntegrationConnection;
+use App\Models\Staff;
 use App\Models\User;
 use App\Models\Vendor;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
@@ -55,7 +59,7 @@ class VendorShopApiTest extends TestCase
             'created_by_id' => $admin->id,
         ]);
 
-        \App\Models\CompanyUser::firstOrCreate(
+        CompanyUser::firstOrCreate(
             ['company_id' => $this->courier->id, 'user_id' => $admin->id],
             ['role' => 'company_admin'],
         );
@@ -122,7 +126,7 @@ class VendorShopApiTest extends TestCase
     public function test_a_connection_can_be_scoped_to_a_vendor_through_the_api(): void
     {
         $admin = User::where('email', 'shopapi@example.test')->firstOrFail();
-        \Laravel\Sanctum\Sanctum::actingAs($admin);
+        Sanctum::actingAs($admin);
         app()->instance('currentCompany', $this->courier);
         setPermissionsTeamId($this->courier->id);
 
@@ -144,7 +148,7 @@ class VendorShopApiTest extends TestCase
     public function test_a_vendor_from_another_company_cannot_be_linked(): void
     {
         $admin = User::where('email', 'shopapi@example.test')->firstOrFail();
-        \Laravel\Sanctum\Sanctum::actingAs($admin);
+        Sanctum::actingAs($admin);
         app()->instance('currentCompany', $this->courier);
         setPermissionsTeamId($this->courier->id);
 
@@ -295,10 +299,10 @@ class VendorShopApiTest extends TestCase
         $this->assertSame(0.0, (float) $day['cod_total']);
     }
 
-    /** @return array{0: \App\Models\Staff, 1: User} */
+    /** @return array{0: Staff, 1: User} */
     private function riderAndChecker(): array
     {
-        $rider = \App\Models\Staff::create([
+        $rider = Staff::create([
             'company_id' => $this->courier->id,
             'name' => 'Ram Bahadur',
             'phone' => '9805555555',
@@ -314,7 +318,7 @@ class VendorShopApiTest extends TestCase
     {
         [$rider, $checker] = $this->riderAndChecker();
 
-        \App\Models\ExchangeOrder::create([
+        ExchangeOrder::create([
             'company_id' => $this->courier->id,
             'code' => 'EXO-VERIFIED',
             'vendor_id' => $this->abc->id,
@@ -345,7 +349,7 @@ class VendorShopApiTest extends TestCase
     {
         [$rider] = $this->riderAndChecker();
 
-        \App\Models\ExchangeOrder::create([
+        ExchangeOrder::create([
             'company_id' => $this->courier->id,
             'code' => 'EXO-CLAIMED',
             'vendor_id' => $this->abc->id,
@@ -375,14 +379,14 @@ class VendorShopApiTest extends TestCase
     {
         [$ram] = $this->riderAndChecker();
 
-        $sita = \App\Models\Staff::create([
+        $sita = Staff::create([
             'company_id' => $this->courier->id, 'name' => 'Sita Gurung',
             'position' => 'rider', 'is_active' => true,
             'created_by' => $this->courier->created_by_id,
         ]);
 
         foreach ([[$ram, 'EXO-RAM'], [$sita, 'EXO-SITA']] as [$staff, $code]) {
-            \App\Models\ExchangeOrder::create([
+            ExchangeOrder::create([
                 'company_id' => $this->courier->id,
                 'code' => $code,
                 'vendor_id' => $this->abc->id,
@@ -429,7 +433,7 @@ class VendorShopApiTest extends TestCase
 
     public function test_exchange_orders_are_scoped_to_the_vendor(): void
     {
-        \App\Models\ExchangeOrder::create([
+        ExchangeOrder::create([
             'company_id' => $this->courier->id,
             'code' => 'EX-1',
             'vendor_id' => $this->abc->id,
@@ -440,7 +444,7 @@ class VendorShopApiTest extends TestCase
             'status' => 'pending',
             'verified_at' => now(),
         ]);
-        \App\Models\ExchangeOrder::create([
+        ExchangeOrder::create([
             'company_id' => $this->courier->id,
             'code' => 'EX-2',
             'vendor_id' => $this->other->id,

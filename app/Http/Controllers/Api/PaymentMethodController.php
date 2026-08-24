@@ -79,6 +79,7 @@ class PaymentMethodController extends Controller
                 'pending_out' => 0.0,
                 'available' => 0.0,
             ];
+
             return [
                 'key' => $m->key,
                 'label' => $m->label,
@@ -132,7 +133,7 @@ class PaymentMethodController extends Controller
         $suffix = 1;
         $baseKey = $key;
         while (PaymentMethod::where('company_id', $companyId)->where('key', $key)->exists()) {
-            $key = $baseKey . '_' . (++$suffix);
+            $key = $baseKey.'_'.(++$suffix);
         }
 
         $method = PaymentMethod::create([
@@ -204,7 +205,9 @@ class PaymentMethodController extends Controller
     private function ensureAdmin(Request $request, string $companyId): void
     {
         $user = $request->user();
-        if (! $user) abort(401);
+        if (! $user) {
+            abort(401);
+        }
 
         if ($user->role === 'super_admin') {
             return;

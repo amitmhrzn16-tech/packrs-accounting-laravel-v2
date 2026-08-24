@@ -38,7 +38,9 @@ use RuntimeException;
 class PortalNcmClient implements NcmClient
 {
     private const DEFAULT_BASE = 'https://portal.nepalcanmove.com';
+
     private const DEFAULT_LOGIN = '/login/';
+
     private const DEFAULT_ORDERS = '/accounts/vendor/orders';
 
     /** The portal paginates at 25; a wide range is a lot of requests. */
@@ -114,6 +116,7 @@ class PortalNcmClient implements NcmClient
     }
 
     private const DEFAULT_PENDING = '/accounts/vendor/codPending';
+
     private const DEFAULT_TRANSFERS = '/accounts/vendor/codtransfer';
 
     /**
@@ -240,7 +243,7 @@ class PortalNcmClient implements NcmClient
     private function tableWithHeaders(string $html, array $needles): ?array
     {
         $prev = libxml_use_internal_errors(true);
-        $doc = new \DOMDocument();
+        $doc = new \DOMDocument;
         $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
         libxml_clear_errors();
         libxml_use_internal_errors($prev);
@@ -426,7 +429,7 @@ class PortalNcmClient implements NcmClient
         $loginPath = '/'.ltrim($config->portal_login_path ?: self::DEFAULT_LOGIN, '/');
         $loginUrl = $base.$loginPath;
 
-        $jar = new CookieJar();
+        $jar = new CookieJar;
         $client = Http::connectTimeout(10)->timeout(60)
             ->withOptions(['cookies' => $jar])
             ->withHeaders(['User-Agent' => 'PackrsAccounting/1.0 (+ncm-backfill)']);
@@ -510,7 +513,7 @@ class PortalNcmClient implements NcmClient
     private function parseRows(string $html): ?array
     {
         $prev = libxml_use_internal_errors(true);
-        $doc = new \DOMDocument();
+        $doc = new \DOMDocument;
         $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
         libxml_clear_errors();
         libxml_use_internal_errors($prev);
@@ -589,6 +592,7 @@ class PortalNcmClient implements NcmClient
                 // Exact-ish match first so "Ref ID" doesn't claim the "ID" slot.
                 if ($text === $needle) {
                     $cols[$field] = $i;
+
                     continue 2;
                 }
             }

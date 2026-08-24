@@ -59,6 +59,7 @@ class LogisticsReportController extends Controller
                 $charges = $sum('commission') + $sum('inside_valley_charges')
                     + $sum('outside_valley_charges') + $sum('banking_charges')
                     + $sum('cancellation_charges') + $sum('additional_charges');
+
                 return [
                     'vendor_name' => $vendorName,
                     'entries' => (int) $rows->sum('entries'),

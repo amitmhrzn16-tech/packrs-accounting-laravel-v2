@@ -93,7 +93,7 @@ class DmsSyncService
                         'dms_date' => $r->date,
                         'dms_account' => $r->clientName,
                         'dms_category' => 'cod',
-                        'dms_particulars' => "{$r->packages} pkg · rider " . ($r->riderName ?? '—'),
+                        'dms_particulars' => "{$r->packages} pkg · rider ".($r->riderName ?? '—'),
                         'dms_amount' => $r->codAmount,
                         'dms_branch' => $r->branch ?? $config->branch_name ?? '',
                         'match_status' => $status,
@@ -148,6 +148,7 @@ class DmsSyncService
 
             if (! $staff) {
                 $statuses[$key] = 'unmatched';
+
                 continue;
             }
 
@@ -158,6 +159,7 @@ class DmsSyncService
 
             if (! $collection) {
                 $statuses[$key] = 'unmatched';
+
                 continue;
             }
 

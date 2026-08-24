@@ -46,6 +46,7 @@ class BillController extends Controller
         $bill = Bill::query()
             ->with('vendor', 'lines.taxRate', 'lines.expenseAccount:id,code,name_en', 'currency')
             ->findOrFail($billId);
+
         return response()->json($bill);
     }
 
@@ -83,6 +84,7 @@ class BillController extends Controller
         } catch (PostingException $e) {
             return response()->json(['error' => $e->getMessage()], 422);
         }
+
         return response()->json($bill->fresh(['lines']));
     }
 
@@ -98,6 +100,7 @@ class BillController extends Controller
         } catch (PostingException $e) {
             return response()->json(['error' => $e->getMessage()], 422);
         }
+
         return response()->json($bill->fresh());
     }
 
@@ -108,6 +111,7 @@ class BillController extends Controller
         }
         $data = $request->validate(['as_of' => ['nullable', 'date']]);
         $asOf = isset($data['as_of']) ? CarbonImmutable::parse($data['as_of']) : CarbonImmutable::now();
+
         return response()->json($this->aging->generate(app('currentCompany'), $asOf));
     }
 }

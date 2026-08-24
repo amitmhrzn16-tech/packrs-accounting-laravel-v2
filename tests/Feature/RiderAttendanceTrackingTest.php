@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Attendance;
 use App\Models\Company;
 use App\Models\CompanyModule;
 use App\Models\CompanyUser;
@@ -25,7 +26,9 @@ class RiderAttendanceTrackingTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private Staff $staff;
+
     private User $admin;
 
     protected function setUp(): void
@@ -132,7 +135,7 @@ class RiderAttendanceTrackingTest extends TestCase
         // Only the accurate fix is stored; the live marker stays on it, not the
         // noisy one.
         $this->assertDatabaseCount('rider_location_pings', 1);
-        $att = \App\Models\Attendance::where('staff_id', $this->staff->id)->firstOrFail();
+        $att = Attendance::where('staff_id', $this->staff->id)->firstOrFail();
         $this->assertEqualsWithDelta(27.7172, (float) $att->last_lat, 0.0001);
         $this->assertEqualsWithDelta(85.3240, (float) $att->last_lng, 0.0001);
     }
@@ -163,7 +166,7 @@ class RiderAttendanceTrackingTest extends TestCase
             'staff_id' => $this->staff->id,
             'status' => 'present',
         ]);
-        $att = \App\Models\Attendance::where('staff_id', $this->staff->id)->firstOrFail();
+        $att = Attendance::where('staff_id', $this->staff->id)->firstOrFail();
         $this->assertNotNull($att->checked_out_at);
         $this->assertNotNull($att->check_out);
 

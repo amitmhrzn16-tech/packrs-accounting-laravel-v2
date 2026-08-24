@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\PaymentMethodBalance;
 use App\Models\Transaction;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 class PaymentBalanceController extends Controller
 {
@@ -16,7 +15,7 @@ class PaymentBalanceController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -26,7 +25,7 @@ class PaymentBalanceController extends Controller
 
         $query = PaymentMethodBalance::where('company_id', $companyId);
 
-        if (!empty($validated['payment_method'])) {
+        if (! empty($validated['payment_method'])) {
             $query->where('payment_method', $validated['payment_method']);
         }
 
@@ -70,7 +69,7 @@ class PaymentBalanceController extends Controller
      */
     public function show(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -111,7 +110,7 @@ class PaymentBalanceController extends Controller
      */
     public function store(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -166,7 +165,7 @@ class PaymentBalanceController extends Controller
      */
     public function update(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -214,7 +213,7 @@ class PaymentBalanceController extends Controller
      */
     public function destroy(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 

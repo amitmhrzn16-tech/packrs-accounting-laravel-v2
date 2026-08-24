@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 class LoginAttemptService
 {
     public const MAX_FAILURES = 5;
+
     public const LOCKOUT_MINUTES = 15;
 
     public function recordSuccess(User $user, Request $request, bool $totpUsed = false): void

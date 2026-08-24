@@ -9,14 +9,21 @@ use Illuminate\Support\Facades\Log;
 class SlackNotifier
 {
     public const CHANNEL_ADVANCES = 'advances';
+
     public const CHANNEL_GENERAL = 'general';
 
     public const MODULE_TRANSACTIONS = 'transactions';
+
     public const MODULE_ADVANCES = 'advances';
+
     public const MODULE_SALARIES = 'salaries';
+
     public const MODULE_CONTRA = 'contra';
+
     public const MODULE_INTERCOMPANY = 'intercompany';
+
     public const MODULE_DAILY_CASH = 'daily_cash';
+
     public const MODULE_COD_CASHOUT = 'cod_cashout';
 
     public const MODULES = [
@@ -94,6 +101,7 @@ class SlackNotifier
         if (! is_array($modules)) {
             return true;
         }
+
         return (bool) ($modules[$module] ?? false);
     }
 
@@ -101,7 +109,9 @@ class SlackNotifier
     {
         $blocks = [];
         foreach ($fields as $label => $value) {
-            if ($value === null || $value === '') continue;
+            if ($value === null || $value === '') {
+                continue;
+            }
             $blocks[] = "*{$label}:* {$value}";
         }
 

@@ -80,7 +80,7 @@ class AttachmentLibraryController extends Controller
         // Collapse by content hash (a file with no hash stands alone).
         $groups = [];
         foreach ($attachments as $a) {
-            $key = $a->content_hash ?: 'id:' . $a->id;
+            $key = $a->content_hash ?: 'id:'.$a->id;
             if (! isset($groups[$key])) {
                 $groups[$key] = [
                     'representative' => $a,
@@ -89,7 +89,7 @@ class AttachmentLibraryController extends Controller
                 ];
             }
 
-            $linkKey = ($a->entity_type ?? '') . '|' . ($a->entity_id ?? $a->id);
+            $linkKey = ($a->entity_type ?? '').'|'.($a->entity_id ?? $a->id);
             if (isset($groups[$key]['seen'][$linkKey])) {
                 continue; // same file already linked to this exact record
             }
@@ -168,10 +168,10 @@ class AttachmentLibraryController extends Controller
             }
             $cols = ['id'];
             if ($map['amount'] && Schema::hasColumn($map['table'], $map['amount'])) {
-                $cols[] = $map['amount'] . ' as amount';
+                $cols[] = $map['amount'].' as amount';
             }
             if ($map['date'] && Schema::hasColumn($map['table'], $map['date'])) {
-                $cols[] = $map['date'] . ' as date';
+                $cols[] = $map['date'].' as date';
             }
 
             // Each candidate is selected under its own alias so the fallback
@@ -180,8 +180,8 @@ class AttachmentLibraryController extends Controller
             $particularCols = [];
             foreach ($map['particulars'] ?? [] as $i => $col) {
                 if (Schema::hasColumn($map['table'], $col)) {
-                    $alias = 'particulars_' . $i;
-                    $cols[] = $col . ' as ' . $alias;
+                    $alias = 'particulars_'.$i;
+                    $cols[] = $col.' as '.$alias;
                     $particularCols[] = $alias;
                 }
             }
@@ -219,7 +219,7 @@ class AttachmentLibraryController extends Controller
             }
 
             return mb_strlen($value) > self::PARTICULARS_MAX
-                ? mb_substr($value, 0, self::PARTICULARS_MAX - 1) . '…'
+                ? mb_substr($value, 0, self::PARTICULARS_MAX - 1).'…'
                 : $value;
         }
 

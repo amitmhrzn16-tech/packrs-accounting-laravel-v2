@@ -33,7 +33,7 @@ class CategoryController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -46,7 +46,7 @@ class CategoryController extends Controller
             ->withCount('transactions')
             ->whereNull('parent_id');
 
-        if (!empty($validated['type'])) {
+        if (! empty($validated['type'])) {
             $query->where('type', $validated['type']);
         }
 
@@ -62,7 +62,7 @@ class CategoryController extends Controller
      */
     public function meta(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -82,7 +82,7 @@ class CategoryController extends Controller
      */
     public function store(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -93,12 +93,12 @@ class CategoryController extends Controller
         ]);
 
         // Verify parent_id belongs to the same company if provided
-        if (!empty($validated['parent_id'])) {
+        if (! empty($validated['parent_id'])) {
             $parentExists = Category::where('id', $validated['parent_id'])
                 ->where('company_id', $companyId)
                 ->exists();
 
-            if (!$parentExists) {
+            if (! $parentExists) {
                 return response()->json([
                     'message' => 'Parent category not found in this company',
                 ], 422);
@@ -118,7 +118,7 @@ class CategoryController extends Controller
      */
     public function show(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -134,7 +134,7 @@ class CategoryController extends Controller
      */
     public function update(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -148,13 +148,13 @@ class CategoryController extends Controller
         ]);
 
         // Verify parent_id belongs to the same company if provided
-        if (isset($validated['parent_id']) && !empty($validated['parent_id'])) {
+        if (isset($validated['parent_id']) && ! empty($validated['parent_id'])) {
             $parentExists = Category::where('id', $validated['parent_id'])
                 ->where('company_id', $companyId)
                 ->where('id', '!=', $id) // Prevent self-reference
                 ->exists();
 
-            if (!$parentExists) {
+            if (! $parentExists) {
                 return response()->json([
                     'message' => 'Parent category not found in this company',
                 ], 422);
@@ -172,7 +172,7 @@ class CategoryController extends Controller
      */
     public function destroy(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 

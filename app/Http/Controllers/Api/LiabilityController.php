@@ -151,7 +151,7 @@ class LiabilityController extends Controller
         }
 
         $data = $request->validate([
-            'paid_amount' => 'required|numeric|min:0.01|max:' . $outstanding,
+            'paid_amount' => 'required|numeric|min:0.01|max:'.$outstanding,
             'paid_date' => 'required|date_format:Y-m-d',
             'paid_payment_method' => 'nullable|string|max:100',
         ]);

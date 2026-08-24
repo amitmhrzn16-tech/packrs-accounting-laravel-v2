@@ -156,7 +156,7 @@ class CreditorController extends Controller
                 'company_id' => $companyId,
                 'type' => 'income',
                 'amount' => (float) $validated['collected_amount'],
-                'particulars' => 'Vendor charges collected — ' . ($entry->vendor->name ?? 'vendor'),
+                'particulars' => 'Vendor charges collected — '.($entry->vendor->name ?? 'vendor'),
                 'date' => $validated['collected_date'],
                 'payment_method' => $validated['collected_payment_method'],
                 'source' => 'creditor_entry',
@@ -181,6 +181,7 @@ class CreditorController extends Controller
         }
 
         $entry->update(['status' => 'cancelled']);
+
         return response()->json($entry->fresh(['vendor:id,name', 'creator:id,name']));
     }
 
@@ -252,6 +253,7 @@ class CreditorController extends Controller
                     + (float) ($r->banking_charges ?? 0)
                     + (float) ($r->cancellation_charges ?? 0)
                     + (float) ($r->additional_charges ?? 0);
+
                 return [
                     'cashout_id' => $r->id,
                     'vendor_name' => $r->vendor_name,

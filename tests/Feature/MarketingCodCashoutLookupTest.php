@@ -25,6 +25,7 @@ class MarketingCodCashoutLookupTest extends TestCase
     use RefreshDatabase;
 
     private Company $company;
+
     private User $user;
 
     protected function setUp(): void
@@ -83,7 +84,7 @@ class MarketingCodCashoutLookupTest extends TestCase
     private function get_(string $query)
     {
         return $this->withHeader('Authorization', 'Bearer mkt-test-token')
-            ->getJson('/api/marketing/cod-cashouts?' . $query);
+            ->getJson('/api/marketing/cod-cashouts?'.$query);
     }
 
     public function test_rejects_missing_token(): void
@@ -111,7 +112,7 @@ class MarketingCodCashoutLookupTest extends TestCase
     {
         $this->makeVendor('Acme Vendor', '9800000000');
 
-        $this->get_('vendor_name=' . urlencode('Acme Vendor') . '&phone=9811111111')
+        $this->get_('vendor_name='.urlencode('Acme Vendor').'&phone=9811111111')
             ->assertStatus(404)
             ->assertJsonPath('vendor', null);
     }
@@ -127,7 +128,7 @@ class MarketingCodCashoutLookupTest extends TestCase
         $this->makeVendor('Other Vendor', '9822222222');
         $this->makeCashout('Other Vendor', 'COD-X');
 
-        $res = $this->get_('vendor_name=' . urlencode('acme vendor') . '&phone=9800000000')
+        $res = $this->get_('vendor_name='.urlencode('acme vendor').'&phone=9800000000')
             ->assertOk()
             ->assertJsonPath('vendor.name', 'Acme Vendor')
             ->assertJsonPath('vendor.phone', '9800000000');
@@ -151,7 +152,7 @@ class MarketingCodCashoutLookupTest extends TestCase
             'citizenship_number' => 'CTZ-001',
         ]);
 
-        $res = $this->get_('vendor_name=' . urlencode('Acme Vendor') . '&phone=9800000000')
+        $res = $this->get_('vendor_name='.urlencode('Acme Vendor').'&phone=9800000000')
             ->assertOk()
             ->assertJsonPath('vendor.contact_person', 'Sita Rai')
             ->assertJsonPath('vendor.email', 'ops@acme.test')
@@ -174,7 +175,7 @@ class MarketingCodCashoutLookupTest extends TestCase
         $pending = $this->makeCashout('Acme Vendor', 'COD-PENDING');
         $pending->update(['status' => 'pending']);
 
-        $res = $this->get_('vendor_name=' . urlencode('Acme Vendor') . '&phone=9800000000&status=pending')
+        $res = $this->get_('vendor_name='.urlencode('Acme Vendor').'&phone=9800000000&status=pending')
             ->assertOk();
 
         $refs = collect($res->json('cashouts.data'))->pluck('reference_no')->all();

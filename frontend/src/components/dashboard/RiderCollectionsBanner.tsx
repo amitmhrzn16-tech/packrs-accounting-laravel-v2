@@ -17,7 +17,6 @@ import {
 } from '@/components/ui/dialog';
 import AttachmentsList from '@/components/AttachmentsList';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
-import { useCanApprove } from '@/contexts/AuthContext';
 
 interface Collection {
   id: string;
@@ -95,7 +94,9 @@ function reconcile(f: EditForm) {
 
 export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
   const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
-  const roleCanApprove = useCanApprove();
+  // Same rule as everywhere else: approval is a question about this company.
+  const { canApproveHere } = useCompanyFeatures(companyId);
+  const roleCanApprove = canApproveHere();
   const canView = can('daily_cash', 'view');
   const canEdit = can('daily_cash', 'edit');
   const canApprove = roleCanApprove && can('daily_cash', 'approve');

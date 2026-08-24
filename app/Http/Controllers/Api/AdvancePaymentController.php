@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AdvancePayment;
 use App\Models\AdvanceRecovery;
-use App\Models\Staff;
+use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
 
@@ -18,7 +18,7 @@ class AdvancePaymentController extends Controller
      */
     public function index(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -39,15 +39,15 @@ class AdvancePaymentController extends Controller
             });
         }
 
-        if (!empty($validated['staff_id'])) {
+        if (! empty($validated['staff_id'])) {
             $query->where('staff_id', $validated['staff_id']);
         }
 
-        if (!empty($validated['status'])) {
+        if (! empty($validated['status'])) {
             $query->where('status', $validated['status']);
         }
 
-        if (!empty($validated['search'])) {
+        if (! empty($validated['search'])) {
             $search = $validated['search'];
             $query->whereHas('staff', function ($q) use ($search) {
                 $q->where('name', 'like', "%{$search}%");
@@ -66,7 +66,7 @@ class AdvancePaymentController extends Controller
      */
     public function store(Request $request, $companyId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -96,7 +96,7 @@ class AdvancePaymentController extends Controller
         $overCap = $projected > self::OUTSTANDING_CAP_PER_STAFF;
 
         if ($overCap) {
-            if (!$overrideRequested || !$request->user()->canApproveAdvances($companyId)) {
+            if (! $overrideRequested || ! $request->user()->canApproveAdvances($companyId)) {
                 return response()->json([
                     'message' => sprintf(
                         'Outstanding advance for this staff would reach %s, which exceeds the %s limit. Admin approval is required.',
@@ -120,7 +120,7 @@ class AdvancePaymentController extends Controller
             $validated['approved_at'] = now();
         }
 
-        app(\App\Services\PaymentBalanceService::class)
+        app(PaymentBalanceService::class)
             ->assertSufficient($companyId, $validated['payment_method'] ?? null, (float) $validated['amount']);
 
         $advance = AdvancePayment::create($validated);
@@ -150,7 +150,7 @@ class AdvancePaymentController extends Controller
      */
     public function show(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -166,7 +166,7 @@ class AdvancePaymentController extends Controller
      */
     public function recover(Request $request, $companyId, $advanceId)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -219,10 +219,10 @@ class AdvancePaymentController extends Controller
 
     public function approve(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApproveAdvances($companyId)) {
+        if (! $request->user()->canApproveAdvances($companyId)) {
             return response()->json(['message' => 'Only company admins can approve advances'], 403);
         }
         $advance = AdvancePayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
@@ -237,15 +237,16 @@ class AdvancePaymentController extends Controller
             'Amount' => number_format((float) $advance->amount, 2),
             'Approved by' => $request->user()->name ?? $request->user()->email,
         ], '#22c55e');
+
         return response()->json($advance->fresh());
     }
 
     public function reject(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApproveAdvances($companyId)) {
+        if (! $request->user()->canApproveAdvances($companyId)) {
             return response()->json(['message' => 'Only company admins can reject advances'], 403);
         }
         $advance = AdvancePayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
@@ -260,6 +261,7 @@ class AdvancePaymentController extends Controller
             'Amount' => number_format((float) $advance->amount, 2),
             'Rejected by' => $request->user()->name ?? $request->user()->email,
         ], '#ef4444');
+
         return response()->json($advance->fresh());
     }
 
@@ -268,7 +270,7 @@ class AdvancePaymentController extends Controller
      */
     public function update(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -299,7 +301,7 @@ class AdvancePaymentController extends Controller
      */
     public function destroy(Request $request, $companyId, $id)
     {
-        if (!$request->user()->hasCompanyAccess($companyId)) {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 

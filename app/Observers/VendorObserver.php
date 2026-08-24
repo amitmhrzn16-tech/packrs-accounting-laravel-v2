@@ -18,9 +18,7 @@ use App\Services\MarketingClientSync;
  */
 class VendorObserver
 {
-    public function __construct(private readonly MarketingClientSync $sync)
-    {
-    }
+    public function __construct(private readonly MarketingClientSync $sync) {}
 
     public function created(Vendor $vendor): void
     {

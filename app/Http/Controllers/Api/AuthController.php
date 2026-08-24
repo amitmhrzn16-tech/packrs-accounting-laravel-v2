@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Laravel\Sanctum\PersonalAccessToken;
 use PragmaRX\Google2FA\Google2FA;
 
 class AuthController extends Controller
@@ -131,7 +132,7 @@ class AuthController extends Controller
         // can't be replayed. (Cookie clients carry a TransientToken, which has
         // no DB row to delete.)
         $token = $request->user()?->currentAccessToken();
-        if ($token instanceof \Laravel\Sanctum\PersonalAccessToken) {
+        if ($token instanceof PersonalAccessToken) {
             $token->delete();
         }
 
@@ -162,7 +163,7 @@ class AuthController extends Controller
                 'expires_at' => now()->addHour(),
             ]);
 
-            $resetUrl = rtrim(config('app.frontend_url', ''), '/') . '/reset-password?token=' . $token;
+            $resetUrl = rtrim(config('app.frontend_url', ''), '/').'/reset-password?token='.$token;
             Mail::raw("Reset your password: {$resetUrl}", function ($message) use ($user) {
                 $message->to($user->email)->subject('Password Reset - Packrs Accounting');
             });
