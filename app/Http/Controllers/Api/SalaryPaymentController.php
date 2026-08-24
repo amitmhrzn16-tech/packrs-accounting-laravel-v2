@@ -334,7 +334,7 @@ class SalaryPaymentController extends Controller
         if (!$request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove()) {
+        if (!$request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
         $entry = SalaryPayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
@@ -354,7 +354,7 @@ class SalaryPaymentController extends Controller
         if (!$request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (!$request->user()->canApprove()) {
+        if (!$request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
         }
         $entry = SalaryPayment::where('company_id', $companyId)->with('staff')->findOrFail($id);

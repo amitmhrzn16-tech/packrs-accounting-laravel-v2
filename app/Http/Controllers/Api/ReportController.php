@@ -25,6 +25,52 @@ class ReportController extends Controller
      *
      * Optional `period` param (daily|weekly|monthly) returns a grouped time-series.
      */
+    /**
+     * What is owed, in both directions, as of now.
+     *
+     * Beside the profit, never inside it. Neither figure is a profit or a loss:
+     * a receivable is revenue somebody has already recognised and not yet been
+     * paid for, and a loan's principal is not an expense — only its interest
+     * is. Folding either into the bottom line would misstate it, and by the
+     * principal a loan is usually the largest number in the system.
+     *
+     * They belong on the page because "we made 29,105 this period" and "we owe
+     * 400,000" are read together or not at all — the profit alone has talked
+     * businesses into spending money they did not have.
+     *
+     * Deliberately not date-filtered: an outstanding balance is a position at a
+     * moment, not a total over a period, and trimming it to the report's dates
+     * would show a debt shrinking every time somebody narrowed the range.
+     *
+     * @return array<string, mixed>
+     */
+    private function outstandingPosition(string $companyId): array
+    {
+        $creditors = \App\Models\CreditorEntry::where('company_id', $companyId)
+            ->where('status', 'outstanding')
+            ->get();
+
+        $payables = \App\Models\LiabilityEntry::where('company_id', $companyId)
+            ->where('status', 'outstanding')
+            ->get();
+
+        return [
+            'receivable' => [
+                'entries' => $creditors->count(),
+                // Charges due less any COD still held for them — the model's own
+                // netting, because a gross figure overstates what will arrive.
+                'amount' => round((float) $creditors->sum(fn ($c) => $c->totalToCollect()), 2),
+            ],
+            'payable' => [
+                'entries' => $payables->count(),
+                'amount' => round(
+                    (float) $payables->sum(fn ($l) => (float) $l->amount - (float) $l->paid_amount),
+                    2,
+                ),
+            ],
+        ];
+    }
+
     public function profitLoss(Request $request, $companyId)
     {
         if (!$request->user()->hasCompanyAccess($companyId)) {
@@ -129,6 +175,7 @@ class ReportController extends Controller
             // Says plainly why a vendor's report has no COD charge line, rather
             // than leaving a zero somebody has to interpret.
             'perspective' => $isVendor ? 'vendor' : 'courier',
+            'position' => $this->outstandingPosition($companyId),
             'expense' => [
                 'transactions' => $expenseTxn,
                 'total' => $totalExpense,
