@@ -13,6 +13,7 @@ import {
 import { TrendingUp, TrendingDown, Wallet, Truck, Banknote, HandCoins } from 'lucide-react';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { FiscalYearSelect } from '@/components/dashboard/FiscalYearSelect';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -151,6 +152,18 @@ export default function ProfitLossPage() {
             <Button size="sm" variant="outline" onClick={() => applyPreset('month')}>This Month</Button>
             <Button size="sm" variant="outline" onClick={() => applyPreset('30d')}>Last 30 Days</Button>
             <Button size="sm" variant="outline" onClick={() => applyPreset('90d')}>Last 90 Days</Button>
+            {/* The presets are all rolling windows. A P&L is read against the
+                year it will be filed for, which here is Shrawan–Ashad, and
+                that was the one range the page could not express. */}
+            <FiscalYearSelect
+              startDate={start}
+              endDate={end}
+              onSelect={(s, e) => {
+                if (!s || !e) return;
+                setStart(s);
+                setEnd(e);
+              }}
+            />
           </div>
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="space-y-1">

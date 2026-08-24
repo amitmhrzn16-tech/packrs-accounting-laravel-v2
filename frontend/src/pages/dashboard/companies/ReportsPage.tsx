@@ -27,6 +27,7 @@ import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { FiscalYearSelect } from '@/components/dashboard/FiscalYearSelect';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -311,6 +312,17 @@ export default function ReportsPage() {
                 {q.label}
               </Button>
             ))}
+            {/* The quick ranges are calendar months and rolling windows. The
+                year this report is read against is Shrawan–Ashad. */}
+            <FiscalYearSelect
+              startDate={startDate}
+              endDate={endDate}
+              onSelect={(s, e) => {
+                if (!s || !e) return;
+                setStartDate(s);
+                setEndDate(e);
+              }}
+            />
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="space-y-2">
