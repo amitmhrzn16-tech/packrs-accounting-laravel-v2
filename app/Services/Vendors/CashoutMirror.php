@@ -149,76 +149,29 @@ class CashoutMirror
             return $existing;
         }
 
-        // ─── WHAT THE VENDOR ACTUALLY EARNED ────────────────────────────────
-        // A single net figure hides the two facts the vendor's books need: the
-        // COD is their sales income, and the courier's charges are their cost
-        // of getting the goods there. Netting them states revenue at what was
-        // left after somebody else's fee.
+        // ─── NO COURIER CHARGES ON THE VENDOR'S BOOKS ───────────────────────
+        // This used to post two entries: the gross collection as income and
+        // each courier charge as an expense. It netted to the right profit, but
+        // it filled a shop's income and expense with figures nobody at that
+        // shop entered, from a document they cannot edit — and their P&L then
+        // read as a report on the courier's fees rather than on their trade.
         //
-        // So where the collection is known it lands as two entries — gross in,
-        // whatever the courier kept out — which nets to the same money and
-        // reads as a real P&L.
-        //
-        // ─── WHEN THE CHARGES AREN'T ITEMISED ───────────────────────────────
-        // Requiring the charge columns to add up exactly left out the shape
-        // most settlements actually take: a collection and a smaller payment,
-        // with nothing filled in between. 25,000 collected and 23,500 paid is
-        // 1,500 the courier kept, whether or not anybody typed it into a
-        // commission field — and from the vendor's side that is unambiguously
-        // money collected on their behalf that never arrived, which is a cost.
-        // Refusing to post it left them with one netted figure and no way to
-        // see what they were charged, which is the thing they asked to see.
-        //
-        // The label carries the difference: an itemised deduction is named as
-        // delivery charges, an unexplained one says so, so a short payment
-        // still reads as something to query rather than a fee they agreed to.
-        //
-        // A gap alongside charges that don't match it is the one case still
-        // refused — two contradictory accounts of the same money, where any
-        // split would state a number nobody claimed.
-        // ─── ONE RULE, EVERY SHAPE ──────────────────────────────────────────
-        // Earlier versions branched on whether the collection was recorded and
-        // whether the declared charges reconciled with it, and refused to split
-        // anything that did not. That refusal is what kept coming back as
-        // "the charges aren't showing": a settlement whose figures disagree is
-        // exactly the one a vendor most wants itemised, and refusing to post it
-        // hid the disagreement instead of surfacing it.
-        //
-        // So nothing is refused now. The gross is whatever is largest of the
-        // recorded collection and what the payment plus the declared charges
-        // implies — the two ways of knowing what was collected, taking the one
-        // that accounts for more money. Declared charges post as themselves;
-        // anything still missing between gross and the payment posts as an
-        // unitemised deduction, named so it reads as something to query.
-        //
-        // The invariant that matters holds in every case: income minus the
-        // charge legs equals what actually arrived.
-        $declared = $this->chargesOn($cashout);
-        $recorded = round((float) $cashout->collection_amount, 2);
-        $net = abs($amount);
-
-        $gross = round(max($recorded, $net + $declared), 2);
-        $unitemised = round($gross - $net - $declared, 2);
-
-        $charges = round($declared + max($unitemised, 0.0), 2);
-        $split = $charges > 0.01;
-
-        if ($split) {
-            $this->postExpense($company, $cashout, $config, $declared, max($unitemised, 0.0), $reference, $mode);
-        } else {
-            // A previous save may have split; don't leave the expense behind.
-            $this->withdrawChargeLegs($company->id, $reference);
-        }
+        // One entry now, for the money that actually arrived. Profit is
+        // unchanged — gross minus the fees IS the net — but every line in the
+        // shop's income and expense is once again something recorded on their
+        // own books. What the courier charged is on the mirrored cashout, which
+        // is where a vendor goes to query a deduction.
+        $this->withdrawChargeLegs($company->id, $reference);
 
         return Transaction::updateOrCreate(
             ['company_id' => $company->id, 'reference_no' => $reference],
             [
                 'type' => 'income',
-                'amount' => $split ? $gross : round(abs($amount), 2),
+                'amount' => round(abs($amount), 2),
                 // Where the vendor said this belongs. Null keeps the old
                 // behaviour for a portal that has not chosen yet.
                 'category_id' => $config?->cod_category_id,
-                'particulars' => ($split ? 'COD sales collected by courier' : 'COD received from courier')
+                'particulars' => 'COD received from courier'
                     ." · {$cashout->vendor_name}"
                     .($cashout->reference_no ? " · {$cashout->reference_no}" : ''),
                 'date' => $cashout->date,
@@ -427,23 +380,15 @@ class CashoutMirror
             return ['mirrored' => false, 'portal' => $portal, 'reason' => 'No amount was paid over.'];
         }
 
-        $declared = $this->chargesOn($cashout);
-        $gross = round((float) $cashout->collection_amount, 2);
-        $gap = round($gross - abs($amount), 2);
-
-        if ($gross > 0.01 && $declared > 0.01 && abs($gap - $declared) > 0.01) {
-            return [
-                'mirrored' => true,
-                'portal' => $portal,
-                'reason' => sprintf(
-                    'Posted as one net entry: %s collected less %s charges does not equal the %s paid, '
-                    .'so it cannot be split into income and expense.',
-                    number_format($gross, 2), number_format($declared, 2), number_format(abs($amount), 2),
-                ),
-            ];
-        }
-
-        return ['mirrored' => true, 'portal' => $portal, 'reason' => 'Posted.'];
+        return [
+            'mirrored' => true,
+            'portal' => $portal,
+            'reason' => sprintf(
+                'Posted as one entry for the %s that arrived. The courier\'s charges are on the '
+                .'mirrored cashout, not in the shop\'s income and expense.',
+                number_format(abs($amount), 2),
+            ),
+        ];
     }
 
     /**
@@ -464,139 +409,6 @@ class CashoutMirror
 
         // The pre-split shape, for books written before the legs existed.
         $this->withdrawTransaction($companyId, "{$reference}:charges");
-    }
-
-    /** Everything the courier kept out of the collection. */
-    private function chargesOn(CodCashout $cashout): float
-    {
-        return round(
-            (float) $cashout->commission
-            + (float) $cashout->inside_valley_charges
-            + (float) $cashout->outside_valley_charges
-            + (float) $cashout->banking_charges
-            + (float) $cashout->cancellation_charges
-            + (float) $cashout->additional_charges,
-            2,
-        );
-    }
-
-    /**
-     * The courier's charges, as the vendor's own cost lines.
-     *
-     * One entry per charge that is actually non-zero, each keyed on its own
-     * reference so it updates in place, and each in its own category so the
-     * P&L breaks the courier cost down instead of showing one opaque figure.
-     *
-     * When the charges were never itemised there is only the gap to post, and
-     * it says so — a short payment must still read as something to query rather
-     * than a fee the vendor agreed to.
-     *
-     * @return int legs written
-     */
-    private function postExpense(
-        Company $company,
-        CodCashout $cashout,
-        ?DmsSyncConfig $config,
-        float $declared,
-        float $unitemised,
-        string $reference,
-        string $mode,
-    ): int {
-        $status = $mode === self::MODE_AUTO_APPROVE ? 'approved' : 'pending';
-        $written = 0;
-
-        // The vendor's chosen account is the fallback, not the override.
-        //
-        // Sending every leg to it would collapse the breakdown back into one
-        // figure, which is the thing the split exists to prevent — a vendor
-        // cannot see they pay more in banking charges than commission if both
-        // land in "Courier charges". Each itemised kind gets its own category;
-        // the chosen account catches the unitemised case, where there is
-        // genuinely only one number to place.
-        $fallback = $config?->charge_category_id;
-
-        // Every declared charge as itself, plus whatever is left unaccounted
-        // for. Both kinds coexist: a settlement can declare a commission and
-        // still be short by an amount nobody has explained.
-        $legs = $this->itemisedLegs($cashout);
-        $legs['unitemised'] = ['Courier deduction (not itemised)', round($unitemised, 2)];
-
-        foreach ($legs as $suffix => [$label, $amount]) {
-            if ($amount < 0.01) {
-                $this->withdrawTransaction($company->id, "{$reference}:charges:{$suffix}");
-
-                continue;
-            }
-
-            $legReference = "{$reference}:charges:{$suffix}";
-            $existing = Transaction::where('company_id', $company->id)
-                ->where('reference_no', $legReference)
-                ->first();
-
-            // Same rule as the income beside it: once the vendor has approved
-            // it, the courier editing its own record must not rewrite it.
-            if ($existing && $existing->status === 'approved' && $mode !== self::MODE_AUTO_APPROVE) {
-                $written++;
-
-                continue;
-            }
-
-            Transaction::updateOrCreate(
-                ['company_id' => $company->id, 'reference_no' => $legReference],
-                [
-                    'type' => 'expense',
-                    'amount' => $amount,
-                    'category_id' => $suffix === 'unitemised'
-                        ? ($fallback ?: $this->chargeCategoryId($company, $label))
-                        : $this->chargeCategoryId($company, $label),
-                    'particulars' => "{$label} · {$cashout->vendor_name}"
-                        .($cashout->reference_no ? " · {$cashout->reference_no}" : ''),
-                    'date' => $cashout->date,
-                    'payment_method' => $cashout->payment_method ?: 'bank',
-                    'created_by_id' => $company->created_by_id,
-                    'source' => 'courier_cashout',
-                    'status' => $status,
-                ],
-            );
-
-            $written++;
-        }
-
-        // The lumped row predates the legs. Left behind it doubles the charge,
-        // which is exactly what a replay did the first time.
-        $this->withdrawTransaction($company->id, "{$reference}:charges");
-
-        return $written;
-    }
-
-    /**
-     * The non-zero charge columns, labelled.
-     *
-     * @return array<string, array{0: string, 1: float}> suffix => [label, amount]
-     */
-    private function itemisedLegs(CodCashout $cashout): array
-    {
-        $legs = [];
-
-        foreach (self::CHARGE_LINES as $column => [$label, $suffix]) {
-            $legs[$suffix] = [$label, round((float) $cashout->{$column}, 2)];
-        }
-
-        return $legs;
-    }
-
-    /**
-     * The vendor's own expense category for one kind of courier charge.
-     *
-     * Created on first use rather than seeded: a portal only needs the lines it
-     * is actually charged, and six empty categories on every new shop would be
-     * six things to tidy up.
-     */
-    private function chargeCategoryId(Company $company, string $name): ?string
-    {
-        return Category::withoutGlobalScopes()->firstOrCreate(
-            ['company_id' => $company->id, 'name' => $name, 'type' => 'expense'],
-        )->id;
     }
 
     /**

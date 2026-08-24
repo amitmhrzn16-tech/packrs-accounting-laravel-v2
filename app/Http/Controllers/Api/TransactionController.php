@@ -276,7 +276,13 @@ class TransactionController extends Controller
 
         // Per-type feature check, matching batchDelete: a user allowed to
         // approve income is not automatically allowed to approve expenses.
-        foreach (['income' => 'income', 'expense' => 'expense'] as $type => $feature) {
+        //
+        // The module is `expenses`, plural — `expense` is the transaction type,
+        // and no grant is ever written under that name. Asking for it meant the
+        // check could only ever fail, so bulk verify was refused for everyone
+        // whose access comes from grants rather than from being a super admin,
+        // while verifying the same rows one at a time worked.
+        foreach (['income' => 'income', 'expense' => 'expenses'] as $type => $feature) {
             $has = $transactions->contains(fn ($t) => $type === 'income' ? $t->type === 'income' : $t->type !== 'income');
             if ($has && ! $request->user()->hasFeatureAccess($companyId, $feature, 'approve')) {
                 return response()->json([

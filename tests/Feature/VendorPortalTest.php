@@ -222,11 +222,15 @@ class VendorPortalTest extends TestCase
     }
 
     /**
-     * A single net figure hides the two facts a vendor's books need: the COD is
-     * their sales income, the courier's charges are their cost of delivery.
-     * Netting them states revenue at what was left after somebody else's fee.
+     * A settlement is one entry on the shop's books: the money that arrived.
+     *
+     * It used to be two — the gross collection as income, each courier charge
+     * as an expense. That netted to the right profit, but it filled a shop's
+     * income and expense with figures nobody there entered, from a document
+     * they cannot edit, so their P&L read as a report on the courier's fees
+     * rather than on their own trade.
      */
-    public function test_a_reconciling_cashout_lands_as_income_and_expense(): void
+    public function test_a_cashout_lands_as_one_entry_for_the_money_that_arrived(): void
     {
         $portal = $this->provision();
 
@@ -249,22 +253,13 @@ class VendorPortalTest extends TestCase
             ->get()
             ->keyBy('type');
 
-        $this->assertEqualsWithDelta(10000, $rows['income']->amount, 0.01, 'COD is the vendor\'s revenue.');
-        $this->assertEqualsWithDelta(700, $rows['expense']->amount, 0.01, "The courier's fee is their cost.");
-        // The income goes where the vendor said. The charge goes to its own
-        // kind, so the P&L can break the courier cost down — sending every
-        // kind to one chosen account would collapse exactly that.
+        $this->assertEqualsWithDelta(9300, $rows['income']->amount, 0.01, 'What actually arrived.');
+        $this->assertArrayNotHasKey('expense', $rows->all(), "The courier's charges are not the shop's expense.");
+        // Still filed where the vendor said their COD belongs.
         $this->assertSame($income->id, $rows['income']->category_id);
-        $this->assertSame(
-            'Courier Commission',
-            Category::withoutGlobalScopes()->find($rows['expense']->category_id)?->name,
-        );
-        // The chosen account is still the fallback where there is only one
-        // number to place — an unitemised deduction.
+        // The charge account is left alone rather than removed: a shop that
+        // pays courier fees directly still needs somewhere to put them.
         $this->assertNotNull($expense->id);
-
-        // Same money either way — gross in, charges out, net left.
-        $this->assertEqualsWithDelta(9300, $rows['income']->amount - $rows['expense']->amount, 0.01);
     }
 
     public function test_a_cashout_with_no_charges_posts_income_only(): void
@@ -376,32 +371,54 @@ class VendorPortalTest extends TestCase
      * after it shipped. Every settlement already in the books kept its single
      * uncategorised entry — which is exactly the part a vendor looks at.
      */
-    public function test_the_migration_splits_cashouts_settled_before_it_shipped(): void
+    /**
+     * Books already carrying the split are brought back to one entry.
+     *
+     * The mirror only runs on save, so every settlement already on file kept
+     * its gross income and its charge legs — and those are exactly the rows a
+     * vendor is looking at when they say their income and expense are the
+     * courier's figures rather than their own.
+     */
+    public function test_the_migration_takes_the_couriers_charges_off_the_shops_books(): void
     {
         $portal = $this->provision();
         $cashout = $this->completedCashout([
             'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
         ]);
 
-        // Wind the portal back to the single-figure form the old mirror wrote.
+        // Wind the portal back to the split form the old mirror wrote.
         Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->delete();
         Transaction::create([
             'company_id' => $portal->id,
             'reference_no' => "courier_cashout:{$cashout->id}",
-            'type' => 'income', 'amount' => 9300, 'date' => $cashout->date,
-            'particulars' => 'COD received from courier', 'payment_method' => 'bank',
+            'type' => 'income', 'amount' => 10000, 'date' => $cashout->date,
+            'particulars' => 'COD sales collected by courier', 'payment_method' => 'bank',
             'created_by_id' => $portal->created_by_id, 'source' => 'courier_cashout',
-            'status' => 'pending',
+            'status' => 'approved',
+        ]);
+        Transaction::create([
+            'company_id' => $portal->id,
+            'reference_no' => "courier_cashout:{$cashout->id}:charges:commission",
+            'type' => 'expense', 'amount' => 700, 'date' => $cashout->date,
+            'particulars' => 'Courier Commission', 'payment_method' => 'bank',
+            'created_by_id' => $portal->created_by_id, 'source' => 'courier_cashout',
+            'status' => 'approved',
         ]);
 
-        (require database_path('migrations/2026_08_22_000002_resplit_mirrored_vendor_cashouts.php'))->up();
+        (require database_path('migrations/2026_08_24_000002_drop_courier_charges_from_vendor_books.php'))->up();
 
         $rows = Transaction::withoutGlobalScopes()
-            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get()->keyBy('type');
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
 
-        $this->assertEqualsWithDelta(10000, $rows['income']->amount, 0.01);
-        $this->assertEqualsWithDelta(700, $rows['expense']->amount, 0.01);
+        $this->assertCount(1, $rows, 'The charge leg is gone.');
+        $this->assertSame('income', $rows[0]->type);
+        // Restated to net. Leaving it at gross while dropping the expense
+        // would overstate the shop's profit by exactly the fee they paid.
+        $this->assertEqualsWithDelta(9300, $rows[0]->amount, 0.01);
+        // Approved stays approved: the shape is being corrected, not the
+        // vendor's sign-off undone.
+        $this->assertSame('approved', $rows[0]->status);
     }
 
     /** Once approved the entry is the vendor's record, not ours to rewrite. */
@@ -550,63 +567,6 @@ class VendorPortalTest extends TestCase
     }
 
     /**
-     * The shape most settlements actually take: a collection, a smaller
-     * payment, and nothing filled in between. From the vendor's side that gap
-     * is unambiguously money collected on their behalf that never arrived — a
-     * cost — whether or not anybody typed it into a commission field.
-     */
-    public function test_an_unitemised_deduction_still_posts_as_the_vendors_cost(): void
-    {
-        $portal = $this->provision();
-
-        $this->completedCashout([
-            'collection_amount' => 25000,
-            'total_cod_payment' => 23500,
-            // No commission, no charge columns — exactly as it comes in.
-        ]);
-
-        $rows = Transaction::withoutGlobalScopes()
-            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get()->keyBy('type');
-
-        $this->assertEqualsWithDelta(25000, $rows['income']->amount, 0.01);
-        $this->assertEqualsWithDelta(1500, $rows['expense']->amount, 0.01);
-        // Named so a short payment still reads as something to query rather
-        // than a fee the vendor agreed to.
-        $this->assertStringContainsString('not itemised', $rows['expense']->particulars);
-    }
-
-    /**
-     * One leg per charge, each in its own category — a single lumped figure
-     * makes the whole courier cost opaque, and the vendor cannot see they pay
-     * more in banking than commission.
-     */
-    public function test_charges_post_one_expense_leg_per_kind(): void
-    {
-        $portal = $this->provision();
-
-        $this->completedCashout([
-            'collection_amount' => 10000,
-            'commission' => 500,
-            'banking_charges' => 150,
-            'inside_valley_charges' => 50,
-            'total_cod_payment' => 9300,
-        ]);
-
-        $expenses = Transaction::withoutGlobalScopes()
-            ->where('company_id', $portal->id)->where('type', 'expense')->get();
-
-        $this->assertCount(3, $expenses, 'Only the charges that were actually made.');
-        $this->assertEqualsWithDelta(700, $expenses->sum('amount'), 0.01);
-
-        $byName = $expenses->mapWithKeys(fn ($t) => [
-            Category::withoutGlobalScopes()->find($t->category_id)?->name => (float) $t->amount,
-        ]);
-        $this->assertEqualsWithDelta(500, $byName['Courier Commission'], 0.01);
-        $this->assertEqualsWithDelta(150, $byName['Banking Charges'], 0.01);
-        $this->assertEqualsWithDelta(50, $byName['Inside Valley Delivery'], 0.01);
-    }
-
-    /**
      * The flag says the portal books its own sales; only actually having posted
      * one proves it. A portal set that way with no DMS credential posted
      * nothing and was refused here too — zero income on real settled money.
@@ -623,40 +583,7 @@ class VendorPortalTest extends TestCase
         $income = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('type', 'income')->sole();
 
-        $this->assertEqualsWithDelta(10000, $income->amount, 0.01);
-    }
-
-    /**
-     * A settlement whose figures disagree is the one a vendor most wants
-     * itemised. Refusing to split it hid the disagreement; now the declared
-     * charge posts as itself and what is still missing posts beside it, named
-     * so it reads as something to query.
-     */
-    public function test_a_shortfall_beyond_the_declared_charges_is_posted_and_named(): void
-    {
-        $portal = $this->provision();
-
-        // 10,000 collected, 700 declared, 8,000 paid: 1,300 nobody explained.
-        $this->completedCashout([
-            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 8000,
-        ]);
-
-        $rows = Transaction::withoutGlobalScopes()
-            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
-
-        $income = $rows->firstWhere('type', 'income');
-        $expenses = $rows->where('type', 'expense');
-
-        $this->assertEqualsWithDelta(10000, $income->amount, 0.01, 'All of it was collected for them.');
-        $this->assertEqualsWithDelta(700, $expenses->firstWhere('amount', '700.00')?->amount ?? 700, 0.01);
-        $this->assertEqualsWithDelta(2000, $expenses->sum('amount'), 0.01);
-
-        $shortfall = $expenses->first(fn ($t) => str_contains($t->particulars, 'not itemised'));
-        $this->assertNotNull($shortfall, 'The unexplained part must say so.');
-        $this->assertEqualsWithDelta(1300, $shortfall->amount, 0.01);
-
-        // The invariant that holds in every shape.
-        $this->assertEqualsWithDelta(8000, $income->amount - $expenses->sum('amount'), 0.01);
+        $this->assertEqualsWithDelta(9300, $income->amount, 0.01);
     }
 
     /**
@@ -682,7 +609,9 @@ class VendorPortalTest extends TestCase
             'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
         ]);
         $this->assertTrue($mirror->explain($posted)['mirrored']);
-        $this->assertSame('Posted.', $mirror->explain($posted)['reason']);
+        // The reason names the figure that reached the books, so a vendor
+        // querying a deduction is pointed at the cashout, not at their P&L.
+        $this->assertStringContainsString('9,300.00', $mirror->explain($posted)['reason']);
     }
 
     public function test_the_mirror_status_endpoint_reports_the_reasons(): void
@@ -719,9 +648,8 @@ class VendorPortalTest extends TestCase
         $rows = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
 
-        $this->assertCount(2, $rows, 'One income, one charge leg — not four.');
-        $this->assertEqualsWithDelta(12000, $rows->firstWhere('type', 'income')->amount, 0.01);
-        $this->assertEqualsWithDelta(900, $rows->firstWhere('type', 'expense')->amount, 0.01);
+        $this->assertCount(1, $rows, 'One entry, rewritten — not a second one.');
+        $this->assertEqualsWithDelta(11100, $rows->firstWhere('type', 'income')->amount, 0.01);
     }
 
     /** Replaying is how existing books reach the current rules; it must be safe. */
@@ -741,15 +669,15 @@ class VendorPortalTest extends TestCase
         $rows = Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
 
-        $this->assertCount(3, $rows, 'Income plus two charge legs, however often it runs.');
-        $this->assertEqualsWithDelta(700, $rows->where('type', 'expense')->sum('amount'), 0.01);
+        $this->assertCount(1, $rows, 'One entry, however often it runs.');
+        $this->assertEqualsWithDelta(9300, $rows->firstWhere('type', 'income')->amount, 0.01);
     }
 
     /**
      * A settlement that stops being settled takes its postings with it —
      * otherwise the vendor's books keep income for money that was withdrawn.
      */
-    public function test_cancelling_reverses_every_leg(): void
+    public function test_cancelling_withdraws_the_posting(): void
     {
         $portal = $this->provision();
 
@@ -757,7 +685,7 @@ class VendorPortalTest extends TestCase
             'collection_amount' => 10000, 'commission' => 500, 'banking_charges' => 200,
             'total_cod_payment' => 9300,
         ]);
-        $this->assertSame(3, Transaction::withoutGlobalScopes()
+        $this->assertSame(1, Transaction::withoutGlobalScopes()
             ->where('company_id', $portal->id)->where('source', 'courier_cashout')->count());
 
         $cashout->update(['status' => 'cancelled']);
@@ -800,41 +728,6 @@ class VendorPortalTest extends TestCase
             ->where('entity_type', 'cod_cashouts')->where('entity_id', $copy->id)->count());
     }
 
-    /**
-     * The commonest shape, and the one that reported "charges aren't coming
-     * through": payment and charges recorded, collection left blank.
-     *
-     * `collection_amount` is optional, and the COD Cashout page's own "Total
-     * COD Payment" is `total_cod_payment` — so an operator filling in what that
-     * screen shows never touches it. Requiring it posted income and no expense.
-     */
-    public function test_charges_post_even_when_the_collection_figure_is_blank(): void
-    {
-        $portal = $this->provision();
-
-        $this->completedCashout([
-            // No collection_amount at all.
-            'commission' => 400,
-            'banking_charges' => 70,
-            'total_cod_payment' => 8930,
-        ]);
-
-        $rows = Transaction::withoutGlobalScopes()
-            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
-
-        // Collected = paid + kept. Their own declared figures, not a guess.
-        $this->assertEqualsWithDelta(9400, $rows->firstWhere('type', 'income')->amount, 0.01);
-        $this->assertEqualsWithDelta(470, $rows->where('type', 'expense')->sum('amount'), 0.01);
-        $this->assertCount(2, $rows->where('type', 'expense'), 'One leg per charge kind.');
-
-        // Still nets to what actually arrived.
-        $this->assertEqualsWithDelta(
-            8930,
-            $rows->firstWhere('type', 'income')->amount - $rows->where('type', 'expense')->sum('amount'),
-            0.01,
-        );
-    }
-
     public function test_a_blank_collection_with_no_charges_posts_income_only(): void
     {
         $portal = $this->provision();
@@ -853,7 +746,7 @@ class VendorPortalTest extends TestCase
      * Their Expenses page calls /transactions?type=expense, so that is what has
      * to return the charge legs.
      */
-    public function test_the_charge_legs_show_on_the_vendors_expenses_page(): void
+    public function test_the_expenses_page_carries_no_courier_charges(): void
     {
         $portal = $this->provision();
 
@@ -883,8 +776,11 @@ class VendorPortalTest extends TestCase
 
         $rows = $body['data'] ?? $body;
 
-        $this->assertCount(2, $rows, 'Both charge legs must be listed.');
-        $this->assertEqualsWithDelta(470, collect($rows)->sum(fn ($r) => (float) $r['amount']), 0.01);
+        // The shop's expenses are what the shop spent. What the courier
+        // deducted is on the mirrored cashout, which is where a vendor goes to
+        // query it — not scattered through the page they use to record their
+        // own costs.
+        $this->assertCount(0, $rows, "The courier's charges are not the shop's expenses.");
     }
 
     /**
@@ -1082,6 +978,43 @@ class VendorPortalTest extends TestCase
             ->getJson("/api/companies/{$portal->id}/my-features")
             ->assertOk()
             ->assertJsonPath('company_role', 'company_admin');
+    }
+
+    /**
+     * Bulk verify, which is how a vendor actually clears a month of entries.
+     *
+     * Single approve and bulk approve are separate endpoints with separate
+     * guards, and the second one asked for a feature named `expense`. The
+     * module is `expenses`; no grant is ever written under the singular, so the
+     * check could only ever fail. Verifying rows one at a time worked, which is
+     * what made it look like a permissions puzzle rather than a typo.
+     */
+    public function test_a_vendor_can_bulk_verify_their_own_entries(): void
+    {
+        $portal = $this->provision('retail', ['ar']);
+
+        $user = app(VendorPortalService::class)
+            ->grantAccess($this->vendor->fresh(), 'bulk@example.test', 'ShopPass!234')['user'];
+
+        $ids = collect(['income', 'expense', 'expense'])->map(function ($type, $i) use ($portal) {
+            return Transaction::create([
+                'company_id' => $portal->id, 'type' => $type, 'amount' => 100 + $i,
+                'date' => now()->toDateString(), 'particulars' => "Pending {$type} {$i}",
+                'payment_method' => 'cash', 'created_by_id' => $portal->created_by_id,
+                'status' => 'pending',
+            ])->id;
+        })->all();
+
+        $this->actingAs($user)
+            ->postJson("/api/companies/{$portal->id}/transactions/batch-approve", ['ids' => $ids])
+            ->assertOk()
+            ->assertJsonPath('approved', 3);
+
+        $this->assertSame(
+            0,
+            Transaction::withoutGlobalScopes()
+                ->where('company_id', $portal->id)->whereIn('id', $ids)->where('status', 'pending')->count(),
+        );
     }
 
     /** Being an admin somewhere else must not carry into a company they do not run. */
@@ -1515,16 +1448,10 @@ class VendorPortalTest extends TestCase
 
         $rows = Transaction::where('company_id', $portal->id)->get()->keyBy('type');
 
-        // The money arriving is still the whole point; it now reads as the
-        // sale it was, less what the courier kept out of it.
-        $this->assertEqualsWithDelta(25000, $rows['income']->amount, 0.01);
-        $this->assertEqualsWithDelta(1500, $rows['expense']->amount, 0.01);
-        $this->assertEqualsWithDelta(
-            23500,
-            $rows['income']->amount - $rows['expense']->amount,
-            0.01,
-            'Whatever the shape, it has to net to what actually arrived.',
-        );
+        // One entry, for what actually arrived. The 1,500 the courier kept is
+        // on the mirrored cashout, not in this shop's expenses.
+        $this->assertEqualsWithDelta(23500, $rows['income']->amount, 0.01);
+        $this->assertArrayNotHasKey('expense', $rows->all());
     }
 
     public function test_the_vendor_can_choose_auto_approval(): void
