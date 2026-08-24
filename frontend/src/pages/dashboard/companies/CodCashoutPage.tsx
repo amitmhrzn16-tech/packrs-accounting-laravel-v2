@@ -767,8 +767,10 @@ export default function CodCashoutPage() {
           subtitle={cashoutPending > 0 ? `+ ${formatCurrency(cashoutPending)} pending` : undefined}
           icon={<Truck className="h-4 w-4 text-emerald-500" />}
         />
+        {/* The same figure, opposite sides of the trade: the courier earned
+            it, the shop paid it. */}
         <StatCard
-          title="Total Charges Earned"
+          title={isVendorPortal ? 'Total Charges Paid' : 'Total Charges Earned'}
           value={formatCurrency(earnedCharges)}
           icon={<Truck className="h-4 w-4 text-orange-500" />}
         />
@@ -805,7 +807,7 @@ export default function CodCashoutPage() {
                   courier earned them, the vendor paid them. Saying "earned…
                   income" on a shop's screen contradicts its own P&L. */}
               {isVendorPortal
-                ? 'Charges the courier kept (an expense in your P&L)'
+                ? 'Charges the courier kept out of your collections'
                 : 'Earned charges (counted as income in P&L)'}
             </span>
             <span className="text-base font-bold text-emerald-700">
