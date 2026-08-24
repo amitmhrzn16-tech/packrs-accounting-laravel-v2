@@ -133,6 +133,29 @@ interface PaymentCalendar {
  */
 const ASK_SERVER = '';
 
+/**
+ * Where a cashout has got to.
+ *
+ * The list showed the money and the method but never the state, so a settlement
+ * waiting to be approved looked exactly like one already paid — and Approve and
+ * Reject live inside a row's actions, which nobody opens on a row that looks
+ * finished.
+ */
+function StatusBadge({ status }: { status?: string }) {
+  const s = (status ?? 'pending').toLowerCase();
+  const done = s === 'approved' || s === 'completed' || s === 'paid';
+  const refused = s === 'rejected' || s === 'cancelled';
+
+  return (
+    <Badge
+      variant={done ? 'default' : refused ? 'destructive' : 'secondary'}
+      className="capitalize"
+    >
+      {refused ? 'rejected' : s}
+    </Badge>
+  );
+}
+
 export default function CodCashoutPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { labelFor: pmLabel } = usePaymentMethods(companyId);
@@ -970,6 +993,7 @@ export default function CodCashoutPage() {
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Charges</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net Cashout</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Method</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Actions</th>
                   </tr>
                 </thead>
@@ -995,6 +1019,9 @@ export default function CodCashoutPage() {
                           <Badge variant="outline" className="capitalize">
                             {pmLabel(c.payment_method)}
                           </Badge>
+                        </td>
+                        <td className="py-3 px-3">
+                          <StatusBadge status={c.status} />
                         </td>
                         <td className="py-3 px-3 text-right">
                           <div className="flex justify-end items-center gap-1">
@@ -1103,6 +1130,7 @@ export default function CodCashoutPage() {
                           {pmLabel(c.payment_method)}
                         </Badge>
                       </span>
+                      <StatusBadge status={c.status} />
                     </div>
                     <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
                       <EntryActionsSheet
