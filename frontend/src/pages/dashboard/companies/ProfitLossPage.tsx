@@ -340,7 +340,13 @@ export default function ProfitLossPage() {
                 <Tooltip formatter={(v) => formatCurrency(Number(v))} />
                 <Legend />
                 <Bar dataKey="income" name="Income" stackId="in" fill="hsl(152 76% 36%)" />
-                <Bar dataKey="cod_income" name="COD charges" stackId="in" fill="hsl(152 50% 55%)" />
+                {/* A shop earns nothing from the courier's charges, so the bar
+                    is always empty on their books — but the legend still named
+                    it, which reads as a figure they should be seeing and are
+                    not. The summary above already leaves it out. */}
+                {!isVendor && (
+                  <Bar dataKey="cod_income" name="COD charges" stackId="in" fill="hsl(152 50% 55%)" />
+                )}
                 <Bar dataKey="expense" name="Expenses" fill="hsl(0 84% 60%)" />
                 <Bar dataKey="advances" name="Advances" fill="hsl(38 92% 50%)" />
                 <Bar dataKey="net" name="Net" fill="hsl(221 83% 53%)" />
