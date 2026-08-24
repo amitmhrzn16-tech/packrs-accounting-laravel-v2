@@ -158,14 +158,29 @@ class PaymentBalanceService
             }
         }
 
+        // A cancelled advance was never handed over, so the cash never left
+        // this bucket. Subtracting it anyway made the balance read low by the
+        // amount of every advance anyone had ever cancelled, and the shortfall
+        // only ever surfaced as a cashout being refused.
+        //
+        // `pending` and `partial` DO come out: on an advance those mean the
+        // money is with the staff member and not yet recovered. Recovery comes
+        // back implicitly — it is deducted from the salary paid later — so
+        // there is nothing to add back here.
         $advances = (float) DB::table('advance_payments')
             ->where('company_id', $companyId)
             ->where('payment_method', $methodKey)
+            ->where('status', '!=', 'cancelled')
             ->sum('amount');
 
+        // Only a salary actually paid has left the bucket. A `pending` run is
+        // a figure someone has drafted and a `cancelled` one never happened;
+        // counting either spent money that is still there. This is the same
+        // rule the P&L already applies to salaries.
         $salary = (float) DB::table('salary_payments')
             ->where('company_id', $companyId)
             ->where('payment_method', $methodKey)
+            ->where('status', 'paid')
             ->sum('net_amount');
 
         // Contra entries move money between method buckets — outflow on the
@@ -206,6 +221,25 @@ class PaymentBalanceService
             'approved_balance' => round($approved, 2),
             'pending_out' => round($codPending, 2),
             'available' => round($approved, 2),
+            // Every figure that made the total, so a balance somebody disputes
+            // can be checked line by line instead of argued about. A refusal
+            // that only says "insufficient" leaves the person holding the cash
+            // with no way to find which number is wrong.
+            'components' => [
+                'opening_balance' => round((float) $pm->opening_balance, 2),
+                'income' => round($income, 2),
+                'cod_collection' => round($codCollection, 2),
+                'daily_cash_in' => round($dailyCashIn, 2),
+                'contra_in' => round($contraIn, 2),
+                'loans_received' => round($loanIn, 2),
+                'expense' => round(-$expense, 2),
+                'daily_cash_out' => round(-$dailyCashOut, 2),
+                'cashouts_paid' => round(-$codCompleted, 2),
+                'advances' => round(-$advances, 2),
+                'salaries_paid' => round(-$salary, 2),
+                'contra_out' => round(-$contraOut, 2),
+                'loan_repayments' => round(-$liabilityRepaid, 2),
+            ],
         ];
     }
 
@@ -293,13 +327,26 @@ class PaymentBalanceService
         }
 
         if ($amount > $b['available'] + 0.001) {
-            $msg = "Insufficient balance. Available: {$b['available']}, required: {$amount}.";
+            // Name the method and show the working. The old message gave two
+            // numbers and no way to tell which of a dozen inputs produced the
+            // smaller one, so a balance that looked wrong stayed wrong.
+            $workings = collect($b['components'])
+                ->filter(fn ($v) => abs($v) > 0.001)
+                ->map(fn ($v, $k) => str_replace('_', ' ', $k).' '.number_format($v, 2))
+                ->implode(', ');
+
+            $msg = 'Insufficient balance in '.$methodKey.'. Available: '
+                .number_format($b['available'], 2).', required: '.number_format($amount, 2).'.'
+                .($workings !== '' ? ' Made up of: '.$workings.'.' : '');
+
             abort(
                 response()->json([
                     'message' => $msg,
+                    'payment_method' => $methodKey,
                     'balance' => $b['available'],
                     'approved_balance' => $b['approved_balance'],
                     'pending_out' => $b['pending_out'],
+                    'components' => $b['components'],
                     'required' => $amount,
                 ], 422)
             );
