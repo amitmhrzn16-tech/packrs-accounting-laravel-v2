@@ -136,6 +136,25 @@ const ASK_SERVER = '';
 export default function CodCashoutPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { labelFor: pmLabel } = usePaymentMethods(companyId);
+
+  // What each method actually holds. The save is refused when a payout
+  // exceeds it, and until now that was the first anyone heard of a shortfall —
+  // after filling the whole form. Showing it next to the method turns a
+  // rejection into a choice made before typing the amount.
+  const [methodBalances, setMethodBalances] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!companyId) return;
+    api
+      .get(`/companies/${companyId}/payment-methods/balances`)
+      .then((res) => {
+        const rows = Array.isArray(res.data) ? res.data : (res.data?.data ?? []);
+        const map: Record<string, number> = {};
+        for (const r of rows) map[String(r.key)] = Number(r.balance ?? r.available ?? 0);
+        setMethodBalances(map);
+      })
+      .catch(() => setMethodBalances({}));
+  }, [companyId]);
+
   const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
   const [cashouts, setCashouts] = useState<CodCashout[]>([]);
   const [calendarDate, setCalendarDate] = useState<string>(ASK_SERVER);
@@ -374,6 +393,18 @@ export default function CodCashoutPage() {
     num(form.cancellation_charges) +
     num(form.additional_charges);
   const netCashout = num(form.total_cod_payment) - totalCharges;
+  const balanceNote = (methodKey: string, needed: number) => {
+    const have = methodBalances[methodKey];
+    if (have === undefined) return null;
+    const short = needed > have + 0.001;
+    return (
+      <p className={short ? 'text-xs font-medium text-red-600' : 'text-xs text-muted-foreground'}>
+        {pmLabel(methodKey)} holds {formatCurrency(have)}
+        {short ? ` — ${formatCurrency(needed - have)} short of this payout` : ''}
+      </p>
+    );
+  };
+
   const allocated = form.payment_lines.reduce((s, l) => s + num(l.amount), 0);
   const allocationRemaining = netCashout - allocated;
   const allocationOk = Math.abs(allocationRemaining) < 0.01;
@@ -1317,11 +1348,14 @@ export default function CodCashoutPage() {
               </div>
 
               {!splitMode ? (
-                <PaymentMethodSelect
-                  companyId={companyId}
-                  value={form.payment_method}
-                  onChange={(v) => setForm({ ...form, payment_method: v })}
-                />
+                <>
+                  <PaymentMethodSelect
+                    companyId={companyId}
+                    value={form.payment_method}
+                    onChange={(v) => setForm({ ...form, payment_method: v })}
+                  />
+                  {balanceNote(form.payment_method, netCashout)}
+                </>
               ) : (
                 <div className="space-y-2 rounded-md border p-3">
                   {form.payment_lines.map((line, i) => (
@@ -1332,6 +1366,7 @@ export default function CodCashoutPage() {
                           value={line.payment_method}
                           onChange={(v) => updateLine(i, 'payment_method', v)}
                         />
+                        {balanceNote(line.payment_method, num(line.amount))}
                       </div>
                       <Input
                         type="number"

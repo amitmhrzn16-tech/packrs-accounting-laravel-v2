@@ -2,17 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Models\AdvancePayment;
 use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\DailyCashPayment;
 use App\Models\PaymentMethod;
+use App\Models\SalaryPayment;
 use App\Models\Staff;
 use App\Models\User;
 use App\Services\PaymentBalanceService;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -259,5 +262,85 @@ class PaymentBalanceServiceTest extends TestCase
 
         $b = $this->service->breakdownFor($this->company->id, 'cash');
         $this->assertEqualsWithDelta(110_000, $b['approved_balance'], 0.01);
+    }
+
+    /**
+     * Money that never left must not be treated as spent.
+     *
+     * Both sums ran without a status filter, so a cancelled advance and a
+     * salary run somebody had drafted but not paid were subtracted from the
+     * spendable balance. Nothing on screen says a balance is low; the first
+     * anyone hears of it is a COD cashout being refused for want of funds
+     * that are sitting in the account.
+     */
+    public function test_cancelled_advances_and_unpaid_salaries_are_still_in_the_account(): void
+    {
+        $this->makeMethod('cash', 'Cash', 100_000);
+
+        AdvancePayment::create([
+            'company_id' => $this->company->id, 'staff_id' => $this->staff->id,
+            'amount' => 30_000, 'date' => '2026-05-01', 'payment_method' => 'cash',
+            'status' => 'cancelled', 'created_by' => $this->user->id,
+        ]);
+
+        SalaryPayment::create([
+            'company_id' => $this->company->id, 'staff_id' => $this->staff->id,
+            'month' => '2026-05', 'net_amount' => 25_000, 'payment_method' => 'cash',
+            'status' => 'pending', 'created_by' => $this->user->id,
+        ]);
+
+        $b = $this->service->breakdownFor($this->company->id, 'cash');
+
+        $this->assertEqualsWithDelta(100_000, $b['available'], 0.01);
+        $this->assertEqualsWithDelta(0, $b['components']['advances'], 0.01);
+        $this->assertEqualsWithDelta(0, $b['components']['salaries_paid'], 0.01);
+    }
+
+    /** What has genuinely gone out still goes out. */
+    public function test_a_paid_salary_and_a_live_advance_do_reduce_it(): void
+    {
+        $this->makeMethod('cash', 'Cash', 100_000);
+
+        AdvancePayment::create([
+            'company_id' => $this->company->id, 'staff_id' => $this->staff->id,
+            'amount' => 30_000, 'date' => '2026-05-01', 'payment_method' => 'cash',
+            'status' => 'pending', 'created_by' => $this->user->id,
+        ]);
+
+        SalaryPayment::create([
+            'company_id' => $this->company->id, 'staff_id' => $this->staff->id,
+            'month' => '2026-05', 'net_amount' => 25_000, 'payment_method' => 'cash',
+            'status' => 'paid', 'created_by' => $this->user->id,
+        ]);
+
+        $this->assertEqualsWithDelta(
+            45_000,
+            $this->service->breakdownFor($this->company->id, 'cash')['available'],
+            0.01,
+        );
+    }
+
+    /**
+     * A refusal has to say which figure to go and look at.
+     *
+     * "Insufficient balance. Available: X, required: Y" gives two numbers and
+     * no route from one to the other, so a balance that looks wrong stays
+     * wrong — there are a dozen inputs and no way to tell which one is off.
+     */
+    public function test_the_refusal_shows_its_working(): void
+    {
+        $this->makeMethod('cash', 'Cash', 5_000);
+
+        try {
+            $this->service->assertSufficient($this->company->id, 'cash', 9_000);
+            $this->fail('Expected the shortfall to be refused.');
+        } catch (HttpResponseException $e) {
+            $body = json_decode($e->getResponse()->getContent(), true);
+
+            $this->assertStringContainsString('cash', $body['message']);
+            $this->assertStringContainsString('opening balance 5,000.00', $body['message']);
+            $this->assertSame('cash', $body['payment_method']);
+            $this->assertEqualsWithDelta(5_000, $body['components']['opening_balance'], 0.01);
+        }
     }
 }
