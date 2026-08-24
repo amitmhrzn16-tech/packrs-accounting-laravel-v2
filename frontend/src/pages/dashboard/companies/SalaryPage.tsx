@@ -116,6 +116,22 @@ function monthEnd(month: string): string {
   return new Date(Date.UTC(y, m, 0)).toISOString().split('T')[0];
 }
 
+/**
+ * Trim an API date down to what <input type="date"> will accept.
+ *
+ * These columns are `date`-cast, so they serialise as a full ISO timestamp
+ * ("2026-07-15T00:00:00.000000Z"). A date input silently renders EMPTY for
+ * anything that isn't exactly yyyy-mm-dd — it doesn't complain, it just shows
+ * nothing — so an unsliced value looks like a field the user never filled in.
+ * Payment Date is `required`, so that blank then blocks the save on a form the
+ * user only opened to change something else.
+ */
+function toDateInput(value: string | null | undefined, fallback = ''): string {
+  if (!value) return fallback;
+
+  return String(value).slice(0, 10);
+}
+
 function daysBetween(start: string, end: string): number {
   if (!start || !end) return 0;
   const s = new Date(start).getTime();
@@ -396,17 +412,15 @@ export default function SalaryPage() {
 
   function openEdit(s: Salary) {
     setEditingId(s.id);
-    const start = s.period_start ?? monthStart(s.month);
-    const end = s.period_end ?? monthEnd(s.month);
     setForm({
       staff_id: String(s.staff_id),
       month: s.month,
-      period_start: typeof start === 'string' ? start.slice(0, 10) : start,
-      period_end: typeof end === 'string' ? end.slice(0, 10) : end,
+      period_start: toDateInput(s.period_start, monthStart(s.month)),
+      period_end: toDateInput(s.period_end, monthEnd(s.month)),
       base_salary: String(s.base_salary),
       payment_method: s.payment_method ?? 'cash',
       reference_no: s.reference_no ?? '',
-      paid_date: s.paid_date ?? today(),
+      paid_date: toDateInput(s.paid_date, today()),
       notes: (s as any).notes ?? '',
       status: s.status,
     });
