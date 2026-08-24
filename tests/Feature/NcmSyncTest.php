@@ -734,7 +734,7 @@ class NcmSyncTest extends TestCase
                 throw new \RuntimeException('NCM orders request failed: HTTP 401.');
             }
 
-            public function test_connection(NcmConfig $config): array
+            public function testConnection(NcmConfig $config): array
             {
                 return ['ok' => false, 'status' => 401, 'message' => 'nope', 'sample' => null];
             }

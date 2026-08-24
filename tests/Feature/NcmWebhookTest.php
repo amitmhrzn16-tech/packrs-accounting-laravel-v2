@@ -243,7 +243,7 @@ class NcmWebhookTest extends TestCase
                 return [];
             }
 
-            public function test_connection(NcmConfig $config): array
+            public function testConnection(NcmConfig $config): array
             {
                 return ['ok' => true, 'status' => 200, 'message' => '', 'sample' => null];
             }
