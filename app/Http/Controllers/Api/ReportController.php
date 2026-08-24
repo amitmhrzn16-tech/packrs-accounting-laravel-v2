@@ -159,7 +159,12 @@ class ReportController extends Controller
         // because the same charges now post as an expense transaction when a
         // cashout is mirrored. A vendor's P&L is their income and expense
         // entries, and nothing else.
-        $isVendor = Company::find($companyId)?->isVendorPortal() ?? false;
+        // `buysFromVendors()`, not `isVendorPortal()`: the portal link is one way
+        // to know a company is a shop, but it can be absent — a shop set up by
+        // hand, or one whose vendor row has not been linked yet — and until it
+        // exists the report called that shop a courier and handed it the
+        // courier's fees as revenue. Its own profile says what it is regardless.
+        $isVendor = Company::find($companyId)?->buysFromVendors() ?? false;
         $codChargesInIncome = $isVendor ? 0.0 : $codChargesTotal;
 
         $totalIncome = $incomeTxn + $codChargesInIncome;
@@ -200,11 +205,27 @@ class ReportController extends Controller
 
     private function buildSeries(string $companyId, string $start, string $end, string $period): array
     {
+        // Three dialects, not two. `DATE_FORMAT` was the fallback for anything
+        // that wasn't Postgres, so on sqlite — what the tests run on — asking
+        // for a chart threw, and no test could cover this method at all.
         $driver = DB::connection()->getDriverName();
-        $dateExpr = match ($period) {
-            'daily' => $driver === 'pgsql' ? "to_char(date, 'YYYY-MM-DD')" : "DATE_FORMAT(date, '%Y-%m-%d')",
-            'weekly' => $driver === 'pgsql' ? "to_char(date_trunc('week', date), 'YYYY-MM-DD')" : "DATE_FORMAT(DATE_SUB(date, INTERVAL WEEKDAY(date) DAY), '%Y-%m-%d')",
-            'monthly' => $driver === 'pgsql' ? "to_char(date, 'YYYY-MM')" : "DATE_FORMAT(date, '%Y-%m')",
+        $dateExpr = match ($driver) {
+            'pgsql' => match ($period) {
+                'daily' => "to_char(date, 'YYYY-MM-DD')",
+                'weekly' => "to_char(date_trunc('week', date), 'YYYY-MM-DD')",
+                'monthly' => "to_char(date, 'YYYY-MM')",
+            },
+            'sqlite' => match ($period) {
+                'daily' => "strftime('%Y-%m-%d', date)",
+                // Monday-based, to match WEEKDAY() and date_trunc('week').
+                'weekly' => "date(date, '-' || ((strftime('%w', date) + 6) % 7) || ' days')",
+                'monthly' => "strftime('%Y-%m', date)",
+            },
+            default => match ($period) {
+                'daily' => "DATE_FORMAT(date, '%Y-%m-%d')",
+                'weekly' => "DATE_FORMAT(DATE_SUB(date, INTERVAL WEEKDAY(date) DAY), '%Y-%m-%d')",
+                'monthly' => "DATE_FORMAT(date, '%Y-%m')",
+            },
         };
 
         // Same dedup as profitLoss(): exclude cod_cashout-sourced income
@@ -226,7 +247,7 @@ class ReportController extends Controller
         // Same rule as the summary: on a vendor's books these charges are a cost
         // they paid, not income they earned, so the series must not carry them
         // either — otherwise the chart contradicts the totals above it.
-        $codRows = Company::find($companyId)?->isVendorPortal()
+        $codRows = Company::find($companyId)?->buysFromVendors()
             ? collect()
             : CodCashout::where('company_id', $companyId)
                 ->whereBetween('date', [$start, $end])

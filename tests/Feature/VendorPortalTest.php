@@ -309,6 +309,50 @@ class VendorPortalTest extends TestCase
         $this->assertEqualsWithDelta($pl['income']['transactions'], $pl['income']['total'], 0.01);
     }
 
+    /**
+     * A shop that is not linked to a vendor row is still a shop.
+     *
+     * The perspective was decided by the portal link alone, so a shop set up by
+     * hand — or one whose vendor row has not been linked yet — fell through to
+     * the courier's reading and had the courier's fees added to its revenue.
+     * Nothing about that company changes when the link is made; its own profile
+     * already says it buys stock rather than delivering other people's.
+     */
+    public function test_an_unlinked_shop_is_not_read_as_a_courier(): void
+    {
+        $shop = Company::create([
+            'name' => 'Unlinked Shop', 'profile' => 'retail',
+            'base_currency_id' => Currency::where('code', 'NPR')->value('id'),
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4,
+            'created_by_id' => $this->admin->id,
+        ]);
+        CompanyUser::firstOrCreate(
+            ['company_id' => $shop->id, 'user_id' => $this->admin->id],
+            ['role' => 'company_admin'],
+        );
+
+        $this->assertFalse($shop->isVendorPortal(), 'No portal link — that is the point.');
+
+        CodCashout::create([
+            'company_id' => $shop->id, 'vendor_name' => 'Someone',
+            'date' => now()->toDateString(), 'collection_amount' => 10000,
+            'commission' => 700, 'total_cod_payment' => 9300,
+            'status' => 'completed', 'created_by' => $this->admin->id,
+        ]);
+
+        $pl = $this->actingAs($this->admin)
+            ->getJson("/api/companies/{$shop->id}/reports/profit-loss?start_date="
+                .now()->subMonth()->toDateString().'&end_date='.now()->addDay()->toDateString()
+                .'&period=daily')
+            ->assertOk()
+            ->json();
+
+        $this->assertSame('vendor', $pl['perspective']);
+        $this->assertEqualsWithDelta(0, $pl['income']['cod_charges'], 0.01);
+        // The chart has to agree with the summary above it.
+        $this->assertSame(0.0, (float) collect($pl['series'])->sum('cod_income'));
+    }
+
     public function test_the_couriers_own_profit_and_loss_still_counts_them_as_income(): void
     {
         $this->completedCashout([
