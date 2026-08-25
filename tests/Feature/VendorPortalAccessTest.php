@@ -142,6 +142,48 @@ class VendorPortalAccessTest extends TestCase
         $this->assertFalse($user->hasFeatureAccess($portal->id, 'ncm', 'view'));
     }
 
+    /**
+     * Whether a settlement goes ahead is the courier's decision on the
+     * courier's record. The vendor's COD Cashout row is a copy of it, rewritten
+     * on every save — so approving or rejecting there decides nothing and is
+     * overwritten, while looking to the vendor like they acted on a payment.
+     */
+    public function test_the_vendor_cannot_approve_or_reject_a_cod_cashout(): void
+    {
+        $portal = $this->provisionPortal();
+
+        $user = $this->service()->grantAccess($this->vendor, 'abc@example.test', 'VendorPass!234')['user'];
+
+        $this->assertFalse(
+            $user->hasFeatureAccess($portal->id, 'cod_cashout', 'approve'),
+            'A vendor can approve or reject the courier\'s settlement on a copy of it.'
+        );
+
+        // Seeing the settlement is the point of mirroring it, and stays.
+        $this->assertTrue($user->hasFeatureAccess($portal->id, 'cod_cashout', 'view'));
+    }
+
+    /** Editing and deleting a mirrored row promise control that doesn't exist. */
+    public function test_the_vendor_cannot_edit_or_delete_a_mirrored_cashout(): void
+    {
+        $portal = $this->provisionPortal();
+
+        $user = $this->service()->grantAccess($this->vendor, 'abc@example.test', 'VendorPass!234')['user'];
+
+        $this->assertFalse($user->hasFeatureAccess($portal->id, 'cod_cashout', 'edit'));
+        $this->assertFalse($user->hasFeatureAccess($portal->id, 'cod_cashout', 'delete'));
+    }
+
+    /** The withholding is scoped to cashouts, not a blanket loss of approval. */
+    public function test_the_vendor_can_still_approve_their_own_entries(): void
+    {
+        $portal = $this->provisionPortal();
+
+        $user = $this->service()->grantAccess($this->vendor, 'abc@example.test', 'VendorPass!234')['user'];
+
+        $this->assertTrue($user->hasFeatureAccess($portal->id, 'transactions', 'approve'));
+    }
+
     public function test_the_vendor_cannot_reach_the_couriers_own_company(): void
     {
         $this->provisionPortal();

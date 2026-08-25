@@ -122,11 +122,25 @@ class CashoutMirror
         // roughly twice what it earned.
         //
         // The cashout copy above still shows the vendor the payment arrived.
-        if ($this->alreadyBooksCodAsSales($company->id)) {
-            $this->withdrawTransaction($company->id, $reference);
-            $this->withdrawChargeLegs($company->id, $reference);
+        //
+        // ─── THE CHARGES ARE NOT DOUBLE-COUNTED ─────────────────────────────
+        // This used to withdraw the charge legs alongside the income, and that
+        // was wrong. The reasoning above is about revenue: the sale was already
+        // booked, so booking it again would double it. Nothing about it applies
+        // to what the courier kept.
+        //
+        // The pipeline that makes this guard fire posts ONE charge —
+        // dms_delivery_charges, the per-package delivery fee. A cashout carries
+        // six: commission, both valley charges, banking, cancellation and
+        // additional. Withdrawing all six to avoid duplicating one left the
+        // shop's P&L with its full COD revenue and only part of the cost of
+        // earning it, overstating profit by precisely the fees it never saw.
+        //
+        // So the income is withdrawn and the charge legs go on posting below.
+        $booksOwnSales = $this->alreadyBooksCodAsSales($company->id);
 
-            return null;
+        if ($booksOwnSales) {
+            $this->withdrawTransaction($company->id, $reference);
         }
 
         $amount = (float) $cashout->total_cod_payment ?: (float) $cashout->cashout_amount;
@@ -208,6 +222,12 @@ class CashoutMirror
         } else {
             // A previous save may have split; don't leave the expense behind.
             $this->withdrawChargeLegs($company->id, $reference);
+        }
+
+        // Their own sales pipeline already recorded this money as revenue; the
+        // charge legs above are the half of the settlement it does not cover.
+        if ($booksOwnSales) {
+            return null;
         }
 
         return Transaction::updateOrCreate(

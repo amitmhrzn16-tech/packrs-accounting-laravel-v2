@@ -1110,6 +1110,82 @@ class VendorPortalTest extends TestCase
     }
 
     /** A completed cashout on the courier's side, which the observer mirrors. */
+    /**
+     * A portal that books its own COD sales must not book the settlement as
+     * income again — but the courier's charges are not double-counted by that
+     * pipeline and have to survive.
+     *
+     * The sales pipeline posts one charge, dms_delivery_charges, the per-package
+     * delivery fee. A cashout carries six. Withdrawing all six to avoid
+     * duplicating one left the shop's full COD revenue standing against only
+     * part of the cost of earning it.
+     */
+    public function test_a_portal_that_books_its_own_sales_still_gets_the_courier_charges(): void
+    {
+        $portal = $this->provision();
+        DmsSyncConfig::where('company_id', $portal->id)->update(['post_transactions' => true]);
+
+        // The marker that makes the double-counting guard fire: this portal has
+        // posted a sale of its own.
+        Transaction::withoutGlobalScopes()->create([
+            'company_id' => $portal->id,
+            'reference_no' => 'dms_sales:2026-08-01',
+            'type' => 'income',
+            'amount' => 10000,
+            'particulars' => 'COD sales — 4 package(s) delivered',
+            'date' => '2026-08-01',
+            'created_by_id' => $portal->created_by_id,
+            'status' => 'approved',
+        ]);
+
+        $this->completedCashout([
+            'collection_amount' => 10000,
+            'commission' => 700,
+            'banking_charges' => 100,
+            'total_cod_payment' => 9200,
+        ]);
+
+        $mirrored = Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)
+            ->where('source', 'courier_cashout')
+            ->get();
+
+        // The income stays suppressed: that revenue is already on their books.
+        $this->assertSame(
+            0,
+            $mirrored->where('type', 'income')->count(),
+            'The settlement was booked as income a second time.'
+        );
+
+        // The charges are the half their own pipeline never posts.
+        $expenses = $mirrored->where('type', 'expense');
+        $this->assertGreaterThan(
+            0,
+            $expenses->count(),
+            "The courier's charges vanished, leaving full revenue against partial cost."
+        );
+        $this->assertEqualsWithDelta(800, $expenses->sum('amount'), 0.01);
+    }
+
+    /** With no sales of its own, nothing changes: income and charges both post. */
+    public function test_a_portal_without_its_own_sales_still_books_both_legs(): void
+    {
+        $portal = $this->provision();
+
+        $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
+        ]);
+
+        $mirrored = Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)
+            ->where('source', 'courier_cashout')
+            ->get()
+            ->groupBy('type');
+
+        $this->assertEqualsWithDelta(10000, $mirrored['income']->sum('amount'), 0.01);
+        $this->assertEqualsWithDelta(700, $mirrored['expense']->sum('amount'), 0.01);
+    }
+
     private function completedCashout(array $overrides = []): CodCashout
     {
         return CodCashout::create(array_merge([

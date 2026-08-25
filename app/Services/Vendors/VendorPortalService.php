@@ -82,10 +82,20 @@ class VendorPortalService
      * time the courier touches theirs, and a deletion reappears — so both
      * promise a control that does not exist.
      *
-     * Viewing a settlement and approving what arrives are real, and stay.
+     * Approve and reject are withheld for the same reason, one step further on.
+     * Whether a settlement goes ahead is the courier's decision on the courier's
+     * record; the vendor's row is a copy of it. A rejection there rejects
+     * nothing — the courier's cashout is untouched and the next save overwrites
+     * the status — while looking to the vendor like they declined a payment.
+     *
+     * Confirming receipt is a real thing a vendor wants to do, but this is not
+     * it: it acts on the wrong company's record. It needs its own
+     * acknowledgement rather than borrowing the courier's approval flow.
+     *
+     * Viewing a settlement is real, and stays.
      */
     public const PORTAL_WITHHELD = [
-        'cod_cashout' => ['edit', 'delete'],
+        'cod_cashout' => ['edit', 'delete', 'approve'],
     ];
 
     private const COURIER_ONLY_MODULES = [
