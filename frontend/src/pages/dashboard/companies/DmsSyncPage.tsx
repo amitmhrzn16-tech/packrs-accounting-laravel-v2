@@ -54,6 +54,7 @@ interface DmsConfig {
   /** Which money bucket vendor-side COD income and courier charges post into. */
   cod_payment_method?: string;
   /** Where a vendor's COD income lands in their own chart of accounts. */
+  records_own_sales?: boolean | null;
   cod_category_id?: string | null;
   /** And where the courier's delivery charges land as their expense. */
   charge_category_id?: string | null;
@@ -188,6 +189,7 @@ export default function DmsSyncPage() {
         sync_cod_cashouts: Boolean(config.sync_cod_cashouts),
         cashout_sync_mode: config.cashout_sync_mode || 'pending',
         cod_payment_method: config.cod_payment_method || 'cash',
+        records_own_sales: config.records_own_sales ?? null,
         cod_category_id: config.cod_category_id || null,
         charge_category_id: config.charge_category_id || null,
         branch_id: config.branch_id || '',
@@ -506,6 +508,35 @@ export default function DmsSyncPage() {
                       : 'Which bucket the commission posts into.'}
                   </p>
                 </div>
+
+                {config.perspective === 'vendor' && (
+                  <div className="space-y-2">
+                    <Label htmlFor="records_own_sales">Do you record your own sales?</Label>
+                    <select
+                      id="records_own_sales"
+                      value={config.records_own_sales === null || config.records_own_sales === undefined ? '' : String(config.records_own_sales)}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          records_own_sales: e.target.value === '' ? null : e.target.value === 'true',
+                        })
+                      }
+                      disabled={saving}
+                      className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                    >
+                      <option value="">Work it out from my books</option>
+                      <option value="false">No — the courier's settlement is my record of the sale</option>
+                      <option value="true">Yes — I enter my own sales</option>
+                    </select>
+                    <p className="text-xs text-muted-foreground">
+                      This decides one thing: whether the courier's payment is income here. If you
+                      already enter each sale, that payment is settling money you have booked, so
+                      counting it again would state your revenue at about twice what you earned —
+                      pick Yes and it stops posting as income. Either way the courier's charges
+                      still post as your expense.
+                    </p>
+                  </div>
+                )}
 
                 {config.perspective === 'vendor' && (
                   <div className="space-y-2">

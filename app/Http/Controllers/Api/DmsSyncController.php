@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsSyncLog;
 use App\Models\PaymentMethod;
+use App\Models\Vendor;
 use App\Services\Dms\DmsProviders;
 use App\Services\Dms\DmsSyncService;
 use App\Services\Vendors\CashoutMirror;
@@ -75,6 +76,11 @@ class DmsSyncController extends Controller
             'branch_name' => 'nullable|string|max:255',
             'sync_enabled' => 'required|boolean',
             'post_transactions' => 'nullable|boolean',
+            // Whether this shop books its own sales. Decides one thing: is the
+            // courier's payment income here, or the settlement of a receivable
+            // those sales already created. The charges are the shop's expense
+            // either way.
+            'records_own_sales' => 'nullable|boolean',
             'sync_cod_cashouts' => 'nullable|boolean',
             // The vendor's own choice of how a courier's cashout lands here.
             'cashout_sync_mode' => ['nullable', Rule::in(CashoutMirror::MODES)],
@@ -135,10 +141,26 @@ class DmsSyncController extends Controller
             }
         }
 
+        $wasRecordingOwnSales = $existing?->records_own_sales;
+
         $config = DmsSyncConfig::updateOrCreate(
             ['company_id' => $companyId],
             $validated
         );
+
+        // Answering "do you record your own sales?" changes what every past
+        // settlement means, not just the next one. The mirror runs on save of a
+        // cashout, so without this the shop changes the setting, sees nothing
+        // move, and concludes it did not work — which is how it looked before.
+        if ($config->records_own_sales !== $wasRecordingOwnSales) {
+            $vendor = Vendor::withoutGlobalScopes()
+                ->where('portal_company_id', $companyId)
+                ->first();
+
+            if ($vendor) {
+                app(CashoutMirror::class)->backfillFor($vendor);
+            }
+        }
 
         return response()->json($this->present($config));
     }

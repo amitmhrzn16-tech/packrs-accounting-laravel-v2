@@ -57,6 +57,7 @@ class DmsSyncConfig extends Model
         'branch_name',
         'sync_enabled',
         'post_transactions',
+        'records_own_sales',
         'sync_cod_cashouts',
         'cashout_sync_mode',
         'cod_category_id',
@@ -69,6 +70,7 @@ class DmsSyncConfig extends Model
     protected $casts = [
         'sync_enabled' => 'boolean',
         'post_transactions' => 'boolean',
+        'records_own_sales' => 'boolean',
         'sync_cod_cashouts' => 'boolean',
         'last_sync_at' => 'datetime',
         'created_at' => 'datetime',
