@@ -40,6 +40,7 @@ interface CodCashout {
   staff?: { id: string; name: string } | null;
   date: string;
   total_cod_payment: number;
+  commission: number;
   inside_valley_charges: number;
   outside_valley_charges: number;
   banking_charges: number;
@@ -63,6 +64,7 @@ const emptyForm = {
   staff_id: '',
   date: today(),
   total_cod_payment: '',
+  commission: '0',
   inside_valley_charges: '0',
   outside_valley_charges: '0',
   banking_charges: '0',
@@ -373,6 +375,7 @@ export default function CodCashoutPage() {
       staff_id: c.staff_id || '',
       date: c.date?.split('T')[0] ?? today(),
       total_cod_payment: String(c.total_cod_payment),
+      commission: String(c.commission ?? 0),
       inside_valley_charges: String(c.inside_valley_charges ?? 0),
       outside_valley_charges: String(c.outside_valley_charges ?? 0),
       banking_charges: String(c.banking_charges ?? 0),
@@ -410,6 +413,11 @@ export default function CodCashoutPage() {
     setForm((f) => ({ ...f, payment_lines: f.payment_lines.filter((_, idx) => idx !== i) }));
   }
   const totalCharges =
+    // Commission belongs here with the rest. Leaving it out did not just
+    // under-report the column: `netCashout` is what gets saved as the amount
+    // paid, so editing a settlement that had commission wrote back a figure
+    // too high by exactly that commission.
+    num(form.commission) +
     num(form.inside_valley_charges) +
     num(form.outside_valley_charges) +
     num(form.banking_charges) +
@@ -485,6 +493,7 @@ export default function CodCashoutPage() {
         date: form.date,
         collection_amount: num(form.total_cod_payment),
         total_cod_payment: num(form.total_cod_payment),
+        commission: num(form.commission),
         inside_valley_charges: num(form.inside_valley_charges),
         outside_valley_charges: num(form.outside_valley_charges),
         banking_charges: num(form.banking_charges),
@@ -537,7 +546,7 @@ export default function CodCashoutPage() {
 
   const chargesByCategory = cashouts.reduce(
     (acc, c) => ({
-      commission: acc.commission + Number((c as any).commission ?? 0),
+      commission: acc.commission + Number(c.commission ?? 0),
       inside: acc.inside + Number(c.inside_valley_charges ?? 0),
       outside: acc.outside + Number(c.outside_valley_charges ?? 0),
       banking: acc.banking + Number(c.banking_charges ?? 0),
@@ -1000,6 +1009,7 @@ export default function CodCashoutPage() {
                 <tbody>
                   {pageRows.map((c) => {
                     const charges =
+                      Number(c.commission ?? 0) +
                       Number(c.inside_valley_charges ?? 0) +
                       Number(c.outside_valley_charges ?? 0) +
                       Number(c.banking_charges ?? 0) +
@@ -1076,7 +1086,8 @@ export default function CodCashoutPage() {
                         cashouts.reduce(
                           (s, c) =>
                             s +
-                            Number(c.inside_valley_charges ?? 0) +
+                            Number(c.commission ?? 0) +
+                      Number(c.inside_valley_charges ?? 0) +
                             Number(c.outside_valley_charges ?? 0) +
                             Number(c.banking_charges ?? 0) +
                             Number(c.cancellation_charges ?? 0) +
@@ -1102,7 +1113,8 @@ export default function CodCashoutPage() {
             <div className="space-y-3 sm:hidden">
               {pageRows.map((c) => {
                 const charges =
-                  Number(c.inside_valley_charges ?? 0) +
+                  Number(c.commission ?? 0) +
+                      Number(c.inside_valley_charges ?? 0) +
                   Number(c.outside_valley_charges ?? 0) +
                   Number(c.banking_charges ?? 0) +
                   Number(c.cancellation_charges ?? 0) +
@@ -1194,7 +1206,8 @@ export default function CodCashoutPage() {
                       cashouts.reduce(
                         (s, c) =>
                           s +
-                          Number(c.inside_valley_charges ?? 0) +
+                          Number(c.commission ?? 0) +
+                      Number(c.inside_valley_charges ?? 0) +
                           Number(c.outside_valley_charges ?? 0) +
                           Number(c.banking_charges ?? 0) +
                           Number(c.cancellation_charges ?? 0) +
@@ -1289,6 +1302,16 @@ export default function CodCashoutPage() {
                 Deductions / Charges
               </div>
               <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Commission</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={form.commission}
+                    onChange={(e) => setForm({ ...form, commission: e.target.value })}
+                  />
+                </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Inside Valley Delivery</Label>
                   <Input
