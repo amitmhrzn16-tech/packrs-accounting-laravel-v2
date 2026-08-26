@@ -166,6 +166,17 @@ export default function CodCashoutPage() {
   // exceeds it, and until now that was the first anyone heard of a shortfall —
   // after filling the whole form. Showing it next to the method turns a
   // rejection into a choice made before typing the amount.
+  // What of these settlements has reached this company's own books. The card
+  // above shows what the courier charged; the Expenses page shows what posted.
+  // They answer different questions, and a gap between two big numbers reads as
+  // lost money unless something says otherwise.
+  const [reconciliation, setReconciliation] = useState<{
+    charges: { all: number; completed: number; not_settled_yet: number };
+    counts: { all: number; completed: number; not_settled_yet: number };
+    posted: { expense: number; income: number };
+    unexplained: number;
+  } | null>(null);
+
   const [methodBalances, setMethodBalances] = useState<Record<string, number>>({});
   useEffect(() => {
     if (!companyId) return;
@@ -223,6 +234,17 @@ export default function CodCashoutPage() {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId, vendorFilter, staffFilter, startDate, endDate, statusFilter, paymentMethodFilter, featuresLoading]);
+
+  useEffect(() => {
+    if (!companyId || !isVendorPortal) return;
+    const params: Record<string, string> = {};
+    if (startDate) params.start_date = startDate;
+    if (endDate) params.end_date = endDate;
+    api
+      .get(`/companies/${companyId}/cod-cashouts/ledger-reconciliation`, { params })
+      .then((res) => setReconciliation(res.data))
+      .catch(() => setReconciliation(null));
+  }, [companyId, isVendorPortal, startDate, endDate]);
 
   useEffect(() => {
     setPage(1);
@@ -846,6 +868,36 @@ export default function CodCashoutPage() {
               {formatCurrency(earnedCharges)}
             </span>
           </div>
+
+          {isVendorPortal && reconciliation && (
+            <div className="mt-3 space-y-1 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+              <p className="font-semibold">What of this has reached your books</p>
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">
+                  On settled cashouts ({reconciliation.counts.completed})
+                </span>
+                <span className="tabular-nums">{formatCurrency(reconciliation.charges.completed)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">
+                  Not settled yet ({reconciliation.counts.not_settled_yet}) — posts nothing until paid
+                </span>
+                <span className="tabular-nums">{formatCurrency(reconciliation.charges.not_settled_yet)}</span>
+              </div>
+              <div className="flex items-center justify-between border-t pt-1 font-medium">
+                <span>Posted to your expenses</span>
+                <span className="tabular-nums">{formatCurrency(reconciliation.posted.expense)}</span>
+              </div>
+              {Math.abs(reconciliation.unexplained) > 0.01 && (
+                <p className="pt-1 text-xs font-medium text-amber-700">
+                  {formatCurrency(Math.abs(reconciliation.unexplained))} of settled charges
+                  {reconciliation.unexplained > 0 ? ' has not posted' : ' posted more than these settlements charged'}
+                  . A receipt you have already approved is left as it was, so a later correction by
+                  the courier does not appear here.
+                </p>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 

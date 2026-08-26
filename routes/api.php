@@ -2,66 +2,83 @@
 
 use App\Http\Controllers\Api\AccountController;
 use App\Http\Controllers\Api\AdvancePaymentController;
+use App\Http\Controllers\Api\AttachmentLibraryController;
 use App\Http\Controllers\Api\AttendanceChangeRequestController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
-use App\Http\Controllers\Api\DashboardSnapshotController;
-use App\Http\Controllers\Api\HrReportController;
-use App\Http\Controllers\Api\FiscalPeriodController;
-use App\Http\Controllers\Api\GlReportController;
-use App\Http\Controllers\Api\JournalEntryController;
 use App\Http\Controllers\Api\BankAccountController;
 use App\Http\Controllers\Api\BankReconciliationController;
+use App\Http\Controllers\Api\BillController;
 use App\Http\Controllers\Api\CashReconciliationController;
-use App\Http\Controllers\Api\ContraEntryController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\ChatController;
 use App\Http\Controllers\Api\CodCashoutController;
 use App\Http\Controllers\Api\CommentController;
-use App\Http\Controllers\Api\ComplaintController;
 use App\Http\Controllers\Api\CompanyController;
+use App\Http\Controllers\Api\CompanyDashboardController;
 use App\Http\Controllers\Api\CompanyModuleController;
 use App\Http\Controllers\Api\CompanyRoleController;
 use App\Http\Controllers\Api\CompanyUserController;
+use App\Http\Controllers\Api\ComplaintController;
+use App\Http\Controllers\Api\ContraEntryController;
+use App\Http\Controllers\Api\CreditorController;
 use App\Http\Controllers\Api\CustomerController;
-use App\Http\Controllers\Api\BillController;
 use App\Http\Controllers\Api\CustomerPaymentController;
 use App\Http\Controllers\Api\DailyCashController;
 use App\Http\Controllers\Api\DailyCashPenaltyController;
 use App\Http\Controllers\Api\DailyCollectionController;
-use App\Http\Controllers\Api\LeaveRequestController;
-use App\Http\Controllers\Api\LiveLocationController;
-use App\Http\Controllers\Api\RiderAttendanceController;
-use App\Http\Controllers\Api\RiderSelfController;
-use App\Http\Controllers\Api\StaffAuthController;
-use App\Http\Controllers\Api\InvoiceController;
-use App\Http\Controllers\Api\MarketingCodCashoutController;
-use App\Http\Controllers\Api\MarketingVendorController;
-use App\Http\Controllers\Api\ItemController;
-use App\Http\Controllers\Api\StockController;
-use App\Http\Controllers\Api\VendorPaymentController;
-use App\Http\Controllers\Api\WarehouseController;
-use App\Http\Controllers\Api\GlBankReconciliationController;
+use App\Http\Controllers\Api\DashboardSnapshotController;
+use App\Http\Controllers\Api\DeletedEntriesController;
 use App\Http\Controllers\Api\DmsSyncController;
 use App\Http\Controllers\Api\DmsVendorController;
-use App\Http\Controllers\Api\VendorShopApiController;
 use App\Http\Controllers\Api\EntryLogController;
+use App\Http\Controllers\Api\ExchangeOrderController;
+use App\Http\Controllers\Api\FiscalPeriodController;
+use App\Http\Controllers\Api\FixedAssetCategoryController;
+use App\Http\Controllers\Api\FixedAssetController;
+use App\Http\Controllers\Api\GlBankReconciliationController;
+use App\Http\Controllers\Api\GlReportController;
+use App\Http\Controllers\Api\HrReportController;
+use App\Http\Controllers\Api\IntegrationController;
+use App\Http\Controllers\Api\IntegrationWebhookController;
 use App\Http\Controllers\Api\IntercompanyController;
+use App\Http\Controllers\Api\InvoiceController;
+use App\Http\Controllers\Api\ItemController;
+use App\Http\Controllers\Api\JournalEntryController;
+use App\Http\Controllers\Api\LeaveRequestController;
+use App\Http\Controllers\Api\LiabilityController;
+use App\Http\Controllers\Api\LiveLocationController;
+use App\Http\Controllers\Api\LogisticsReportController;
+use App\Http\Controllers\Api\MarketingCodCashoutController;
+use App\Http\Controllers\Api\MarketingVendorController;
 use App\Http\Controllers\Api\NcmController;
+use App\Http\Controllers\Api\NcmWebhookController;
 use App\Http\Controllers\Api\NotificationController;
-use App\Http\Controllers\Api\PaymentMethodController;
 use App\Http\Controllers\Api\PaymentBalanceController;
+use App\Http\Controllers\Api\PaymentMethodController;
+use App\Http\Controllers\Api\PayrollRunController;
 use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\RiderAttendanceController;
+use App\Http\Controllers\Api\RiderSelfController;
 use App\Http\Controllers\Api\SalaryPaymentController;
 use App\Http\Controllers\Api\ScheduledPaymentController;
 use App\Http\Controllers\Api\SessionController;
+use App\Http\Controllers\Api\StaffAuthController;
 use App\Http\Controllers\Api\StaffController;
+use App\Http\Controllers\Api\StockController;
 use App\Http\Controllers\Api\TransactionController;
 use App\Http\Controllers\Api\TwoFactorController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\VendorController;
+use App\Http\Controllers\Api\VendorPaymentController;
+use App\Http\Controllers\Api\VendorShopApiController;
+use App\Http\Controllers\Api\WarehouseController;
+use App\Http\Middleware\DashboardTokenMiddleware;
+use App\Http\Middleware\MarketingApiTokenMiddleware;
+use App\Models\Currency;
+use App\Services\Accounting\ChartOfAccountsTemplates;
 use Illuminate\Support\Facades\Route;
 
 // ===== PUBLIC ROUTES =====
@@ -77,8 +94,8 @@ Route::middleware('throttle:auth')->group(function () {
 // Bearer-token-protected read-only endpoint consumed by the Master Dashboard.
 // Bypasses Sanctum + 2FA — auth is via a static shared secret in DASHBOARD_TOKEN
 // and tenant binding via ?company_id= or DASHBOARD_DEFAULT_COMPANY_ID env.
-Route::middleware([\App\Http\Middleware\DashboardTokenMiddleware::class, 'throttle:api-read'])
-    ->get('/dashboard/snapshot', \App\Http\Controllers\Api\DashboardSnapshotController::class)
+Route::middleware([DashboardTokenMiddleware::class, 'throttle:api-read'])
+    ->get('/dashboard/snapshot', DashboardSnapshotController::class)
     ->name('dashboard.snapshot');
 
 // ===== VENDOR SHOP API =====
@@ -121,13 +138,13 @@ Route::prefix('vendor-shop')->middleware('throttle:api-write')->group(function (
 // reconcile COD cashouts by vendor name + phone number. Auth via a dedicated
 // MARKETING_API_TOKEN; company bound via ?company_id= or
 // MARKETING_API_DEFAULT_COMPANY_ID. Requires ?vendor_name= and ?phone=.
-Route::middleware([\App\Http\Middleware\MarketingApiTokenMiddleware::class, 'throttle:api-read'])
+Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
     ->get('/marketing/cod-cashouts', [MarketingCodCashoutController::class, 'lookup'])
     ->name('marketing.cod-cashouts');
 
 // Inbound: upsert marketing clients into accounting as vendors (default
 // company), deduped by normalized phone. Same MARKETING_API_TOKEN credential.
-Route::middleware([\App\Http\Middleware\MarketingApiTokenMiddleware::class, 'throttle:api-write'])
+Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-write'])
     ->post('/marketing/vendors', [MarketingVendorController::class, 'upsert'])
     ->name('marketing.vendors.upsert');
 
@@ -138,7 +155,7 @@ Route::middleware([\App\Http\Middleware\MarketingApiTokenMiddleware::class, 'thr
 // — so the per-company secret in the path IS the credential. Rate-limited, and
 // deliberately outside auth:sanctum: NCM has no session.
 Route::middleware('throttle:api-write')
-    ->post('/ncm/webhook/{secret}', [\App\Http\Controllers\Api\NcmWebhookController::class, 'handle'])
+    ->post('/ncm/webhook/{secret}', [NcmWebhookController::class, 'handle'])
     ->name('ncm.webhook');
 
 // Inbound webhook for a generic company integration. Same reasoning as the NCM
@@ -147,7 +164,7 @@ Route::middleware('throttle:api-write')
 // has a signing key) proves it. The company is read off the resolved
 // connection, never off the payload.
 Route::middleware('throttle:api-write')
-    ->post('/integrations/{secret}/webhook', [\App\Http\Controllers\Api\IntegrationWebhookController::class, 'handle'])
+    ->post('/integrations/{secret}/webhook', [IntegrationWebhookController::class, 'handle'])
     ->name('integrations.webhook');
 
 // ===== PRIVATE ATTACHMENT DOWNLOAD =====
@@ -175,9 +192,9 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     Route::post('/rider/leave-requests', [LeaveRequestController::class, 'riderStore']);
     Route::get('/rider/complaints', [ComplaintController::class, 'riderIndex']);
     Route::post('/rider/complaints', [ComplaintController::class, 'riderStore']);
-    Route::get('/rider/exchange-orders', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'riderIndex']);
-    Route::post('/rider/exchange-orders', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'riderStore']);
-    Route::get('/rider/vendors', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'riderVendors']);
+    Route::get('/rider/exchange-orders', [ExchangeOrderController::class, 'riderIndex']);
+    Route::post('/rider/exchange-orders', [ExchangeOrderController::class, 'riderStore']);
+    Route::get('/rider/vendors', [ExchangeOrderController::class, 'riderVendors']);
 
     // Rider-self read-only views of admin-recorded entries.
     Route::get('/rider/daily-cash', [RiderSelfController::class, 'dailyCash']);
@@ -249,7 +266,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
 
         // Currencies (for company creation / settings dropdowns)
         Route::get('/currencies', function () {
-            return \App\Models\Currency::select('id', 'code', 'name')->orderBy('code')->get();
+            return Currency::select('id', 'code', 'name')->orderBy('code')->get();
         })->middleware('throttle:api-read');
 
         // Chart of Accounts templates (for company creation)
@@ -263,7 +280,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 'personal' => 'Personal / individual',
                 'blank' => 'Blank (minimal)',
             ];
-            return collect(\App\Services\Accounting\ChartOfAccountsTemplates::TEMPLATES)->map(
+
+            return collect(ChartOfAccountsTemplates::TEMPLATES)->map(
                 fn ($key) => ['key' => $key, 'label' => $labels[$key] ?? $key]
             )->values();
         })->middleware('throttle:api-read');
@@ -276,7 +294,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
         // Which dashboard sections this company gets, and the chart-of-accounts
         // figures behind them. Not feature-gated: it returns the section list
         // itself, which every company needs to render anything at all.
-        Route::get('/companies/{companyId}/dashboard', \App\Http\Controllers\Api\CompanyDashboardController::class)
+        Route::get('/companies/{companyId}/dashboard', CompanyDashboardController::class)
             ->middleware('throttle:api-read');
         Route::get('/companies/{id}/chart-data', [CompanyController::class, 'chartData'])->middleware('throttle:api-read');
         Route::get('/companies/{id}/cash-flow-forecast', [CompanyController::class, 'cashFlowForecast'])->middleware('throttle:api-read');
@@ -291,15 +309,15 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
 
             // === Accounting / General Ledger ===
             Route::middleware('throttle:api-read')->group(function () {
-                Route::get('/attachments/library', [\App\Http\Controllers\Api\AttachmentLibraryController::class, 'index']);
+                Route::get('/attachments/library', [AttachmentLibraryController::class, 'index']);
                 // Exchange orders: riders log them in the field, the office verifies.
-                Route::get('/exchange-orders', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'index'])
+                Route::get('/exchange-orders', [ExchangeOrderController::class, 'index'])
                     ->middleware('feature:exchange_orders,view');
-                Route::get('/exchange-orders/filters', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'filterOptions'])
+                Route::get('/exchange-orders/filters', [ExchangeOrderController::class, 'filterOptions'])
                     ->middleware('feature:exchange_orders,view');
                 // Verify/reject history. Registered above any /{id} route so
                 // "log" is never swallowed as an entry id.
-                Route::get('/exchange-orders/log', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'decisionLog'])
+                Route::get('/exchange-orders/log', [ExchangeOrderController::class, 'decisionLog'])
                     ->middleware('feature:exchange_orders,view');
                 Route::get('/accounts', [AccountController::class, 'index']);
                 Route::get('/accounts/tree', [AccountController::class, 'tree']);
@@ -370,9 +388,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/ncm/reconciliation', [NcmController::class, 'reconciliation'])->middleware('feature:ncm,view');
                 // Connections to outside systems. Read side here; writes and
                 // manual pulls sit in the api-write group below.
-                Route::get('/integrations', [\App\Http\Controllers\Api\IntegrationController::class, 'index'])->middleware('feature:integrations,view');
-                Route::get('/integrations/modules', [\App\Http\Controllers\Api\IntegrationController::class, 'modules'])->middleware('feature:integrations,view');
-                Route::get('/integrations/{id}/events', [\App\Http\Controllers\Api\IntegrationController::class, 'events'])->middleware('feature:integrations,view');
+                Route::get('/integrations', [IntegrationController::class, 'index'])->middleware('feature:integrations,view');
+                Route::get('/integrations/modules', [IntegrationController::class, 'modules'])->middleware('feature:integrations,view');
+                Route::get('/integrations/{id}/events', [IntegrationController::class, 'events'])->middleware('feature:integrations,view');
                 Route::get('/intercompany', [IntercompanyController::class, 'index'])->middleware('feature:intercompany,view');
                 Route::post('/intercompany', [IntercompanyController::class, 'store'])->middleware(['throttle:api-write', 'feature:intercompany,add']);
                 Route::put('/intercompany/{id}', [IntercompanyController::class, 'update'])->middleware(['throttle:api-write', 'feature:intercompany,edit']);
@@ -388,10 +406,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/entry-logs/facets', [EntryLogController::class, 'facets'])->middleware('module:audit_log');
                 // Deleted Entries — admin-only audit view + best-effort restore.
                 Route::middleware('module:deleted_entries')->group(function () {
-                    Route::get('/deleted-entries', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'index']);
-                    Route::get('/deleted-entries/modules', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'modules']);
-                    Route::patch('/deleted-entries/{logId}/reason', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'updateReason']);
-                    Route::post('/deleted-entries/{logId}/restore', [\App\Http\Controllers\Api\DeletedEntriesController::class, 'restore']);
+                    Route::get('/deleted-entries', [DeletedEntriesController::class, 'index']);
+                    Route::get('/deleted-entries/modules', [DeletedEntriesController::class, 'modules']);
+                    Route::patch('/deleted-entries/{logId}/reason', [DeletedEntriesController::class, 'updateReason']);
+                    Route::post('/deleted-entries/{logId}/restore', [DeletedEntriesController::class, 'restore']);
                 });
             });
             // Payment methods (admin CRUD) — listing open to anyone with company access
@@ -409,9 +427,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // One request instead of one PUT per entry: a bulk approve of a
                 // few hundred rows used to blow through the write rate limit.
                 Route::post('/transactions/batch-approve', [TransactionController::class, 'batchApprove']);
-                Route::post('/exchange-orders/{id}/verify', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'verify'])
+                Route::post('/exchange-orders/{id}/verify', [ExchangeOrderController::class, 'verify'])
                     ->middleware('feature:exchange_orders,approve');
-                Route::post('/exchange-orders/{id}/reject', [\App\Http\Controllers\Api\ExchangeOrderController::class, 'reject'])
+                Route::post('/exchange-orders/{id}/reject', [ExchangeOrderController::class, 'reject'])
                     ->middleware('feature:exchange_orders,approve');
                 Route::post('/transactions/{id}/approve', [TransactionController::class, 'approve']);
                 Route::post('/transactions/{id}/reject', [TransactionController::class, 'reject']);
@@ -426,12 +444,12 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/ncm/config', [NcmController::class, 'updateConfig'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/test-connection', [NcmController::class, 'testConnection'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/sync', [NcmController::class, 'runSync'])->middleware('feature:ncm,edit');
-                Route::post('/integrations', [\App\Http\Controllers\Api\IntegrationController::class, 'store'])->middleware('feature:integrations,add');
-                Route::put('/integrations/{id}', [\App\Http\Controllers\Api\IntegrationController::class, 'update'])->middleware('feature:integrations,edit');
-                Route::post('/integrations/{id}/rotate', [\App\Http\Controllers\Api\IntegrationController::class, 'rotate'])->middleware('feature:integrations,edit');
-                Route::post('/integrations/{id}/setup-link', [\App\Http\Controllers\Api\IntegrationController::class, 'setupLink'])->middleware('feature:integrations,edit');
-                Route::post('/integrations/{id}/pull', [\App\Http\Controllers\Api\IntegrationController::class, 'pull'])->middleware('feature:integrations,edit');
-                Route::delete('/integrations/{id}', [\App\Http\Controllers\Api\IntegrationController::class, 'destroy'])->middleware('feature:integrations,delete');
+                Route::post('/integrations', [IntegrationController::class, 'store'])->middleware('feature:integrations,add');
+                Route::put('/integrations/{id}', [IntegrationController::class, 'update'])->middleware('feature:integrations,edit');
+                Route::post('/integrations/{id}/rotate', [IntegrationController::class, 'rotate'])->middleware('feature:integrations,edit');
+                Route::post('/integrations/{id}/setup-link', [IntegrationController::class, 'setupLink'])->middleware('feature:integrations,edit');
+                Route::post('/integrations/{id}/pull', [IntegrationController::class, 'pull'])->middleware('feature:integrations,edit');
+                Route::delete('/integrations/{id}', [IntegrationController::class, 'destroy'])->middleware('feature:integrations,delete');
                 Route::post('/transactions/{transactionId}/comments', [CommentController::class, 'store']);
                 Route::post('/transactions/comment-counts', [CommentController::class, 'commentCounts']);
             });
@@ -466,7 +484,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::post('/salary-payments/{id}/reject', [SalaryPaymentController::class, 'reject'])->middleware('feature:salary,approve');
                     Route::post('/advance-payments/{id}/approve', [AdvancePaymentController::class, 'approve'])->middleware('feature:advances,approve');
                     Route::post('/advance-payments/{id}/reject', [AdvancePaymentController::class, 'reject'])->middleware('feature:advances,approve');
-                    Route::post('/payroll-runs', [\App\Http\Controllers\Api\PayrollRunController::class, 'store'])->middleware('feature:salary,add');
+                    Route::post('/payroll-runs', [PayrollRunController::class, 'store'])->middleware('feature:salary,add');
                 });
 
                 // === Rider daily collections (admin side) ===
@@ -554,6 +572,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/cod-cashouts/payment-calendar', [CodCashoutController::class, 'paymentCalendar'])->middleware('feature:cod_cashout,view');
                     // Why each settlement did or didn't reach its vendor's books.
                     Route::get('/cod-cashouts/mirror-status', [CodCashoutController::class, 'mirrorStatus'])->middleware('feature:cod_cashout,view');
+                    // What of these settlements has reached this company's own
+                    // books — the answer to "the charges say one thing and my
+                    // expenses say another".
+                    Route::get('/cod-cashouts/ledger-reconciliation', [CodCashoutController::class, 'ledgerReconciliation'])->middleware('feature:cod_cashout,view');
                     Route::get('/payment-balances', [PaymentBalanceController::class, 'index'])->middleware('feature:bank_recon,view');
                 });
                 Route::middleware('throttle:api-write')->group(function () {
@@ -602,27 +624,27 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
 
             // === Creditors (vendor receivables — delivery charges to collect) ===
             Route::middleware('throttle:api-read')->group(function () {
-                Route::get('/creditors', [\App\Http\Controllers\Api\CreditorController::class, 'index'])->middleware('feature:vendors,view');
-                Route::get('/creditors/from-cashouts', [\App\Http\Controllers\Api\CreditorController::class, 'fromCashouts'])->middleware('feature:vendors,view');
-                Route::get('/creditors/{id}', [\App\Http\Controllers\Api\CreditorController::class, 'show'])->middleware('feature:vendors,view');
+                Route::get('/creditors', [CreditorController::class, 'index'])->middleware('feature:vendors,view');
+                Route::get('/creditors/from-cashouts', [CreditorController::class, 'fromCashouts'])->middleware('feature:vendors,view');
+                Route::get('/creditors/{id}', [CreditorController::class, 'show'])->middleware('feature:vendors,view');
             });
             Route::middleware('throttle:api-write')->group(function () {
-                Route::post('/creditors', [\App\Http\Controllers\Api\CreditorController::class, 'store'])->middleware('feature:vendors,add');
-                Route::put('/creditors/{id}', [\App\Http\Controllers\Api\CreditorController::class, 'update'])->middleware('feature:vendors,edit');
-                Route::delete('/creditors/{id}', [\App\Http\Controllers\Api\CreditorController::class, 'destroy'])->middleware('feature:vendors,delete');
-                Route::post('/creditors/{id}/collect', [\App\Http\Controllers\Api\CreditorController::class, 'collect'])->middleware('feature:vendors,edit');
-                Route::post('/creditors/{id}/cancel', [\App\Http\Controllers\Api\CreditorController::class, 'cancel'])->middleware('feature:vendors,edit');
+                Route::post('/creditors', [CreditorController::class, 'store'])->middleware('feature:vendors,add');
+                Route::put('/creditors/{id}', [CreditorController::class, 'update'])->middleware('feature:vendors,edit');
+                Route::delete('/creditors/{id}', [CreditorController::class, 'destroy'])->middleware('feature:vendors,delete');
+                Route::post('/creditors/{id}/collect', [CreditorController::class, 'collect'])->middleware('feature:vendors,edit');
+                Route::post('/creditors/{id}/cancel', [CreditorController::class, 'cancel'])->middleware('feature:vendors,edit');
             });
 
             // === Loans borrowed & payables (liabilities the company owes) ===
             Route::middleware('throttle:api-read')->group(function () {
-                Route::get('/liabilities', [\App\Http\Controllers\Api\LiabilityController::class, 'index'])->middleware('feature:payables,view');
+                Route::get('/liabilities', [LiabilityController::class, 'index'])->middleware('feature:payables,view');
             });
             Route::middleware('throttle:api-write')->group(function () {
-                Route::post('/liabilities', [\App\Http\Controllers\Api\LiabilityController::class, 'store'])->middleware('feature:payables,add');
-                Route::put('/liabilities/{id}', [\App\Http\Controllers\Api\LiabilityController::class, 'update'])->middleware('feature:payables,edit');
-                Route::delete('/liabilities/{id}', [\App\Http\Controllers\Api\LiabilityController::class, 'destroy'])->middleware('feature:payables,delete');
-                Route::post('/liabilities/{id}/repay', [\App\Http\Controllers\Api\LiabilityController::class, 'repay'])->middleware('feature:payables,edit');
+                Route::post('/liabilities', [LiabilityController::class, 'store'])->middleware('feature:payables,add');
+                Route::put('/liabilities/{id}', [LiabilityController::class, 'update'])->middleware('feature:payables,edit');
+                Route::delete('/liabilities/{id}', [LiabilityController::class, 'destroy'])->middleware('feature:payables,delete');
+                Route::post('/liabilities/{id}/repay', [LiabilityController::class, 'repay'])->middleware('feature:payables,edit');
             });
 
             // === ar module (Sales / Invoices) ===
@@ -667,20 +689,20 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             // === fixed_assets module ===
             Route::middleware('module:fixed_assets')->group(function () {
                 Route::middleware('throttle:api-read')->group(function () {
-                    Route::get('/fixed-assets', [\App\Http\Controllers\Api\FixedAssetController::class, 'index'])->middleware('feature:fixed_assets,view');
-                    Route::get('/fixed-assets/{assetId}', [\App\Http\Controllers\Api\FixedAssetController::class, 'show'])->middleware('feature:fixed_assets,view');
-                    Route::get('/reports/asset-register', [\App\Http\Controllers\Api\FixedAssetController::class, 'register'])->middleware('feature:fixed_assets,view');
-                    Route::get('/fixed-asset-categories', [\App\Http\Controllers\Api\FixedAssetCategoryController::class, 'index'])->middleware('feature:fixed_assets,view');
+                    Route::get('/fixed-assets', [FixedAssetController::class, 'index'])->middleware('feature:fixed_assets,view');
+                    Route::get('/fixed-assets/{assetId}', [FixedAssetController::class, 'show'])->middleware('feature:fixed_assets,view');
+                    Route::get('/reports/asset-register', [FixedAssetController::class, 'register'])->middleware('feature:fixed_assets,view');
+                    Route::get('/fixed-asset-categories', [FixedAssetCategoryController::class, 'index'])->middleware('feature:fixed_assets,view');
                 });
                 Route::middleware('throttle:api-write')->group(function () {
-                    Route::post('/fixed-assets', [\App\Http\Controllers\Api\FixedAssetController::class, 'store'])->middleware('feature:fixed_assets,add');
-                    Route::put('/fixed-assets/{assetId}', [\App\Http\Controllers\Api\FixedAssetController::class, 'update'])->middleware('feature:fixed_assets,edit');
-                    Route::delete('/fixed-assets/{assetId}', [\App\Http\Controllers\Api\FixedAssetController::class, 'destroy'])->middleware('feature:fixed_assets,delete');
-                    Route::post('/fixed-assets/{assetId}/run-depreciation', [\App\Http\Controllers\Api\FixedAssetController::class, 'runDepreciation'])->middleware('feature:fixed_assets,edit');
-                    Route::post('/fixed-assets/{assetId}/dispose', [\App\Http\Controllers\Api\FixedAssetController::class, 'dispose'])->middleware('feature:fixed_assets,edit');
-                    Route::post('/fixed-asset-categories', [\App\Http\Controllers\Api\FixedAssetCategoryController::class, 'store'])->middleware('feature:fixed_assets,add');
-                    Route::put('/fixed-asset-categories/{categoryId}', [\App\Http\Controllers\Api\FixedAssetCategoryController::class, 'update'])->middleware('feature:fixed_assets,edit');
-                    Route::delete('/fixed-asset-categories/{categoryId}', [\App\Http\Controllers\Api\FixedAssetCategoryController::class, 'destroy'])->middleware('feature:fixed_assets,delete');
+                    Route::post('/fixed-assets', [FixedAssetController::class, 'store'])->middleware('feature:fixed_assets,add');
+                    Route::put('/fixed-assets/{assetId}', [FixedAssetController::class, 'update'])->middleware('feature:fixed_assets,edit');
+                    Route::delete('/fixed-assets/{assetId}', [FixedAssetController::class, 'destroy'])->middleware('feature:fixed_assets,delete');
+                    Route::post('/fixed-assets/{assetId}/run-depreciation', [FixedAssetController::class, 'runDepreciation'])->middleware('feature:fixed_assets,edit');
+                    Route::post('/fixed-assets/{assetId}/dispose', [FixedAssetController::class, 'dispose'])->middleware('feature:fixed_assets,edit');
+                    Route::post('/fixed-asset-categories', [FixedAssetCategoryController::class, 'store'])->middleware('feature:fixed_assets,add');
+                    Route::put('/fixed-asset-categories/{categoryId}', [FixedAssetCategoryController::class, 'update'])->middleware('feature:fixed_assets,edit');
+                    Route::delete('/fixed-asset-categories/{categoryId}', [FixedAssetCategoryController::class, 'destroy'])->middleware('feature:fixed_assets,delete');
                 });
             });
 
@@ -736,9 +758,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             // Reports (their own rate limiter — expensive)
             Route::get('/reports', [ReportController::class, 'index'])->middleware(['throttle:reports', 'feature:reports,view']);
             Route::get('/reports/profit-loss', [ReportController::class, 'profitLoss'])->middleware(['throttle:reports', 'feature:reports,view']);
-            Route::get('/reports/cod-reconciliation', [\App\Http\Controllers\Api\LogisticsReportController::class, 'codReconciliation'])->middleware(['throttle:reports', 'feature:reports,view']);
-            Route::get('/reports/delivery-profitability', [\App\Http\Controllers\Api\LogisticsReportController::class, 'deliveryProfitability'])->middleware(['throttle:reports', 'feature:reports,view']);
-            Route::get('/reports/vehicle-costs', [\App\Http\Controllers\Api\LogisticsReportController::class, 'vehicleCosts'])->middleware(['throttle:reports', 'feature:reports,view']);
+            Route::get('/reports/cod-reconciliation', [LogisticsReportController::class, 'codReconciliation'])->middleware(['throttle:reports', 'feature:reports,view']);
+            Route::get('/reports/delivery-profitability', [LogisticsReportController::class, 'deliveryProfitability'])->middleware(['throttle:reports', 'feature:reports,view']);
+            Route::get('/reports/vehicle-costs', [LogisticsReportController::class, 'vehicleCosts'])->middleware(['throttle:reports', 'feature:reports,view']);
         });
 
         // Chat
