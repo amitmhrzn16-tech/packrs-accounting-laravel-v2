@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\DmsPackage;
 use App\Models\DmsSyncConfig;
@@ -34,6 +35,67 @@ class DmsVendorController extends Controller
      * Deliberately paginated rather than complete: a busy company books
      * thousands of packages a month and the page only ever renders a window.
      */
+    /**
+     * COD that has not reached the shop yet, in the two states it can be in.
+     *
+     * The packages endpoint pages through parcels; this answers the question a
+     * vendor actually asks, which is how much money is still out there. Two
+     * buckets, because they are owed at different points and arrive at
+     * different times:
+     *
+     *   in transit  — nobody has collected this COD yet, and it may still fail.
+     *   collected   — the customer has paid the rider; the courier is holding
+     *                 it until the next settlement.
+     *
+     * "Settled" is measured against the settlements actually completed rather
+     * than a per-parcel flag, because no DMS marks a parcel as cashed out — a
+     * courier settles a batch, not a package.
+     */
+    public function codPosition(Request $request, $companyId)
+    {
+        // Access is the route's `feature:dms_sync,view`, as it is for every
+        // sibling here. `hasCompanyAccess` would be stricter than the rest of
+        // this controller and would turn away a super admin, who has no
+        // membership row anywhere.
+        Company::findOrFail($companyId);
+
+        $base = DmsPackage::where('company_id', $companyId)
+            // A parcel that came back carries no COD, whatever its dates say.
+            ->where(function ($q) {
+                $q->whereNull('status')
+                    ->orWhere(function ($q2) {
+                        foreach (['cancel', 'return', 'rto'] as $word) {
+                            $q2->where('status', 'not like', "%{$word}%");
+                        }
+                    });
+            });
+
+        $inTransit = (clone $base)->whereNull('delivery_date');
+        $delivered = (clone $base)->whereNotNull('delivery_date');
+        $deliveredTotal = round((float) (clone $delivered)->sum('cod_amount'), 2);
+
+        $settled = round((float) CodCashout::where('company_id', $companyId)
+            ->where('status', 'completed')
+            ->sum('collection_amount'), 2);
+
+        return response()->json([
+            'in_transit' => [
+                'parcels' => (clone $inTransit)->count(),
+                'cod' => round((float) (clone $inTransit)->sum('cod_amount'), 2),
+            ],
+            'collected' => [
+                'parcels' => (clone $delivered)->count(),
+                'cod' => $deliveredTotal,
+            ],
+            'settled_to_you' => $settled,
+            // Can go negative when the courier has settled parcels this portal
+            // has not synced yet — a real thing to see, not something to clamp.
+            'awaiting_settlement' => round($deliveredTotal - $settled, 2),
+            'last_synced_at' => DmsSyncConfig::where('company_id', $companyId)
+                ->value('last_sync_at')?->toIso8601String(),
+        ]);
+    }
+
     public function packages(Request $request, $companyId)
     {
         Company::findOrFail($companyId);

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\DmsPackage;
@@ -405,5 +406,42 @@ class DmsVendorApiTest extends TestCase
 
         $this->assertArrayNotHasKey('api_key', $res->json());
         $this->assertStringNotContainsString('super-secret-key', $res->getContent());
+    }
+
+    /**
+     * How much COD is still out there, in the two states it can be in.
+     *
+     * A vendor's question is not "show me my parcels", it is "how much of my
+     * money has not arrived". Those are two different sums owed at two
+     * different points — one the customer has not paid yet, one the courier is
+     * holding — and reading them off a paginated parcel list means adding up
+     * hundreds of rows by hand.
+     */
+    public function test_it_reports_cod_still_owed_in_transit_and_collected(): void
+    {
+        $this->storePackage(['package_number' => 'PKG-A', 'cod_amount' => 1000, 'delivery_date' => '2026-08-14']);
+        $this->storePackage(['package_number' => 'PKG-B', 'cod_amount' => 2500, 'delivery_date' => null, 'status' => 'In Transit']);
+        $this->storePackage(['package_number' => 'PKG-C', 'cod_amount' => 700, 'delivery_date' => null, 'status' => 'Pending']);
+        // Came back: carries no COD however its dates read.
+        $this->storePackage(['package_number' => 'PKG-D', 'cod_amount' => 9999, 'delivery_date' => null, 'status' => 'Returned']);
+
+        CodCashout::create([
+            'company_id' => $this->company->id, 'vendor_name' => 'Courier',
+            'date' => '2026-08-15', 'collection_amount' => 400,
+            'total_cod_payment' => 400, 'cashout_amount' => 400,
+            'status' => 'completed', 'created_by' => $this->admin->id,
+        ]);
+
+        $body = $this->getJson($this->url('cod-position'))->assertOk()->json();
+
+        $this->assertSame(2, $body['in_transit']['parcels'], 'The returned parcel is not in transit.');
+        $this->assertEqualsWithDelta(3200, $body['in_transit']['cod'], 0.01);
+
+        $this->assertSame(1, $body['collected']['parcels']);
+        $this->assertEqualsWithDelta(1000, $body['collected']['cod'], 0.01);
+
+        // Collected less what the courier has actually handed over.
+        $this->assertEqualsWithDelta(400, $body['settled_to_you'], 0.01);
+        $this->assertEqualsWithDelta(600, $body['awaiting_settlement'], 0.01);
     }
 }

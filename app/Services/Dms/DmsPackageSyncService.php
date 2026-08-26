@@ -148,6 +148,36 @@ class DmsPackageSyncService
     }
 
     /** @return DmsVendorAccount[] keyed by nothing in particular — order is the fetch order. */
+    /**
+     * Re-fetch the parcels that have not finished moving yet.
+     *
+     * `sync()` works one date at a time, which is right for the day's figures:
+     * it rewrites that date's ledger and posts against it. But a parcel booked
+     * on Sunday and still in transit on Wednesday belongs to no day being
+     * synced, so its status froze at whatever it was when its own date last
+     * ran — and "ongoing" and "COD not settled yet" are precisely the parcels
+     * that live across dates.
+     *
+     * So this fetches a window and stores what comes back, and does no more
+     * than that: no ledger, no posting. Those are per-date and settled money;
+     * re-deriving them from a rolling window would post the same COD twice.
+     * Storage is keyed on the package number, so a parcel that has moved gets
+     * its new status and a parcel that has not is written back unchanged.
+     *
+     * @return array{packages: int, from: string, to: string}
+     */
+    public function refreshOpen(DmsSyncConfig $config, string $from, string $to, ?string $syncLogId = null): array
+    {
+        $accounts = $this->vendorAccounts($config);
+        $packages = $this->fetch($config, $from, $to, $accounts);
+
+        return [
+            'packages' => $this->storePackages($config, $packages, $accounts, $syncLogId),
+            'from' => $from,
+            'to' => $to,
+        ];
+    }
+
     private function vendorAccounts(DmsSyncConfig $config): array
     {
         return $config->vendorAccounts()->where('is_active', true)->get()->all();

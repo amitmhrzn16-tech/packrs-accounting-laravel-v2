@@ -376,6 +376,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/dms-sync/logs', [DmsSyncController::class, 'logs'])->middleware('feature:dms_sync,view');
                 // Vendor/package detail. Reads are served from stored rows, so
                 // none of these touches the DMS host.
+                // How much COD is still out there, and in which of the two
+                // states it can be in — the shop's own question, not a page of
+                // parcels to add up by hand.
+                Route::get('/dms-sync/cod-position', [DmsVendorController::class, 'codPosition'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/packages', [DmsVendorController::class, 'packages'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/packages/{packageNumber}', [DmsVendorController::class, 'package'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/vendors', [DmsVendorController::class, 'vendors'])->middleware('feature:dms_sync,view');

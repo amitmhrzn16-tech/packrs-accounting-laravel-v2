@@ -792,4 +792,58 @@ class DmsVendorPackageSyncTest extends TestCase
 
         $this->assertSame(2, DmsVendorAccount::where('company_id', $this->company->id)->count());
     }
+
+    /**
+     * A parcel still in transit gets its status refreshed across dates.
+     *
+     * `sync()` works one date at a time, which is right for the day's ledger.
+     * But a parcel booked on Sunday and still moving on Wednesday belongs to no
+     * date being synced, so on the hourly run its status froze where it was —
+     * and "ongoing" and "not settled yet" are precisely the parcels that live
+     * across dates. `refreshOpen` fetches a window and stores what comes back.
+     */
+    public function test_refresh_open_updates_a_parcel_that_has_moved(): void
+    {
+        $this->fakeVendorDms([
+            $this->package(['packageNumber' => 'PKG-9', 'status' => 'In Transit', 'deliveryDate' => null]),
+        ]);
+
+        app(DmsPackageSyncService::class)->refreshOpen($this->config, '2026-08-01', '2026-08-14');
+
+        $row = DmsPackage::withoutGlobalScopes()->where('package_number', 'PKG-9')->sole();
+        $this->assertSame('In Transit', $row->status);
+        $this->assertNull($row->delivery_date);
+
+        // The courier delivers it two days later; the window picks it up.
+        $this->fakeVendorDms([
+            $this->package(['packageNumber' => 'PKG-9', 'status' => 'Delivered', 'deliveryDate' => '2026-08-14']),
+        ]);
+
+        app(DmsPackageSyncService::class)->refreshOpen($this->config, '2026-08-01', '2026-08-14');
+
+        $row = DmsPackage::withoutGlobalScopes()->where('package_number', 'PKG-9')->sole();
+        $this->assertSame('Delivered', $row->status, 'The same parcel, not a second one.');
+        $this->assertSame('2026-08-14', $row->delivery_date?->toDateString());
+    }
+
+    /**
+     * The refresh must not post anything.
+     *
+     * The ledger and the commission posting are per-date and describe settled
+     * money. Re-deriving them from a rolling window every hour would post the
+     * same COD again and again.
+     */
+    public function test_refresh_open_writes_no_ledger_and_posts_nothing(): void
+    {
+        $this->config->update(['post_transactions' => true]);
+        $this->fakeVendorDms([$this->package(['packageNumber' => 'PKG-10'])]);
+
+        app(DmsPackageSyncService::class)->refreshOpen($this->config, '2026-08-01', '2026-08-14');
+
+        $this->assertSame(1, DmsPackage::withoutGlobalScopes()->where('package_number', 'PKG-10')->count());
+        $this->assertSame(0, DmsVendorLedgerEntry::withoutGlobalScopes()
+            ->where('company_id', $this->company->id)->count());
+        $this->assertSame(0, Transaction::withoutGlobalScopes()
+            ->where('company_id', $this->company->id)->count());
+    }
 }

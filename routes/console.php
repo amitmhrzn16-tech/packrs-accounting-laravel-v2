@@ -30,6 +30,22 @@ Schedule::command('dms:sync')
     ->withoutOverlapping(30)
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
 
+// Re-fetch the parcels that have not finished moving.
+//
+// `dms:sync` above works one date at a time, so a parcel booked on Sunday and
+// still in transit on Wednesday belongs to no date being synced and its status
+// froze where it was. "Ongoing" and "COD not settled yet" are exactly the
+// parcels that live across dates, so on the hourly run they were the one thing
+// that never moved.
+//
+// Offset half an hour from `dms:sync` rather than run alongside it: both are
+// headless logins against the same DMS, and stacking them doubles the load at
+// the top of every hour for no gain.
+Schedule::command('dms:refresh-open')
+    ->hourlyAt(30)
+    ->withoutOverlapping(30)
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
 // Pull Nepal Can Move vendor orders and reconcile released COD against the
 // company's COD cashouts.
 //
