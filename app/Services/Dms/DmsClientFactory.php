@@ -25,6 +25,19 @@ final class DmsClientFactory
 
     public function for(?DmsSyncConfig $config): DmsClient
     {
+        // What the connection says, first. The two transports have nothing in
+        // common — one posts to an endpoint and reads JSON, the other fetches a
+        // login form and parses tables — and a connection given API paths but
+        // no recognised provider used to fall through to the scraper, which
+        // asked `/api/login` for a login form and got a 404.
+        if ($config?->driver === DmsSyncConfig::DRIVER_API) {
+            return $this->container->make(HttpDmsClient::class);
+        }
+
+        if ($config?->driver === DmsSyncConfig::DRIVER_SCRAPE) {
+            return $this->container->make(ScrapingDmsClient::class);
+        }
+
         // Providers that publish a JSON API are read with the HTTP client
         // regardless of what the environment default is.
         if ($config !== null && $config->provider() === DmsProviders::PACKRS_TMS) {

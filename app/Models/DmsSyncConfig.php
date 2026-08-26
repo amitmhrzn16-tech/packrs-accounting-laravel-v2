@@ -14,6 +14,14 @@ class DmsSyncConfig extends Model
     use HasUuids;
 
     /** One credential, response covers every vendor. */
+    /** Read over the DMS's JSON API. */
+    public const DRIVER_API = 'api';
+
+    /** Log into the DMS's web admin and parse its pages. */
+    public const DRIVER_SCRAPE = 'scrape';
+
+    public const DRIVERS = [self::DRIVER_API, self::DRIVER_SCRAPE];
+
     public const AUTH_MASTER = 'master';
 
     /** Each vendor carries its own key or login. */
@@ -58,6 +66,7 @@ class DmsSyncConfig extends Model
         'sync_enabled',
         'post_transactions',
         'records_own_sales',
+        'driver',
         'sync_cod_cashouts',
         'cashout_sync_mode',
         'cod_category_id',
