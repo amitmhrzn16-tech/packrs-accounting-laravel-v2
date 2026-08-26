@@ -163,11 +163,23 @@ class CashoutMirror
             ->where('reference_no', $reference)
             ->first();
 
-        // Once the vendor has approved the receipt it is theirs; the courier
-        // editing its own record must not silently rewrite the vendor's books.
-        if ($existing && $existing->status === 'approved' && $mode !== self::MODE_AUTO_APPROVE) {
-            return $existing;
-        }
+        // ─── AN APPROVED RECEIPT IS THEIRS; A MISSING EXPENSE IS NOT ────────
+        // Once the vendor has approved the receipt it is theirs, and the
+        // courier editing its own record must not silently rewrite the vendor's
+        // books. That is about the income row, and this returned before the
+        // charges were even worked out — so approving a receipt permanently
+        // froze the charge legs too, including ones that had never been written.
+        //
+        // A vendor who verifies their receipts, which is the whole point of the
+        // pending mode, was therefore the vendor least likely to see what the
+        // courier charged them: every approval sealed off another settlement,
+        // and any later replay skipped it. Creating an expense that never
+        // existed rewrites nothing anybody approved.
+        //
+        // The legs themselves keep the same protection one level down —
+        // `postExpense` leaves an approved leg alone — and withdrawal only ever
+        // takes back rows still pending.
+        $incomeIsTheirs = $existing && $existing->status === 'approved' && $mode !== self::MODE_AUTO_APPROVE;
 
         // ─── WHAT THE VENDOR ACTUALLY EARNED ────────────────────────────────
         // A single net figure hides the two facts the vendor's books need: the
@@ -228,6 +240,10 @@ class CashoutMirror
         } else {
             // A previous save may have split; don't leave the expense behind.
             $this->withdrawChargeLegs($company->id, $reference);
+        }
+
+        if ($incomeIsTheirs) {
+            return $existing;
         }
 
         return Transaction::updateOrCreate(

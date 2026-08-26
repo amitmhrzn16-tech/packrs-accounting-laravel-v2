@@ -772,6 +772,73 @@ class VendorPortalTest extends TestCase
     }
 
     /**
+     * Verifying a receipt must not hide what the courier charged for it.
+     *
+     * The approved-receipt guard returned before the charges were worked out,
+     * so approving froze the charge legs too — including ones never written. A
+     * vendor who verifies their receipts, which is the entire point of the
+     * pending mode, was therefore the vendor least likely to see the courier's
+     * charges: every approval sealed off another settlement, and any later
+     * replay skipped it. That is how 4.8 lakhs of charges ends up as 1 lakh of
+     * expenses.
+     */
+    public function test_approving_a_receipt_does_not_freeze_the_charges(): void
+    {
+        $portal = $this->provision();
+        $cashout = $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
+        ]);
+
+        // Wind back to the state a portal was left in: the receipt approved,
+        // the charge legs never written.
+        Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)
+            ->where('reference_no', 'like', "courier_cashout:{$cashout->id}:charges%")
+            ->delete();
+        Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)
+            ->where('reference_no', "courier_cashout:{$cashout->id}")
+            ->update(['status' => 'approved', 'amount' => 10000]);
+
+        app(CashoutMirror::class)->reflect($cashout->fresh());
+
+        $rows = Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)->where('source', 'courier_cashout')->get();
+
+        // The charge now posts...
+        $this->assertEqualsWithDelta(700, $rows->where('type', 'expense')->sum('amount'), 0.01);
+        // ...and what they approved is untouched.
+        $income = $rows->firstWhere('type', 'income');
+        $this->assertSame('approved', $income->status);
+        $this->assertEqualsWithDelta(10000, $income->amount, 0.01);
+    }
+
+    /** The receipt itself still is not the courier's to rewrite. */
+    public function test_an_approved_receipt_keeps_its_figure(): void
+    {
+        $portal = $this->provision();
+        $cashout = $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
+        ]);
+
+        Transaction::withoutGlobalScopes()
+            ->where('company_id', $portal->id)
+            ->where('reference_no', "courier_cashout:{$cashout->id}")
+            ->update(['status' => 'approved']);
+
+        $cashout->update(['collection_amount' => 99999, 'total_cod_payment' => 99299]);
+
+        $this->assertEqualsWithDelta(
+            10000,
+            Transaction::withoutGlobalScopes()
+                ->where('company_id', $portal->id)
+                ->where('reference_no', "courier_cashout:{$cashout->id}")
+                ->value('amount'),
+            0.01,
+        );
+    }
+
+    /**
      * A shop that records its own sales still pays for delivery.
      *
      * The double-counting guard exists so the courier handing over COD is not
