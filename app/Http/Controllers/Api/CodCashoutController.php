@@ -32,6 +32,77 @@ class CodCashoutController extends Controller
      * answerable by reading the code. It is answerable from the data, so the
      * app should answer it.
      */
+    /**
+     * What of these settlements has actually reached this company's books.
+     *
+     * The page shows what the courier charged; the Expenses page shows what
+     * posted. They are different questions and the answers differ for reasons
+     * nobody could see: a pending settlement has charged nothing yet, and a
+     * receipt the vendor already approved is not rewritten when the courier
+     * revises it. Left to inference, a gap between two big numbers reads as
+     * lost money.
+     *
+     * Totals rather than per-row: a mirrored copy is keyed on the courier's
+     * invoice number, so once the courier has one there is no way back from the
+     * copy to the ledger rows, which carry the courier's cashout id.
+     */
+    public function ledgerReconciliation(Request $request, $companyId)
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'start_date' => 'nullable|date_format:Y-m-d',
+            'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
+        ]);
+
+        $range = fn ($q, string $column = 'date') => $q
+            ->when($validated['start_date'] ?? null, fn ($q, $d) => $q->where($column, '>=', $d))
+            ->when($validated['end_date'] ?? null, fn ($q, $d) => $q->where($column, '<=', $d));
+
+        $cashouts = $range(CodCashout::where('company_id', $companyId))->get();
+
+        $charge = fn (CodCashout $c) => (float) $c->commission
+            + (float) $c->inside_valley_charges
+            + (float) $c->outside_valley_charges
+            + (float) $c->banking_charges
+            + (float) $c->cancellation_charges
+            + (float) $c->additional_charges;
+
+        $completed = $cashouts->where('status', 'completed');
+        $waiting = $cashouts->filter(fn ($c) => ! in_array($c->status, ['completed', 'cancelled'], true));
+
+        $posted = fn (string $type) => (float) $range(
+            Transaction::where('company_id', $companyId)
+                ->where('source', 'courier_cashout')
+                ->where('type', $type)
+        )->sum('amount');
+
+        $chargesCompleted = round($completed->sum($charge), 2);
+        $postedExpense = round($posted('expense'), 2);
+
+        return response()->json([
+            'charges' => [
+                'all' => round($cashouts->sum($charge), 2),
+                'completed' => $chargesCompleted,
+                'not_settled_yet' => round($waiting->sum($charge), 2),
+            ],
+            'counts' => [
+                'all' => $cashouts->count(),
+                'completed' => $completed->count(),
+                'not_settled_yet' => $waiting->count(),
+            ],
+            'posted' => [
+                'expense' => $postedExpense,
+                'income' => round($posted('income'), 2),
+            ],
+            // Anything left here is the part worth asking about: settled
+            // charges that never became an expense.
+            'unexplained' => round($chargesCompleted - $postedExpense, 2),
+        ]);
+    }
+
     public function mirrorStatus(Request $request, $companyId)
     {
         if (! $request->user()->hasCompanyAccess($companyId)) {

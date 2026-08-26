@@ -729,6 +729,49 @@ class VendorPortalTest extends TestCase
     }
 
     /**
+     * The gap between "what the courier charged" and "what is in my expenses".
+     *
+     * Two screens answer different questions and nothing said so: the cashout
+     * page totals every settlement in view, while only a settled one posts to
+     * the books. A shop reading 4.8 lakhs of charges against 1 lakh of expenses
+     * has no way to tell whether that is normal or money going missing.
+     */
+    public function test_the_portal_can_reconcile_charges_against_its_expenses(): void
+    {
+        $portal = $this->provision();
+
+        $this->completedCashout([
+            'collection_amount' => 10000, 'commission' => 700, 'total_cod_payment' => 9300,
+        ]);
+        // Queued, not paid: charged on paper, nothing in the books yet.
+        $this->completedCashout([
+            'status' => 'pending', 'collection_amount' => 5000,
+            'commission' => 400, 'total_cod_payment' => 4600,
+        ]);
+
+        // COD Cashout lives under `module:banking`, which is opt-in.
+        CompanyModule::withoutCompanyScope()->updateOrCreate(
+            ['company_id' => $portal->id, 'module_key' => 'banking'],
+            ['enabled' => true, 'enabled_at' => now(), 'enabled_by' => $this->admin->id],
+        );
+
+        $body = $this->actingAs($this->admin)
+            ->getJson("/api/companies/{$portal->id}/cod-cashouts/ledger-reconciliation")
+            ->assertOk()
+            ->json();
+
+        $this->assertEqualsWithDelta(1100, $body['charges']['all'], 0.01);
+        $this->assertEqualsWithDelta(700, $body['charges']['completed'], 0.01);
+        $this->assertEqualsWithDelta(400, $body['charges']['not_settled_yet'], 0.01);
+        $this->assertSame(1, $body['counts']['not_settled_yet']);
+
+        // What actually posted matches the settled charges, so there is nothing
+        // left to explain — which is the answer in the healthy case.
+        $this->assertEqualsWithDelta(700, $body['posted']['expense'], 0.01);
+        $this->assertEqualsWithDelta(0, $body['unexplained'], 0.01);
+    }
+
+    /**
      * A shop that records its own sales still pays for delivery.
      *
      * The double-counting guard exists so the courier handing over COD is not
