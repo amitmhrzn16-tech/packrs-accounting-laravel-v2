@@ -362,6 +362,15 @@ class DmsVendorController extends Controller
                     'message' => "Auth mode '{$config->authMode()}' fetches per vendor, but no vendor "
                         .'accounts exist yet. Run vendor discovery first.',
                     'vendors_found' => count($vendors),
+                    'checked' => [
+                        'driver' => class_basename($client),
+                        'base_url' => $config->dms_base_url,
+                        'login_path' => $config->loginPath(),
+                        'packages_path' => $config->packagesPath(),
+                        'vendors_path' => $config->vendorsPath(),
+                        'auth_mode' => $config->authMode(),
+                        'credential' => $this->credentialKind($config),
+                    ],
                 ], 422);
             }
 
@@ -373,6 +382,10 @@ class DmsVendorController extends Controller
                 'ok' => false,
                 'message' => $e->getMessage(),
                 'checked' => [
+                    // Which client asked. A connection given API paths but read
+                    // by the scraper fails with a 404 that looks like a wrong
+                    // path, and this is the line that says otherwise.
+                    'driver' => class_basename($client),
                     'base_url' => $config->dms_base_url,
                     'login_path' => $config->loginPath(),
                     'packages_path' => $config->packagesPath(),

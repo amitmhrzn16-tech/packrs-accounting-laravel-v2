@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Database, RefreshCcw, Save, Loader2, PlugZap } from 'lucide-react';
 import { toast } from 'sonner';
@@ -85,6 +85,16 @@ interface DmsTestResult {
   cod_total?: number;
   warning?: string | null;
   provider?: string;
+  /** What the failed attempt actually used — the detail that identifies the fault. */
+  checked?: {
+    driver?: string;
+    base_url?: string;
+    login_path?: string;
+    packages_path?: string;
+    vendors_path?: string;
+    auth_mode?: string;
+    credential?: string;
+  };
   /** Endpoints this provider serves beyond the DMS contract. */
   extra_checks?: Array<{
     label: string;
@@ -771,7 +781,32 @@ export default function DmsSyncPage() {
                   )}
                 </>
               ) : (
-                <p className="font-medium text-destructive">{testResult.message}</p>
+                <>
+                  <p className="font-medium text-destructive">{testResult.message}</p>
+                  {testResult.checked && (
+                    // The message says what went wrong; this says what it was
+                    // asked of. A 404 is a wrong path, a wrong base URL or the
+                    // wrong kind of client, and only these lines tell them apart.
+                    <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                      {[
+                        ['Read as', testResult.checked.driver],
+                        ['Base URL', testResult.checked.base_url],
+                        ['Login path', testResult.checked.login_path],
+                        ['Packages path', testResult.checked.packages_path],
+                        ['Vendors path', testResult.checked.vendors_path],
+                        ['Auth mode', testResult.checked.auth_mode],
+                        ['Credential', testResult.checked.credential],
+                      ]
+                        .filter(([, value]) => value)
+                        .map(([label, value]) => (
+                          <Fragment key={label as string}>
+                            <dt className="text-muted-foreground">{label}</dt>
+                            <dd className="break-all font-mono">{value}</dd>
+                          </Fragment>
+                        ))}
+                    </dl>
+                  )}
+                </>
               )}
             </div>
           )}
