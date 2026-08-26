@@ -362,6 +362,10 @@ class DmsVendorApiTest extends TestCase
         // The paths it actually used, so a wrong one is visible without guessing.
         $this->assertSame('https://dms.example.test', $res->json('checked.base_url'));
         $this->assertSame('username_password', $res->json('checked.credential'));
+        // And which client asked. A connection given API paths but read by the
+        // scraper fails with a 404 that looks like a wrong path; this is the
+        // line that tells the two apart.
+        $this->assertNotNull($res->json('checked.driver'));
     }
 
     public function test_test_connection_writes_nothing(): void
