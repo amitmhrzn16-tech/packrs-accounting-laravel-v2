@@ -170,6 +170,17 @@ export default function CodCashoutPage() {
   // above shows what the courier charged; the Expenses page shows what posted.
   // They answer different questions, and a gap between two big numbers reads as
   // lost money unless something says otherwise.
+  // What has not arrived yet. The reconciliation below answers "where did the
+  // charges go"; this answers the question before it — how much of my money is
+  // still out there, and with whom.
+  const [codPosition, setCodPosition] = useState<{
+    in_transit: { parcels: number; cod: number };
+    collected: { parcels: number; cod: number };
+    settled_to_you: number;
+    awaiting_settlement: number;
+    last_synced_at: string | null;
+  } | null>(null);
+
   const [reconciliation, setReconciliation] = useState<{
     charges: { all: number; completed: number; not_settled_yet: number };
     counts: { all: number; completed: number; not_settled_yet: number };
@@ -245,6 +256,16 @@ export default function CodCashoutPage() {
       .then((res) => setReconciliation(res.data))
       .catch(() => setReconciliation(null));
   }, [companyId, isVendorPortal, startDate, endDate]);
+
+  useEffect(() => {
+    if (!companyId || !isVendorPortal) return;
+    api
+      .get(`/companies/${companyId}/dms-sync/cod-position`)
+      .then((res) => setCodPosition(res.data))
+      // A portal with no DMS link has nothing in flight to report, which is not
+      // an error worth showing anybody.
+      .catch(() => setCodPosition(null));
+  }, [companyId, isVendorPortal]);
 
   useEffect(() => {
     setPage(1);
@@ -810,6 +831,42 @@ export default function CodCashoutPage() {
               )}
             </CardContent>
           )}
+        </Card>
+      )}
+
+      {isVendorPortal && codPosition && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">COD still to reach you</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">
+                Out for delivery ({codPosition.in_transit.parcels}) — not collected yet
+              </span>
+              <span className="tabular-nums">{formatCurrency(codPosition.in_transit.cod)}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">
+                Delivered ({codPosition.collected.parcels}) — collected by the courier
+              </span>
+              <span className="tabular-nums">{formatCurrency(codPosition.collected.cod)}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">Already settled to you</span>
+              <span className="tabular-nums">{formatCurrency(codPosition.settled_to_you)}</span>
+            </div>
+            <div className="flex items-center justify-between border-t pt-2 font-semibold">
+              <span>Courier is holding</span>
+              <span className="tabular-nums">{formatCurrency(codPosition.awaiting_settlement)}</span>
+            </div>
+            {codPosition.last_synced_at && (
+              <p className="pt-1 text-xs text-muted-foreground">
+                From the courier's system, refreshed hourly. Last read{' '}
+                {new Date(codPosition.last_synced_at).toLocaleString()}.
+              </p>
+            )}
+          </CardContent>
         </Card>
       )}
 
