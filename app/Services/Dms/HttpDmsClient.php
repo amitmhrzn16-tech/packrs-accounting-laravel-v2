@@ -112,7 +112,8 @@ class HttpDmsClient implements DmsVendorClient
 
         if (! $response->successful()) {
             throw new RuntimeException(
-                "DMS deliveries request failed: HTTP {$response->status()}. Check the records path."
+                'DMS deliveries request failed: HTTP '.$response->status().' from GET '.$base.$config->fetchPath()
+                    .'. Check the records path.'
             );
         }
 
@@ -150,7 +151,8 @@ class HttpDmsClient implements DmsVendorClient
 
         if (! $response->successful()) {
             throw new RuntimeException(
-                "DMS vendor list failed: HTTP {$response->status()}. Check the vendors path."
+                'DMS vendor list failed: HTTP '.$response->status().' from GET '.$base.$config->vendorsPath()
+                    .'. Check the vendors path.'
             );
         }
 
@@ -215,7 +217,8 @@ class HttpDmsClient implements DmsVendorClient
 
             if (! $response->successful()) {
                 throw new RuntimeException(
-                    "DMS packages request failed: HTTP {$response->status()}. Check the packages path."
+                    'DMS packages request failed: HTTP '.$response->status()." from GET {$path}"
+                        .'. Check the packages path.'
                 );
             }
 
@@ -390,7 +393,8 @@ class HttpDmsClient implements DmsVendorClient
 
         if (! $response->successful()) {
             throw new RuntimeException(
-                "DMS login failed: HTTP {$response->status()}. Check the base URL, login path and credentials."
+                'DMS login failed: HTTP '.$response->status().' from POST '.$base.$loginPath
+                    .'. Check the base URL, login path and credentials.'
             );
         }
 

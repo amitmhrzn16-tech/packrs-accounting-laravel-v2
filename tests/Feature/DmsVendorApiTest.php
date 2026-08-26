@@ -12,9 +12,12 @@ use App\Models\DmsVendorLedgerEntry;
 use App\Models\User;
 use App\Models\Vendor;
 use App\Services\Dms\DmsClient;
+use App\Services\Dms\DmsClientFactory;
 use App\Services\Dms\DmsPackageRecord;
 use App\Services\Dms\DmsVendorClient;
 use App\Services\Dms\DmsVendorRecord;
+use App\Services\Dms\HttpDmsClient;
+use App\Services\Dms\ScrapingDmsClient;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -443,5 +446,32 @@ class DmsVendorApiTest extends TestCase
         // Collected less what the courier has actually handed over.
         $this->assertEqualsWithDelta(400, $body['settled_to_you'], 0.01);
         $this->assertEqualsWithDelta(600, $body['awaiting_settlement'], 0.01);
+    }
+
+    /**
+     * The connection chooses its own transport.
+     *
+     * A connection given API paths but no provider we know by name fell through
+     * to whatever the environment default was — the scraper — which fetched
+     * `/api/login` expecting a login form and got a 404. Two clients with
+     * nothing in common, and no way to say which one applies.
+     */
+    public function test_the_connection_decides_which_client_reads_it(): void
+    {
+        $config = $this->config;
+        $config->update(['dms_login_path' => '/api/login']);
+
+        $factory = app(DmsClientFactory::class);
+
+        $config->update(['driver' => DmsSyncConfig::DRIVER_API]);
+        $this->assertInstanceOf(HttpDmsClient::class, $factory->for($config->fresh()));
+
+        $config->update(['driver' => DmsSyncConfig::DRIVER_SCRAPE]);
+        $this->assertInstanceOf(ScrapingDmsClient::class, $factory->for($config->fresh()));
+
+        // Unset keeps whatever the install decided before, so no existing
+        // connection changes behaviour by being migrated.
+        $config->update(['driver' => null]);
+        $this->assertInstanceOf(DmsClient::class, $factory->for($config->fresh()));
     }
 }

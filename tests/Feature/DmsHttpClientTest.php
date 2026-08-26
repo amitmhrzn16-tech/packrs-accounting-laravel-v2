@@ -275,4 +275,30 @@ class DmsHttpClientTest extends TestCase
 
         app(HttpDmsClient::class)->fetchDeliveries($this->config, $this->date);
     }
+
+    /**
+     * A 404 has to say which URL returned it.
+     *
+     * "DMS login failed: HTTP 404. Check the base URL, login path and
+     * credentials." names three things to check and none of them is the answer.
+     * The one fact that identifies the fault — the address actually requested —
+     * was the one thing left out, so a wrong path, a wrong base and the wrong
+     * kind of client all produced the same sentence.
+     */
+    public function test_a_failing_request_names_the_url_it_asked_for(): void
+    {
+        Http::fake([
+            '*' => Http::response('nope', 404),
+        ]);
+
+        $this->config->update(['dms_login_path' => '/api/login']);
+
+        try {
+            app(HttpDmsClient::class)->fetchDeliveries($this->config->fresh(), '2026-08-14');
+            $this->fail('Expected the 404 to be reported.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('404', $e->getMessage());
+            $this->assertStringContainsString('/api/login', $e->getMessage());
+        }
+    }
 }

@@ -27,6 +27,7 @@ interface DmsConfig {
   company_id?: number;
   /** Which delivery system this points at. Drives the path defaults. */
   provider?: string;
+  driver?: 'api' | 'scrape' | null;
   dms_base_url?: string;
   dms_login_path?: string;
   dms_fetch_path?: string;
@@ -167,6 +168,7 @@ export default function DmsSyncPage() {
       await api.put(`/companies/${companyId}/dms-sync/config`, {
         dms_base_url: config.dms_base_url || '',
         provider: config.provider || 'custom',
+        driver: config.driver ?? null,
         // The old hardcoded defaults belong to a generic DMS and are wrong for
         // anything else, so they only apply when no provider was chosen. A
         // named provider's paths come from the server, which is the one place
@@ -325,6 +327,33 @@ export default function DmsSyncPage() {
                       </p>
                     ) : null;
                   })()}
+
+                  <div className="space-y-2 pt-3">
+                    <Label htmlFor="driver">How it is read</Label>
+                    <select
+                      id="driver"
+                      className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                      value={config.driver ?? ''}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          driver: (e.target.value || null) as DmsConfig['driver'],
+                        })
+                      }
+                      disabled={saving}
+                    >
+                      <option value="">Decide from the delivery system</option>
+                      <option value="api">Its JSON API — paths like /api/…</option>
+                      <option value="scrape">Its web admin — log in and read the pages</option>
+                    </select>
+                    <p className="text-xs text-muted-foreground">
+                      The two are read in completely different ways: one posts to an endpoint and
+                      reads JSON, the other fetches the login form, submits it and parses the
+                      pages. Set this when the paths below are API endpoints but the delivery
+                      system is not one we know by name — otherwise the login form is fetched from
+                      an API path and the sync fails with a 404.
+                    </p>
+                  </div>
                 </div>
               )}
 

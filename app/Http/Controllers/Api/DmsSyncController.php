@@ -75,6 +75,10 @@ class DmsSyncController extends Controller
             'branch_id' => 'required|string',
             'branch_name' => 'nullable|string|max:255',
             'sync_enabled' => 'required|boolean',
+            // How this connection is read. Without it the transport was
+            // decided by the provider, so a connection with API paths and no
+            // recognised provider was handed to the scraper.
+            'driver' => ['nullable', Rule::in(DmsSyncConfig::DRIVERS)],
             'post_transactions' => 'nullable|boolean',
             // Whether this shop books its own sales. Decides one thing: is the
             // courier's payment income here, or the settlement of a receivable

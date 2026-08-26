@@ -248,7 +248,8 @@ class ScrapingDmsClient implements DmsVendorClient
 
         if (! $page->successful()) {
             throw new RuntimeException(
-                "DMS login page failed: HTTP {$page->status()}. Check the base URL and login path."
+                'DMS login page failed: HTTP '.$page->status().' from GET '.$base.$loginPath
+                    .'. Check the base URL and login path.'
             );
         }
 
@@ -264,7 +265,7 @@ class ScrapingDmsClient implements DmsVendorClient
 
         if (! $res->successful()) {
             throw new RuntimeException(
-                "DMS login failed: HTTP {$res->status()}. Check the credentials."
+                'DMS login failed: HTTP '.$res->status()." from POST {$action}".'. Check the credentials.'
             );
         }
 
