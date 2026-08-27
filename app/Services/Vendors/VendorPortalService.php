@@ -82,10 +82,20 @@ class VendorPortalService
      * time the courier touches theirs, and a deletion reappears — so both
      * promise a control that does not exist.
      *
-     * Viewing a settlement and approving what arrives are real, and stay.
+     * `approve` was left in on the reading that approving what arrives is real.
+     * It is not: `CashoutMirror::writeMirror` carries the courier's status onto
+     * the copy on every save, so a vendor's approval lasted until the courier's
+     * next edit and then read `pending` again — with `approved_by` still
+     * stamped on it, which is worse than losing it outright. Exactly the
+     * overwrite that took `edit` and `delete` away, so it goes the same way.
+     *
+     * The vendor's real sign-off is elsewhere and does survive: in `pending`
+     * mode the mirror writes a money-in Transaction they approve on their
+     * Transactions page, and `$incomeIsTheirs` there stops the courier's later
+     * edits rewriting it. Viewing the settlement stays.
      */
     public const PORTAL_WITHHELD = [
-        'cod_cashout' => ['edit', 'delete'],
+        'cod_cashout' => ['edit', 'delete', 'approve'],
     ];
 
     private const COURIER_ONLY_MODULES = [

@@ -1152,6 +1152,7 @@ export default function CodCashoutPage() {
                               status={c.status}
                               approveUrl={`/companies/${companyId}/cod-cashouts/${c.id}/approve`}
                               rejectUrl={`/companies/${companyId}/cod-cashouts/${c.id}/reject`}
+                              featureKey="cod_cashout"
                               onChanged={loadData}
                               onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                               details={[
@@ -1262,6 +1263,7 @@ export default function CodCashoutPage() {
                         status={c.status}
                         approveUrl={`/companies/${companyId}/cod-cashouts/${c.id}/approve`}
                         rejectUrl={`/companies/${companyId}/cod-cashouts/${c.id}/reject`}
+                        featureKey="cod_cashout"
                         onChanged={loadData}
                         onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                         details={[

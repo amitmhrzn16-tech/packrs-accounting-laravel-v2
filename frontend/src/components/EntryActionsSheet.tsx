@@ -36,6 +36,16 @@ interface Props {
   approveUrl?: string;
   /** POST endpoint path for reject. If undefined, the Reject button is hidden. */
   rejectUrl?: string;
+  /**
+   * CompanyFeature key for the approve gate — `cod_cashout`, `daily_cash`.
+   * Note this is not `module` above, which names the entry-log / attachment
+   * entity and is plural on some pages.
+   *
+   * Supply it and the buttons follow the grant the route actually enforces
+   * (`feature:<key>,approve`) as well as the role. Without it the role alone
+   * decides, which is what let a portal admin press Approve and collect a 403.
+   */
+  featureKey?: string;
   /** Called after a state change or edit so the parent can reload. */
   onChanged?: () => void;
   /** Called when Edit is clicked. Parent opens its own edit modal. */
@@ -64,6 +74,7 @@ export default function EntryActionsSheet({
   status,
   approveUrl,
   rejectUrl,
+  featureKey,
   onChanged,
   onEdit,
   extraActions,
@@ -74,8 +85,17 @@ export default function EntryActionsSheet({
   const [rejectOpen, setRejectOpen] = useState(false);
   // The role in this company, not the global one: a vendor's portal login is
   // `viewer` everywhere else and the admin of the books being approved.
-  const { canApproveHere } = useCompanyFeatures(companyId);
-  const canApprove = canApproveHere();
+  const { canApproveHere, can, modules } = useCompanyFeatures(companyId);
+  const roleCanApprove = canApproveHere();
+  // Both gates, in the order the server applies them. The role says who may
+  // approve here; the per-module grant says what they were actually given, and
+  // a company_admin can be deliberately narrowed — a vendor portal withholds
+  // COD Cashout approvals precisely this way. Drawing the buttons off the role
+  // alone made that withholding invisible until the 403 came back.
+  const grantCanApprove = !featureKey || can(featureKey, 'approve');
+  const canApprove = roleCanApprove && grantCanApprove;
+  // Grants still in flight: say nothing rather than flash the wrong reason.
+  const reasonKnown = modules !== null;
 
   async function approve() {
     if (!approveUrl) return;
@@ -232,9 +252,11 @@ export default function EntryActionsSheet({
               </Button>
             )}
 
-            {!canApprove && (
+            {!canApprove && reasonKnown && (
               <p className="text-center text-xs text-muted-foreground">
-                Only admins or accountants can approve entries.
+                {roleCanApprove
+                  ? 'You do not have the Approve permission for this module.'
+                  : 'Only admins or accountants can approve entries.'}
               </p>
             )}
           </div>
