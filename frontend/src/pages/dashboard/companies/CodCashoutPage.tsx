@@ -631,6 +631,25 @@ export default function CodCashoutPage() {
     0
   );
 
+  /**
+   * Approving a settlement is the courier saying they have paid it, so the
+   * decision is theirs to take. On a portal this row is a copy of the
+   * courier's, restamped with their status on every sync — a vendor pressing
+   * Approve would mark their own books completed until the next mirror pass
+   * undid it, and Reject would cancel a payment that is still on its way.
+   * The server refuses both; these keep the buttons off the page.
+   *
+   * What the vendor does decide is the receipt on their Transactions page,
+   * which arrives pending for exactly that purpose.
+   */
+  const approvalUrls = (id: string | number) =>
+    isVendorPortal
+      ? { approveUrl: undefined, rejectUrl: undefined }
+      : {
+          approveUrl: `/companies/${companyId}/cod-cashouts/${id}/approve`,
+          rejectUrl: `/companies/${companyId}/cod-cashouts/${id}/reject`,
+        };
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
@@ -1150,8 +1169,7 @@ export default function CodCashoutPage() {
                               companyId={companyId}
                               module="cod_cashouts"
                               status={c.status}
-                              approveUrl={`/companies/${companyId}/cod-cashouts/${c.id}/approve`}
-                              rejectUrl={`/companies/${companyId}/cod-cashouts/${c.id}/reject`}
+                              {...approvalUrls(c.id)}
                               onChanged={loadData}
                               onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                               details={[
@@ -1260,8 +1278,7 @@ export default function CodCashoutPage() {
                         companyId={companyId}
                         module="cod_cashouts"
                         status={c.status}
-                        approveUrl={`/companies/${companyId}/cod-cashouts/${c.id}/approve`}
-                        rejectUrl={`/companies/${companyId}/cod-cashouts/${c.id}/reject`}
+                        {...approvalUrls(c.id)}
                         onChanged={loadData}
                         onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                         details={[

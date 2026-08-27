@@ -82,10 +82,23 @@ class VendorPortalService
      * time the courier touches theirs, and a deletion reappears — so both
      * promise a control that does not exist.
      *
-     * Viewing a settlement and approving what arrives are real, and stay.
+     * `approve` is the same promise wearing a more convincing hat. Approving a
+     * settlement is the courier signing off that they have paid it, and the
+     * status travels with the copy on every mirror pass — so a vendor pressing
+     * Approve marks their own copy completed until the next sync puts the
+     * courier's answer back, and Reject cancels a payment the courier is still
+     * making. Neither reaches the courier's books, and the second reads on the
+     * vendor's own page as a settlement they have refused.
+     *
+     * The vendor's real say is one document along: the receipt mirrored into
+     * their Transactions lands `pending` and is theirs to approve, which is
+     * what verifying a settlement actually means on their side.
+     *
+     * Viewing stays — the settlement is about their money, they just don't
+     * decide it here.
      */
     public const PORTAL_WITHHELD = [
-        'cod_cashout' => ['edit', 'delete'],
+        'cod_cashout' => ['edit', 'delete', 'approve'],
     ];
 
     private const COURIER_ONLY_MODULES = [

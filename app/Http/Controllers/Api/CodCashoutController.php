@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\CodCashout;
+use App\Models\Company;
 use App\Models\PaymentMethod;
 use App\Models\ScheduledPayment;
 use App\Models\Transaction;
@@ -14,6 +15,7 @@ use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use App\Services\Vendors\CashoutMirror;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -635,6 +637,35 @@ class CodCashoutController extends Controller
         return response()->json($codCashout);
     }
 
+    /**
+     * Refuse approve / reject on a vendor portal's copy of a settlement.
+     *
+     * Whether the courier has paid is the courier's record to state, and the
+     * copy carries their status: CashoutMirror rewrites it on every pass, so a
+     * decision taken here is overwritten the next time the courier saves — and
+     * in the meantime the vendor's books say completed, or cancelled, on the
+     * strength of nothing.
+     *
+     * Grants already withhold the action (VendorPortalService::PORTAL_WITHHELD),
+     * which is what hides the buttons. This is the guard behind them: grants are
+     * rows, and rows get written — a bulk migration handing `approve` to every
+     * company admin is how a vendor came by this in the first place.
+     *
+     * What the vendor does have a say in is the receipt mirrored into their
+     * Transactions, which lands pending for exactly that reason.
+     */
+    private function portalMayNotDecide($companyId): ?JsonResponse
+    {
+        if (! Company::find($companyId)?->isVendorPortal()) {
+            return null;
+        }
+
+        return response()->json([
+            'message' => 'This settlement is the courier\'s record — only they can approve or reject it. '
+                .'Verify the receipt on your Transactions page instead.',
+        ], 403);
+    }
+
     public function approve(Request $request, $companyId, $id)
     {
         if (! $request->user()->hasCompanyAccess($companyId)) {
@@ -642,6 +673,9 @@ class CodCashoutController extends Controller
         }
         if (! $request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
+        }
+        if ($refusal = $this->portalMayNotDecide($companyId)) {
+            return $refusal;
         }
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
         $entry->updateQuietly([
@@ -671,6 +705,9 @@ class CodCashoutController extends Controller
         }
         if (! $request->user()->canApprove($companyId)) {
             return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
+        }
+        if ($refusal = $this->portalMayNotDecide($companyId)) {
+            return $refusal;
         }
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
         $entry->updateQuietly(['status' => 'cancelled']);
