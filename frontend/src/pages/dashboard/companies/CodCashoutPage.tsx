@@ -631,6 +631,27 @@ export default function CodCashoutPage() {
     0
   );
 
+  /**
+   * Approve / Reject follow the grant, which is what Settings → Permissions
+   * ticks and what the route enforces. The sheet used to offer them on the
+   * strength of the member's role alone, so anyone whose COD Cashout grants
+   * stopped short of Approve — every vendor portal login, and any admin the
+   * module was hand-ticked for before Approve was a separate action — was
+   * shown a button that answered 403.
+   *
+   * Withholding the URLs is what hides them: the sheet renders each button
+   * only when it has somewhere to send it.
+   */
+  const canApproveCashouts = can('cod_cashout', 'approve');
+
+  const approvalUrls = (id: string | number) =>
+    canApproveCashouts
+      ? {
+          approveUrl: `/companies/${companyId}/cod-cashouts/${id}/approve`,
+          rejectUrl: `/companies/${companyId}/cod-cashouts/${id}/reject`,
+        }
+      : { approveUrl: undefined, rejectUrl: undefined };
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
@@ -1150,8 +1171,7 @@ export default function CodCashoutPage() {
                               companyId={companyId}
                               module="cod_cashouts"
                               status={c.status}
-                              approveUrl={`/companies/${companyId}/cod-cashouts/${c.id}/approve`}
-                              rejectUrl={`/companies/${companyId}/cod-cashouts/${c.id}/reject`}
+                              {...approvalUrls(c.id)}
                               onChanged={loadData}
                               onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                               details={[
@@ -1260,8 +1280,7 @@ export default function CodCashoutPage() {
                         companyId={companyId}
                         module="cod_cashouts"
                         status={c.status}
-                        approveUrl={`/companies/${companyId}/cod-cashouts/${c.id}/approve`}
-                        rejectUrl={`/companies/${companyId}/cod-cashouts/${c.id}/reject`}
+                        {...approvalUrls(c.id)}
                         onChanged={loadData}
                         onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                         details={[

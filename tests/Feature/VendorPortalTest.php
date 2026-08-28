@@ -1139,22 +1139,29 @@ class VendorPortalTest extends TestCase
      * Their COD Cashout rows are the courier's settlements copied over and
      * rewritten on every save. An edit is overwritten the next time the courier
      * touches theirs, so offering it promises a control that does not exist.
+     *
+     * Approving is the same promise: the copy carries the courier's status, so
+     * a vendor's decision survives only until the next mirror pass — and it is
+     * the courier, not the vendor, who knows whether the money went out. What a
+     * vendor does decide is the receipt mirrored into their Transactions, which
+     * lands pending for exactly that purpose.
      */
-    public function test_a_vendor_cannot_edit_or_delete_a_cod_cashout_but_can_see_and_approve_it(): void
+    public function test_a_vendor_can_see_a_cod_cashout_but_not_edit_delete_or_approve_it(): void
     {
         $portal = $this->provision('retail', ['ar']);
 
         $user = app(VendorPortalService::class)
             ->grantAccess($this->vendor->fresh(), 'cashout-grants@example.test', 'ShopPass!234')['user'];
 
-        // Both are overwritten or undone by the courier's next save, so
-        // offering either promises a control that does not exist.
+        // Each is overwritten or undone by the courier's next save, so
+        // offering any of them promises a control that does not exist.
         $this->assertFalse($user->hasFeatureAccess($portal->id, 'cod_cashout', 'edit'));
         $this->assertFalse($user->hasFeatureAccess($portal->id, 'cod_cashout', 'delete'));
+        $this->assertFalse($user->hasFeatureAccess($portal->id, 'cod_cashout', 'approve'));
 
-        // Seeing a settlement and approving what arrives are real.
+        // Seeing what the courier settled is real, and is why the module is on
+        // a portal at all.
         $this->assertTrue($user->hasFeatureAccess($portal->id, 'cod_cashout', 'view'));
-        $this->assertTrue($user->hasFeatureAccess($portal->id, 'cod_cashout', 'approve'));
 
         // The withholding is per module, not global — their own entries stay
         // fully theirs, including deleting one they typed by mistake.
