@@ -24,6 +24,10 @@ use Illuminate\Support\Facades\DB;
  * enter themselves — including the mirrored receipt on their Transactions page,
  * which lands pending and is where verifying a settlement really happens.
  *
+ * Not a ceiling either. This clears a grant nobody asked for; an admin who does
+ * want a particular portal member to hold it ticks it back on in Settings →
+ * Permissions, and the route honours it from then on.
+ *
  * A portal is identified the way Company::isVendorPortal() identifies one: a
  * vendor row pointing at it, or a DMS config keeping its books from the
  * vendor's side.
@@ -61,7 +65,9 @@ return new class extends Migration
 
     public function down(): void
     {
-        // Intentional no-op. Writing the rows back would hand vendors a decision
-        // that is the courier's to make and that their own next sync undoes.
+        // Intentional no-op. Writing the rows back would re-grant in bulk what
+        // this cleared, and we cannot tell a row somebody ticked deliberately
+        // from one the earlier backfill wrote. Settings → Permissions is where
+        // the exceptions belong.
     }
 };

@@ -632,23 +632,25 @@ export default function CodCashoutPage() {
   );
 
   /**
-   * Approving a settlement is the courier saying they have paid it, so the
-   * decision is theirs to take. On a portal this row is a copy of the
-   * courier's, restamped with their status on every sync — a vendor pressing
-   * Approve would mark their own books completed until the next mirror pass
-   * undid it, and Reject would cancel a payment that is still on its way.
-   * The server refuses both; these keep the buttons off the page.
+   * Approve / Reject follow the grant, which is what Settings → Permissions
+   * ticks and what the route enforces. The sheet used to offer them on the
+   * strength of the member's role alone, so anyone whose COD Cashout grants
+   * stopped short of Approve — every vendor portal login, and any admin the
+   * module was hand-ticked for before Approve was a separate action — was
+   * shown a button that answered 403.
    *
-   * What the vendor does decide is the receipt on their Transactions page,
-   * which arrives pending for exactly that purpose.
+   * Withholding the URLs is what hides them: the sheet renders each button
+   * only when it has somewhere to send it.
    */
+  const canApproveCashouts = can('cod_cashout', 'approve');
+
   const approvalUrls = (id: string | number) =>
-    isVendorPortal
-      ? { approveUrl: undefined, rejectUrl: undefined }
-      : {
+    canApproveCashouts
+      ? {
           approveUrl: `/companies/${companyId}/cod-cashouts/${id}/approve`,
           rejectUrl: `/companies/${companyId}/cod-cashouts/${id}/reject`,
-        };
+        }
+      : { approveUrl: undefined, rejectUrl: undefined };
 
   return (
     <div className="space-y-6">

@@ -75,7 +75,13 @@ class VendorPortalService
     public const PORTAL_ACTIONS = ['view', 'add', 'edit', 'delete', 'approve', 'comments'];
 
     /**
-     * Actions withheld per module, on top of the list above.
+     * Actions withheld per module when a portal login is seeded, on top of the
+     * list above.
+     *
+     * These are the starting grants, not a ceiling: an admin ticks any of them
+     * back on for a member in Settings → Permissions, and the route honours
+     * whatever is ticked. What this list decides is what a vendor holds on day
+     * one, before anybody has been asked.
      *
      * A vendor's COD Cashout rows are the courier's settlements copied over and
      * rewritten from that record on every save. An edit is overwritten the next
@@ -87,15 +93,13 @@ class VendorPortalService
      * status travels with the copy on every mirror pass — so a vendor pressing
      * Approve marks their own copy completed until the next sync puts the
      * courier's answer back, and Reject cancels a payment the courier is still
-     * making. Neither reaches the courier's books, and the second reads on the
-     * vendor's own page as a settlement they have refused.
+     * making. Neither reaches the courier's books.
      *
      * The vendor's real say is one document along: the receipt mirrored into
      * their Transactions lands `pending` and is theirs to approve, which is
      * what verifying a settlement actually means on their side.
      *
-     * Viewing stays — the settlement is about their money, they just don't
-     * decide it here.
+     * Viewing stays — the settlement is about their money.
      */
     public const PORTAL_WITHHELD = [
         'cod_cashout' => ['edit', 'delete', 'approve'],

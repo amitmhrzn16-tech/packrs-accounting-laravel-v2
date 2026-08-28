@@ -18,16 +18,17 @@ use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 /**
- * A vendor does not approve or reject the courier's settlements.
+ * A vendor portal login does not approve or reject the courier's settlements
+ * unless an admin says so.
  *
  * The row on a portal's COD Cashout page is a copy of the courier's, restamped
  * with the courier's status on every mirror pass. Approving it marked the
  * vendor's own books completed until the next sync undid that, and rejecting it
  * cancelled — on the vendor's side alone — a payment the courier was still
- * making. Neither reached the courier, who is the party that knows.
+ * making. So it is not seeded, and the earlier bulk grant is cleared.
  *
- * Two gates, because grant rows get written by things other than seedGrants:
- * the seed withholds the action, and the endpoint refuses it outright.
+ * It is a default, not a rule: the route asks for the grant, so a member the
+ * admin ticks Approve for in Settings → Permissions can approve, portal or not.
  */
 class VendorPortalCashoutApprovalTest extends TestCase
 {
@@ -150,13 +151,25 @@ class VendorPortalCashoutApprovalTest extends TestCase
         $this->assertTrue($user->hasFeatureAccess($portal->id, 'transactions', 'approve'));
     }
 
+    /** Without the grant the route refuses, so the page must not offer it. */
+    public function test_the_endpoint_refuses_a_portal_login_without_the_grant(): void
+    {
+        [$portal, $user] = $this->portalWithLogin();
+        $cashout = $this->mirroredCashout($portal);
+
+        $this->actingAs($user)
+            ->postJson("/api/companies/{$portal->id}/cod-cashouts/{$cashout->id}/approve")
+            ->assertStatus(403);
+
+        $this->assertSame('pending', $cashout->fresh()->status);
+    }
+
     /**
-     * The guard behind the grants. A stray row — a hand-tick in Settings →
-     * Permissions, or a bulk backfill like 2026_08_27_000002 — gets a member
-     * past the route's `feature:cod_cashout,approve` check; the endpoint still
-     * refuses, because the objection is to the decision, not to the paperwork.
+     * The exception the default leaves room for: an admin ticks Approve for
+     * this member in Settings → Permissions, and it works from then on. The
+     * seed decides the starting point, the grant decides the answer.
      */
-    public function test_the_endpoint_refuses_even_with_a_stray_grant(): void
+    public function test_a_portal_login_granted_approve_in_settings_can_approve(): void
     {
         [$portal, $user] = $this->portalWithLogin();
         $cashout = $this->mirroredCashout($portal);
@@ -170,20 +183,37 @@ class VendorPortalCashoutApprovalTest extends TestCase
 
         $this->actingAs($user)
             ->postJson("/api/companies/{$portal->id}/cod-cashouts/{$cashout->id}/approve")
-            ->assertStatus(403);
+            ->assertOk();
+
+        $this->assertSame('completed', $cashout->fresh()->status);
+    }
+
+    /** Rejecting rides on the same grant — one tick covers both buttons. */
+    public function test_the_same_grant_covers_reject(): void
+    {
+        [$portal, $user] = $this->portalWithLogin();
+        $cashout = $this->mirroredCashout($portal);
+
+        CompanyUserModule::create([
+            'company_id' => $portal->id,
+            'user_id' => $user->id,
+            'module_key' => 'cod_cashout',
+            'action' => 'approve',
+        ]);
 
         $this->actingAs($user)
             ->postJson("/api/companies/{$portal->id}/cod-cashouts/{$cashout->id}/reject", [
-                'reason' => 'I have not been paid',
-            ])->assertStatus(403);
+                'reason' => 'Not the amount we agreed',
+            ])->assertOk();
 
-        $this->assertSame('pending', $cashout->fresh()->status);
+        $this->assertSame('cancelled', $cashout->fresh()->status);
     }
 
     /**
      * The backfill that handed `approve` to every company_admin holding the
      * module reached portal logins too — they are the admin of their own
-     * company. Running the pair in order leaves them without it.
+     * company. Running the pair in order leaves them without it, and leaves the
+     * tick in Settings → Permissions as the only way in.
      */
     public function test_the_company_admin_backfill_does_not_leave_it_behind(): void
     {
