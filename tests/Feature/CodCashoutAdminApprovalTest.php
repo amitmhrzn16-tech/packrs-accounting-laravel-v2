@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\CodCashout;
 use App\Models\Company;
+use App\Models\CompanyRole;
 use App\Models\CompanyUser;
 use App\Models\CompanyUserModule;
 use App\Models\Currency;
@@ -188,6 +189,102 @@ class CodCashoutAdminApprovalTest extends TestCase
             ->where('module_key', 'cod_cashout')
             ->where('action', 'approve')
             ->count());
+    }
+
+    /**
+     * A role the company defined itself.
+     *
+     * `company_roles` lets a super admin add one — "Branch Manager" and the
+     * like — and `CompanyFeature::actionsForRole` gives a non-system role the
+     * full action set, so Settings → Permissions can tick Approve for them and
+     * the route's `feature:cod_cashout,approve` check lets them through. The
+     * endpoint then asked `canApprove()`, which names company_admin and
+     * accountant and nothing else, and refused. The permission screen said yes
+     * and the endpoint said no.
+     */
+    public function test_a_company_defined_role_holding_the_grant_can_approve(): void
+    {
+        CompanyRole::create([
+            'company_id' => $this->company->id,
+            'key' => 'branch_manager',
+            'label' => 'Branch Manager',
+            'is_system' => false,
+        ]);
+
+        $manager = User::create([
+            'name' => 'Branch Manager',
+            'email' => 'branch@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'user',
+            'password_changed_at' => now(),
+        ]);
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $manager->id,
+            'role' => 'branch_manager',
+        ]);
+        foreach (['view', 'add', 'edit', 'approve'] as $action) {
+            CompanyUserModule::create([
+                'company_id' => $this->company->id,
+                'user_id' => $manager->id,
+                'module_key' => 'cod_cashout',
+                'action' => $action,
+            ]);
+        }
+
+        // What the permissions screen shows them, and what the page reads.
+        $res = $this->actingAs($manager)
+            ->getJson("/api/companies/{$this->company->id}/my-features")
+            ->assertOk();
+        $this->assertContains('approve', $res->json('modules.cod_cashout'));
+
+        $cashout = $this->createPendingCashout();
+
+        $this->actingAs($manager)
+            ->postJson("/api/companies/{$this->company->id}/cod-cashouts/{$cashout->id}/approve")
+            ->assertOk();
+
+        $this->assertSame('completed', $cashout->fresh()->status);
+    }
+
+    /** The same role without the tick is refused, so the grant is doing the work. */
+    public function test_the_same_role_without_the_grant_is_refused(): void
+    {
+        CompanyRole::create([
+            'company_id' => $this->company->id,
+            'key' => 'branch_manager',
+            'label' => 'Branch Manager',
+            'is_system' => false,
+        ]);
+
+        $manager = User::create([
+            'name' => 'Branch Manager',
+            'email' => 'branch2@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'user',
+            'password_changed_at' => now(),
+        ]);
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $manager->id,
+            'role' => 'branch_manager',
+        ]);
+        foreach (['view', 'add', 'edit'] as $action) {
+            CompanyUserModule::create([
+                'company_id' => $this->company->id,
+                'user_id' => $manager->id,
+                'module_key' => 'cod_cashout',
+                'action' => $action,
+            ]);
+        }
+
+        $cashout = $this->createPendingCashout();
+
+        $this->actingAs($manager)
+            ->postJson("/api/companies/{$this->company->id}/cod-cashouts/{$cashout->id}/approve")
+            ->assertStatus(403);
+
+        $this->assertSame('pending', $cashout->fresh()->status);
     }
 
     /**

@@ -632,25 +632,24 @@ export default function CodCashoutPage() {
   );
 
   /**
-   * Approve / Reject follow the grant, which is what Settings → Permissions
-   * ticks and what the route enforces. The sheet used to offer them on the
-   * strength of the member's role alone, so anyone whose COD Cashout grants
-   * stopped short of Approve — every vendor portal login, and any admin the
-   * module was hand-ticked for before Approve was a separate action — was
-   * shown a button that answered 403.
+   * Approve / Reject follow the grant — the tick in Settings → Permissions —
+   * which is also what the endpoint now checks. Two mismatches lived here:
+   * the sheet offered the buttons on the member's role alone, so anyone whose
+   * COD Cashout grants stopped short of Approve was shown a button that
+   * answered 403; and the role it looked for was company_admin or accountant,
+   * so somebody on a role their company defined saw nothing even holding the
+   * grant.
    *
-   * Withholding the URLs is what hides them: the sheet renders each button
-   * only when it has somewhere to send it.
+   * Passed as `canApprove` rather than by withholding the URLs, so the sheet
+   * can say why the buttons are absent.
    */
   const canApproveCashouts = can('cod_cashout', 'approve');
 
-  const approvalUrls = (id: string | number) =>
-    canApproveCashouts
-      ? {
-          approveUrl: `/companies/${companyId}/cod-cashouts/${id}/approve`,
-          rejectUrl: `/companies/${companyId}/cod-cashouts/${id}/reject`,
-        }
-      : { approveUrl: undefined, rejectUrl: undefined };
+  const approvalProps = (id: string | number) => ({
+    canApprove: canApproveCashouts,
+    approveUrl: `/companies/${companyId}/cod-cashouts/${id}/approve`,
+    rejectUrl: `/companies/${companyId}/cod-cashouts/${id}/reject`,
+  });
 
   return (
     <div className="space-y-6">
@@ -1171,7 +1170,7 @@ export default function CodCashoutPage() {
                               companyId={companyId}
                               module="cod_cashouts"
                               status={c.status}
-                              {...approvalUrls(c.id)}
+                              {...approvalProps(c.id)}
                               onChanged={loadData}
                               onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                               details={[
@@ -1280,7 +1279,7 @@ export default function CodCashoutPage() {
                         companyId={companyId}
                         module="cod_cashouts"
                         status={c.status}
-                        {...approvalUrls(c.id)}
+                        {...approvalProps(c.id)}
                         onChanged={loadData}
                         onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                         details={[

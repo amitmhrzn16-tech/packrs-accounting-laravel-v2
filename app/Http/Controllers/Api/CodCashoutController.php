@@ -25,6 +25,24 @@ class CodCashoutController extends Controller
     private const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
     /**
+     * Approving a settlement is gated by the `cod_cashout` / `approve` grant —
+     * the tick in Settings → Permissions — and nothing else.
+     *
+     * It used to ask `canApprove()` as well, which reads the member's role and
+     * accepts only `company_admin` or `accountant`. Those two answers disagree
+     * for anyone on a role a super admin created: `company_roles` lets a
+     * company define its own, `hasFeatureAccess` lets one hold every action,
+     * and the route's own `feature:cod_cashout,approve` check passed them — so
+     * a Branch Manager ticked for Approve got here and was told only admins may
+     * approve. The permission screen said yes and the endpoint said no.
+     *
+     * The grant is also the stricter of the two: `ROLE_ACTIONS` caps an
+     * accountant at view/add/edit/comments, so `hasFeatureAccess` refuses them
+     * `approve` regardless of the row, exactly as the route already did.
+     */
+    private const NO_APPROVE_PERMISSION = 'You do not have permission to approve or reject COD cashouts. Ask an administrator to grant it in Settings → Permissions.';
+
+    /**
      * Why each settlement did or didn't reach its vendor's books.
      *
      * Seven guards in CashoutMirror all end the same way — nothing written, no
@@ -640,8 +658,8 @@ class CodCashoutController extends Controller
         if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (! $request->user()->canApprove($companyId)) {
-            return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
+        if (! $request->user()->hasFeatureAccess($companyId, 'cod_cashout', 'approve')) {
+            return response()->json(['message' => self::NO_APPROVE_PERMISSION], 403);
         }
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
         $entry->updateQuietly([
@@ -669,8 +687,8 @@ class CodCashoutController extends Controller
         if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (! $request->user()->canApprove($companyId)) {
-            return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
+        if (! $request->user()->hasFeatureAccess($companyId, 'cod_cashout', 'approve')) {
+            return response()->json(['message' => self::NO_APPROVE_PERMISSION], 403);
         }
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
         $entry->updateQuietly(['status' => 'cancelled']);

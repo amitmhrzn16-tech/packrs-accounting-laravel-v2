@@ -34,6 +34,14 @@ interface Props {
   status?: string;
   /** POST endpoint path (relative to /api) for approval. Required for approve/reject buttons. */
   approveUrl?: string;
+  /**
+   * Whether this person may approve here, when the caller knows better than
+   * the role heuristic below. Pass the module's own `approve` grant on a page
+   * whose endpoint gates on the grant — a company can define its own roles, and
+   * one of those holding Approve is invisible to a check that names
+   * company_admin and accountant.
+   */
+  canApprove?: boolean;
   /** POST endpoint path for reject. If undefined, the Reject button is hidden. */
   rejectUrl?: string;
   /** Called after a state change or edit so the parent can reload. */
@@ -63,6 +71,7 @@ export default function EntryActionsSheet({
   details = [],
   status,
   approveUrl,
+  canApprove: canApproveProp,
   rejectUrl,
   onChanged,
   onEdit,
@@ -75,7 +84,7 @@ export default function EntryActionsSheet({
   // The role in this company, not the global one: a vendor's portal login is
   // `viewer` everywhere else and the admin of the books being approved.
   const { canApproveHere } = useCompanyFeatures(companyId);
-  const canApprove = canApproveHere();
+  const canApprove = canApproveProp ?? canApproveHere();
 
   async function approve() {
     if (!approveUrl) return;
@@ -234,7 +243,7 @@ export default function EntryActionsSheet({
 
             {!canApprove && (
               <p className="text-center text-xs text-muted-foreground">
-                Only admins or accountants can approve entries.
+                You do not have permission to approve entries.
               </p>
             )}
           </div>
