@@ -92,6 +92,15 @@ export default function TypedTransactionsPage({ type }: Props) {
   const canAdd = can(moduleKey, 'add');
   const canEdit = can(moduleKey, 'edit');
   const canDelete = can(moduleKey, 'delete');
+  /**
+   * Approve / Reject follow the grant, like the three above and like the
+   * endpoint they post to. The sheet's own fallback reads the member's role and
+   * accepts only company_admin or accountant, so somebody on a role their
+   * company defined — holding Approve on this module — was shown no buttons at
+   * all, and anybody granted the module but not Approve was shown buttons that
+   * answered 403.
+   */
+  const canApprove = can(moduleKey, 'approve') || can('transactions', 'approve');
   const { user } = useAuth();
   const isSuperAdmin = user?.role === 'super_admin';
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -488,7 +497,7 @@ export default function TypedTransactionsPage({ type }: Props) {
               {bulkDeleting ? 'Deleting…' : `Delete ${selectedIds.size} selected`}
             </Button>
           )}
-          {pendingCount > 0 && (
+          {canApprove && pendingCount > 0 && (
             <Button variant="outline" onClick={handleBulkApprove}>
               <CheckCircle2 className="mr-2 h-4 w-4 text-emerald-600" />
               Verify {pendingCount} Pending
@@ -794,6 +803,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                             companyId={companyId}
                             module="transactions"
                             status={t.status}
+                            canApprove={canApprove}
                             approveUrl={`/companies/${companyId}/transactions/${t.id}/approve`}
                             rejectUrl={`/companies/${companyId}/transactions/${t.id}/reject`}
                             onChanged={loadData}
@@ -903,6 +913,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                         companyId={companyId}
                         module="transactions"
                         status={t.status}
+                        canApprove={canApprove}
                         approveUrl={`/companies/${companyId}/transactions/${t.id}/approve`}
                         rejectUrl={`/companies/${companyId}/transactions/${t.id}/reject`}
                         onChanged={loadData}

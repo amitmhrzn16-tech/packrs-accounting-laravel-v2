@@ -13,6 +13,49 @@ use Illuminate\Validation\Rule;
 class TransactionController extends Controller
 {
     /**
+     * May this person approve — or reject — an entry of this type?
+     *
+     * The `approve` grant on the module the entry belongs to, which is the tick
+     * in Settings → Permissions and the same question `batchApprove` has always
+     * asked. Single approve/reject asked `canApprove()` instead, which reads the
+     * member's role and accepts only `company_admin` or `accountant`. The two
+     * disagreed in both directions: somebody on a role their company defined
+     * held the grant and was refused, while approving in bulk went by the grant
+     * and one at a time went by the role.
+     *
+     * The module is `expenses`, plural — `expense` is the transaction type, and
+     * no grant is ever written under that name.
+     *
+     * `transactions` counts too: the Transactions page lists both kinds and its
+     * buttons post here, so somebody granted Approve there means it.
+     */
+    private function mayApprove(Request $request, string $companyId, ?string $type): bool
+    {
+        $user = $request->user();
+
+        foreach ([self::moduleForType($type), 'transactions'] as $module) {
+            if ($user->hasFeatureAccess($companyId, $module, 'approve')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function moduleForType(?string $type): string
+    {
+        return $type === 'income' ? 'income' : 'expenses';
+    }
+
+    private static function noApprovePermission(?string $type): string
+    {
+        $label = $type === 'income' ? 'income' : 'expense';
+
+        return "You do not have permission to approve or reject {$label} entries. "
+            .'Ask an administrator to grant it in Settings → Permissions.';
+    }
+
+    /**
      * List transactions with filtering, searching, and pagination.
      */
     public function index(Request $request, $companyId)
@@ -216,10 +259,10 @@ class TransactionController extends Controller
         if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (! $request->user()->canApprove($companyId)) {
-            return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
-        }
         $txn = Transaction::where('company_id', $companyId)->with('category')->findOrFail($id);
+        if (! $this->mayApprove($request, $companyId, $txn->type)) {
+            return response()->json(['message' => self::noApprovePermission($txn->type)], 403);
+        }
         $txn->updateQuietly([
             'status' => 'approved',
             'approved_by' => $request->user()->id,
@@ -250,9 +293,6 @@ class TransactionController extends Controller
     {
         if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
-        }
-        if (! $request->user()->canApprove($companyId)) {
-            return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
 
         $validated = $request->validate([
@@ -329,10 +369,10 @@ class TransactionController extends Controller
         if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
-        if (! $request->user()->canApprove($companyId)) {
-            return response()->json(['message' => 'Only admins or accountants can reject entries'], 403);
-        }
         $txn = Transaction::where('company_id', $companyId)->with('category')->findOrFail($id);
+        if (! $this->mayApprove($request, $companyId, $txn->type)) {
+            return response()->json(['message' => self::noApprovePermission($txn->type)], 403);
+        }
         $txn->updateQuietly([
             'status' => 'rejected',
             'approved_by' => $request->user()->id,
