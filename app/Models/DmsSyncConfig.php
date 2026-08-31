@@ -103,14 +103,38 @@ class DmsSyncConfig extends Model
         'perspective' => self::PERSPECTIVE_COURIER,
     ];
 
+    /**
+     * Where a connection points when nobody has filled the path in.
+     *
+     * Driver-aware, because the two transports have nothing in common: the
+     * scraper wants a login form on a CodeIgniter panel, the API client wants
+     * an endpoint that returns a token. A single default is wrong for one of
+     * them, and wrong quietly — it surfaces as a 404 on whichever the install
+     * isn't.
+     *
+     * The panel routes are the fallback because scraping is the default driver;
+     * a connection that has said it speaks JSON gets the API shape instead.
+     *
+     * @param  'login'|'fetch'  $which
+     */
+    private function defaultPath(string $which): string
+    {
+        $api = $this->driver === self::DRIVER_API;
+
+        return match ($which) {
+            'login' => $api ? '/api/login' : '/dmsadmin/login',
+            'fetch' => $api ? '/api/deliveries' : '/dmsadmin/package/deliveries',
+        };
+    }
+
     public function loginPath(): string
     {
-        return '/'.ltrim($this->dms_login_path ?: '/dmsadmin/login', '/');
+        return '/'.ltrim($this->dms_login_path ?: $this->defaultPath('login'), '/');
     }
 
     public function fetchPath(): string
     {
-        return '/'.ltrim($this->dms_fetch_path ?: '/dmsadmin/package/deliveries', '/');
+        return '/'.ltrim($this->dms_fetch_path ?: $this->defaultPath('fetch'), '/');
     }
 
     /**
