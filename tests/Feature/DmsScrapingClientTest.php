@@ -160,6 +160,51 @@ class DmsScrapingClientTest extends TestCase
             && $r['password'] === 'naari-pass');
     }
 
+    /**
+     * Vendor discovery has no vendor to hand — it is the call that finds them —
+     * and under vendor_key the only login may be on a vendor row. Signing in
+     * with the config's blank username failed there before the per-vendor path
+     * was ever reached, so a correctly-filled vendor login still came back as a
+     * rejected password. It is the first thing the connection test runs, which
+     * is why that test could never get past it.
+     */
+    public function test_vendor_discovery_borrows_a_vendors_login_when_the_config_has_none(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([
+                ['Chabahil', 'ZVE2XNPU', 'Naari Nepal', '2,200', '2026/07/27', 'Ram', 'Delivered'],
+                ['Chabahil', '9LRPHNOF', 'Beta Store', '1700', '2026/07/27', 'Shyam', 'Delivered'],
+            ]), 200),
+        ]);
+
+        $this->config->update([
+            'dms_username' => null,
+            'dms_password' => null,
+            'auth_mode' => DmsSyncConfig::AUTH_VENDOR_KEY,
+        ]);
+
+        DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'naari',
+            'vendor_name' => 'Naari Nepal',
+            'username' => 'naari-dms',
+            'password' => 'naari-pass',
+            'is_active' => true,
+        ]);
+
+        $vendors = app(ScrapingDmsClient::class)->fetchVendors($this->config->fresh());
+
+        // The report is company-wide, so borrowing one vendor's login still
+        // discovers all of them.
+        $this->assertCount(2, $vendors);
+
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'userLogin')
+            && $r['username'] === 'naari-dms');
+    }
+
     public function test_logs_in_with_csrf_token_and_parses_deliveries(): void
     {
         Http::fake([

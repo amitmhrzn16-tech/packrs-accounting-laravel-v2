@@ -148,7 +148,12 @@ class ScrapingDmsClient implements DmsVendorClient
         }
 
         $base = rtrim($config->dms_base_url, '/');
-        $client = $this->login($config, $base, $vendor);
+
+        // Whose login, and whose rows, are separate questions. The $vendor
+        // argument filters the report; the credential is the best one
+        // available, which under vendor_key may be a vendor's own even when
+        // this call is not about that vendor — see credentialFallback.
+        $client = $this->login($config, $base, $vendor ?? $this->credentialFallback($config));
         $fetchPath = $this->path($config->dms_fetch_path, self::DEFAULT_FETCH_PATH);
 
         $records = [];
@@ -236,6 +241,32 @@ class ScrapingDmsClient implements DmsVendorClient
      * credentials. Reading the action off the form rather than hardcoding it
      * means a moved login endpoint doesn't break the sync.
      */
+    /**
+     * A vendor account to borrow a login from, when the config has none.
+     *
+     * Under vendor_key the credential legitimately lives on the vendor row, and
+     * some calls have no vendor to hand — vendor discovery most of all, which is
+     * the first thing the connection test runs. Signing in with the config's
+     * blank username there failed before the per-vendor path was ever reached,
+     * so a correctly-filled vendor login still reported a rejected password.
+     *
+     * Safe because the Deliveries report is company-wide: the panel has no
+     * vendor filter on it, so any valid login sees the same rows. Which vendor's
+     * login opens the session does not change what the session can read.
+     */
+    private function credentialFallback(DmsSyncConfig $config): ?DmsVendorAccount
+    {
+        if ($config->authMode() !== DmsSyncConfig::AUTH_VENDOR_KEY || filled($config->dms_username)) {
+            return null;
+        }
+
+        return DmsVendorAccount::where('config_id', $config->id)
+            ->where('is_active', true)
+            ->whereNotNull('username')
+            ->orderBy('vendor_name')
+            ->first();
+    }
+
     private function login(DmsSyncConfig $config, string $base, ?DmsVendorAccount $vendor = null): PendingRequest
     {
         $credentials = DmsCredentials::resolve($config, $vendor);
