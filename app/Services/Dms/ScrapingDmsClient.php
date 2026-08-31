@@ -148,7 +148,7 @@ class ScrapingDmsClient implements DmsVendorClient
         }
 
         $base = rtrim($config->dms_base_url, '/');
-        $client = $this->login($config, $base);
+        $client = $this->login($config, $base, $vendor);
         $fetchPath = $this->path($config->dms_fetch_path, self::DEFAULT_FETCH_PATH);
 
         $records = [];
@@ -236,8 +236,32 @@ class ScrapingDmsClient implements DmsVendorClient
      * credentials. Reading the action off the form rather than hardcoding it
      * means a moved login endpoint doesn't break the sync.
      */
-    private function login(DmsSyncConfig $config, string $base): PendingRequest
+    private function login(DmsSyncConfig $config, string $base, ?DmsVendorAccount $vendor = null): PendingRequest
     {
+        $credentials = DmsCredentials::resolve($config, $vendor);
+
+        /*
+         | Said before anything is sent, because the panel cannot tell us this.
+         |
+         | Posting two blanks at a login form gets the form back, which this
+         | code then reported as "login was rejected — check the username and
+         | password" — sending people to check a username that was never there,
+         | on a connection holding an API key it believed was the credential.
+         |
+         | The DMS is an admin panel with no JSON API. A key cannot sign into a
+         | form, so a connection carrying only a key is misconfigured in one of
+         | two ways, and the message names both rather than guessing which.
+         */
+        if (! $credentials->hasLogin()) {
+            throw new RuntimeException(
+                $credentials->hasApiKey()
+                    ? 'This connection has an API key but no username. The DMS is an admin panel with '
+                        .'no JSON API, so the sync signs in through its login form — set a DMS username '
+                        .'and password, or switch the driver to "Its JSON API" if this host really serves one.'
+                    : 'No DMS username is configured for this connection.'
+            );
+        }
+
         $jar = new CookieJar;
         $client = Http::connectTimeout(10)->timeout(60)
             ->withOptions(['cookies' => $jar])
@@ -255,7 +279,7 @@ class ScrapingDmsClient implements DmsVendorClient
 
         $html = $page->body();
         $action = $this->loginAction($html, $base, $loginPath);
-        $payload = ['username' => $config->dms_username, 'password' => $config->dms_password];
+        $payload = ['username' => $credentials->username, 'password' => $credentials->password];
 
         if ($token = $this->csrfToken($html)) {
             $payload['csrf_test_name'] = $token;
