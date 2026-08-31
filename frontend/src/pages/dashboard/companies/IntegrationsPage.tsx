@@ -25,11 +25,20 @@ interface Connection {
   push_enabled: boolean;
   pull_enabled: boolean;
   webhook_enabled: boolean;
+  /** Read the vendor's own shop on a schedule, through its admin API. */
+  shop_pull_enabled: boolean;
+  /** Null or empty means every dataset. */
+  shop_pull_datasets?: string[] | null;
+  /** Whether a staff token is stored. The token itself never comes back. */
+  has_shop_token: boolean;
+  /** Why a shop pull would do nothing, in the words the log would use. */
+  shop_pull_blocked_reason?: string | null;
   /** Null or empty means all five events. */
   webhook_events?: string[] | null;
   is_active: boolean;
   last_push_at?: string | null;
   last_pull_at?: string | null;
+  last_shop_pull_at?: string | null;
   last_webhook_at?: string | null;
   inbound_url: string;
   /** A pairing link is outstanding — the other system hasn't claimed it yet. */
@@ -44,6 +53,12 @@ interface ModuleOption {
   key: string;
   label: string;
   match_on: string;
+}
+
+/** Something we can read out of a vendor's shop. Served by the API, not hardcoded. */
+interface DatasetOption {
+  key: string;
+  label: string;
 }
 
 interface EventRow {
@@ -75,6 +90,9 @@ const BLANK = {
   push_enabled: true,
   pull_enabled: false,
   webhook_enabled: false,
+  shop_token: '',
+  shop_pull_enabled: false,
+  shop_pull_datasets: [] as string[],
   webhook_events: [] as string[],
   is_active: true,
 };
@@ -85,6 +103,9 @@ export default function IntegrationsPage() {
   const [vendors, setVendors] = useState<{ id: string; name: string }[]>([]);
   const [pairingLink, setPairingLink] = useState<{ name: string; url: string; expiresAt: string } | null>(null);
   const [modules, setModules] = useState<ModuleOption[]>([]);
+  const [shopDatasets, setShopDatasets] = useState<DatasetOption[]>([]);
+  /** Per-connection token box. Held apart from the row: the stored token is never returned. */
+  const [tokenDraft, setTokenDraft] = useState<Record<string, string>>({});
   const [events, setEvents] = useState<EventRow[]>([]);
   const [openEventsFor, setOpenEventsFor] = useState<string | null>(null);
   const [form, setForm] = useState({ ...BLANK });
@@ -115,6 +136,7 @@ export default function IntegrationsPage() {
       ]);
       setConnections(connRes.data?.data ?? []);
       setModules(modRes.data?.data ?? []);
+      setShopDatasets(modRes.data?.shop_datasets ?? []);
       const vendorRows = vendorRes.data?.data ?? vendorRes.data ?? [];
       setVendors(Array.isArray(vendorRows) ? vendorRows.map((v: any) => ({ id: v.id, name: v.name })) : []);
     } catch {
@@ -219,6 +241,41 @@ export default function IntegrationsPage() {
   function copy(text: string, what: string) {
     navigator.clipboard?.writeText(text);
     toast.success(`${what} copied`);
+  }
+
+  /**
+   * Store or clear the shop's staff token.
+   *
+   * Sent on its own rather than folded into the row's other switches: this is
+   * the one field the server will not read back, so a save that silently
+   * carried a stale copy of it would blank a working credential.
+   */
+  async function saveShopToken(conn: Connection) {
+    const token = (tokenDraft[conn.id] ?? '').trim();
+    try {
+      await api.put(`/companies/${companyId}/integrations/${conn.id}`, { shop_token: token });
+      setTokenDraft((d) => ({ ...d, [conn.id]: '' }));
+      await load();
+      toast.success(token ? 'Shop token stored' : 'Shop token cleared');
+    } catch {
+      toast.error('Could not store the shop token');
+    }
+  }
+
+  function toggleFormDataset(key: string) {
+    setForm((f) => ({
+      ...f,
+      shop_pull_datasets: f.shop_pull_datasets.includes(key)
+        ? f.shop_pull_datasets.filter((d) => d !== key)
+        : [...f.shop_pull_datasets, key],
+    }));
+  }
+
+  /** Empty means all of them, so a click on the only chosen one goes back to all. */
+  function toggleConnDataset(conn: Connection, key: string) {
+    const current = conn.shop_pull_datasets ?? [];
+    const next = current.includes(key) ? current.filter((d) => d !== key) : [...current, key];
+    toggle(conn, { shop_pull_datasets: next.length ? next : null });
   }
 
   function toggleModule(key: string) {
@@ -427,6 +484,63 @@ export default function IntegrationsPage() {
                 </label>
               </div>
 
+              <div className="space-y-3 rounded-md border p-3">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={form.shop_pull_enabled}
+                    onChange={(e) => setForm({ ...form, shop_pull_enabled: e.target.checked })}
+                  />
+                  Read this vendor's shop every hour
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  COD cashouts and the DMS tell us what a vendor sold and what we delivered.
+                  Neither knows what the goods cost. This reads the shop's own admin API for the
+                  rest — purchases, suppliers, stock and its ledger — as reference data only.
+                  Nothing read here is posted to anyone's books.
+                </p>
+
+                <div className="space-y-2">
+                  <Label htmlFor="shop_token">Shop staff token</Label>
+                  <Input
+                    id="shop_token"
+                    type="password"
+                    autoComplete="off"
+                    value={form.shop_token}
+                    onChange={(e) => setForm({ ...form, shop_token: e.target.value })}
+                    placeholder="Bearer token from the shop's admin login"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Stored encrypted and never shown again — the same rule as the signing secret.
+                    The shop must be linked to a vendor above: everything read belongs to exactly
+                    one of them.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label>What to read</Label>
+                  <div className="flex flex-wrap gap-2">
+                    {shopDatasets.map((d) => (
+                      <button
+                        key={d.key}
+                        type="button"
+                        onClick={() => toggleFormDataset(d.key)}
+                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                          form.shop_pull_datasets.includes(d.key)
+                            ? 'bg-primary text-primary-foreground border-primary'
+                            : 'bg-background text-muted-foreground'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    None selected reads all of them.
+                  </p>
+                </div>
+              </div>
+
               {form.webhook_enabled && (
                 <div className="space-y-2">
                   <Label>Events to send</Label>
@@ -501,6 +615,7 @@ export default function IntegrationsPage() {
                 {conn.target_url || 'No target URL — inbound only'}
                 {conn.last_push_at && ` · last push ${formatDate(conn.last_push_at)}`}
                 {conn.last_pull_at && ` · last pull ${formatDate(conn.last_pull_at)}`}
+                {conn.last_shop_pull_at && ` · last shop read ${formatDate(conn.last_shop_pull_at)}`}
                 {conn.last_webhook_at && ` · last notified ${formatDate(conn.last_webhook_at)}`}
               </p>
             </div>
@@ -508,7 +623,13 @@ export default function IntegrationsPage() {
               <Button
                 size="sm"
                 variant="outline"
-                disabled={pulling === conn.id || !conn.pull_enabled || !conn.is_active}
+                disabled={
+                  pulling === conn.id ||
+                  !conn.is_active ||
+                  // Either pull counts. A shop connection commonly has the
+                  // module sync off and still has plenty to read.
+                  (!conn.pull_enabled && !!conn.shop_pull_blocked_reason)
+                }
                 onClick={() => pullNow(conn)}
               >
                 {pulling === conn.id ? (
@@ -620,6 +741,72 @@ export default function IntegrationsPage() {
                 ))
               )}
             </div>
+
+            {conn.vendor_id && (
+              <div className="space-y-3 rounded-md border p-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-2 text-sm font-medium">
+                    <input
+                      type="checkbox"
+                      checked={conn.shop_pull_enabled}
+                      onChange={(e) => toggle(conn, { shop_pull_enabled: e.target.checked })}
+                    />
+                    Read {conn.vendor_name ?? 'this vendor'}'s shop hourly
+                  </label>
+                  <Badge variant={conn.has_shop_token ? 'outline' : 'secondary'}>
+                    {conn.has_shop_token ? 'Token stored' : 'No token'}
+                  </Badge>
+                </div>
+
+                {/*
+                  Said out loud rather than left to be discovered. A connection
+                  switched on with no token reads as working right up until
+                  somebody asks where the data is.
+                */}
+                {conn.shop_pull_enabled && conn.shop_pull_blocked_reason && (
+                  <p className="text-xs text-amber-600">{conn.shop_pull_blocked_reason}</p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    type="password"
+                    autoComplete="off"
+                    className="max-w-xs"
+                    value={tokenDraft[conn.id] ?? ''}
+                    onChange={(e) => setTokenDraft({ ...tokenDraft, [conn.id]: e.target.value })}
+                    placeholder={conn.has_shop_token ? 'Replace the stored token' : "The shop's staff token"}
+                  />
+                  <Button size="sm" variant="outline" onClick={() => saveShopToken(conn)}>
+                    {(tokenDraft[conn.id] ?? '').trim() ? 'Store token' : 'Clear token'}
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {shopDatasets.map((d) => {
+                    // Empty means all of them, so nothing chosen shows as
+                    // everything on rather than everything off.
+                    const on = !conn.shop_pull_datasets?.length || conn.shop_pull_datasets.includes(d.key);
+                    return (
+                      <button
+                        key={d.key}
+                        type="button"
+                        onClick={() => toggleConnDataset(conn, d.key)}
+                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                          on ? 'bg-primary text-primary-foreground border-primary' : 'bg-background text-muted-foreground'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Reference data only — purchases, suppliers, stock and the shop's own ledger are
+                  stored for reconciliation and never posted to the books. The shop stays the book
+                  of record for its own sales.
+                </p>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-4 text-sm">
               <label className="flex items-center gap-2">

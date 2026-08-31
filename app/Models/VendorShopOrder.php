@@ -79,6 +79,33 @@ class VendorShopOrder extends Model
             ->first();
     }
 
+    /**
+     * Stamp this order's number onto the parcel that carried it.
+     *
+     * The join has two halves and either may arrive first. When the shop knows
+     * the package number but the DMS never carried an order reference, this is
+     * the only moment the pair can be married up — so it runs however the order
+     * reached us, pushed or pulled, and not only on the push that happened to
+     * be written first.
+     *
+     * Only fills a blank: a reference the courier already recorded is theirs,
+     * and the shop's copy is not evidence enough to overwrite it.
+     *
+     * @return int parcels that gained a reference
+     */
+    public function linkPackage(): int
+    {
+        if (! $this->package_number) {
+            return 0;
+        }
+
+        return DmsPackage::withoutGlobalScopes()
+            ->where('company_id', $this->company_id)
+            ->where('package_number', $this->package_number)
+            ->whereNull('order_ref')
+            ->update(['order_ref' => $this->order_serial_no]);
+    }
+
     /** Orders the shop expects the courier to collect money for. */
     public function scopeCod(Builder $query): Builder
     {

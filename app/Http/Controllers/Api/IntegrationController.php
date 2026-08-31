@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\IntegrationConnection;
 use App\Models\IntegrationEvent;
 use App\Services\Integrations\IntegrationSync;
+use App\Services\Vendors\VendorShopPuller;
 use App\Services\Vendors\VendorShopWebhookNotifier;
 use App\Support\IntegrationModules;
 use Illuminate\Http\JsonResponse;
@@ -20,9 +21,26 @@ use Illuminate\Validation\Rule;
  */
 class IntegrationController extends Controller
 {
+    /**
+     * What each shop dataset is called on screen.
+     *
+     * Here rather than in the puller: the puller's business is fetching, and a
+     * label is a decision about this UI. Keys that are missing fall back to the
+     * dataset key, so adding one to the puller never breaks the settings page.
+     */
+    private const DATASET_LABELS = [
+        VendorShopPuller::DATASET_ORDERS => 'Orders / sales',
+        VendorShopPuller::DATASET_PURCHASES => 'Purchase bills',
+        VendorShopPuller::DATASET_SUPPLIERS => 'Suppliers',
+        VendorShopPuller::DATASET_STOCK => 'Stock on hand',
+        VendorShopPuller::DATASET_JOURNALS => 'Shop ledger entries',
+        VendorShopPuller::DATASET_TRIAL_BALANCE => 'Shop trial balance',
+    ];
+
     public function __construct(
         private readonly IntegrationSync $sync,
         private readonly VendorShopWebhookNotifier $webhooks,
+        private readonly VendorShopPuller $shop,
     ) {}
 
     /** The module catalogue, so the UI doesn't hardcode its own copy. */
@@ -35,7 +53,17 @@ class IntegrationController extends Controller
             $modules[] = ['key' => $key, 'label' => $definition['label'], 'match_on' => $definition['match_on']];
         }
 
-        return response()->json(['data' => $modules]);
+        // The shop datasets ride along rather than getting an endpoint of
+        // their own: both answer the same question the settings screen asks —
+        // what can this connection carry — and one round trip keeps the two
+        // lists from being drawn from different moments.
+        return response()->json([
+            'data' => $modules,
+            'shop_datasets' => array_map(
+                fn (string $key) => ['key' => $key, 'label' => self::DATASET_LABELS[$key] ?? $key],
+                VendorShopPuller::DATASETS,
+            ),
+        ]);
     }
 
     public function index(Request $request, string $companyId): JsonResponse
@@ -116,22 +144,59 @@ class IntegrationController extends Controller
         );
     }
 
-    /** Pull now, rather than waiting for the schedule. */
+    /**
+     * Pull now, rather than waiting for the schedule.
+     *
+     * Two pulls sit behind one button. The module sync reads a partner that
+     * speaks our protocol; the shop pull reads a vendor's shop through its own
+     * admin API. A connection commonly has one and not the other, and asking
+     * somebody to know which kind of pull they wanted would only ever produce
+     * the wrong answer half the time — so whichever is configured runs.
+     */
     public function pull(Request $request, string $companyId, string $id): JsonResponse
     {
         $this->authorizeCompany($request, $companyId);
 
         $connection = $this->find($companyId, $id);
 
-        if (! $connection->is_active || ! $connection->pull_enabled) {
-            return response()->json(['message' => 'Pull is switched off for this connection.'], 422);
+        $modulesReady = $connection->is_active && $connection->pull_enabled;
+        $shopBlocked = $this->shop->refusal($connection);
+
+        if (! $modulesReady && $shopBlocked !== null) {
+            // The shop's reason is the specific one — "no token stored" beats
+            // "pull is off" for somebody trying to work out what to fix.
+            return response()->json([
+                'message' => $connection->shop_pull_enabled
+                    ? $shopBlocked
+                    : 'Pull is switched off for this connection.',
+            ], 422);
         }
 
-        $result = $this->sync->pull($connection);
+        $pulled = 0;
+        $failed = 0;
+        $datasets = [];
+
+        if ($modulesReady) {
+            $result = $this->sync->pull($connection);
+            $pulled += $result['pulled'];
+            $failed += $result['failed'];
+        }
+
+        if ($shopBlocked === null) {
+            $result = $this->shop->pull($connection);
+            $pulled += $result['pulled'];
+            $failed += $result['failed'];
+            $datasets = $result['datasets'];
+        }
 
         return response()->json([
-            'message' => "Pulled {$result['pulled']} record(s).",
-        ] + $result);
+            'message' => "Pulled {$pulled} record(s).",
+            'pulled' => $pulled,
+            'failed' => $failed,
+            // Per dataset, so the UI can say what actually came back rather
+            // than a total that hides an empty stock list.
+            'datasets' => $datasets,
+        ]);
     }
 
     public function events(Request $request, string $companyId, string $id): JsonResponse
@@ -168,6 +233,15 @@ class IntegrationController extends Controller
             'webhook_url' => 'nullable|url|max:2048',
             'modules' => 'nullable|array',
             'modules.*' => ['string', Rule::in(IntegrationModules::keys())],
+            // A staff token for the shop's own admin API. Write-only: it is
+            // never returned, the same rule signing_secret follows, so the UI
+            // shows whether one is stored and never what it is.
+            'shop_token' => 'nullable|string|max:2048',
+            'shop_pull_enabled' => 'boolean',
+            // Null means every dataset. A shop that only wants its ledger read
+            // narrows it here.
+            'shop_pull_datasets' => 'nullable|array',
+            'shop_pull_datasets.*' => ['string', Rule::in(VendorShopPuller::DATASETS)],
             'push_enabled' => 'boolean',
             'pull_enabled' => 'boolean',
             'webhook_enabled' => 'boolean',
@@ -243,11 +317,19 @@ class IntegrationController extends Controller
             'modules' => $connection->syncableModules(),
             'push_enabled' => $connection->push_enabled,
             'pull_enabled' => $connection->pull_enabled,
+            'shop_pull_enabled' => $connection->shop_pull_enabled,
+            'shop_pull_datasets' => $connection->shop_pull_datasets,
+            'has_shop_token' => (string) ($connection->shop_token ?? '') !== '',
+            // Why a pull would do nothing, in the words the log would use. A
+            // switched-on connection with a missing token otherwise reads as
+            // working right up until somebody asks where the data is.
+            'shop_pull_blocked_reason' => $this->shop->refusal($connection),
             'webhook_enabled' => $connection->webhook_enabled,
             'webhook_events' => $connection->webhook_events,
             'is_active' => $connection->is_active,
             'last_push_at' => $connection->last_push_at,
             'last_pull_at' => $connection->last_pull_at,
+            'last_shop_pull_at' => $connection->last_shop_pull_at,
             'last_webhook_at' => $connection->last_webhook_at,
             'inbound_url' => $connection->inboundUrl(),
             // Enough for the UI to say "a link is outstanding" or "it was

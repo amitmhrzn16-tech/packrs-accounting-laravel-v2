@@ -74,6 +74,7 @@ use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\VendorController;
 use App\Http\Controllers\Api\VendorPaymentController;
 use App\Http\Controllers\Api\VendorShopApiController;
+use App\Http\Controllers\Api\VendorShopDataController;
 use App\Http\Controllers\Api\WarehouseController;
 use App\Http\Middleware\DashboardTokenMiddleware;
 use App\Http\Middleware\MarketingApiTokenMiddleware;
@@ -392,6 +393,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/ncm/reconciliation', [NcmController::class, 'reconciliation'])->middleware('feature:ncm,view');
                 // Connections to outside systems. Read side here; writes and
                 // manual pulls sit in the api-write group below.
+                // What the vendor shops told us. Read-only by construction:
+                // these are somebody else's records, and editing our copy would
+                // only disagree with them until the next pull overwrote it.
+                Route::get('/vendor-shop-data/summary', [VendorShopDataController::class, 'summary'])->middleware('feature:integrations,view');
+                Route::get('/vendor-shop-data/{dataset}', [VendorShopDataController::class, 'index'])->middleware('feature:integrations,view');
                 Route::get('/integrations', [IntegrationController::class, 'index'])->middleware('feature:integrations,view');
                 Route::get('/integrations/modules', [IntegrationController::class, 'modules'])->middleware('feature:integrations,view');
                 Route::get('/integrations/{id}/events', [IntegrationController::class, 'events'])->middleware('feature:integrations,view');
