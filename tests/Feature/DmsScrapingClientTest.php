@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\DmsSyncConfig;
+use App\Models\DmsVendorAccount;
 use App\Models\User;
 use App\Services\Dms\ScrapingDmsClient;
 use Database\Seeders\CurrencySeeder;
@@ -86,6 +87,77 @@ class DmsScrapingClientTest extends TestCase
             .'<th>Customer Name</th><th>Mobile No.</th><th>Street Address</th><th>Created Date</th>'
             .'<th>Package Amount</th><th>Package Type</th><th>Delivery Date</th><th>Rider/Courier</th>'
             .'<th>Status</th><th>Actions</th></tr></thead><tbody>'.$body.'</tbody></table></body></html>';
+    }
+
+    /**
+     * A connection holding only an API key is not a connection that can sign in.
+     *
+     * The panel has no JSON API, so a key cannot be used at all — but posting
+     * two blanks at the login form gets the form back, which read as "login was
+     * rejected — check the username and password" about a username that was
+     * never configured. Wrong twice: it names the wrong field, and it sends
+     * somebody to re-type a credential the driver would ignore anyway.
+     */
+    public function test_an_api_key_alone_is_refused_before_anything_is_sent(): void
+    {
+        Http::fake(['*' => Http::response('<html>should not be reached</html>', 200)]);
+
+        $this->config->update([
+            'dms_username' => null,
+            'dms_password' => null,
+            'dms_api_key' => 'k-1234567890',
+            'auth_mode' => DmsSyncConfig::AUTH_VENDOR_KEY,
+        ]);
+
+        try {
+            app(ScrapingDmsClient::class)->fetchDeliveries($this->config->fresh(), $this->date);
+            $this->fail('Expected the missing login to be reported.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('API key but no username', $e->getMessage());
+        }
+
+        Http::assertNothingSent();
+    }
+
+    /**
+     * Under vendor_key the login can live on the vendor row, which the scraper
+     * never read — it signed in with the config's credentials or, where those
+     * were blank, with nothing at all.
+     */
+    public function test_a_vendors_own_login_is_used_under_vendor_key(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([
+                ['Chabahil', 'ZVE2XNPU', 'Naari Nepal', '2,200', '2026/07/27', 'Ram', 'Delivered'],
+            ]), 200),
+        ]);
+
+        $this->config->update([
+            'dms_username' => 'company-wide',
+            'dms_password' => 'company-pass',
+            'auth_mode' => DmsSyncConfig::AUTH_VENDOR_KEY,
+        ]);
+
+        $vendor = DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'naari',
+            'vendor_name' => 'Naari Nepal',
+            'username' => 'naari-dms',
+            'password' => 'naari-pass',
+            'is_active' => true,
+        ]);
+
+        app(ScrapingDmsClient::class)->fetchPackages(
+            $this->config->fresh(), $this->date, $this->date, $vendor
+        );
+
+        // The vendor's own login, not the company-wide one.
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'userLogin')
+            && $r['username'] === 'naari-dms'
+            && $r['password'] === 'naari-pass');
     }
 
     public function test_logs_in_with_csrf_token_and_parses_deliveries(): void

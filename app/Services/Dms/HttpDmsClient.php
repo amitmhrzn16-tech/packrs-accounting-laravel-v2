@@ -354,31 +354,16 @@ class HttpDmsClient implements DmsVendorClient
     }
 
     /**
-     * Which credential applies: the vendor's own under vendor_key, the
-     * company's master credential otherwise.
-     *
-     * Under vendor_key the per-vendor row wins, but falls back to the config.
-     * That fallback is what lets a vendor shop's own portal work: it has exactly
-     * one vendor — itself — so its operator expects to type their DMS user id
-     * and password on the DMS Sync settings page, not to hunt for a vendor
-     * account row and fill in credentials there.
+     * Which credential applies. The rule lives in DmsCredentials, because the
+     * scraper needs the same answer and used to have its own — a worse one.
      *
      * @return array{0: ?string, 1: ?string, 2: ?string} username, password, api key
      */
     private function credentials(DmsSyncConfig $config, ?DmsVendorAccount $vendor): array
     {
-        if ($config->authMode() === DmsSyncConfig::AUTH_VENDOR_KEY && $vendor) {
-            // A key on the vendor row is the most specific thing there is.
-            if (filled($vendor->api_key)) {
-                return [$vendor->username, $vendor->password, $vendor->api_key];
-            }
+        $resolved = DmsCredentials::resolve($config, $vendor);
 
-            if (filled($vendor->username)) {
-                return [$vendor->username, $vendor->password, null];
-            }
-        }
-
-        return [$config->dms_username, $config->dms_password, $config->dms_api_key];
+        return [$resolved->username, $resolved->password, $resolved->apiKey];
     }
 
     private function authenticate(PendingRequest $client, string $base, string $loginPath, string $username, ?string $password): ?string
