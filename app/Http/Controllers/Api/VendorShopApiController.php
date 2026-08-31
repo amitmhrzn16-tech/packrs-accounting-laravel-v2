@@ -327,16 +327,9 @@ class VendorShopApiController extends Controller
 
             // Close the join from this side too: if the shop knows the package
             // number but the DMS never carried the order reference, stamp it on
-            // the parcel so a statement line can name the order.
-            if ($order->package_number) {
-                $stamped = DmsPackage::withoutGlobalScopes()
-                    ->where('company_id', $connection->company_id)
-                    ->where('package_number', $order->package_number)
-                    ->whereNull('order_ref')
-                    ->update(['order_ref' => $order->order_serial_no]);
-
-                $matched += $stamped;
-            }
+            // the parcel so a statement line can name the order. Shared with
+            // VendorShopPuller, so a pulled order links exactly as a pushed one.
+            $matched += $order->linkPackage();
         }
 
         $connection->forceFill(['last_push_at' => now()])->saveQuietly();

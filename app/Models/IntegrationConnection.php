@@ -15,6 +15,7 @@ use Illuminate\Support\Str;
  *
  * @property string $inbound_secret
  * @property string|null $signing_secret
+ * @property string|null $shop_token
  */
 class IntegrationConnection extends Model
 {
@@ -33,9 +34,19 @@ class IntegrationConnection extends Model
         'webhook_url',
         'inbound_secret',
         'signing_secret',
+        // A staff token for the shop's own admin API, so we can read it rather
+        // than wait to be told. Held here because it is one shop's credential,
+        // the same way inbound_secret is one shop's key to us.
+        'shop_token',
         'modules',
         'push_enabled',
         'pull_enabled',
+        // Separate from pull_enabled, which drives the module sync against a
+        // partner speaking our protocol. A shop speaks its own, and reading it
+        // needs a credential the module sync never has.
+        'shop_pull_enabled',
+        // Which datasets to read. Null means all of them.
+        'shop_pull_datasets',
         // Off until somebody turns it on: these write journals in another
         // company's books, which should never be a side effect of saving a URL.
         'webhook_enabled',
@@ -43,25 +54,30 @@ class IntegrationConnection extends Model
         'is_active',
         'last_push_at',
         'last_pull_at',
+        'last_shop_pull_at',
         'last_webhook_at',
         'created_by',
     ];
 
     protected $casts = [
         'modules' => 'array',
+        'shop_pull_datasets' => 'array',
         'webhook_events' => 'array',
         'push_enabled' => 'boolean',
         'pull_enabled' => 'boolean',
+        'shop_pull_enabled' => 'boolean',
         'webhook_enabled' => 'boolean',
         'is_active' => 'boolean',
         'last_push_at' => 'datetime',
         'last_pull_at' => 'datetime',
+        'last_shop_pull_at' => 'datetime',
         'last_webhook_at' => 'datetime',
         'setup_token_expires_at' => 'datetime',
         'setup_claimed_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
         'signing_secret' => EncryptedLegacyString::class,
+        'shop_token' => EncryptedLegacyString::class,
     ];
 
     /**
@@ -69,7 +85,7 @@ class IntegrationConnection extends Model
      * in the response to the call that generated it, and is regenerated rather
      * than recovered — same reasoning as dms_password.
      */
-    protected $hidden = ['signing_secret', 'setup_token'];
+    protected $hidden = ['signing_secret', 'setup_token', 'shop_token'];
 
     protected static function booted(): void
     {

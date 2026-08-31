@@ -83,3 +83,18 @@ Schedule::command('integrations:pull')
 Schedule::command('vendor-shop:deliver-webhooks')
     ->everyFiveMinutes()
     ->withoutOverlapping();
+
+// Read the vendor shops back: orders, purchases, suppliers, stock and the
+// shop's own ledger.
+//
+// Hourly, not every five minutes. None of this moves like a parcel — a purchase
+// bill or a stock count is worth knowing today, and the shop's admin API is a
+// full app being asked for several paginated lists, so a tighter schedule buys
+// nothing and costs the shop real work.
+//
+// Reads only, and never into the ledger: everything it writes is reference data
+// (see VendorShopPuller). Nothing to gate on env — the work exists only where
+// somebody stored a shop token and switched the pull on.
+Schedule::command('vendor-shop:pull')
+    ->hourly()
+    ->withoutOverlapping();
