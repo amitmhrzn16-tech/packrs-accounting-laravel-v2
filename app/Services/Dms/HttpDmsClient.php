@@ -141,17 +141,31 @@ class HttpDmsClient implements DmsVendorClient
      */
     public function fetchVendors(DmsSyncConfig $config): array
     {
+        $path = $config->vendorsPath();
+
+        // No path is a real answer, not a blank to fill with a guess: most
+        // delivery systems publish no vendor list, and inventing a route for
+        // them produced a 404 that read as a misconfiguration.
+        if ($path === null) {
+            throw new RuntimeException(
+                'This connection has no vendors path, so there is no vendor list to read. '
+                    .'If the DMS is the admin panel, read it with the scraping driver — that '
+                    .'derives vendors from the packages it can see. If it does publish a '
+                    .'vendor feed, fill its path in.'
+            );
+        }
+
         $base = $this->base($config);
         $client = $this->clientFor($config, null, $base);
 
-        $response = $client->get($base.$config->vendorsPath(), [
+        $response = $client->get($base.$path, [
             'branch_id' => $config->branch_id,
             'limit' => self::PAGE_SIZE,
         ]);
 
         if (! $response->successful()) {
             throw new RuntimeException(
-                'DMS vendor list failed: HTTP '.$response->status().' from GET '.$base.$config->vendorsPath()
+                'DMS vendor list failed: HTTP '.$response->status().' from GET '.$base.$path
                     .'. Check the vendors path.'
             );
         }
