@@ -322,7 +322,7 @@ class ScrapingDmsClient implements DmsVendorClient
                 ];
 
                 if ($rowsFor($query) > 0) {
-                    return "The report is not empty — it has rows, and the date filter is what "
+                    return 'The report is not empty — it has rows, and the date filter is what '
                         ."removed them. It answers to {$fromKey}/{$toKey} in {$format} format, not "
                         .'to the from_date/to_date in Y-m-d this connection is sending.';
                 }
