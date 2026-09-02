@@ -14,6 +14,7 @@ use App\Services\Dms\DmsPackageRecord;
 use App\Services\Dms\DmsPackageSyncService;
 use App\Services\Dms\DmsProviders;
 use App\Services\Dms\DmsVendorClient;
+use App\Services\Dms\ScrapingDmsClient;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\Rule;
@@ -425,6 +426,23 @@ class DmsVendorController extends Controller
 
         $foreign = count($packages) - count($mine);
 
+        /*
+         * "0 packages" has two causes and one appearance.
+         *
+         * A day with no deliveries and a fetch whose filter matches nothing
+         * look identical on this screen, and only one of them is worth acting
+         * on. When nothing came back, ask the report what it holds unfiltered —
+         * if it holds rows, the filter removed them, and that is a different
+         * problem with a different fix.
+         *
+         * Only when the result is empty, so a working connection pays nothing
+         * for it, and only from here — a sync must never fall back to an
+         * unfiltered fetch.
+         */
+        $emptyReport = $packages === [] && $client instanceof ScrapingDmsClient
+            ? $this->diagnoseEmptyReport($client, $config, $date)
+            : null;
+
         return response()->json([
             'ok' => true,
             'date' => $date,
@@ -455,9 +473,27 @@ class DmsVendorController extends Controller
                     .'is a shared one, not a scoped one.',
                 $own !== null && $mine === [] && $packages !== [] => 'None of the packages this login '
                     .'can see are this company\'s. Check the vendor name on the DMS vendor account.',
+                $emptyReport !== null => $emptyReport,
                 default => null,
             },
         ]);
+    }
+
+    /**
+     * Ask why the report was empty, without letting the asking break the test.
+     *
+     * It signs in again and makes several more requests, so a failure here is
+     * worth swallowing: the connection test has already succeeded, and turning
+     * a successful test into an error because a diagnostic could not run would
+     * be the diagnostic doing harm.
+     */
+    private function diagnoseEmptyReport(ScrapingDmsClient $client, DmsSyncConfig $config, string $date): ?string
+    {
+        try {
+            return $client->diagnoseEmptyReport($config, $date, $date);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

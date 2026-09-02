@@ -501,6 +501,57 @@ class DmsScrapingClientTest extends TestCase
         $this->assertSame(1500.0, $records[0]->codAmount);
     }
 
+    /**
+     * A day with no deliveries and a filter that matches nothing are the same
+     * screen — "0 package(s)" — and only one is worth acting on. Asking the
+     * report what it holds unfiltered separates them.
+     */
+    public function test_an_empty_result_says_so_when_the_filter_is_what_emptied_it(): void
+    {
+        $full = $this->deliveriesPage([['Chabahil', 'PKG-1', 'Girliyapa', '2,200', '2026/07/27']]);
+        $empty = $this->deliveriesPage([]);
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            // The panel answers a Y/m/d range, and nothing else.
+            'dms.example.test/dmsadmin/package/deliveries*' => function ($request) use ($full, $empty) {
+                $q = $request->data();
+                $unfiltered = ! isset($q['from_date']) && ! isset($q['fromdate'])
+                    && ! isset($q['date_from']) && ! isset($q['start_date']);
+
+                if ($unfiltered) {
+                    return Http::response($full, 200);
+                }
+
+                return Http::response(
+                    ($q['from_date'] ?? null) === '2026/07/27' ? $full : $empty,
+                    200,
+                );
+            },
+        ]);
+
+        $said = app(ScrapingDmsClient::class)
+            ->diagnoseEmptyReport($this->config, '2026-07-27', '2026-07-27');
+
+        $this->assertStringContainsString('the date filter is what removed them', $said);
+        $this->assertStringContainsString('Y/m/d', $said);
+    }
+
+    /** A genuinely quiet day has nothing to explain, and says nothing. */
+    public function test_a_report_with_no_rows_at_all_is_left_alone(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([]), 200),
+        ]);
+
+        $this->assertNull(
+            app(ScrapingDmsClient::class)->diagnoseEmptyReport($this->config, '2026-07-27', '2026-07-27'),
+        );
+    }
+
     public function test_empty_result_set_is_not_an_error(): void
     {
         Http::fake([
