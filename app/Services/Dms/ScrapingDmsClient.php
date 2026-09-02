@@ -187,6 +187,29 @@ class ScrapingDmsClient implements DmsVendorClient
                 );
             }
 
+            /*
+             | Rows we read but could not understand are not a quiet day.
+             |
+             | Every way this parse can fail — the wrong table, a header row
+             | that no longer matches, a column order that moved — ends in the
+             | same place: zero records, no exception, and a connection test
+             | reporting "0 package(s)" with a note about unmapped keys that do
+             | not exist, because there is no sample row to have unmapped keys
+             | from. An empty table is a quiet day and stays silent. A full one
+             | that yielded nothing is a layout change, and says so.
+             */
+            if ($parsed['rowCount'] > 0 && $parsed['records'] === []) {
+                $seen = array_values(array_filter($parsed['headers']));
+
+                throw new RuntimeException(
+                    'Read '.$parsed['rowCount'].' row(s) from the deliveries report but could not '
+                        .'read a package out of any of them — no row held a package number where one '
+                        .'was expected. The columns found were: '
+                        .($seen === [] ? '(the table has no header row)' : implode(' | ', $seen))
+                        .'. The report\'s layout has probably changed.'
+                );
+            }
+
             $records = array_merge($records, $parsed['records']);
 
             // Last page: the DMS returned fewer rows than we asked for.
@@ -465,7 +488,8 @@ class ScrapingDmsClient implements DmsVendorClient
         }
 
         $xpath = new \DOMXPath($doc);
-        $table = $xpath->query('//table')->item(0);
+
+        $table = $this->deliveriesTable($xpath);
         if (! $table instanceof \DOMElement) {
             return null;
         }
@@ -475,7 +499,12 @@ class ScrapingDmsClient implements DmsVendorClient
         $records = [];
         $rowCount = 0;
 
-        foreach ($xpath->query('.//tbody/tr', $table) as $tr) {
+        // `tr[td]` rather than `tbody/tr`: the panel is hand-written HTML and a
+        // table whose rows sit directly under <table> is perfectly ordinary.
+        // Requiring a tbody found no rows there and reported an empty report —
+        // indistinguishable from a quiet day. Restricting to rows that hold td
+        // keeps header rows out without depending on thead either.
+        foreach ($xpath->query('./tbody/tr[td] | ./tr[td]', $table) as $tr) {
             $cells = [];
             foreach ($xpath->query('./td', $tr) as $td) {
                 $cells[] = trim(preg_replace('/\s+/u', ' ', $td->textContent));
@@ -490,7 +519,77 @@ class ScrapingDmsClient implements DmsVendorClient
             }
         }
 
-        return ['records' => $records, 'rowCount' => $rowCount];
+        return [
+            'records' => $records,
+            'rowCount' => $rowCount,
+            // Carried up so a report that yielded nothing can say what it saw.
+            'headers' => $this->headerTexts($xpath, $table),
+        ];
+    }
+
+    /**
+     * The table holding the deliveries, which is not reliably the first one.
+     *
+     * This took `//table` item(0). An admin page is full of tables — filters,
+     * summaries, layout — and picking the wrong one yields a parse that finds
+     * no rows and reports an empty report, which reads as "no deliveries that
+     * day" and is not.
+     *
+     * Scored on how many of the report's own column names a table's headers
+     * carry, so the choice is made on evidence rather than document order. No
+     * table scoring at all falls back to the first, which is the old behaviour
+     * and still better than giving up.
+     */
+    private function deliveriesTable(\DOMXPath $xpath): ?\DOMElement
+    {
+        $tables = $xpath->query('//table');
+
+        $best = null;
+        $bestScore = 0;
+
+        foreach ($tables as $table) {
+            if (! $table instanceof \DOMElement) {
+                continue;
+            }
+
+            $headers = implode(' ', $this->headerTexts($xpath, $table));
+            $score = 0;
+
+            foreach (array_keys(self::COLUMN_HINTS) as $needle) {
+                if ($headers !== '' && str_contains($headers, $needle)) {
+                    $score++;
+                }
+            }
+
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $best = $table;
+            }
+        }
+
+        $first = $tables->item(0);
+
+        return $best ?? ($first instanceof \DOMElement ? $first : null);
+    }
+
+    /**
+     * A table's header cells, lowercased.
+     *
+     * Reads th wherever it sits, not only inside thead: the panel does not
+     * always use one, and a header row of th directly under the table is still
+     * a header row.
+     *
+     * @return array<int, string>
+     */
+    private function headerTexts(\DOMXPath $xpath, \DOMElement $table): array
+    {
+        $headers = [];
+
+        foreach ($xpath->query('.//th', $table) as $i => $th) {
+            $headers[$i] = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $th->textContent)));
+        }
+
+        return $headers;
     }
 
     /** @return array<string, int> */
@@ -498,10 +597,7 @@ class ScrapingDmsClient implements DmsVendorClient
     {
         $cols = self::COLUMN_FALLBACK;
 
-        $headers = [];
-        foreach ($xpath->query('.//thead//th', $table) as $i => $th) {
-            $headers[$i] = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $th->textContent)));
-        }
+        $headers = $this->headerTexts($xpath, $table);
 
         foreach (self::COLUMN_HINTS as $needle => $field) {
             foreach ($headers as $i => $text) {
