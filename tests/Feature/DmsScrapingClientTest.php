@@ -294,10 +294,55 @@ class DmsScrapingClientTest extends TestCase
     }
 
     /**
-     * "Check the username and password" is true of every rejection and so no
-     * help with any of them. The panel labels its sign-in field "E-mail /
-     * Mobile Number", so a connection storing a short user id was never going
-     * to be accepted — and that is knowable from the page it just fetched.
+     * The panel says why. Reporting our own guess instead produced a message
+     * assembled entirely from what we already knew — a template with the
+     * configured identifier interpolated in, which reads like a diagnosis and
+     * is not one. Markup observed on the live panel.
+     */
+    public function test_a_rejection_quotes_what_the_dms_actually_said(): void
+    {
+        $rejected = str_replace(
+            '<form',
+            '<div class="alert alert-danger" role="alert"> Incorrect e-mail, mobile number, or password. </div><form',
+            $this->loginPage(),
+        );
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response($rejected, 200),
+        ]);
+
+        try {
+            app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
+            $this->fail('Expected the rejected login to raise.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString(
+                'Incorrect e-mail, mobile number, or password.',
+                $e->getMessage(),
+            );
+        }
+    }
+
+    /** A page with no alert region says nothing rather than inventing one. */
+    public function test_a_rejection_without_a_panel_message_stays_quiet_about_one(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response($this->loginPage(), 200),
+        ]);
+
+        try {
+            app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
+            $this->fail('Expected the rejected login to raise.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringNotContainsString('The DMS said', $e->getMessage());
+        }
+    }
+
+    /**
+     * The panel labels its sign-in field "E-mail / Mobile Number", so a
+     * connection storing a short user id was never going to be accepted — and
+     * that is knowable from the page it just fetched.
      */
     public function test_a_rejection_names_the_credential_it_tried_and_what_the_form_wanted(): void
     {
@@ -334,7 +379,7 @@ class DmsScrapingClientTest extends TestCase
             $this->fail('Expected the rejected login to raise.');
         } catch (\RuntimeException $e) {
             $this->assertStringContainsString($this->config->dms_username, $e->getMessage());
-            $this->assertStringNotContainsString('asks for', $e->getMessage());
+            $this->assertStringNotContainsString('sign-in field asks for', $e->getMessage());
         }
     }
 

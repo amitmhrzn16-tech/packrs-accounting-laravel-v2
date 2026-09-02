@@ -342,16 +342,48 @@ class ScrapingDmsClient implements DmsVendorClient
              | connection storing a short user id was never going to be accepted,
              | and a different DMS will say something different.
              */
+            $said = $this->panelError($res->body());
             $hint = $this->usernameHint($html);
 
             throw new RuntimeException(
                 'DMS login was rejected for '.$this->describe($config, $credentials->username)
-                    .($hint ? ". This form's sign-in field asks for \"{$hint}\"" : '')
-                    .'. The password is not the only thing worth re-checking.'
+                    .($said ? '. The DMS said: "'.$said.'"' : '')
+                    .($hint ? ". Its sign-in field asks for \"{$hint}\"" : '')
+                    .'.'
             );
         }
 
         return $client;
+    }
+
+    /**
+     * The panel's own words for why it said no.
+     *
+     * It renders them and this code was throwing them away, leaving a message
+     * assembled entirely from what we already knew — a static template with the
+     * configured identifier interpolated into it, which reads like a diagnosis
+     * and is not one. The observed markup is
+     *
+     *     <div class="alert alert-danger" role="alert">
+     *         Incorrect e-mail, mobile number, or password.
+     *     </div>
+     *
+     * so "did the DMS actually reject this credential, or did we never reach
+     * its auth handler?" was answerable from the response all along.
+     *
+     * Matched on the alert role and the danger class rather than on the wording,
+     * which is this panel's and will not be another's. Capped, because an error
+     * region containing a whole page is not a message.
+     */
+    private function panelError(string $html): ?string
+    {
+        if (! preg_match('/<div[^>]*(?:role=["\']alert["\']|class=["\'][^"\']*alert-danger[^"\']*["\'])[^>]*>(.*?)<\/div>/is', $html, $m)) {
+            return null;
+        }
+
+        $text = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($m[1]))));
+
+        return $text === '' || mb_strlen($text) > 200 ? null : $text;
     }
 
     /**
