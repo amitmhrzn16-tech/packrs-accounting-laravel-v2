@@ -415,6 +415,92 @@ class DmsScrapingClientTest extends TestCase
         app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
     }
 
+    // ── When the report yields nothing ──────────────────────────────────────
+
+    /**
+     * Every way this parse can fail ends in the same place: zero records, no
+     * exception, and a connection test reporting "0 package(s)" with a note
+     * about unmapped keys that cannot exist, there being no sample row to have
+     * them. A full table that yielded nothing is a layout change, not a quiet
+     * day, and the two must not look alike.
+     */
+    public function test_rows_that_cannot_be_read_are_reported_not_counted_as_none(): void
+    {
+        // A report whose columns have all moved: the package number is gone
+        // from where it was expected and no header matches any more.
+        $page = '<html><body><table><thead><tr>'
+            .'<th>#</th><th>Ref</th><th>Who</th><th>Where</th><th>When</th><th>How much</th>'
+            .'</tr></thead><tbody>'
+            .'<tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>'
+            .'<tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>'
+            .'</tbody></table></body></html>';
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($page, 200),
+        ]);
+
+        try {
+            app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
+            $this->fail('Expected an unreadable report to raise.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('Read 2 row(s)', $e->getMessage());
+            // The headers it actually found, so the change is visible.
+            $this->assertStringContainsString('how much', $e->getMessage());
+        }
+    }
+
+    /**
+     * The panel is hand-written HTML and a table whose rows sit directly under
+     * <table> is ordinary. Requiring a tbody found no rows and reported an
+     * empty report — a quiet day that wasn't.
+     */
+    public function test_rows_are_read_from_a_table_without_a_tbody(): void
+    {
+        $withTbody = $this->deliveriesPage([['Chabahil', 'PKG-1', 'Girliyapa', '2,200', '2026/07/27']]);
+        $page = str_replace(['<tbody>', '</tbody>'], '', $withTbody);
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($page, 200),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
+
+        $this->assertCount(1, $records);
+        $this->assertSame(2200.0, $records[0]->codAmount);
+    }
+
+    /**
+     * An admin page is full of tables — filters, summaries, layout. Taking the
+     * first one parsed whichever happened to be highest in the document.
+     */
+    public function test_the_deliveries_table_is_chosen_over_earlier_ones(): void
+    {
+        $filters = '<table><thead><tr><th>From</th><th>To</th></tr></thead>'
+            .'<tbody><tr><td>2026/07/01</td><td>2026/07/31</td><td>x</td><td>y</td><td>z</td></tr>'
+            .'</tbody></table>';
+
+        $page = str_replace(
+            '<body>',
+            '<body>'.$filters,
+            $this->deliveriesPage([['Chabahil', 'PKG-9', 'Girliyapa', '1,500', '2026/07/27']]),
+        );
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($page, 200),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
+
+        $this->assertCount(1, $records);
+        $this->assertSame(1500.0, $records[0]->codAmount);
+    }
+
     public function test_empty_result_set_is_not_an_error(): void
     {
         Http::fake([

@@ -257,6 +257,27 @@ class HttpDmsClient implements DmsVendorClient
                 $new++;
             }
 
+            /*
+             | The same rule the scraper uses: rows we read but could not
+             | understand are not an empty result. The feed answered with
+             | packages and none of them carried a key this recognises, which is
+             | a field-mapping problem — and reporting zero would send somebody
+             | looking for deliveries that were right there in the response.
+             |
+             | Only on the first page, and only when nothing at all was kept:
+             | later pages legitimately return duplicates, which is exactly what
+             | $new === 0 exists to stop on.
+             */
+            if ($page === 1 && $records === []) {
+                $keys = array_slice(array_keys($rows[0]), 0, 12);
+
+                throw new RuntimeException(
+                    'The DMS returned '.count($rows).' package(s) but none could be read — no row '
+                        .'carried a package number under any name this recognises. The keys it sent '
+                        .'were: '.implode(', ', $keys).'.'
+                );
+            }
+
             if ($new === 0 || count($rows) < self::PAGE_SIZE) {
                 break;
             }

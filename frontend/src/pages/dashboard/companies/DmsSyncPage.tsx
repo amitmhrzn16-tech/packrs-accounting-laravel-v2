@@ -729,9 +729,14 @@ export default function DmsSyncPage() {
                   </p>
 
                   {testResult.packages_found === 0 && (
+                    // It used to point at the unmapped keys below, which cannot
+                    // exist here: those come from a sample package, and there is
+                    // no sample when nothing came back. A report that was read
+                    // but not understood now fails outright with what it saw, so
+                    // reaching this line means the date really was empty.
                     <p className="mt-2 text-amber-600">
-                      Connected, but no packages came back. Either there were none on this date, or
-                      the response fields aren&apos;t recognised — check the unmapped keys below.
+                      Connected and the report was read — there were simply no packages on this
+                      date. Try a date you know had deliveries.
                     </p>
                   )}
 
