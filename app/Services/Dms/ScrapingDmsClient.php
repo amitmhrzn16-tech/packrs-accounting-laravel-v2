@@ -257,6 +257,92 @@ class ScrapingDmsClient implements DmsVendorClient
         return array_values($vendors);
     }
 
+    // ── Diagnosis ───────────────────────────────────────────────────────────
+
+    /**
+     * Candidate spellings of a date range, most likely first.
+     *
+     * `from_date`/`to_date` in Y-m-d was written down from reading the panel's
+     * URL once. If it is wrong, or has since changed, every fetch asks a
+     * question that matches nothing and the report comes back empty — which is
+     * indistinguishable from a day with no deliveries, and reads as one.
+     */
+    private const DATE_PARAM_CANDIDATES = [
+        ['from_date', 'to_date'],
+        ['fromdate', 'todate'],
+        ['date_from', 'date_to'],
+        ['start_date', 'end_date'],
+    ];
+
+    /** The panel renders dates as Y/m/d, so its search may well expect that. */
+    private const DATE_FORMAT_CANDIDATES = ['Y-m-d', 'Y/m/d', 'd/m/Y', 'm/d/Y'];
+
+    /**
+     * Why a report came back empty: nobody shipped, or we asked the wrong
+     * question.
+     *
+     * Those two are the same screen — "0 package(s)" — and only one of them is
+     * worth acting on. So when the filtered fetch finds nothing, ask the report
+     * for everything it has. If that is empty too it really was a quiet day and
+     * there is nothing to report. If it is not, our date filter is what removed
+     * the rows, and the spelling that does work is worth naming rather than
+     * leaving somebody to guess at param names.
+     *
+     * Diagnostic only: it is called from the connection test, never from a
+     * sync. A sync that quietly fell back to an unfiltered fetch would ingest
+     * whatever window the panel defaults to, which is a far worse failure than
+     * reporting zero.
+     */
+    public function diagnoseEmptyReport(DmsSyncConfig $config, string $from, string $to): ?string
+    {
+        $base = rtrim((string) $config->dms_base_url, '/');
+        $client = $this->login($config, $base, $this->credentialFallback($config));
+        $path = $base.$this->path($config->dms_fetch_path, self::DEFAULT_FETCH_PATH);
+
+        $rowsFor = function (array $query) use ($client, $path, $config): int {
+            $res = $client->get($path, $query + ['action' => 'search', 'page' => 1, 'limit' => self::PAGE_SIZE]);
+
+            if (! $res->successful()) {
+                return 0;
+            }
+
+            return $this->parseTable($res->body(), $config)['rowCount'] ?? 0;
+        };
+
+        // What the report holds when nothing is asked of it.
+        if ($rowsFor([]) === 0) {
+            return null; // genuinely empty; the date filter is not the story
+        }
+
+        foreach (self::DATE_PARAM_CANDIDATES as [$fromKey, $toKey]) {
+            foreach (self::DATE_FORMAT_CANDIDATES as $format) {
+                $query = [
+                    $fromKey => $this->reformat($from, $format),
+                    $toKey => $this->reformat($to, $format),
+                ];
+
+                if ($rowsFor($query) > 0) {
+                    return "The report is not empty — it has rows, and the date filter is what "
+                        ."removed them. It answers to {$fromKey}/{$toKey} in {$format} format, not "
+                        .'to the from_date/to_date in Y-m-d this connection is sending.';
+                }
+            }
+        }
+
+        return 'The report has rows, but none of the date filters tried returned any of them. '
+            .'The deliveries report may not filter by date over the query string at all — its '
+            .'search form is worth reading directly.';
+    }
+
+    private function reformat(string $date, string $format): string
+    {
+        try {
+            return (new \DateTimeImmutable($date))->format($format);
+        } catch (\Throwable) {
+            return $date;
+        }
+    }
+
     // ── Login ───────────────────────────────────────────────────────────────
 
     /**
