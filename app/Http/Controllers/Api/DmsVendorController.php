@@ -587,8 +587,13 @@ class DmsVendorController extends Controller
             $held[] = 'api_key';
         }
 
-        if (filled($config->getRawOriginal('dms_password'))) {
+        // Both halves, or it cannot sign in. A password saved against a blank
+        // username reported itself as a working login, which is exactly the
+        // confusion that sends somebody re-typing a password that was fine.
+        if (filled($config->getRawOriginal('dms_password')) && filled($config->dms_username)) {
             $held[] = 'username_password';
+        } elseif (filled($config->getRawOriginal('dms_password'))) {
+            $held[] = 'password_but_no_username';
         } elseif (filled($config->dms_username)) {
             // A username with no password is worth naming on its own: it looks
             // configured on the settings page and cannot log in.
