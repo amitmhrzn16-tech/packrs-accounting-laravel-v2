@@ -147,9 +147,58 @@ class DmsSyncConfig extends Model
         return '/'.ltrim($this->dms_packages_path ?: ltrim($this->fetchPath(), '/'), '/');
     }
 
-    public function vendorsPath(): string
+    /**
+     * The DMS's machine-readable vendor list, or null when it has none.
+     *
+     * This defaulted to `/dmsadmin/vendor/lists`, a guess in the same family as
+     * the `/api/login` default that 2026_09_01_000003 removed — a route nobody
+     * ever observed. Probed against the live panel: `/dmsadmin/vendor/lists`,
+     * `/dmsadmin/vendor`, `/dmsadmin/vendors` and `/dmsadmin/merchant/lists`
+     * are all hard 404s, while `/dmsadmin/dashboard` and
+     * `/dmsadmin/package/deliveries` answer 302 to the login form. The guess
+     * did not point somewhere wrong; it pointed at nothing.
+     *
+     * There is no better default to reach for, because the panel publishes no
+     * vendor list at all — which is exactly why ScrapingDmsClient derives its
+     * vendors from the packages it can already see. Null says that plainly, and
+     * a provider that does publish a vendor feed writes its path in at save.
+     */
+    public function vendorsPath(): ?string
     {
-        return '/'.ltrim($this->dms_vendors_path ?: '/dmsadmin/vendor/lists', '/');
+        return $this->dms_vendors_path
+            ? '/'.ltrim($this->dms_vendors_path, '/')
+            : null;
+    }
+
+    /**
+     * Whether this connection lands on the CodeIgniter admin panel.
+     *
+     * The panel answers with HTML forms, so a connection pointed at it can only
+     * be scraped — the JSON client asks for a token and gets a page.
+     *
+     * Read off the stored columns and the base URL, never off loginPath() and
+     * friends. Those fall back to the panel when nothing is set, which is the
+     * right default for a fresh connection and the wrong evidence here: a
+     * token-based provider legitimately stores no login path at all, and asking
+     * the accessor would report every one of them as a panel.
+     */
+    public function usesAdminPanel(): bool
+    {
+        $parts = [
+            rtrim((string) $this->dms_base_url, '/').'/',
+            $this->dms_login_path,
+            $this->dms_fetch_path,
+            $this->dms_packages_path,
+            $this->dms_vendors_path,
+        ];
+
+        foreach ($parts as $part) {
+            if (str_contains(strtolower('/'.ltrim((string) $part, '/')), '/dmsadmin/')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function authMode(): string

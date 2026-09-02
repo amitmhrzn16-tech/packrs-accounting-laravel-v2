@@ -367,7 +367,7 @@ class DmsVendorController extends Controller
                         'base_url' => $config->dms_base_url,
                         'login_path' => $config->loginPath(),
                         'packages_path' => $config->packagesPath(),
-                        'vendors_path' => $config->vendorsPath(),
+                        'vendors_path' => $config->vendorsPath() ?? '(none — vendors derived from packages)',
                         'auth_mode' => $config->authMode(),
                         'credential' => $this->credentialKind($config),
                     ],
@@ -389,7 +389,7 @@ class DmsVendorController extends Controller
                     'base_url' => $config->dms_base_url,
                     'login_path' => $config->loginPath(),
                     'packages_path' => $config->packagesPath(),
-                    'vendors_path' => $config->vendorsPath(),
+                    'vendors_path' => $config->vendorsPath() ?? '(none — vendors derived from packages)',
                     'auth_mode' => $config->authMode(),
                     'credential' => $this->credentialKind($config),
                 ],
@@ -538,13 +538,32 @@ class DmsVendorController extends Controller
         ];
     }
 
+    /**
+     * What this connection actually holds — everything, not the first match.
+     *
+     * Reporting only the API key hid the one fact a failed login turns on: a
+     * config with both read as `api_key`, so "login was rejected" and "there is
+     * no username to reject" were indistinguishable from the diagnostic that
+     * exists to tell them apart. The scraper signs into a form and cannot use a
+     * key at all, which makes the presence of a username the whole question.
+     */
     private function credentialKind(DmsSyncConfig $config): string
     {
+        $held = [];
+
         if (filled($config->getRawOriginal('dms_api_key'))) {
-            return 'api_key';
+            $held[] = 'api_key';
         }
 
-        return filled($config->getRawOriginal('dms_password')) ? 'username_password' : 'none';
+        if (filled($config->getRawOriginal('dms_password'))) {
+            $held[] = 'username_password';
+        } elseif (filled($config->dms_username)) {
+            // A username with no password is worth naming on its own: it looks
+            // configured on the settings page and cannot log in.
+            $held[] = 'username_only';
+        }
+
+        return $held === [] ? 'none' : implode(' + ', $held);
     }
 
     /**
