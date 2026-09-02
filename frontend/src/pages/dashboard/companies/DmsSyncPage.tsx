@@ -81,6 +81,8 @@ interface DmsTestResult {
   vendors_found?: number;
   vendor_names?: string[];
   packages_found?: number;
+  /** Null for a courier, which owns every row the login can see. */
+  packages_for_this_company?: number | null;
   delivered?: number;
   cod_total?: number;
   warning?: string | null;
@@ -714,8 +716,16 @@ export default function DmsSyncPage() {
                     Connected via {testResult.driver} · {testResult.credential} · {testResult.auth_mode}
                   </p>
                   <p className="mt-1 text-muted-foreground">
-                    {testResult.vendors_found} vendor(s) · {testResult.packages_found} package(s) ·{' '}
-                    {testResult.delivered} delivered · COD {Number(testResult.cod_total ?? 0).toLocaleString()}
+                    {testResult.vendors_found} vendor(s) ·{' '}
+                    {/* Two numbers when they differ: what the credential opens,
+                        and what the sync would take. One number for both would
+                        promise packages the sync then drops. */}
+                    {testResult.packages_for_this_company != null &&
+                    testResult.packages_for_this_company !== testResult.packages_found
+                      ? `${testResult.packages_for_this_company} of ${testResult.packages_found} package(s) are this company's`
+                      : `${testResult.packages_found} package(s)`}{' '}
+                    · {testResult.delivered} delivered · COD{' '}
+                    {Number(testResult.cod_total ?? 0).toLocaleString()}
                   </p>
 
                   {testResult.packages_found === 0 && (

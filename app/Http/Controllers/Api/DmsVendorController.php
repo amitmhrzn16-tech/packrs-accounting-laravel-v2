@@ -405,6 +405,26 @@ class DmsVendorController extends Controller
         // have told them.
         $extra = $this->probeExtras($config);
 
+        /*
+         * How much of what the login can see is actually this company's.
+         *
+         * The fetch above is deliberately unscoped — the diagnostic's job is
+         * reporting what the credential opens, and hiding the other vendors
+         * would hide the very thing worth knowing. But the sync books only this
+         * company's rows, so reporting one number for both would have the test
+         * promise packages the sync then drops.
+         *
+         * A courier owns every row, so `own` is null and these two agree.
+         */
+        $own = $config->ownVendorNames();
+
+        $mine = $own === null ? $packages : array_values(array_filter(
+            $packages,
+            fn ($p) => in_array(mb_strtolower(trim((string) $p->vendorName)), $own, true),
+        ));
+
+        $foreign = count($packages) - count($mine);
+
         return response()->json([
             'ok' => true,
             'date' => $date,
@@ -417,14 +437,26 @@ class DmsVendorController extends Controller
             'vendors_found' => count($vendors),
             'vendor_names' => array_slice(array_map(fn ($v) => $v->name, $vendors), 0, 20),
             'packages_found' => count($packages),
-            'delivered' => count(array_filter($packages, fn ($p) => $p->isDelivered())),
+            // What the sync would actually take, when that is fewer.
+            'packages_for_this_company' => $own === null ? null : count($mine),
+            'delivered' => count(array_filter($mine, fn ($p) => $p->isDelivered())),
             'cod_total' => round(array_sum(array_map(
                 fn ($p) => $p->isDelivered() ? $p->codAmount : 0,
-                $packages,
+                $mine,
             )), 2),
             'mapping' => $sample ? $this->mappingReport($sample) : null,
-            'warning' => config('services.dms.live_sync') ? null
-                : 'Scheduled and manual syncs are switched off (DMS_LIVE_SYNC_ENABLED=false). This test still ran.',
+            'warning' => match (true) {
+                ! config('services.dms.live_sync') => 'Scheduled and manual syncs are switched off '
+                    .'(DMS_LIVE_SYNC_ENABLED=false). This test still ran.',
+                // The thing you cannot see from a package count alone: this
+                // login opens more than this company's own parcels.
+                $foreign > 0 => "This login can see {$foreign} package(s) belonging to other vendors. "
+                    .'The sync books only this company\'s, so those are ignored — but the credential '
+                    .'is a shared one, not a scoped one.',
+                $own !== null && $mine === [] && $packages !== [] => 'None of the packages this login '
+                    .'can see are this company\'s. Check the vendor name on the DMS vendor account.',
+                default => null,
+            },
         ]);
     }
 

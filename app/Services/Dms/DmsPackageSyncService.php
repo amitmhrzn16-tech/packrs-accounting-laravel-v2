@@ -119,7 +119,7 @@ class DmsPackageSyncService
     private function fetch(DmsSyncConfig $config, string $from, string $to, array $accounts): array
     {
         if (! $config->fetchesPerVendor()) {
-            return $this->client->fetchPackages($config, $from, $to);
+            return $this->scoped($config, $this->client->fetchPackages($config, $from, $to));
         }
 
         if ($accounts === []) {
@@ -145,6 +145,53 @@ class DmsPackageSyncService
         }
 
         return $packages;
+    }
+
+    /**
+     * Drop the rows that belong to somebody else.
+     *
+     * The clients scope a fetch only through their `if ($vendor)` filter, and
+     * `master` passes no vendor — so a vendor-side connection on one credential
+     * took delivery of the entire Deliveries report. Applied here rather than
+     * inside a client because whose books these are is the same question
+     * whatever transport read the rows, and both clients had the same hole.
+     *
+     * A courier stays unrestricted, as it should be: every row on that report
+     * is its business.
+     *
+     * Rows that arrived and matched nothing are an error rather than an empty
+     * day. It means this shop is named differently in the DMS than it is here,
+     * and both silent alternatives — booking none of them, or booking all of
+     * them — are wrong in a way nobody would notice until month end.
+     *
+     * @param  DmsPackageRecord[]  $packages
+     * @return DmsPackageRecord[]
+     */
+    private function scoped(DmsSyncConfig $config, array $packages): array
+    {
+        $own = $config->ownVendorNames();
+
+        if ($own === null || $packages === []) {
+            return $packages;
+        }
+
+        $mine = array_values(array_filter(
+            $packages,
+            fn (DmsPackageRecord $p) => in_array(mb_strtolower(trim((string) $p->vendorName)), $own, true),
+        ));
+
+        if ($mine === []) {
+            $seen = collect($packages)->pluck('vendorName')->filter()->unique()->take(5)->implode(', ');
+
+            throw new RuntimeException(
+                'The DMS returned '.count($packages).' package(s) and none of them are this company\'s, '
+                    .'so nothing was booked. Known here as: '.implode(', ', $own).'. '
+                    .'The DMS called them: '.$seen.'. Correct the vendor name on the DMS vendor '
+                    .'account so the fetch can be scoped to this shop.'
+            );
+        }
+
+        return $mine;
     }
 
     /** @return DmsVendorAccount[] keyed by nothing in particular — order is the fetch order. */
