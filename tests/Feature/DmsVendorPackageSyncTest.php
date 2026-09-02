@@ -846,4 +846,150 @@ class DmsVendorPackageSyncTest extends TestCase
         $this->assertSame(0, Transaction::withoutGlobalScopes()
             ->where('company_id', $this->company->id)->count());
     }
+
+    // ── Whose rows are these ────────────────────────────────────────────────
+
+    /**
+     * `master` says one credential covers the response. It does not say every
+     * row in that response belongs to us.
+     *
+     * The panel puts no vendor filter on the Deliveries report, so a shop's own
+     * login opens the whole thing — and the only scoping either client applies
+     * is the `if ($vendor)` filter that `master` never reaches. A vendor-side
+     * company on one credential was booking every other vendor's parcels as its
+     * own COD receivable.
+     */
+    public function test_a_vendor_side_company_books_only_its_own_packages(): void
+    {
+        $this->config->forceFill([
+            'perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR,
+            'auth_mode' => DmsSyncConfig::AUTH_MASTER,
+        ])->save();
+
+        DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'V-1',
+            'vendor_name' => 'Girliyapa',
+            'is_active' => true,
+        ]);
+
+        $this->fakeVendorDms([
+            $this->package(['packageNumber' => 'PKG-MINE', 'vendorName' => 'Girliyapa']),
+            $this->package(['packageNumber' => 'PKG-THEIRS', 'vendorName' => 'Sushelle Fashion']),
+            $this->package(['packageNumber' => 'PKG-ALSO-THEIRS', 'vendorName' => 'AMORELLE']),
+        ]);
+
+        $this->sync();
+
+        $stored = DmsPackage::where('company_id', $this->company->id)->pluck('package_number');
+
+        $this->assertSame(['PKG-MINE'], $stored->all());
+
+        // And the money follows: another shop's COD must not become this
+        // shop's receivable. Three delivered parcels at 1000 each were on the
+        // report; exactly one of them is ours.
+        $ledger = DmsVendorLedgerEntry::where('company_id', $this->company->id)
+            ->where('entry_type', DmsVendorLedgerEntry::TYPE_COD_COLLECTED)
+            ->sole();
+
+        $this->assertSame('1000.00', $ledger->amount);
+        $this->assertSame(1, $ledger->package_count);
+    }
+
+    /** The courier owns every row on that report, and must keep them all. */
+    public function test_a_courier_still_takes_every_vendors_packages(): void
+    {
+        DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'V-1',
+            'vendor_name' => 'Girliyapa',
+            'is_active' => true,
+        ]);
+
+        $this->fakeVendorDms([
+            $this->package(['packageNumber' => 'PKG-1', 'vendorName' => 'Girliyapa']),
+            $this->package(['packageNumber' => 'PKG-2', 'vendorName' => 'Sushelle Fashion']),
+        ]);
+
+        $this->sync();
+
+        $this->assertSame(2, DmsPackage::where('company_id', $this->company->id)->count());
+    }
+
+    /** The courier's name for a shop wins when it differs from ours. */
+    public function test_the_cashout_name_is_accepted_as_this_companys_own(): void
+    {
+        $this->config->forceFill([
+            'perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR,
+            'auth_mode' => DmsSyncConfig::AUTH_MASTER,
+        ])->save();
+
+        DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'V-1',
+            'vendor_name' => 'Girliyapa Enterprises Private Limited',
+            // What the courier calls them, which is the field for exactly this.
+            'cashout_vendor_name' => 'Girliyapa',
+            'is_active' => true,
+        ]);
+
+        $this->fakeVendorDms([$this->package(['vendorName' => 'girliyapa'])]);
+
+        $this->sync();
+
+        $this->assertSame(1, DmsPackage::where('company_id', $this->company->id)->count());
+    }
+
+    /**
+     * Rows arrived and none of them are ours. Booking none of them silently
+     * and booking all of them silently are both wrong; say so instead.
+     */
+    public function test_packages_that_are_all_somebody_elses_are_reported_not_swallowed(): void
+    {
+        $this->config->forceFill([
+            'perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR,
+            'auth_mode' => DmsSyncConfig::AUTH_MASTER,
+        ])->save();
+
+        DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'V-1',
+            'vendor_name' => 'Girliyapa',
+            'is_active' => true,
+        ]);
+
+        $this->fakeVendorDms([$this->package(['vendorName' => 'Sushelle Fashion'])]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('none of them are this company');
+
+        app(DmsPackageSyncService::class)->sync($this->config, $this->date, $this->date);
+    }
+
+    /** A quiet day is a quiet day, not a misconfiguration. */
+    public function test_no_packages_at_all_is_not_an_error(): void
+    {
+        $this->config->forceFill([
+            'perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR,
+            'auth_mode' => DmsSyncConfig::AUTH_MASTER,
+        ])->save();
+
+        DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'V-1',
+            'vendor_name' => 'Girliyapa',
+            'is_active' => true,
+        ]);
+
+        $this->fakeVendorDms([]);
+
+        $this->sync();
+
+        $this->assertSame(0, DmsPackage::where('company_id', $this->company->id)->count());
+    }
 }

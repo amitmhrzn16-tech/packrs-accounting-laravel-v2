@@ -215,6 +215,48 @@ class DmsSyncConfig extends Model
     }
 
     /**
+     * The vendor names this connection may book, or null for no restriction.
+     *
+     * `master` is a statement about the credential — one login, and the
+     * response covers every vendor — and it was being read as a statement about
+     * ownership as well. On the courier's side the two coincide: every row on
+     * the Deliveries report is the courier's business. On a vendor's side they
+     * do not. The panel puts no vendor filter on that report, so a shop's own
+     * login opens the whole thing, and the only scoping either client applies
+     * is the `if ($vendor)` filter that `master` never reaches. A shop switched
+     * to `master` therefore took delivery of every other vendor's parcels and
+     * booked them as its own.
+     *
+     * A vendor-side connection always knows who it is: provisioning writes
+     * exactly one DmsVendorAccount naming the shop as the DMS knows it. So the
+     * scope exists whether or not the auth mode happens to loop over it, and
+     * both names are accepted because `cashout_vendor_name` is precisely the
+     * field for "what the courier calls us when it differs".
+     *
+     * @return list<string>|null lowercased names, or null for no restriction
+     */
+    public function ownVendorNames(): ?array
+    {
+        if (! $this->isVendorSide()) {
+            return null;
+        }
+
+        $names = $this->vendorAccounts()
+            ->get(['vendor_name', 'cashout_vendor_name'])
+            ->flatMap(fn ($a) => [$a->vendor_name, $a->cashout_vendor_name])
+            ->filter(fn ($n) => filled($n))
+            ->map(fn ($n) => mb_strtolower(trim($n)))
+            ->unique()
+            ->values()
+            ->all();
+
+        // Nothing to scope by is not the same as entitled to everything, but
+        // there is no name to filter on and inventing one would be worse. The
+        // sync says so out loud instead — see DmsPackageSyncService::scoped.
+        return $names === [] ? null : $names;
+    }
+
+    /**
      * Which side of the delivery this company sits on.
      *
      * Named `side()` rather than `perspective()` deliberately: a method whose
