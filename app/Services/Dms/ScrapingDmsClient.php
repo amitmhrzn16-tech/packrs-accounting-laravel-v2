@@ -328,10 +328,66 @@ class ScrapingDmsClient implements DmsVendorClient
         // returning an error status, so a password field in the response is
         // the real failure signal.
         if (str_contains($res->body(), 'name="password"')) {
-            throw new RuntimeException('DMS login was rejected — check the username and password.');
+            /*
+             | Name what was tried, and what the form asked for.
+             |
+             | "Check the username and password" is true of every rejection and
+             | therefore no help with any of them. The one thing this code knows
+             | that the operator does not is which of the several credentials on
+             | the connection it actually signed with — under vendor_key that may
+             | be a vendor row's rather than the config's.
+             |
+             | The hint comes off the form itself rather than being written down
+             | here: this panel labels the field "E-mail / Mobile Number", so a
+             | connection storing a short user id was never going to be accepted,
+             | and a different DMS will say something different.
+             */
+            $hint = $this->usernameHint($html);
+
+            throw new RuntimeException(
+                'DMS login was rejected for '.$this->describe($config, $credentials->username)
+                    .($hint ? ". This form's sign-in field asks for \"{$hint}\"" : '')
+                    .'. The password is not the only thing worth re-checking.'
+            );
         }
 
         return $client;
+    }
+
+    /**
+     * What the login form calls the thing it wants in the username field.
+     *
+     * Read off the live page because it is the panel's own words, and because
+     * a DMS that labels it differently should say so in its own terms.
+     */
+    private function usernameHint(string $html): ?string
+    {
+        if (! preg_match('/<input[^>]*name=["\']username["\'][^>]*>/is', $html, $input)) {
+            return null;
+        }
+
+        if (preg_match('/placeholder=["\']([^"\']+)["\']/i', $input[0], $m)) {
+            return trim(html_entity_decode($m[1]));
+        }
+
+        return null;
+    }
+
+    /**
+     * Which credential signed, said plainly enough to go looking for it.
+     *
+     * Decided by comparing with the config rather than by whether a vendor was
+     * passed: under vendor_key a vendor row without its own login falls back to
+     * the connection's, and naming the vendor there would send somebody to edit
+     * a row that had nothing to do with it.
+     */
+    private function describe(DmsSyncConfig $config, ?string $username): string
+    {
+        $source = $username === $config->dms_username
+            ? 'the connection\'s own sign-in'
+            : 'a vendor account\'s sign-in';
+
+        return '"'.$username.'" ('.$source.')';
     }
 
     private function loginAction(string $html, string $base, string $loginPath): string

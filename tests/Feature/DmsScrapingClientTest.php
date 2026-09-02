@@ -63,7 +63,8 @@ class DmsScrapingClientTest extends TestCase
     {
         return <<<'HTML'
         <html><body><form action="/dmsadmin/account/userLogin" method="post">
-        <input type="text" name="username"><input type="password" name="password">
+        <input class="form-control" placeholder="E-mail / Mobile Number" name="username" type="text">
+        <input type="password" name="password">
         <input type="hidden" name="csrf_test_name" value="abc123token">
         </form></body></html>
         HTML;
@@ -290,6 +291,51 @@ class DmsScrapingClientTest extends TestCase
         $this->expectExceptionMessageMatches('/login was rejected/i');
 
         app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
+    }
+
+    /**
+     * "Check the username and password" is true of every rejection and so no
+     * help with any of them. The panel labels its sign-in field "E-mail /
+     * Mobile Number", so a connection storing a short user id was never going
+     * to be accepted — and that is knowable from the page it just fetched.
+     */
+    public function test_a_rejection_names_the_credential_it_tried_and_what_the_form_wanted(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response($this->loginPage(), 200),
+        ]);
+
+        try {
+            app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
+            $this->fail('Expected the rejected login to raise.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString($this->config->dms_username, $e->getMessage());
+            $this->assertStringContainsString("the connection's own sign-in", $e->getMessage());
+            // The panel's own wording, read off the form rather than guessed.
+            $this->assertStringContainsString('E-mail / Mobile Number', $e->getMessage());
+        }
+    }
+
+    /** A form that offers no hint says nothing rather than inventing one. */
+    public function test_a_form_without_a_hint_still_names_the_credential(): void
+    {
+        $bare = '<html><body><form action="/dmsadmin/account/userLogin" method="post">'
+            .'<input type="text" name="username"><input type="password" name="password">'
+            .'<input type="hidden" name="csrf_test_name" value="abc123token"></form></body></html>';
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($bare, 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response($bare, 200),
+        ]);
+
+        try {
+            app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
+            $this->fail('Expected the rejected login to raise.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString($this->config->dms_username, $e->getMessage());
+            $this->assertStringNotContainsString('asks for', $e->getMessage());
+        }
     }
 
     /** A layout change must fail loudly, not silently report zero deliveries. */
