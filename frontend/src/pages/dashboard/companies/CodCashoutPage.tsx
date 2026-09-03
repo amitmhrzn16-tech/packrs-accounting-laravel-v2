@@ -353,9 +353,13 @@ export default function CodCashoutPage() {
         can('staff', 'view')
           ? fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[])
           : Promise.resolve([] as any[]),
-        fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, params).catch(
-          () => [] as any[],
-        ),
+        // Deliberately NOT caught. The two above are: a vendor portal has no
+        // staff module and a 404 there is expected. This one is the page. A
+        // swallowed failure here set the table to zero rows and said nothing,
+        // so every reason the request can fail — a rejected filter, an expired
+        // session, the server being down — arrived looking identical to "no
+        // cashouts match", and a date range was the likeliest thing to blame.
+        fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, params),
       ]);
       setCashouts(allCashouts);
       setVendors(
@@ -366,8 +370,18 @@ export default function CodCashoutPage() {
           .filter((s: any) => s.is_active !== false)
           .map((s: any) => ({ id: String(s.id), name: s.name })),
       );
-    } catch {
-      toast.error('Failed to load COD cashouts');
+    } catch (err: any) {
+      // Laravel puts the useful sentence in `message`, and names the offending
+      // field in `errors` — "the end date must be after or equal to start
+      // date" is worth reading, and is what a backwards range produces.
+      const detail = Object.values(err?.response?.data?.errors ?? {})
+        .flat()
+        .join(' ');
+
+      toast.error(
+        detail || err?.response?.data?.message || err?.userMessage
+          || 'Failed to load COD cashouts',
+      );
     } finally {
       setIsLoading(false);
     }
