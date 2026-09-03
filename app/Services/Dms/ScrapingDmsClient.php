@@ -188,6 +188,23 @@ class ScrapingDmsClient implements DmsVendorClient
             }
 
             /*
+             | The other half of the bounce check above, for a panel whose login
+             | page has a table on it.
+             |
+             | That guard only fires when the response has no table at all,
+             | which holds for this panel today and is luck rather than
+             | reasoning — any layout table on the sign-in page would turn a
+             | rejected session into a silent parse of the login screen and a
+             | report of zero deliveries. A password field on a page carrying
+             | nothing that resembles the report is a bounce however it is laid
+             | out.
+             */
+            if (str_contains($html, 'name="password"')
+                && $this->recognisedColumns($parsed['headers']) === 0) {
+                throw new RuntimeException('DMS session was rejected — check the credentials.');
+            }
+
+            /*
              | Rows we read but could not understand are not a quiet day.
              |
              | Every way this parse can fail — the wrong table, a header row
@@ -299,11 +316,17 @@ class ScrapingDmsClient implements DmsVendorClient
         $client = $this->login($config, $base, $this->credentialFallback($config));
         $path = $base.$this->path($config->dms_fetch_path, self::DEFAULT_FETCH_PATH);
 
-        $rowsFor = function (array $query) use ($client, $path, $config): int {
+        $unfiltered = null;
+
+        $rowsFor = function (array $query) use ($client, $path, $config, &$unfiltered): int {
             $res = $client->get($path, $query + ['action' => 'search', 'page' => 1, 'limit' => self::PAGE_SIZE]);
 
             if (! $res->successful()) {
                 return 0;
+            }
+
+            if ($unfiltered === null) {
+                $unfiltered = $res->body();
             }
 
             return $this->parseTable($res->body(), $config)['rowCount'] ?? 0;
@@ -311,7 +334,13 @@ class ScrapingDmsClient implements DmsVendorClient
 
         // What the report holds when nothing is asked of it.
         if ($rowsFor([]) === 0) {
-            return null; // genuinely empty; the date filter is not the story
+            // Not "nothing to say". Asking for everything and getting nothing
+            // is the one case left after a filter has been ruled out, and it
+            // has several causes that look identical from here — the wrong
+            // page, a report that will not render without a search, an account
+            // that cannot see these deliveries. So describe what came back and
+            // let the reader tell which.
+            return $this->describePage((string) $unfiltered);
         }
 
         foreach (self::DATE_PARAM_CANDIDATES as [$fromKey, $toKey]) {
@@ -332,6 +361,68 @@ class ScrapingDmsClient implements DmsVendorClient
         return 'The report has rows, but none of the date filters tried returned any of them. '
             .'The deliveries report may not filter by date over the query string at all — its '
             .'search form is worth reading directly.';
+    }
+
+    /**
+     * What actually came back, when what came back was nothing.
+     *
+     * "0 packages" says only that this code found no rows. Whether that is an
+     * empty report, the wrong page, or a page that needs a search submitted
+     * before it will render one is a question about the response, and the
+     * response is right here — so report it rather than leaving somebody to
+     * guess across three possibilities that look identical on screen.
+     */
+    private function describePage(string $html): string
+    {
+        $prev = libxml_use_internal_errors(true);
+        $doc = new \DOMDocument;
+        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+
+        if (! $loaded) {
+            return 'The report returned '.strlen($html).' bytes that could not be parsed as HTML.';
+        }
+
+        $xpath = new \DOMXPath($doc);
+        $tables = $xpath->query('//table');
+
+        $title = $xpath->query('//title')->item(0);
+        $where = $title ? ' The page calls itself "'.trim($title->textContent).'".' : '';
+
+        if ($tables->length === 0) {
+            return 'The report came back with no tables on it at all'.$where
+                .' This is very likely not the deliveries report — check the deliveries path.';
+        }
+
+        $table = $this->deliveriesTable($xpath);
+        $headers = array_values(array_filter($table ? $this->headerTexts($xpath, $table) : []));
+
+        $rows = 0;
+        foreach ($tables as $t) {
+            if ($t instanceof \DOMElement) {
+                $rows += $xpath->query('./tbody/tr[td] | ./tr[td]', $t)->length;
+            }
+        }
+
+        $recognised = $this->recognisedColumns($headers);
+
+        $found = $headers === []
+            ? 'no header row'
+            : 'columns: '.implode(' | ', array_slice($headers, 0, 16));
+
+        if ($recognised === 0) {
+            return 'Asked for the whole report with no date range and got '.$tables->length
+                .' table(s) carrying '.$rows.' row(s), none of which look like the deliveries '
+                .'report — the best match has '.$found.'.'.$where
+                .' The deliveries path is probably pointing at the wrong page.';
+        }
+
+        return 'Asked for the whole report with no date range and it is empty too: '
+            .$tables->length.' table(s), '.$rows.' row(s), and the one being read is the right '
+            .'report ('.$found.'). So the date filter is not the problem — this login sees no '
+            .'deliveries at all. Either the report needs its search submitted before it lists '
+            .'anything, or this account cannot see these deliveries.'.$where;
     }
 
     private function reformat(string $date, string $format): string
@@ -638,14 +729,7 @@ class ScrapingDmsClient implements DmsVendorClient
                 continue;
             }
 
-            $headers = implode(' ', $this->headerTexts($xpath, $table));
-            $score = 0;
-
-            foreach (array_keys(self::COLUMN_HINTS) as $needle) {
-                if ($headers !== '' && str_contains($headers, $needle)) {
-                    $score++;
-                }
-            }
+            $score = $this->recognisedColumns($this->headerTexts($xpath, $table));
 
             if ($score > $bestScore) {
                 $bestScore = $score;
@@ -656,6 +740,33 @@ class ScrapingDmsClient implements DmsVendorClient
         $first = $tables->item(0);
 
         return $best ?? ($first instanceof \DOMElement ? $first : null);
+    }
+
+    /**
+     * How many of the report's own column names a header row carries.
+     *
+     * One measure, three users: choosing the right table, telling a bounced
+     * session from an empty report, and describing a page that turned out to be
+     * neither. They must agree, or the diagnosis contradicts the parse.
+     *
+     * @param  array<int, string>  $headers
+     */
+    private function recognisedColumns(array $headers): int
+    {
+        $joined = implode(' ', $headers);
+
+        if ($joined === '') {
+            return 0;
+        }
+
+        $found = 0;
+        foreach (array_keys(self::COLUMN_HINTS) as $needle) {
+            if (str_contains($joined, $needle)) {
+                $found++;
+            }
+        }
+
+        return $found;
     }
 
     /**

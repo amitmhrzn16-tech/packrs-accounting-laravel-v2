@@ -383,6 +383,31 @@ class DmsScrapingClientTest extends TestCase
         }
     }
 
+    /**
+     * The bounce guard used to require the response to have no table at all,
+     * which held for this panel by luck. A login page with any layout table on
+     * it turned a rejected session into a silent parse and zero deliveries.
+     */
+    public function test_a_bounce_to_a_login_page_that_has_a_table_is_still_a_bounce(): void
+    {
+        $loginWithLayoutTable = str_replace(
+            '<body>',
+            '<body><table><tr><td>logo</td><td>Delivery Management</td></tr></table>',
+            $this->loginPage(),
+        );
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($loginWithLayoutTable, 200),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/session was rejected/i');
+
+        app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
+    }
+
     /** A layout change must fail loudly, not silently report zero deliveries. */
     public function test_missing_table_raises_rather_than_returning_nothing(): void
     {
@@ -538,8 +563,13 @@ class DmsScrapingClientTest extends TestCase
         $this->assertStringContainsString('Y/m/d', $said);
     }
 
-    /** A genuinely quiet day has nothing to explain, and says nothing. */
-    public function test_a_report_with_no_rows_at_all_is_left_alone(): void
+    /**
+     * Asking for everything and still getting nothing is the case left after a
+     * date filter has been ruled out, and it has several causes that look
+     * identical on screen. Saying nothing left the reader to guess between
+     * them, so it now says which report it read and that the report is empty.
+     */
+    public function test_an_empty_report_says_it_is_the_right_report_and_empty(): void
     {
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
@@ -547,9 +577,51 @@ class DmsScrapingClientTest extends TestCase
             'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([]), 200),
         ]);
 
-        $this->assertNull(
-            app(ScrapingDmsClient::class)->diagnoseEmptyReport($this->config, '2026-07-27', '2026-07-27'),
-        );
+        $said = app(ScrapingDmsClient::class)
+            ->diagnoseEmptyReport($this->config, '2026-07-27', '2026-07-27');
+
+        $this->assertStringContainsString('the date filter is not the problem', $said);
+        // Named, so "we are on the right page" is a claim the reader can check.
+        $this->assertStringContainsString('package number', $said);
+    }
+
+    /** A page that is not the report at all is a different problem, and says so. */
+    public function test_a_page_that_is_not_the_report_is_called_out(): void
+    {
+        $wrong = '<html><head><title>Dashboard</title></head><body>'
+            .'<table><thead><tr><th>Today</th><th>This week</th></tr></thead>'
+            .'<tbody><tr><td>4</td><td>19</td></tr></tbody></table></body></html>';
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Sign out</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($wrong, 200),
+        ]);
+
+        $said = app(ScrapingDmsClient::class)
+            ->diagnoseEmptyReport($this->config, '2026-07-27', '2026-07-27');
+
+        $this->assertStringContainsString('wrong page', $said);
+        $this->assertStringContainsString('Dashboard', $said);
+    }
+
+    /** No tables at all is the clearest wrong-path signal there is. */
+    public function test_a_page_with_no_tables_names_the_path_as_the_suspect(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Sign out</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response(
+                '<html><head><title>404 Not Found</title></head><body><p>No route</p></body></html>',
+                200,
+            ),
+        ]);
+
+        $said = app(ScrapingDmsClient::class)
+            ->diagnoseEmptyReport($this->config, '2026-07-27', '2026-07-27');
+
+        $this->assertStringContainsString('no tables on it at all', $said);
+        $this->assertStringContainsString('deliveries path', $said);
     }
 
     public function test_empty_result_set_is_not_an_error(): void
