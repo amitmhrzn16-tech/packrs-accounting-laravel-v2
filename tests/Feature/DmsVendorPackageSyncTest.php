@@ -20,6 +20,7 @@ use App\Services\Dms\DmsPackageSyncService;
 use App\Services\Dms\DmsSyncService;
 use App\Services\Dms\DmsVendorClient;
 use App\Services\Dms\DmsVendorRecord;
+use App\Services\Dms\VendorName;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -92,9 +93,15 @@ class DmsVendorPackageSyncTest extends TestCase
                     return $this->packages;
                 }
 
+                // The panel filters by its own vendor id, not by the name — a
+                // double that matched names exactly would be stricter than the
+                // thing it stands in for, and would pass where the real one
+                // fails and fail where it passes.
                 return array_values(array_filter(
                     $this->packages,
-                    fn (DmsPackageRecord $p) => $p->vendorName === $vendor->vendor_name,
+                    fn (DmsPackageRecord $p) => filled($vendor->dms_vendor_ref)
+                        ? $p->vendorRef === $vendor->dms_vendor_ref
+                        : VendorName::same($p->vendorName, $vendor->vendor_name),
                 ));
             }
 
@@ -916,6 +923,84 @@ class DmsVendorPackageSyncTest extends TestCase
         $this->sync();
 
         $this->assertSame(2, DmsPackage::where('company_id', $this->company->id)->count());
+    }
+
+    /**
+     * `master` means one credential, not one vendor. A shop signing in with the
+     * courier's shared login sees every vendor's parcels — so its own identity
+     * must reach the fetch, or the panel is asked for six thousand rows and all
+     * but forty are thrown away here.
+     */
+    public function test_a_vendor_side_company_scopes_the_fetch_at_the_source(): void
+    {
+        $this->config->forceFill([
+            'perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR,
+            'auth_mode' => DmsSyncConfig::AUTH_MASTER,
+        ])->save();
+
+        DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'V-1',
+            'vendor_name' => 'Girliyapa',
+            'is_active' => true,
+        ]);
+
+        $this->assertNotNull($this->config->fresh()->scopingVendor());
+
+        $this->fakeVendorDms([
+            $this->package(['packageNumber' => 'PKG-MINE', 'vendorRef' => 'V-1']),
+            $this->package(['packageNumber' => 'PKG-THEIRS', 'vendorRef' => 'V-9', 'vendorName' => 'Sushelle']),
+        ]);
+
+        $this->sync();
+
+        $this->assertSame(
+            ['PKG-MINE'],
+            DmsPackage::where('company_id', $this->company->id)->pluck('package_number')->all(),
+        );
+    }
+
+    /** A courier has many vendors and no single identity to scope by. */
+    public function test_a_courier_scopes_nothing_at_the_source(): void
+    {
+        DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'V-1',
+            'vendor_name' => 'Girliyapa',
+            'is_active' => true,
+        ]);
+
+        $this->assertNull($this->config->fresh()->scopingVendor());
+    }
+
+    /**
+     * The branch the courier writes into the name is not part of the name.
+     * Matching literally is how a shop's own 62 packages came back as nobody's.
+     */
+    public function test_the_couriers_branch_suffix_does_not_hide_our_own_rows(): void
+    {
+        $this->config->forceFill([
+            'perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR,
+            'auth_mode' => DmsSyncConfig::AUTH_MASTER,
+        ])->save();
+
+        DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'V-1',
+            'vendor_name' => 'AMORELLE',
+            'is_active' => true,
+        ]);
+
+        $this->fakeVendorDms([
+            $this->package(['packageNumber' => 'PKG-1', 'vendorName' => 'AMORELLE (Head Office)']),
+        ]);
+
+        $this->sync();
+
+        $this->assertSame(1, DmsPackage::where('company_id', $this->company->id)->count());
     }
 
     /** The courier's name for a shop wins when it differs from ours. */

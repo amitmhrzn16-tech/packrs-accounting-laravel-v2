@@ -244,10 +244,9 @@ class ScrapingDmsClient implements DmsVendorClient
         // the fact drops everything whenever the courier spells the vendor
         // differently than we do, so it is a fallback and not a belt-and-braces.
         if ($vendor && ! $scopedAtSource) {
-            $wanted = mb_strtolower(trim($vendor->vendor_name));
             $records = array_values(array_filter(
                 $records,
-                fn (DmsPackageRecord $r) => mb_strtolower(trim($r->vendorName)) === $wanted,
+                fn (DmsPackageRecord $r) => VendorName::same($r->vendorName, $vendor->vendor_name),
             ));
         }
 
@@ -358,7 +357,7 @@ class ScrapingDmsClient implements DmsVendorClient
 
         $vendors = [];
         foreach ($this->fetchPackages($config, $from, $to) as $package) {
-            $key = mb_strtolower(trim($package->vendorName));
+            $key = VendorName::key($package->vendorName);
             if ($key === '' || isset($vendors[$key])) {
                 continue;
             }
