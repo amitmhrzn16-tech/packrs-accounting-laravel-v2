@@ -58,10 +58,40 @@ class ScrapingDmsClient implements DmsVendorClient
 
     private const DEFAULT_FETCH_PATH = '/dmsadmin/package/deliveries';
 
+    /**
+     * All Packages — the report the sync actually needs.
+     *
+     * Deliveries lists what has been delivered and nothing else, so a parcel
+     * still carrying uncollected COD is invisible on it. All Packages is the
+     * same rows plus the ones still moving, and it is the only one that filters
+     * by vendor, which a vendor-side connection needs to see just its own.
+     *
+     * Field names read off the panel's own search form, not guessed.
+     */
+    private const DEFAULT_PACKAGES_PATH = '/dmsadmin/package';
+
+    /** payment_status: 1 is Already Paid, 2 is Cash On Delivery. */
+    private const PAYMENT_STATUS_COD = '2';
+
+    /** package_status: the money is collected and owed onward. */
+    private const STATUS_DELIVERED = '101';
+
+    /**
+     * package_status: still in flight, so the COD is not collected yet.
+     *
+     * Ready to Pick, Pick Up, Receive, Warehouse, Ready to Deliver, In Transit,
+     * Call Not Received, Postponed. Deliberately not Picked, Verified or
+     * Invoiced, and none of the return states — a returned parcel collects
+     * nothing and is not pending, it is finished.
+     */
+    private const STATUS_PENDING = ['1', '2', '4', '5', '6', '8', '103', '104'];
+
     /** Header text → canonical field, matched case-insensitively on substring. */
     private const COLUMN_HINTS = [
         'branch' => 'branch',
+        // Deliveries calls it Package Number; All Packages calls it Package ID.
         'package number' => 'package_no',
+        'package id' => 'package_no',
         'vendor name' => 'vendor',
         'customer' => 'customer',
         'mobile' => 'mobile',
@@ -155,21 +185,97 @@ class ScrapingDmsClient implements DmsVendorClient
         // available, which under vendor_key may be a vendor's own even when
         // this call is not about that vendor — see credentialFallback.
         $client = $this->login($config, $base, $vendor ?? $this->credentialFallback($config));
-        $fetchPath = $this->path($config->dms_fetch_path, self::DEFAULT_FETCH_PATH);
+        $path = $base.$this->path($config->dms_packages_path, self::DEFAULT_PACKAGES_PATH);
 
+        /*
+         * Two questions, not one.
+         *
+         * Delivered COD is money collected and owed onward; a parcel still in
+         * transit is money not collected yet. They are different numbers on a
+         * vendor statement and the panel cannot answer both at once — its
+         * status filter is a list, and its date filter means a different date
+         * for each. So: one search per bucket.
+         *
+         * Both are filtered to Cash On Delivery. A prepaid parcel carries no
+         * COD in either direction, so it belongs in neither figure, and
+         * including the prepaid ones in "pending" would report money in flight
+         * that was never going to be collected.
+         */
+        $common = [
+            'action' => 'search',
+            'payment_status' => self::PAYMENT_STATUS_COD,
+            'from_date' => $from,
+            'to_date' => $to,
+        ];
+
+        // The panel filters by vendor id, not by name. A vendor-side connection
+        // is thereby scoped at the source rather than by discarding other
+        // people's rows after the fact.
+        $scopedAtSource = $vendor !== null && filled($vendor->dms_vendor_ref);
+
+        if ($scopedAtSource) {
+            $common['vendor'] = $vendor->dms_vendor_ref;
+        }
+
+        $records = array_merge(
+            /*
+             * Delivered, dated by when it was delivered — which is when the COD
+             * was collected, and so the date the ledger must post against.
+             * `match_with` is the panel's own control for which date the range
+             * means; All Packages shows the created date in its table, so the
+             * delivery date has to come from the range that selected the row.
+             * Only when the range is a single day is that unambiguous, which is
+             * exactly the shape the sync uses.
+             */
+            $this->search($client, $path, $config, $common + [
+                'match_with' => 'delivery_date_time',
+                'package_status' => [self::STATUS_DELIVERED],
+            ], $from === $to ? $to : null),
+
+            // Still moving, dated by when it was created — it has no delivery
+            // date yet, which is the point of it.
+            $this->search($client, $path, $config, $common + [
+                'match_with' => 'created',
+                'package_status' => self::STATUS_PENDING,
+            ]),
+        );
+
+        // Only when the panel could not do it for us: filtering by name after
+        // the fact drops everything whenever the courier spells the vendor
+        // differently than we do, so it is a fallback and not a belt-and-braces.
+        if ($vendor && ! $scopedAtSource) {
+            $wanted = mb_strtolower(trim($vendor->vendor_name));
+            $records = array_values(array_filter(
+                $records,
+                fn (DmsPackageRecord $r) => mb_strtolower(trim($r->vendorName)) === $wanted,
+            ));
+        }
+
+        return $records;
+    }
+
+    /**
+     * One search, walked to its last page.
+     *
+     * @param  array<string, mixed>  $query
+     * @param  string|null  $deliveredOn  stamped on every row, when the range says so
+     * @return DmsPackageRecord[]
+     */
+    private function search(
+        PendingRequest $client,
+        string $path,
+        DmsSyncConfig $config,
+        array $query,
+        ?string $deliveredOn = null,
+    ): array {
         $records = [];
+
         for ($page = 1; $page <= self::MAX_PAGES; $page++) {
-            $res = $client->get($base.$fetchPath, [
-                'from_date' => $from,
-                'to_date' => $to,
-                'action' => 'search',
-                'page' => $page,
-                'limit' => self::PAGE_SIZE,
-            ]);
+            $res = $client->get($path, $query + ['page' => $page, 'limit' => self::PAGE_SIZE]);
 
             if (! $res->successful()) {
                 throw new RuntimeException(
-                    "DMS deliveries request failed: HTTP {$res->status()}. Check the deliveries path."
+                    "DMS packages request failed: HTTP {$res->status()} from {$path}. Check the packages path."
                 );
             }
 
@@ -184,21 +290,15 @@ class ScrapingDmsClient implements DmsVendorClient
             $parsed = $this->parseTable($html, $config);
             if ($parsed === null) {
                 throw new RuntimeException(
-                    'Could not find the deliveries table in the DMS response — the page layout may have changed.'
+                    'Could not find the packages table in the DMS response — the page layout may have changed.'
                 );
             }
 
             /*
              | The other half of the bounce check above, for a panel whose login
-             | page has a table on it.
-             |
-             | That guard only fires when the response has no table at all,
-             | which holds for this panel today and is luck rather than
-             | reasoning — any layout table on the sign-in page would turn a
-             | rejected session into a silent parse of the login screen and a
-             | report of zero deliveries. A password field on a page carrying
-             | nothing that resembles the report is a bounce however it is laid
-             | out.
+             | page has a table on it. That guard only fires when the response
+             | has no table at all, which holds for this panel today and is luck
+             | rather than reasoning.
              */
             if (str_contains($html, 'name="password"')
                 && $this->recognisedColumns($parsed['headers']) === 0) {
@@ -206,21 +306,15 @@ class ScrapingDmsClient implements DmsVendorClient
             }
 
             /*
-             | Rows we read but could not understand are not a quiet day.
-             |
-             | Every way this parse can fail — the wrong table, a header row
-             | that no longer matches, a column order that moved — ends in the
-             | same place: zero records, no exception, and a connection test
-             | reporting "0 package(s)" with a note about unmapped keys that do
-             | not exist, because there is no sample row to have unmapped keys
-             | from. An empty table is a quiet day and stays silent. A full one
-             | that yielded nothing is a layout change, and says so.
+             | Rows we read but could not understand are not a quiet day. Every
+             | way this parse can fail ends in zero records and no exception,
+             | which reads as an empty report and is not one.
              */
             if ($parsed['rowCount'] > 0 && $parsed['records'] === []) {
                 $seen = array_values(array_filter($parsed['headers']));
 
                 throw new RuntimeException(
-                    'Read '.$parsed['rowCount'].' row(s) from the deliveries report but could not '
+                    'Read '.$parsed['rowCount'].' row(s) from the packages report but could not '
                         .'read a package out of any of them — no row held a package number where one '
                         .'was expected. The columns found were: '
                         .($seen === [] ? '(the table has no header row)' : implode(' | ', $seen))
@@ -228,20 +322,22 @@ class ScrapingDmsClient implements DmsVendorClient
                 );
             }
 
-            $records = array_merge($records, $parsed['records']);
+            foreach ($parsed['records'] as $record) {
+                // Only a row that says it was delivered gets the range's date.
+                // The search filtered to Delivered, so in practice that is all
+                // of them — but stamping whatever came back would turn a row
+                // the panel included by mistake into collected money.
+                $records[] = $deliveredOn !== null
+                    && $record->deliveryDate === null
+                    && $record->isDelivered()
+                        ? $record->deliveredOn($deliveredOn)
+                        : $record;
+            }
 
-            // Last page: the DMS returned fewer rows than we asked for.
+            // Last page: the panel returned fewer rows than we asked for.
             if ($parsed['rowCount'] < self::PAGE_SIZE) {
                 break;
             }
-        }
-
-        if ($vendor) {
-            $wanted = mb_strtolower(trim($vendor->vendor_name));
-            $records = array_values(array_filter(
-                $records,
-                fn (DmsPackageRecord $r) => mb_strtolower(trim($r->vendorName)) === $wanted,
-            ));
         }
 
         return $records;
@@ -315,7 +411,9 @@ class ScrapingDmsClient implements DmsVendorClient
     {
         $base = rtrim((string) $config->dms_base_url, '/');
         $client = $this->login($config, $base, $this->credentialFallback($config));
-        $path = $base.$this->path($config->dms_fetch_path, self::DEFAULT_FETCH_PATH);
+        // The page the fetch actually reads, so the diagnosis is about the same
+        // report and not a neighbouring one.
+        $path = $base.$this->path($config->dms_packages_path, self::DEFAULT_PACKAGES_PATH);
 
         $unfiltered = null;
         $landed = null;
