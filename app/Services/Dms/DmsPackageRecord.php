@@ -42,16 +42,58 @@ class DmsPackageRecord
         public readonly array $raw = [],
     ) {}
 
+    /** Statuses that mean the parcel arrived and its COD was collected. */
+    private const DELIVERED_STATUSES = ['delivered'];
+
     /**
      * Whether this package's COD has actually been collected.
      *
      * A delivery date is the structural signal — an undelivered package carries
      * a COD amount too, and counting those would inflate both the rider's
      * expected collection and the vendor's payable.
+     *
+     * The status counts as well, because not every report carries a delivery
+     * date. All Packages does not have that column at all: it says "Delivered"
+     * in words and dates the row by when it was created. Reading only the date
+     * there would file every delivered parcel as still in flight, which is the
+     * same COD counted as owing and never collected.
      */
     public function isDelivered(): bool
     {
-        return $this->deliveryDate !== null;
+        return $this->deliveryDate !== null
+            || in_array(mb_strtolower(trim((string) $this->status)), self::DELIVERED_STATUSES, true);
+    }
+
+    /**
+     * The same package, with the date it was delivered on filled in.
+     *
+     * All Packages has no delivery-date column, so when a search is scoped to a
+     * single delivery date every row it returns was delivered on that date and
+     * the range itself is the answer. Kept as a copy because the record is
+     * readonly, and because a record that has a real delivery date already
+     * should never have it overwritten by a range.
+     */
+    public function deliveredOn(string $date): self
+    {
+        return new self(
+            packageNumber: $this->packageNumber,
+            vendorName: $this->vendorName,
+            vendorRef: $this->vendorRef,
+            orderRef: $this->orderRef,
+            customerName: $this->customerName,
+            customerPhone: $this->customerPhone,
+            customerAddress: $this->customerAddress,
+            branch: $this->branch,
+            packageType: $this->packageType,
+            status: $this->status,
+            codAmount: $this->codAmount,
+            deliveryCharge: $this->deliveryCharge,
+            riderName: $this->riderName,
+            riderRef: $this->riderRef,
+            createdDate: $this->createdDate,
+            deliveryDate: $this->deliveryDate ?? $date,
+            raw: $this->raw,
+        );
     }
 
     /** The date this package belongs to for reconciliation purposes. */

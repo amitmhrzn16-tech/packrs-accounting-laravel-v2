@@ -71,6 +71,33 @@ class DmsScrapingClientTest extends TestCase
     }
 
     /** @param array<int, array{0:string,1:string,2:string,3:string,4:string}> $rows */
+
+    /**
+     * The panel answers the two searches separately, so the fake must too.
+     *
+     * `fetchPackages` runs one search for delivered COD and one for the parcels
+     * still moving. A fake returning the same page to both would hand every
+     * fixture row back twice and quietly double every assertion in this file.
+     *
+     * @param  array<string, string>  $headers
+     */
+    private function deliveredOnly(string $delivered, int $status = 200, array $headers = []): \Closure
+    {
+        $pending = $this->deliveriesPage([]);
+
+        return function ($request) use ($delivered, $status, $headers, $pending) {
+            $wanted = array_map('strval', (array) ($request->data()['package_status'] ?? []));
+
+            // No status filter at all is the diagnostic asking for everything,
+            // and everything includes the delivered rows.
+            $pendingSearch = $wanted !== [] && ! in_array('101', $wanted, true);
+
+            return $pendingSearch
+                ? Http::response($pending, 200)
+                : Http::response($delivered, $status, $headers);
+        };
+    }
+
     private function deliveriesPage(array $rows): string
     {
         $body = '';
@@ -130,7 +157,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
                 ['Chabahil', 'ZVE2XNPU', 'Naari Nepal', '2,200', '2026/07/27', 'Ram', 'Delivered'],
             ]), 200),
         ]);
@@ -174,7 +201,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
                 ['Chabahil', 'ZVE2XNPU', 'Naari Nepal', '2,200', '2026/07/27', 'Ram', 'Delivered'],
                 ['Chabahil', '9LRPHNOF', 'Beta Store', '1700', '2026/07/27', 'Shyam', 'Delivered'],
             ]), 200),
@@ -211,7 +238,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
                 ['Chabahil', 'ZVE2XNPU', 'Naari Nepal', '2,200', '2026/07/27', 'Ram', 'Delivered'],
                 ['Chabahil', '9LRPHNOF', 'Beta Store', '1700', '2026/07/27', 'Shyam', 'Delivered'],
             ]), 200),
@@ -243,7 +270,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
                 ['Chabahil', 'AAA', 'Vendor A', '500', '2026/07/27', 'Ram', 'Delivered'],
                 ['Chabahil', 'BBB', 'Vendor B', '900', '', 'NCM', 'Ready to Dispatch'],
             ]), 200),
@@ -267,7 +294,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($html, 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($html, 200),
         ]);
 
         $records = app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
@@ -399,7 +426,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($loginWithLayoutTable, 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($loginWithLayoutTable, 200),
         ]);
 
         $this->expectException(\RuntimeException::class);
@@ -421,7 +448,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Sign out</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($dashboard, 200, [
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($dashboard, 200, [
                 'X-Guzzle-Redirect-History' => 'https://dms.example.test/dmsadmin/dashboard',
             ]),
         ]);
@@ -435,17 +462,153 @@ class DmsScrapingClientTest extends TestCase
         $this->assertStringContainsString('permission on the DMS login', $said);
     }
 
+    // ── All Packages: the two buckets ───────────────────────────────────────
+
+    /**
+     * The panel's own search form, read off the live page: `payment_status=2`
+     * is Cash On Delivery, `package_status[]` is a multi-select, and 101 is
+     * Delivered. Deliveries lists only what arrived, so a parcel still carrying
+     * uncollected COD is invisible on it — All Packages is the report that has
+     * both, and the only one that filters by vendor.
+     */
+    public function test_it_asks_for_delivered_cod_and_for_what_is_still_moving(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([])),
+        ]);
+
+        app(ScrapingDmsClient::class)->fetchPackages($this->config, '2026-07-01', '2026-07-31');
+
+        // Delivered COD, dated by when it was delivered.
+        Http::assertSent(function ($r) {
+            $q = $r->data();
+
+            return str_contains($r->url(), '/dmsadmin/package?')
+                && ($q['payment_status'] ?? null) === '2'
+                && ($q['match_with'] ?? null) === 'delivery_date_time'
+                && array_map('strval', (array) ($q['package_status'] ?? [])) === ['101'];
+        });
+
+        // Still moving, dated by when it was created.
+        Http::assertSent(function ($r) {
+            $q = $r->data();
+            $statuses = array_map('strval', (array) ($q['package_status'] ?? []));
+
+            return ($q['match_with'] ?? null) === 'created'
+                && ($q['payment_status'] ?? null) === '2'
+                && $statuses === ['1', '2', '4', '5', '6', '8', '103', '104'];
+        });
+    }
+
+    /**
+     * The panel filters by vendor id, so a vendor-side connection is scoped at
+     * the source rather than by discarding other people's rows afterwards —
+     * which drops everything whenever the courier spells the name differently.
+     */
+    public function test_a_vendor_is_scoped_by_the_panels_own_id(): void
+    {
+        $account = DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => '1247',
+            'vendor_name' => 'Aeligance',
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
+                // The courier's spelling differs from ours, which is exactly
+                // the case a name filter would throw away.
+                ['Chabahil', 'PKG-1', 'Aeligance (Head Office)', '2,450', '2026/07/27'],
+            ])),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config, '2026-07-27', '2026-07-27', $account);
+
+        Http::assertSent(fn ($r) => ($r->data()['vendor'] ?? null) === '1247');
+        $this->assertCount(1, $records);
+    }
+
+    /**
+     * All Packages has no delivery-date column — it says "Delivered" in words
+     * and dates the row by creation. Reading only the date there would file
+     * every delivered parcel as still in flight: COD owing, never collected.
+     */
+    public function test_a_delivered_row_without_a_delivery_date_column_still_counts(): void
+    {
+        // The All Packages shape: no Delivery Date, no Rider, Package ID.
+        $page = '<html><body><table><thead><tr>'
+            .'<th></th><th>Branch</th><th>Package ID</th><th>Vendor Name</th><th>Customer Name</th>'
+            .'<th>Customer Mobile</th><th>Customer Address</th><th>Package Amount</th>'
+            .'<th>Package Type</th><th>Created Date</th><th>Status</th><th>Actions</th>'
+            .'</tr></thead><tbody><tr>'
+            .'<td></td><td>Chabahil</td><td>D39GVHEI</td><td>AMORELLE</td><td>sher magar</td>'
+            .'<td>9843585600</td><td>makalbari jorpati</td><td>2,450</td><td>Inside Valley</td>'
+            .'<td>2026/09/04</td><td>Delivered</td><td></td>'
+            .'</tr></tbody></table></body></html>';
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($page),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config, '2026-09-04', '2026-09-04');
+
+        $this->assertCount(1, $records);
+        $this->assertSame('D39GVHEI', $records[0]->packageNumber);
+        $this->assertSame('AMORELLE', $records[0]->vendorName);
+        $this->assertSame(2450.0, $records[0]->codAmount);
+        $this->assertTrue($records[0]->isDelivered());
+        // A single-day search says when, and the range is the only place it
+        // can come from on this report.
+        $this->assertSame('2026-09-04', $records[0]->deliveryDate);
+    }
+
+    /** Over a range, the delivery date is not knowable and is not invented. */
+    public function test_a_range_does_not_invent_a_delivery_date(): void
+    {
+        $page = '<html><body><table><thead><tr>'
+            .'<th>Branch</th><th>Package ID</th><th>Vendor Name</th><th>Customer Name</th>'
+            .'<th>Customer Mobile</th><th>Customer Address</th><th>Package Amount</th>'
+            .'<th>Package Type</th><th>Created Date</th><th>Status</th>'
+            .'</tr></thead><tbody><tr>'
+            .'<td>Chabahil</td><td>D39GVHEI</td><td>AMORELLE</td><td>sher magar</td>'
+            .'<td>9843585600</td><td>jorpati</td><td>2,450</td><td>Inside Valley</td>'
+            .'<td>2026/09/04</td><td>Delivered</td>'
+            .'</tr></tbody></table></body></html>';
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($page),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config, '2026-07-01', '2026-09-04');
+
+        $this->assertNull($records[0]->deliveryDate);
+        // Still delivered — the status says so, which is what the ledger needs.
+        $this->assertTrue($records[0]->isDelivered());
+    }
+
     /** A layout change must fail loudly, not silently report zero deliveries. */
     public function test_missing_table_raises_rather_than_returning_nothing(): void
     {
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response('<html><body>Redesigned</body></html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly('<html><body>Redesigned</body></html>', 200),
         ]);
 
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessageMatches('/could not find the deliveries table/i');
+        $this->expectExceptionMessageMatches('/could not find the packages table/i');
 
         app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
     }
@@ -456,7 +619,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response(
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly(
                 '<html><body><form><input type="password" name="password"></form></body></html>', 200
             ),
         ]);
@@ -490,7 +653,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($page, 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($page, 200),
         ]);
 
         try {
@@ -516,7 +679,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($page, 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($page, 200),
         ]);
 
         $records = app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
@@ -544,7 +707,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($page, 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($page, 200),
         ]);
 
         $records = app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
@@ -567,7 +730,7 @@ class DmsScrapingClientTest extends TestCase
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
             // The panel answers a Y/m/d range, and nothing else.
-            'dms.example.test/dmsadmin/package/deliveries*' => function ($request) use ($full, $empty) {
+            'dms.example.test/dmsadmin/package*' => function ($request) use ($full, $empty) {
                 $q = $request->data();
                 $unfiltered = ! isset($q['from_date']) && ! isset($q['fromdate'])
                     && ! isset($q['date_from']) && ! isset($q['start_date']);
@@ -601,7 +764,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([]), 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([]), 200),
         ]);
 
         $said = app(ScrapingDmsClient::class)
@@ -622,7 +785,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Sign out</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($wrong, 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($wrong, 200),
         ]);
 
         $said = app(ScrapingDmsClient::class)
@@ -638,7 +801,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Sign out</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response(
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly(
                 '<html><head><title>404 Not Found</title></head><body><p>No route</p></body></html>',
                 200,
             ),
@@ -656,7 +819,7 @@ class DmsScrapingClientTest extends TestCase
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([]), 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([]), 200),
         ]);
 
         $this->assertSame([], app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date));
