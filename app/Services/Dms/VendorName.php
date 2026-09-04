@@ -25,9 +25,24 @@ final class VendorName
 {
     public static function key(?string $name): string
     {
-        $name = mb_strtolower(trim((string) $name));
+        return mb_strtolower(self::withoutBranch($name));
+    }
 
-        // The branch the courier files them under, e.g. "(Head Office)".
+    /**
+     * The shop's name as a person would write it, with the courier's filing
+     * removed but its capitals left alone.
+     *
+     * The panel's vendor dropdown labels every shop with the branch it belongs
+     * to — "AMORELLE (Chabahil)" — while the package table prints the name
+     * alone. Storing the label verbatim would put a branch nobody chose into
+     * the vendor's name everywhere it is displayed here.
+     */
+    public static function withoutBranch(?string $name): string
+    {
+        $name = trim((string) $name);
+
+        // Only a trailing, balanced parenthetical: the branch, not a bracket
+        // that is genuinely part of the name.
         $name = (string) preg_replace('/\s*\([^()]*\)\s*$/u', '', $name);
 
         return trim((string) preg_replace('/\s+/u', ' ', $name));

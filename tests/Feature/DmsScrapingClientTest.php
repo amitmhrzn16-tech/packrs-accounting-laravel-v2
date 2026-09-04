@@ -465,6 +465,92 @@ class DmsScrapingClientTest extends TestCase
     // ── All Packages: the two buckets ───────────────────────────────────────
 
     /**
+     * The panel publishes a vendor list after all — not at
+     * `/dmsadmin/vendor/lists`, which is a 404 and always was, but in the All
+     * Packages search form, as a select of 762 shops each carrying the numeric
+     * id that `vendor=` accepts.
+     *
+     * It matters because that filter takes ids and only ids: `vendor=490`
+     * returns AMORELLE's parcels, `vendor=AMORELLE` returns "No Package Found".
+     * Vendors derived from package rows had no id to offer and fell back to the
+     * name, so a shop scoped by its own reference asked for a vendor that does
+     * not exist and fetched nothing.
+     */
+    public function test_vendors_come_from_the_panels_list_with_its_own_ids(): void
+    {
+        $withVendors = str_replace(
+            '<body>',
+            '<body><select name="vendor">'
+                .'<option value="">Select Vendor</option>'
+                .'<option value="490">AMORELLE (Chabahil)</option>'
+                .'<option value="808">beads and bloom (Head Office)</option>'
+                .'</select>',
+            $this->deliveriesPage([]),
+        );
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => Http::response($withVendors, 200),
+        ]);
+
+        $vendors = app(ScrapingDmsClient::class)->fetchVendors($this->config);
+
+        $this->assertCount(2, $vendors);
+        $this->assertSame('490', $vendors[0]->ref);
+        // The branch is the courier's filing, not the shop's name — the package
+        // table prints "AMORELLE", and so should we.
+        $this->assertSame('AMORELLE', $vendors[0]->name);
+        $this->assertSame('beads and bloom', $vendors[1]->name);
+    }
+
+    /** No such select: fall back to the vendors seen in the packages. */
+    public function test_vendors_are_still_derived_when_the_form_has_no_list(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
+                ['Chabahil', 'PKG-1', 'Girliyapa', '2,200', '2026/07/27'],
+            ])),
+        ]);
+
+        $vendors = app(ScrapingDmsClient::class)->fetchVendors($this->config);
+
+        $this->assertCount(1, $vendors);
+        $this->assertSame('Girliyapa', $vendors[0]->name);
+    }
+
+    /** A name is not an id, so it is never sent as one. */
+    public function test_a_non_numeric_reference_is_not_sent_as_a_vendor_id(): void
+    {
+        $account = DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'AMORELLE',
+            'vendor_name' => 'AMORELLE',
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
+                ['Chabahil', 'PKG-1', 'AMORELLE', '2,450', '2026/07/27'],
+            ])),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config, '2026-07-27', '2026-07-27', $account);
+
+        Http::assertSent(fn ($r) => ! str_contains($r->url(), '/dmsadmin/package?')
+            || ! isset($r->data()['vendor']));
+
+        // Scoped by name instead, which the panel's own table supports.
+        $this->assertCount(1, $records);
+    }
+
+    /**
      * The panel's own search form, read off the live page: `payment_status=2`
      * is Cash On Delivery, `package_status[]` is a multi-select, and 101 is
      * Delivered. Deliveries lists only what arrived, so a parcel still carrying
@@ -717,40 +803,51 @@ class DmsScrapingClientTest extends TestCase
     }
 
     /**
-     * A day with no deliveries and a filter that matches nothing are the same
-     * screen — "0 package(s)" — and only one is worth acting on. Asking the
-     * report what it holds unfiltered separates them.
+     * The report has rows and the fetch finds none, so one of the filters the
+     * fetch adds is removing them — and which one has an answer: put the whole
+     * query back, then take one off at a time.
+     *
+     * This replaced guessing at date spellings, which reported "it answers to
+     * from_date/to_date in Y-m-d, not the from_date/to_date in Y-m-d this
+     * connection is sending" — a sentence naming the same thing twice, because
+     * the dates were never wrong and the loop had nothing else to blame.
      */
-    public function test_an_empty_result_says_so_when_the_filter_is_what_emptied_it(): void
+    public function test_it_names_the_filter_that_emptied_the_report(): void
     {
-        $full = $this->deliveriesPage([['Chabahil', 'PKG-1', 'Girliyapa', '2,200', '2026/07/27']]);
+        $this->config->forceFill(['perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR])->save();
+
+        DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            // A vendor id the panel no longer knows: numeric, so it is sent,
+            // and matched against nothing when it gets there.
+            'dms_vendor_ref' => '999',
+            'vendor_name' => 'AMORELLE',
+            'is_active' => true,
+        ]);
+
+        $full = $this->deliveriesPage([['Chabahil', 'PKG-1', 'AMORELLE', '2,450', '2026/07/27']]);
         $empty = $this->deliveriesPage([]);
 
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            // The panel answers a Y/m/d range, and nothing else.
+            // The panel's own behaviour: a vendor name matches no vendor at all.
             'dms.example.test/dmsadmin/package*' => function ($request) use ($full, $empty) {
-                $q = $request->data();
-                $unfiltered = ! isset($q['from_date']) && ! isset($q['fromdate'])
-                    && ! isset($q['date_from']) && ! isset($q['start_date']);
-
-                if ($unfiltered) {
-                    return Http::response($full, 200);
-                }
-
                 return Http::response(
-                    ($q['from_date'] ?? null) === '2026/07/27' ? $full : $empty,
+                    isset($request->data()['vendor']) ? $empty : $full,
                     200,
                 );
             },
         ]);
 
         $said = app(ScrapingDmsClient::class)
-            ->diagnoseEmptyReport($this->config, '2026-07-27', '2026-07-27');
+            ->diagnoseEmptyReport($this->config->fresh(), '2026-07-01', '2026-07-31');
 
-        $this->assertStringContainsString('the date filter is what removed them', $said);
-        $this->assertStringContainsString('Y/m/d', $said);
+        $this->assertStringContainsString('dropping `vendor`', $said);
+        $this->assertStringContainsString('vendor=999', $said);
+        // And says what that filter actually wants, so the fix is obvious.
+        $this->assertStringContainsString('numeric vendor id', $said);
     }
 
     /**

@@ -86,6 +86,11 @@ class ScrapingDmsClient implements DmsVendorClient
      */
     private const STATUS_PENDING = ['1', '2', '4', '5', '6', '8', '103', '104'];
 
+    /** Which of the two searches a query is for. */
+    private const STATUS_DELIVERED_BUCKET = 'delivered';
+
+    private const STATUS_PENDING_BUCKET = 'pending';
+
     /** Header text → canonical field, matched case-insensitively on substring. */
     private const COLUMN_HINTS = [
         'branch' => 'branch',
@@ -201,21 +206,18 @@ class ScrapingDmsClient implements DmsVendorClient
          * including the prepaid ones in "pending" would report money in flight
          * that was never going to be collected.
          */
-        $common = [
-            'action' => 'search',
-            'payment_status' => self::PAYMENT_STATUS_COD,
-            'from_date' => $from,
-            'to_date' => $to,
-        ];
 
-        // The panel filters by vendor id, not by name. A vendor-side connection
-        // is thereby scoped at the source rather than by discarding other
-        // people's rows after the fact.
-        $scopedAtSource = $vendor !== null && filled($vendor->dms_vendor_ref);
-
-        if ($scopedAtSource) {
-            $common['vendor'] = $vendor->dms_vendor_ref;
-        }
+        /*
+         * The panel filters by vendor id, and only by id.
+         *
+         * `vendor=490` returns that shop's parcels; `vendor=AMORELLE` returns
+         * "No Package Found" — the name is not a value this filter accepts, and
+         * sending one asks for a vendor that does not exist rather than for no
+         * filter at all. So a reference that is not a number is not a vendor id,
+         * whatever else it may be, and the fetch is scoped by name afterwards
+         * instead of being emptied at the source.
+         */
+        $scopedAtSource = $vendor !== null && ctype_digit((string) $vendor->dms_vendor_ref);
 
         $records = array_merge(
             /*
@@ -227,17 +229,22 @@ class ScrapingDmsClient implements DmsVendorClient
              * Only when the range is a single day is that unambiguous, which is
              * exactly the shape the sync uses.
              */
-            $this->search($client, $path, $config, $common + [
-                'match_with' => 'delivery_date_time',
-                'package_status' => [self::STATUS_DELIVERED],
-            ], $from === $to ? $to : null),
+            $this->search(
+                $client,
+                $path,
+                $config,
+                $this->packageQuery($config, $scopedAtSource ? $vendor : null, $from, $to, self::STATUS_DELIVERED_BUCKET),
+                $from === $to ? $to : null,
+            ),
 
             // Still moving, dated by when it was created — it has no delivery
             // date yet, which is the point of it.
-            $this->search($client, $path, $config, $common + [
-                'match_with' => 'created',
-                'package_status' => self::STATUS_PENDING,
-            ]),
+            $this->search(
+                $client,
+                $path,
+                $config,
+                $this->packageQuery($config, $scopedAtSource ? $vendor : null, $from, $to, self::STATUS_PENDING_BUCKET),
+            ),
         );
 
         // Only when the panel could not do it for us: filtering by name after
@@ -251,6 +258,42 @@ class ScrapingDmsClient implements DmsVendorClient
         }
 
         return $records;
+    }
+
+    /**
+     * The query one of the two searches sends.
+     *
+     * Shared with the diagnostic on purpose. A probe that built its own
+     * approximation of this could only ever diagnose itself — which is how an
+     * empty fetch came to be blamed on a date format identical to the one being
+     * sent.
+     *
+     * @return array<string, mixed>
+     */
+    private function packageQuery(
+        DmsSyncConfig $config,
+        ?DmsVendorAccount $vendor,
+        string $from,
+        string $to,
+        string $bucket,
+    ): array {
+        $query = [
+            'action' => 'search',
+            'payment_status' => self::PAYMENT_STATUS_COD,
+            'from_date' => $from,
+            'to_date' => $to,
+        ];
+
+        if ($vendor !== null && ctype_digit((string) $vendor->dms_vendor_ref)) {
+            $query['vendor'] = $vendor->dms_vendor_ref;
+        }
+
+        return $bucket === self::STATUS_DELIVERED_BUCKET
+            // Delivered, dated by when it was delivered — which is when the COD
+            // was collected, and so the date the ledger must post against.
+            ? $query + ['match_with' => 'delivery_date_time', 'package_status' => [self::STATUS_DELIVERED]]
+            // Still moving: it has no delivery date yet, which is the point.
+            : $query + ['match_with' => 'created', 'package_status' => self::STATUS_PENDING];
     }
 
     /**
@@ -352,6 +395,84 @@ class ScrapingDmsClient implements DmsVendorClient
      */
     public function fetchVendors(DmsSyncConfig $config): array
     {
+        if ($config->dms_base_url) {
+            $fromPanel = $this->vendorsFromSearchForm($config);
+
+            if ($fromPanel !== []) {
+                return $fromPanel;
+            }
+        }
+
+        return $this->vendorsFromPackages($config);
+    }
+
+    /**
+     * The vendors the panel itself lists, with the ids its filter wants.
+     *
+     * Deriving them from packages was the only option while the vendor list was
+     * believed not to exist — `/dmsadmin/vendor/lists` is a 404 and always was.
+     * But the All Packages search form carries every vendor in a select, 762 of
+     * them, each with the numeric id that `vendor=` accepts. Derived vendors had
+     * no such id and fell back to the name, and a name in that filter matches
+     * nothing at all, so a shop scoped by its own reference fetched zero rows.
+     *
+     * @return DmsVendorRecord[]
+     */
+    private function vendorsFromSearchForm(DmsSyncConfig $config): array
+    {
+        $base = rtrim((string) $config->dms_base_url, '/');
+        $client = $this->login($config, $base, $this->credentialFallback($config));
+        $res = $client->get($base.$this->path($config->dms_packages_path, self::DEFAULT_PACKAGES_PATH));
+
+        if (! $res->successful()) {
+            return [];
+        }
+
+        $prev = libxml_use_internal_errors(true);
+        $doc = new \DOMDocument;
+        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$res->body());
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+
+        if (! $loaded) {
+            return [];
+        }
+
+        $vendors = [];
+
+        foreach ((new \DOMXPath($doc))->query('//select[@name="vendor"]/option') as $option) {
+            $id = trim($option->getAttribute('value'));
+            $label = trim(preg_replace('/\s+/u', ' ', $option->textContent));
+
+            // The empty "Select Vendor" placeholder, and anything else that is
+            // not an id the filter would accept.
+            if (! ctype_digit($id) || $label === '') {
+                continue;
+            }
+
+            $vendors[] = new DmsVendorRecord(
+                ref: $id,
+                // The label carries the branch the courier files them under;
+                // the package table prints the name alone, and so do we.
+                name: VendorName::withoutBranch($label),
+            );
+        }
+
+        return $vendors;
+    }
+
+    /**
+     * Vendors as seen in the packages themselves.
+     *
+     * The fallback for a panel whose search form has no vendor list. It cannot
+     * supply the panel's vendor id — there isn't one in a package row — so the
+     * accounts it creates are scoped by name rather than at the source, and a
+     * vendor with no recent parcels is missed entirely.
+     *
+     * @return DmsVendorRecord[]
+     */
+    private function vendorsFromPackages(DmsSyncConfig $config): array
+    {
         $to = now()->toDateString();
         $from = now()->subDays(self::VENDOR_LOOKBACK_DAYS)->toDateString();
 
@@ -373,24 +494,6 @@ class ScrapingDmsClient implements DmsVendorClient
     // ── Diagnosis ───────────────────────────────────────────────────────────
 
     /**
-     * Candidate spellings of a date range, most likely first.
-     *
-     * `from_date`/`to_date` in Y-m-d was written down from reading the panel's
-     * URL once. If it is wrong, or has since changed, every fetch asks a
-     * question that matches nothing and the report comes back empty — which is
-     * indistinguishable from a day with no deliveries, and reads as one.
-     */
-    private const DATE_PARAM_CANDIDATES = [
-        ['from_date', 'to_date'],
-        ['fromdate', 'todate'],
-        ['date_from', 'date_to'],
-        ['start_date', 'end_date'],
-    ];
-
-    /** The panel renders dates as Y/m/d, so its search may well expect that. */
-    private const DATE_FORMAT_CANDIDATES = ['Y-m-d', 'Y/m/d', 'd/m/Y', 'm/d/Y'];
-
-    /**
      * Why a report came back empty: nobody shipped, or we asked the wrong
      * question.
      *
@@ -410,8 +513,6 @@ class ScrapingDmsClient implements DmsVendorClient
     {
         $base = rtrim((string) $config->dms_base_url, '/');
         $client = $this->login($config, $base, $this->credentialFallback($config));
-        // The page the fetch actually reads, so the diagnosis is about the same
-        // report and not a neighbouring one.
         $path = $base.$this->path($config->dms_packages_path, self::DEFAULT_PACKAGES_PATH);
 
         $unfiltered = null;
@@ -432,35 +533,56 @@ class ScrapingDmsClient implements DmsVendorClient
             return $this->parseTable($res->body(), $config)['rowCount'] ?? 0;
         };
 
-        // What the report holds when nothing is asked of it.
+        // What the report holds when nothing is asked of it. Empty here and the
+        // filters are not the story at all — describePage says which of the
+        // remaining possibilities it is.
         if ($rowsFor([]) === 0) {
-            // Not "nothing to say". Asking for everything and getting nothing
-            // is the one case left after a filter has been ruled out, and it
-            // has several causes that look identical from here — the wrong
-            // page, a report that will not render without a search, an account
-            // that cannot see these deliveries. So describe what came back and
-            // let the reader tell which.
             return $this->describePage((string) $unfiltered, $path, $landed);
         }
 
-        foreach (self::DATE_PARAM_CANDIDATES as [$fromKey, $toKey]) {
-            foreach (self::DATE_FORMAT_CANDIDATES as $format) {
-                $query = [
-                    $fromKey => $this->reformat($from, $format),
-                    $toKey => $this->reformat($to, $format),
-                ];
+        /*
+         * The report has rows and the fetch found none, so one of the things
+         * the fetch adds is removing them. Which one is a question with an
+         * answer: put the whole query back, then take one filter off at a time
+         * and see which restores the rows.
+         *
+         * This replaces guessing at date spellings. That guess reported "it
+         * answers to from_date/to_date in Y-m-d, not the from_date/to_date in
+         * Y-m-d this connection is sending" — a sentence naming the same thing
+         * twice, because the dates were never what was wrong and the loop had
+         * nothing else to blame.
+         */
+        $vendor = $config->scopingVendor();
+        $full = $this->packageQuery($config, $vendor, $from, $to, self::STATUS_DELIVERED_BUCKET);
 
-                if ($rowsFor($query) > 0) {
-                    return 'The report is not empty — it has rows, and the date filter is what '
-                        ."removed them. It answers to {$fromKey}/{$toKey} in {$format} format, not "
-                        .'to the from_date/to_date in Y-m-d this connection is sending.';
-                }
-            }
+        if ($rowsFor($full) > 0) {
+            return null; // the fetch's own query works; nothing to explain here
         }
 
-        return 'The report has rows, but none of the date filters tried returned any of them. '
-            .'The deliveries report may not filter by date over the query string at all — its '
-            .'search form is worth reading directly.';
+        foreach (['vendor', 'package_status', 'payment_status', 'match_with'] as $filter) {
+            $without = $full;
+            unset($without[$filter]);
+
+            if ($without === $full || $rowsFor($without) === 0) {
+                continue;
+            }
+
+            $was = $full[$filter];
+            $was = is_array($was) ? implode(',', $was) : $was;
+
+            return 'The report is not empty, and the dates are not what emptied it — dropping '
+                ."`{$filter}` brings the rows back. This connection is sending {$filter}={$was}, "
+                .'which the panel matches against nothing. '
+                .($filter === 'vendor'
+                    ? 'That filter takes the panel\'s own numeric vendor id: a name in it asks for '
+                        .'a vendor that does not exist. Re-run vendor discovery to pick up the ids '
+                        .'from the panel\'s vendor list.'
+                    : 'Check that value against the panel\'s own search form.');
+        }
+
+        return 'The report has rows and the fetch finds none, and no single filter explains it — '
+            .'removing each of vendor, package_status, payment_status and match_with in turn still '
+            .'returns nothing. The search form is worth reading directly.';
     }
 
     /**
@@ -469,8 +591,7 @@ class ScrapingDmsClient implements DmsVendorClient
      * "0 packages" says only that this code found no rows. Whether that is an
      * empty report, the wrong page, or a page that needs a search submitted
      * before it will render one is a question about the response, and the
-     * response is right here — so report it rather than leaving somebody to
-     * guess across three possibilities that look identical on screen.
+     * response is right here.
      */
     private function describePage(string $html, string $path, ?string $landed = null): string
     {
@@ -532,15 +653,6 @@ class ScrapingDmsClient implements DmsVendorClient
             .'report ('.$found.'). So the date filter is not the problem — this login sees no '
             .'deliveries at all. Either the report needs its search submitted before it lists '
             .'anything, or this account cannot see these deliveries.'.$where;
-    }
-
-    private function reformat(string $date, string $format): string
-    {
-        try {
-            return (new \DateTimeImmutable($date))->format($format);
-        } catch (\Throwable) {
-            return $date;
-        }
     }
 
     // ── Login ───────────────────────────────────────────────────────────────
