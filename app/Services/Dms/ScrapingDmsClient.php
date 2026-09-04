@@ -77,19 +77,53 @@ class ScrapingDmsClient implements DmsVendorClient
     private const STATUS_DELIVERED = '101';
 
     /**
-     * package_status: still in flight, so the COD is not collected yet.
+     * package_status: still in flight, in the panel's two families.
      *
-     * Ready to Pick, Pick Up, Receive, Warehouse, Ready to Deliver, In Transit,
-     * Call Not Received, Postponed. Deliberately not Picked, Verified or
-     * Invoiced, and none of the return states — a returned parcel collects
-     * nothing and is not pending, it is finished.
+     * Asked together they do not narrow, they widen. Verified against the live
+     * panel: `8` alone returns In Transit, `103` alone returns Call Not
+     * Received, and `8,103` returns both — plus Cancelled and Delivered, which
+     * nobody asked for. Codes below 100 describe where a parcel has got to and
+     * codes above it describe how it ended, and the panel appears to hold them
+     * in different columns; naming both makes its filter fall open.
+     *
+     * A leak here is not cosmetic. Delivered and Cancelled arriving in the
+     * pending bucket books settled and abandoned parcels as money still in
+     * flight, which is a vendor's COD position overstated by exactly the
+     * parcels that will never pay it.
+     *
+     * So they are asked for separately. Ready to Pick, Pick Up, Receive,
+     * Warehouse, Ready to Deliver, In Transit — then Call Not Received and
+     * Postponed. Deliberately not Picked, Verified or Invoiced, and none of the
+     * return states: a returned parcel collects nothing and is not pending, it
+     * is finished.
      */
-    private const STATUS_PENDING = ['1', '2', '4', '5', '6', '8', '103', '104'];
+    private const STATUS_PENDING_MOVEMENT = ['1', '2', '4', '5', '6', '8'];
 
-    /** Which of the two searches a query is for. */
+    private const STATUS_PENDING_OUTCOME = ['103', '104'];
+
+    /**
+     * What each search is allowed to bring back, by the panel's own words.
+     *
+     * The filter is checked rather than trusted. It falls open when the two
+     * families are mixed, and it may do so again for a reason nobody has found
+     * yet — a status the sync did not ask for has no business being counted,
+     * whatever the query said.
+     */
+    private const BUCKET_STATUSES = [
+        self::STATUS_DELIVERED_BUCKET => ['delivered'],
+        self::STATUS_PENDING_BUCKET => [
+            'ready to pick', 'pick up', 'receive', 'warehouse',
+            'ready to deliver', 'in transit',
+        ],
+        self::STATUS_OUTCOME_BUCKET => ['call not received', 'postponed'],
+    ];
+
+    /** Which search a query is for. */
     private const STATUS_DELIVERED_BUCKET = 'delivered';
 
     private const STATUS_PENDING_BUCKET = 'pending';
+
+    private const STATUS_OUTCOME_BUCKET = 'outcome';
 
     /** Header text → canonical field, matched case-insensitively on substring. */
     private const COLUMN_HINTS = [
@@ -235,6 +269,7 @@ class ScrapingDmsClient implements DmsVendorClient
                 $config,
                 $this->packageQuery($config, $scopedAtSource ? $vendor : null, $from, $to, self::STATUS_DELIVERED_BUCKET),
                 $from === $to ? $to : null,
+                self::STATUS_DELIVERED_BUCKET,
             ),
 
             // Still moving, dated by when it was created — it has no delivery
@@ -244,6 +279,19 @@ class ScrapingDmsClient implements DmsVendorClient
                 $path,
                 $config,
                 $this->packageQuery($config, $scopedAtSource ? $vendor : null, $from, $to, self::STATUS_PENDING_BUCKET),
+                null,
+                self::STATUS_PENDING_BUCKET,
+            ),
+
+            // The same question again for the other family, because asking for
+            // both at once makes the panel's filter fall open.
+            $this->search(
+                $client,
+                $path,
+                $config,
+                $this->packageQuery($config, $scopedAtSource ? $vendor : null, $from, $to, self::STATUS_OUTCOME_BUCKET),
+                null,
+                self::STATUS_OUTCOME_BUCKET,
             ),
         );
 
@@ -261,7 +309,27 @@ class ScrapingDmsClient implements DmsVendorClient
     }
 
     /**
-     * The query one of the two searches sends.
+     * Whether a row is one this search actually asked for.
+     *
+     * The status is read as the panel prints it, minus anything it appends —
+     * an invoiced row reads "Invoiced # 24638", and the reference is not part
+     * of the status.
+     */
+    private function wanted(DmsPackageRecord $record, ?string $bucket): bool
+    {
+        $allowed = self::BUCKET_STATUSES[$bucket] ?? null;
+
+        if ($allowed === null) {
+            return true; // no bucket named: an unfiltered read, nothing to check
+        }
+
+        $status = mb_strtolower(trim(explode('#', (string) $record->status)[0]));
+
+        return in_array(trim(preg_replace('/\s+/u', ' ', $status)), $allowed, true);
+    }
+
+    /**
+     * The query one of the searches sends.
      *
      * Shared with the diagnostic on purpose. A probe that built its own
      * approximation of this could only ever diagnose itself — which is how an
@@ -288,12 +356,23 @@ class ScrapingDmsClient implements DmsVendorClient
             $query['vendor'] = $vendor->dms_vendor_ref;
         }
 
-        return $bucket === self::STATUS_DELIVERED_BUCKET
+        return match ($bucket) {
             // Delivered, dated by when it was delivered — which is when the COD
             // was collected, and so the date the ledger must post against.
-            ? $query + ['match_with' => 'delivery_date_time', 'package_status' => [self::STATUS_DELIVERED]]
+            self::STATUS_DELIVERED_BUCKET => $query + [
+                'match_with' => 'delivery_date_time',
+                'package_status' => [self::STATUS_DELIVERED],
+            ],
             // Still moving: it has no delivery date yet, which is the point.
-            : $query + ['match_with' => 'created', 'package_status' => self::STATUS_PENDING];
+            self::STATUS_OUTCOME_BUCKET => $query + [
+                'match_with' => 'created',
+                'package_status' => self::STATUS_PENDING_OUTCOME,
+            ],
+            default => $query + [
+                'match_with' => 'created',
+                'package_status' => self::STATUS_PENDING_MOVEMENT,
+            ],
+        };
     }
 
     /**
@@ -309,6 +388,7 @@ class ScrapingDmsClient implements DmsVendorClient
         DmsSyncConfig $config,
         array $query,
         ?string $deliveredOn = null,
+        ?string $bucket = null,
     ): array {
         $records = [];
 
@@ -365,6 +445,15 @@ class ScrapingDmsClient implements DmsVendorClient
             }
 
             foreach ($parsed['records'] as $record) {
+                // The panel said what it was asked; this checks. Its status
+                // filter falls open when the two families are mixed, and a row
+                // the sync did not ask for has no business being counted —
+                // a Delivered parcel among the pending ones is settled money
+                // reported as still in flight.
+                if (! $this->wanted($record, $bucket)) {
+                    continue;
+                }
+
                 // Only a row that says it was delivered gets the range's date.
                 // The search filtered to Delivered, so in practice that is all
                 // of them — but stamping whatever came back would turn a row
