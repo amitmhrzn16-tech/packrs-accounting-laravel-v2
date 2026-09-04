@@ -577,15 +577,64 @@ class DmsScrapingClientTest extends TestCase
                 && array_map('strval', (array) ($q['package_status'] ?? [])) === ['101'];
         });
 
-        // Still moving, dated by when it was created.
+        /*
+         * Still moving, dated by creation — and asked in two halves.
+         *
+         * Verified against the live panel: `8` alone returns In Transit, `103`
+         * alone returns Call Not Received, and `8,103` returns both plus
+         * Cancelled and Delivered. Codes below 100 say where a parcel has got
+         * to and codes above it say how it ended; naming both makes the filter
+         * fall open, and a Delivered parcel in the pending bucket is settled
+         * money reported as still in flight.
+         */
         Http::assertSent(function ($r) {
             $q = $r->data();
-            $statuses = array_map('strval', (array) ($q['package_status'] ?? []));
 
             return ($q['match_with'] ?? null) === 'created'
                 && ($q['payment_status'] ?? null) === '2'
-                && $statuses === ['1', '2', '4', '5', '6', '8', '103', '104'];
+                && array_map('strval', (array) ($q['package_status'] ?? [])) === ['1', '2', '4', '5', '6', '8'];
         });
+
+        Http::assertSent(function ($r) {
+            $q = $r->data();
+
+            return ($q['match_with'] ?? null) === 'created'
+                && array_map('strval', (array) ($q['package_status'] ?? [])) === ['103', '104'];
+        });
+    }
+
+    /**
+     * The panel's status filter falls open when the families are mixed, and it
+     * may fall open again for a reason nobody has found. A row the sync did not
+     * ask for is not counted, whatever the query said — a Delivered or
+     * Cancelled parcel among the pending ones is settled or abandoned money
+     * reported as still in flight.
+     */
+    public function test_a_status_nobody_asked_for_is_not_counted(): void
+    {
+        $leaky = $this->deliveriesPage([
+            ['Chabahil', 'PKG-MOVING', 'AMORELLE', '1,000', '2026/07/27', 'Ram', 'In Transit'],
+            ['Chabahil', 'PKG-DONE', 'AMORELLE', '2,000', '2026/07/27', 'Ram', 'Delivered'],
+            ['Chabahil', 'PKG-DEAD', 'AMORELLE', '3,000', '2026/07/27', 'Ram', 'Cancelled'],
+            ['Chabahil', 'PKG-BILLED', 'AMORELLE', '4,000', '2026/07/27', 'Ram', 'Invoiced # 24638'],
+        ]);
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            // Every search gets the leaky page, as the panel does when mixed.
+            'dms.example.test/dmsadmin/package*' => Http::response($leaky, 200),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config, '2026-07-01', '2026-07-31');
+
+        $numbers = array_map(fn ($r) => $r->packageNumber, $records);
+        sort($numbers);
+
+        // The delivered search keeps the Delivered one; the pending searches
+        // keep the In Transit one. Cancelled and Invoiced are nobody's.
+        $this->assertSame(['PKG-DONE', 'PKG-MOVING'], $numbers);
     }
 
     /**
