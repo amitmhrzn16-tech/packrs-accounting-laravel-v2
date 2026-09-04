@@ -408,6 +408,33 @@ class DmsScrapingClientTest extends TestCase
         app(ScrapingDmsClient::class)->fetchDeliveries($this->config, $this->date);
     }
 
+    /**
+     * The path exists and resolves, and the panel declined to serve it — the
+     * request came back from somewhere else entirely. Following the redirect is
+     * right, but discarding the fact turns a refusal into an empty report.
+     */
+    public function test_a_report_we_were_redirected_away_from_says_so(): void
+    {
+        $dashboard = '<html><head><title>DMS Admin: dashboard</title></head><body>'
+            .'<table><tr><td>Today</td><td>4</td></tr></table></body></html>';
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Sign out</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($dashboard, 200, [
+                'X-Guzzle-Redirect-History' => 'https://dms.example.test/dmsadmin/dashboard',
+            ]),
+        ]);
+
+        $said = app(ScrapingDmsClient::class)
+            ->diagnoseEmptyReport($this->config, '2026-05-29', '2026-07-27');
+
+        $this->assertStringContainsString('was redirected to', $said);
+        $this->assertStringContainsString('/dmsadmin/dashboard', $said);
+        // And names it as what it is, so nobody re-edits a correct path.
+        $this->assertStringContainsString('permission on the DMS login', $said);
+    }
+
     /** A layout change must fail loudly, not silently report zero deliveries. */
     public function test_missing_table_raises_rather_than_returning_nothing(): void
     {

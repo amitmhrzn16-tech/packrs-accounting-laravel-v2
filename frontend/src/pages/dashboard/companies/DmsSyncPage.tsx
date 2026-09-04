@@ -81,6 +81,9 @@ interface DmsTestResult {
   vendors_found?: number;
   vendor_names?: string[];
   packages_found?: number;
+  /** The window actually searched — the test looks back, not at one day. */
+  from_date?: string;
+  days?: number;
   /** Null for a courier, which owns every row the login can see. */
   packages_for_this_company?: number | null;
   delivered?: number;
@@ -735,8 +738,8 @@ export default function DmsSyncPage() {
                     // but not understood now fails outright with what it saw, so
                     // reaching this line means the date really was empty.
                     <p className="mt-2 text-amber-600">
-                      Connected and the report was read — there were simply no packages on this
-                      date. Try a date you know had deliveries.
+                      Connected and the report was read — there were simply no packages
+                      {testResult.days ? ` in the last ${testResult.days} days` : ' on this date'}.
                     </p>
                   )}
 

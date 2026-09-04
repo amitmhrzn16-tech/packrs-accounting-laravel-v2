@@ -15,6 +15,7 @@ use App\Services\Dms\DmsPackageSyncService;
 use App\Services\Dms\DmsProviders;
 use App\Services\Dms\DmsVendorClient;
 use App\Services\Dms\ScrapingDmsClient;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Validation\Rule;
@@ -29,6 +30,15 @@ use Illuminate\Validation\Rule;
  */
 class DmsVendorController extends Controller
 {
+    /**
+     * How far back the connection test looks.
+     *
+     * A single day answers "were there deliveries on this exact date", which is
+     * not the question the button is asked. Sixty days is long enough that any
+     * connection carrying real traffic returns something.
+     */
+    private const TEST_LOOKBACK_DAYS = 60;
+
     /**
      * Packages, newest delivery first, filtered by the usual things an operator
      * is actually looking for.
@@ -339,8 +349,24 @@ class DmsVendorController extends Controller
 
         $validated = $request->validate([
             'date' => ['nullable', 'date_format:Y-m-d'],
+            'days' => ['nullable', 'integer', 'between:1,365'],
         ]);
+
+        /*
+         * A window, not a day.
+         *
+         * Testing a single date against a courier that ships a handful of
+         * parcels most days finds nothing and reports "0 packages", which is
+         * true and useless — it cannot tell a working connection from a broken
+         * one, which is the entire question being asked. Sixty days back is
+         * long enough that a connection with any traffic at all shows some.
+         *
+         * The sync is untouched: it still works one date at a time, because it
+         * rewrites that date's ledger and posts against it.
+         */
         $date = $validated['date'] ?? now()->toDateString();
+        $days = $validated['days'] ?? self::TEST_LOOKBACK_DAYS;
+        $from = CarbonImmutable::parse($date)->subDays($days - 1)->toDateString();
 
         $client = app(DmsClientFactory::class)->for($config);
 
@@ -376,7 +402,7 @@ class DmsVendorController extends Controller
             }
 
             $packages = $client instanceof DmsVendorClient
-                ? $client->fetchPackages($config, $date, $date, $account)
+                ? $client->fetchPackages($config, $from, $date, $account)
                 : [];
         } catch (\Throwable $e) {
             return response()->json([
@@ -440,12 +466,15 @@ class DmsVendorController extends Controller
          * unfiltered fetch.
          */
         $emptyReport = $packages === [] && $client instanceof ScrapingDmsClient
-            ? $this->diagnoseEmptyReport($client, $config, $date)
+            ? $this->diagnoseEmptyReport($client, $config, $from, $date)
             : null;
 
         return response()->json([
             'ok' => true,
             'date' => $date,
+            // The window actually searched, so "0 packages" is readable.
+            'from_date' => $from,
+            'days' => $days,
             'provider' => $config->provider(),
             'extra_checks' => $extra,
             'auth_mode' => $config->authMode(),
@@ -487,10 +516,10 @@ class DmsVendorController extends Controller
      * a successful test into an error because a diagnostic could not run would
      * be the diagnostic doing harm.
      */
-    private function diagnoseEmptyReport(ScrapingDmsClient $client, DmsSyncConfig $config, string $date): ?string
+    private function diagnoseEmptyReport(ScrapingDmsClient $client, DmsSyncConfig $config, string $from, string $date): ?string
     {
         try {
-            return $client->diagnoseEmptyReport($config, $date, $date);
+            return $client->diagnoseEmptyReport($config, $from, $date);
         } catch (\Throwable) {
             return null;
         }
