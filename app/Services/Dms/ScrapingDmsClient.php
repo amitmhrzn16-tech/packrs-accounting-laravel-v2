@@ -7,6 +7,7 @@ use App\Models\DmsVendorAccount;
 use Carbon\CarbonImmutable;
 use GuzzleHttp\Cookie\CookieJar;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -317,8 +318,9 @@ class ScrapingDmsClient implements DmsVendorClient
         $path = $base.$this->path($config->dms_fetch_path, self::DEFAULT_FETCH_PATH);
 
         $unfiltered = null;
+        $landed = null;
 
-        $rowsFor = function (array $query) use ($client, $path, $config, &$unfiltered): int {
+        $rowsFor = function (array $query) use ($client, $path, $config, &$unfiltered, &$landed): int {
             $res = $client->get($path, $query + ['action' => 'search', 'page' => 1, 'limit' => self::PAGE_SIZE]);
 
             if (! $res->successful()) {
@@ -327,6 +329,7 @@ class ScrapingDmsClient implements DmsVendorClient
 
             if ($unfiltered === null) {
                 $unfiltered = $res->body();
+                $landed = $this->landedAt($res);
             }
 
             return $this->parseTable($res->body(), $config)['rowCount'] ?? 0;
@@ -340,7 +343,7 @@ class ScrapingDmsClient implements DmsVendorClient
             // page, a report that will not render without a search, an account
             // that cannot see these deliveries. So describe what came back and
             // let the reader tell which.
-            return $this->describePage((string) $unfiltered);
+            return $this->describePage((string) $unfiltered, $path, $landed);
         }
 
         foreach (self::DATE_PARAM_CANDIDATES as [$fromKey, $toKey]) {
@@ -372,7 +375,7 @@ class ScrapingDmsClient implements DmsVendorClient
      * response is right here — so report it rather than leaving somebody to
      * guess across three possibilities that look identical on screen.
      */
-    private function describePage(string $html): string
+    private function describePage(string $html, string $path, ?string $landed = null): string
     {
         $prev = libxml_use_internal_errors(true);
         $doc = new \DOMDocument;
@@ -389,6 +392,15 @@ class ScrapingDmsClient implements DmsVendorClient
 
         $title = $xpath->query('//title')->item(0);
         $where = $title ? ' The page calls itself "'.trim($title->textContent).'".' : '';
+
+        // A redirect away from the report is the answer, not a detail: the path
+        // exists and resolves, and the panel declined to serve it.
+        if ($landed !== null && ! str_contains($landed, parse_url($path, PHP_URL_PATH) ?: $path)) {
+            return 'The request for '.$path.' was redirected to '.$landed.'.'.$where
+                .' The path is right — the panel simply would not serve that report to this '
+                .'account and sent it elsewhere, so what got parsed was whatever page it landed '
+                .'on. This is a permission on the DMS login, not a setting here.';
+        }
 
         if ($tables->length === 0) {
             return 'The report came back with no tables on it at all'.$where
@@ -495,7 +507,14 @@ class ScrapingDmsClient implements DmsVendorClient
 
         $jar = new CookieJar;
         $client = Http::connectTimeout(10)->timeout(60)
-            ->withOptions(['cookies' => $jar])
+            // Redirects are followed, as they must be — signing in is one. But
+            // where a request ended up is evidence: a panel that will not let
+            // this account open a report sends it to the dashboard instead, and
+            // following that silently turns a refusal into an empty report.
+            ->withOptions([
+                'cookies' => $jar,
+                'allow_redirects' => ['max' => 5, 'track_redirects' => true],
+            ])
             ->withHeaders(['User-Agent' => 'PackrsAccounting/1.0 (+dms-sync)']);
 
         $loginPath = $this->path($config->dms_login_path, self::DEFAULT_LOGIN_PATH);
@@ -740,6 +759,28 @@ class ScrapingDmsClient implements DmsVendorClient
         $first = $tables->item(0);
 
         return $best ?? ($first instanceof \DOMElement ? $first : null);
+    }
+
+    /**
+     * The URL a response ended up at, when that is not where it was asked for.
+     *
+     * Guzzle records the chain when track_redirects is on. Following redirects
+     * is right — signing in is one — but discarding the fact loses the clearest
+     * signal a panel gives: it answers a report this account may not open by
+     * sending it somewhere else, and the page that arrives is a perfectly valid
+     * page that simply is not the report.
+     */
+    private function landedAt(Response $res): ?string
+    {
+        $history = $res->header('X-Guzzle-Redirect-History');
+
+        if ($history === '') {
+            return null;
+        }
+
+        $hops = array_values(array_filter(array_map('trim', explode(',', $history))));
+
+        return $hops === [] ? null : end($hops);
     }
 
     /**
