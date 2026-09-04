@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Casts\EncryptedLegacyString;
 use App\Services\Dms\DmsProviders;
+use App\Services\Dms\VendorName;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -215,6 +216,34 @@ class DmsSyncConfig extends Model
     }
 
     /**
+     * The vendor this connection *is*, when it is a shop rather than a courier.
+     *
+     * `master` says one credential covers the whole response — and for a shop
+     * that credential is the courier's shared login, so the response is every
+     * vendor's parcels. The identity is separate from the auth mode: a
+     * vendor-side connection knows which shop it belongs to whether or not the
+     * fetch happens to loop per vendor.
+     *
+     * Handing that account to the fetch lets the panel filter by its own vendor
+     * id, which is the difference between asking for 40 rows and asking for
+     * 6,000 and discarding all but 40 — and, when the names do not line up,
+     * between 40 rows and none.
+     *
+     * Only when there is exactly one, because more than one is a courier's
+     * shape and there would be no single answer.
+     */
+    public function scopingVendor(): ?DmsVendorAccount
+    {
+        if (! $this->isVendorSide()) {
+            return null;
+        }
+
+        $accounts = $this->vendorAccounts()->where('is_active', true)->take(2)->get();
+
+        return $accounts->count() === 1 ? $accounts->first() : null;
+    }
+
+    /**
      * The vendor names this connection may book, or null for no restriction.
      *
      * `master` is a statement about the credential — one login, and the
@@ -245,7 +274,7 @@ class DmsSyncConfig extends Model
             ->get(['vendor_name', 'cashout_vendor_name'])
             ->flatMap(fn ($a) => [$a->vendor_name, $a->cashout_vendor_name])
             ->filter(fn ($n) => filled($n))
-            ->map(fn ($n) => mb_strtolower(trim($n)))
+            ->map(fn ($n) => VendorName::key($n))
             ->unique()
             ->values()
             ->all();

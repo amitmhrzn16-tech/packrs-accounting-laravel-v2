@@ -381,7 +381,10 @@ class DmsVendorController extends Controller
             // first configured account so the test exercises the real path.
             $account = $config->fetchesPerVendor()
                 ? DmsVendorAccount::where('config_id', $config->id)->where('is_active', true)->first()
-                : null;
+                // A shop under `master` still knows which vendor it is, and the
+                // panel filters by that id — so the test exercises the same
+                // scoped fetch the sync will run, not a broader one.
+                : $config->scopingVendor();
 
             if ($config->fetchesPerVendor() && ! $account) {
                 return response()->json([

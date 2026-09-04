@@ -119,7 +119,12 @@ class DmsPackageSyncService
     private function fetch(DmsSyncConfig $config, string $from, string $to, array $accounts): array
     {
         if (! $config->fetchesPerVendor()) {
-            return $this->scoped($config, $this->client->fetchPackages($config, $from, $to));
+            // One credential still, but a shop knows which vendor it is — so
+            // the panel can filter at the source instead of us fetching every
+            // vendor's parcels and throwing all but ours away.
+            return $this->scoped($config, $this->client->fetchPackages(
+                $config, $from, $to, $config->scopingVendor(),
+            ));
         }
 
         if ($accounts === []) {
@@ -177,7 +182,7 @@ class DmsPackageSyncService
 
         $mine = array_values(array_filter(
             $packages,
-            fn (DmsPackageRecord $p) => in_array(mb_strtolower(trim((string) $p->vendorName)), $own, true),
+            fn (DmsPackageRecord $p) => in_array(VendorName::key($p->vendorName), $own, true),
         ));
 
         if ($mine === []) {
@@ -696,8 +701,9 @@ class DmsPackageSyncService
         return ['created' => $created, 'updated' => $updated];
     }
 
+    /** @see VendorName — the courier writes its branch into the name. */
     private function key(?string $name): string
     {
-        return mb_strtolower(trim((string) $name));
+        return VendorName::key($name);
     }
 }
