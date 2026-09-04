@@ -253,6 +253,8 @@ class ScrapingDmsClient implements DmsVendorClient
          */
         $scopedAtSource = $vendor !== null && ctype_digit((string) $vendor->dms_vendor_ref);
 
+        $dropped = [];
+
         $records = array_merge(
             /*
              * Delivered, dated by when it was delivered — which is when the COD
@@ -270,6 +272,7 @@ class ScrapingDmsClient implements DmsVendorClient
                 $this->packageQuery($config, $scopedAtSource ? $vendor : null, $from, $to, self::STATUS_DELIVERED_BUCKET),
                 $from === $to ? $to : null,
                 self::STATUS_DELIVERED_BUCKET,
+                $dropped,
             ),
 
             // Still moving, dated by when it was created — it has no delivery
@@ -281,6 +284,7 @@ class ScrapingDmsClient implements DmsVendorClient
                 $this->packageQuery($config, $scopedAtSource ? $vendor : null, $from, $to, self::STATUS_PENDING_BUCKET),
                 null,
                 self::STATUS_PENDING_BUCKET,
+                $dropped,
             ),
 
             // The same question again for the other family, because asking for
@@ -292,8 +296,30 @@ class ScrapingDmsClient implements DmsVendorClient
                 $this->packageQuery($config, $scopedAtSource ? $vendor : null, $from, $to, self::STATUS_OUTCOME_BUCKET),
                 null,
                 self::STATUS_OUTCOME_BUCKET,
+                $dropped,
             ),
         );
+
+        /*
+         * Rows came back, and every one was thrown away on its status.
+         *
+         * One search finding nothing it wants is ordinary — a shop with no
+         * postponed parcels has none, and the panel may leak a few of somebody
+         * else's kind while it is at it. All three finding nothing, out of rows
+         * that were read and understood, is different: this sync's idea of what
+         * the statuses are called does not match this panel's, and the result is
+         * an empty report that reads as a quiet day. The same silence #242 took
+         * out of the parse, one step further down.
+         */
+        if ($records === [] && $dropped !== []) {
+            throw new RuntimeException(
+                'The report returned rows and every one was read, but none carries a status this '
+                    .'sync collects. It looks for delivered COD and for parcels still moving; the '
+                    .'panel returned '.implode(', ', array_keys($dropped)).'. Either these parcels '
+                    .'are all cancelled, returned or invoiced, or this panel words its statuses '
+                    .'differently than the sync expects.'
+            );
+        }
 
         // Only when the panel could not do it for us: filtering by name after
         // the fact drops everything whenever the courier spells the vendor
@@ -389,6 +415,7 @@ class ScrapingDmsClient implements DmsVendorClient
         array $query,
         ?string $deliveredOn = null,
         ?string $bucket = null,
+        array &$dropped = [],
     ): array {
         $records = [];
 
@@ -451,6 +478,9 @@ class ScrapingDmsClient implements DmsVendorClient
                 // a Delivered parcel among the pending ones is settled money
                 // reported as still in flight.
                 if (! $this->wanted($record, $bucket)) {
+                    $status = trim(explode('#', (string) $record->status)[0]);
+                    $dropped[$status !== '' ? $status : '(blank)'] = true;
+
                     continue;
                 }
 
@@ -606,8 +636,9 @@ class ScrapingDmsClient implements DmsVendorClient
 
         $unfiltered = null;
         $landed = null;
+        $last = null;
 
-        $rowsFor = function (array $query) use ($client, $path, $config, &$unfiltered, &$landed): int {
+        $rowsFor = function (array $query) use ($client, $path, $config, &$unfiltered, &$landed, &$last): int {
             $res = $client->get($path, $query + ['action' => 'search', 'page' => 1, 'limit' => self::PAGE_SIZE]);
 
             if (! $res->successful()) {
@@ -618,6 +649,8 @@ class ScrapingDmsClient implements DmsVendorClient
                 $unfiltered = $res->body();
                 $landed = $this->landedAt($res);
             }
+
+            $last = $res->body();
 
             return $this->parseTable($res->body(), $config)['rowCount'] ?? 0;
         };
@@ -644,8 +677,17 @@ class ScrapingDmsClient implements DmsVendorClient
         $vendor = $config->scopingVendor();
         $full = $this->packageQuery($config, $vendor, $from, $to, self::STATUS_DELIVERED_BUCKET);
 
+        /*
+         * The fetch's own query returns rows and the fetch kept none of them.
+         *
+         * This branch used to return null — "nothing to explain" — which was
+         * wrong twice over: there is plainly something to explain, and saying
+         * nothing left the connection test reporting a bare "0 packages" with
+         * no way to tell an empty report from a parse that dropped everything.
+         * The rows are right here; where they were lost is answerable.
+         */
         if ($rowsFor($full) > 0) {
-            return null; // the fetch's own query works; nothing to explain here
+            return $this->describeLostRows((string) $last, $config);
         }
 
         foreach (['vendor', 'package_status', 'payment_status', 'match_with'] as $filter) {
@@ -672,6 +714,61 @@ class ScrapingDmsClient implements DmsVendorClient
         return 'The report has rows and the fetch finds none, and no single filter explains it — '
             .'removing each of vendor, package_status, payment_status and match_with in turn still '
             .'returns nothing. The search form is worth reading directly.';
+    }
+
+    /**
+     * Rows arrived and none survived. Say which step ate them.
+     *
+     * Three things stand between a table row and a package: the row has to be
+     * long enough to be a row at all, it has to yield a package number, and its
+     * status has to be one the search asked for. Each drops rows silently and
+     * on purpose, and any of them dropping every row looks identical from the
+     * outside — a report that came back empty.
+     */
+    private function describeLostRows(string $html, DmsSyncConfig $config): string
+    {
+        $parsed = $this->parseTable($html, $config);
+
+        if ($parsed === null) {
+            return 'The query the sync sends returns rows, but no table could be read out of the '
+                .'response it came back in.';
+        }
+
+        $rows = $parsed['rowCount'];
+        $records = $parsed['records'];
+
+        if ($records === []) {
+            $headers = array_values(array_filter($parsed['headers']));
+
+            return "The query the sync sends returns {$rows} row(s), and none of them could be read "
+                .'as a package — no row held a package number where one was expected. The columns '
+                .'found were: '.($headers === [] ? '(no header row)' : implode(' | ', array_slice($headers, 0, 16)))
+                .'.';
+        }
+
+        $seen = [];
+        foreach ($records as $record) {
+            $status = trim(explode('#', (string) $record->status)[0]);
+            $seen[$status !== '' ? $status : '(blank)'] = true;
+        }
+
+        $kept = array_filter(
+            $records,
+            fn (DmsPackageRecord $r) => $this->wanted($r, self::STATUS_DELIVERED_BUCKET)
+                || $this->wanted($r, self::STATUS_PENDING_BUCKET)
+                || $this->wanted($r, self::STATUS_OUTCOME_BUCKET),
+        );
+
+        if ($kept === []) {
+            return "The query the sync sends returns {$rows} row(s) and every one was read, but "
+                .'none carries a status this sync collects. The statuses that came back were: '
+                .implode(', ', array_keys($seen)).'. Delivered COD and the parcels still moving are '
+                .'what it books; everything else — cancelled, returned, invoiced — is neither.';
+        }
+
+        return "The query the sync sends returns {$rows} row(s), ".count($kept).' of which carry a '
+            .'status this sync collects ('.implode(', ', array_keys($seen)).'), and yet the fetch '
+            .'kept none. That is a contradiction worth reporting rather than explaining away.';
     }
 
     /**

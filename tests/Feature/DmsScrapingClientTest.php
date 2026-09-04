@@ -638,6 +638,50 @@ class DmsScrapingClientTest extends TestCase
     }
 
     /**
+     * One search finding nothing it wants is ordinary. All of them finding
+     * nothing, out of rows that were read and understood, is a vocabulary
+     * mismatch — and reporting it as an empty report reads as a quiet day.
+     */
+    public function test_rows_that_are_all_statuses_we_do_not_collect_are_reported(): void
+    {
+        $page = $this->deliveriesPage([
+            ['Chabahil', 'PKG-1', 'AMORELLE', '1,000', '2026/07/27', 'Ram', 'Cancelled'],
+            ['Chabahil', 'PKG-2', 'AMORELLE', '2,000', '2026/07/27', 'Ram', 'Return Complete'],
+        ]);
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => Http::response($page, 200),
+        ]);
+
+        try {
+            app(ScrapingDmsClient::class)->fetchPackages($this->config, '2026-07-01', '2026-07-31');
+            $this->fail('Expected a report of nothing collectable to raise.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('none carries a status this sync collects', $e->getMessage());
+            // Named, so the mismatch is visible rather than inferred.
+            $this->assertStringContainsString('Cancelled', $e->getMessage());
+            $this->assertStringContainsString('Return Complete', $e->getMessage());
+        }
+    }
+
+    /** A genuinely empty report is still a quiet day, and stays quiet. */
+    public function test_no_rows_at_all_still_raises_nothing(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => Http::response($this->deliveriesPage([]), 200),
+        ]);
+
+        $this->assertSame(
+            [],
+            app(ScrapingDmsClient::class)->fetchPackages($this->config, '2026-07-01', '2026-07-31'),
+        );
+    }
+
+    /**
      * The panel filters by vendor id, so a vendor-side connection is scoped at
      * the source rather than by discarding other people's rows afterwards —
      * which drops everything whenever the courier spells the name differently.
