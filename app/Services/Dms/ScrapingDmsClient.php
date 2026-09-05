@@ -46,7 +46,15 @@ use RuntimeException;
 class ScrapingDmsClient implements DmsVendorClient
 {
     /** Deliveries page rows per request. */
-    private const PAGE_SIZE = 200;
+    /**
+     * Rows per request.
+     *
+     * The panel's own `limit` select offers 20 to 100 and stops there. Asking
+     * for 200 was reading a number off nothing: a request that comes back full
+     * never satisfies "fewer rows than we asked for", so the loop pages on past
+     * the end of the results every time the report is busy.
+     */
+    private const PAGE_SIZE = 100;
 
     /** Hard stop so a pagination bug can't loop forever. */
     private const MAX_PAGES = 50;
@@ -254,6 +262,7 @@ class ScrapingDmsClient implements DmsVendorClient
         $scopedAtSource = $vendor !== null && ctype_digit((string) $vendor->dms_vendor_ref);
 
         $dropped = [];
+        $rowsSeen = 0;
 
         $records = array_merge(
             /*
@@ -273,6 +282,7 @@ class ScrapingDmsClient implements DmsVendorClient
                 $from === $to ? $to : null,
                 self::STATUS_DELIVERED_BUCKET,
                 $dropped,
+                $rowsSeen,
             ),
 
             // Still moving, dated by when it was created — it has no delivery
@@ -285,6 +295,7 @@ class ScrapingDmsClient implements DmsVendorClient
                 null,
                 self::STATUS_PENDING_BUCKET,
                 $dropped,
+                $rowsSeen,
             ),
 
             // The same question again for the other family, because asking for
@@ -297,6 +308,7 @@ class ScrapingDmsClient implements DmsVendorClient
                 null,
                 self::STATUS_OUTCOME_BUCKET,
                 $dropped,
+                $rowsSeen,
             ),
         );
 
@@ -311,13 +323,17 @@ class ScrapingDmsClient implements DmsVendorClient
          * an empty report that reads as a quiet day. The same silence #242 took
          * out of the parse, one step further down.
          */
-        if ($records === [] && $dropped !== []) {
+        if ($records === [] && $rowsSeen > 0) {
             throw new RuntimeException(
-                'The report returned rows and every one was read, but none carries a status this '
-                    .'sync collects. It looks for delivered COD and for parcels still moving; the '
-                    .'panel returned '.implode(', ', array_keys($dropped)).'. Either these parcels '
-                    .'are all cancelled, returned or invoiced, or this panel words its statuses '
-                    .'differently than the sync expects.'
+                'The report returned '.$rowsSeen.' row(s) and the fetch kept none of them. '
+                    .($dropped !== []
+                        ? 'Every one was read and thrown away on its status; the panel returned '
+                            .implode(', ', array_keys($dropped)).'. It looks for delivered COD and '
+                            .'for parcels still moving, so either these are all cancelled, returned '
+                            .'or invoiced, or this panel words its statuses differently.'
+                        : 'None of them were read as a package at all, and none were dropped on '
+                            .'their status either — so the rows were seen and understood by neither '
+                            .'step. That is this code\'s fault, not the panel\'s.')
             );
         }
 
@@ -416,6 +432,7 @@ class ScrapingDmsClient implements DmsVendorClient
         ?string $deliveredOn = null,
         ?string $bucket = null,
         array &$dropped = [],
+        int &$rowsSeen = 0,
     ): array {
         $records = [];
 
@@ -442,6 +459,8 @@ class ScrapingDmsClient implements DmsVendorClient
                     'Could not find the packages table in the DMS response — the page layout may have changed.'
                 );
             }
+
+            $rowsSeen += $parsed['rowCount'];
 
             /*
              | The other half of the bounce check above, for a panel whose login
