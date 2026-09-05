@@ -248,7 +248,7 @@ class ScrapingDmsClient implements DmsVendorClient
         // available, which under vendor_key may be a vendor's own even when
         // this call is not about that vendor — see credentialFallback.
         $client = $this->login($config, $base, $vendor ?? $this->credentialFallback($config));
-        $path = $base.$this->path($config->dms_packages_path, self::DEFAULT_PACKAGES_PATH);
+        $path = $base.$this->packagesPath($config);
 
         /*
          * Two questions, not one.
@@ -408,6 +408,36 @@ class ScrapingDmsClient implements DmsVendorClient
         }
 
         return $records;
+    }
+
+    /**
+     * Where the package searches go.
+     *
+     * A configured path wins, except when it points at the Deliveries report.
+     * The two are not interchangeable: everything this sends —
+     * `payment_status`, `package_status[]`, `match_with`, `vendor` — is All
+     * Packages' search form, and Deliveries neither offers those filters nor
+     * lays its columns out the same way.
+     *
+     * Aimed at Deliveries the query still returns rows, which is what made it
+     * so hard to see: the filters are ignored, the header row does not carry
+     * the names the column resolver looks for, and it falls back to fixed
+     * positions belonging to a different table. The result was 48 packages
+     * whose "vendor" read `ganesh mandir`, `dhapakhel`, `british embassy` —
+     * the customer address column, matched against a shop name, matching
+     * nothing.
+     *
+     * 2026_09_04_000001 cleared this column once. Saving the settings form
+     * afterwards writes back whatever it was showing, so the old value returns
+     * unless the code declines it too.
+     */
+    private function packagesPath(DmsSyncConfig $config): string
+    {
+        $configured = $this->path($config->dms_packages_path, self::DEFAULT_PACKAGES_PATH);
+
+        return rtrim($configured, '/') === self::DEFAULT_FETCH_PATH
+            ? self::DEFAULT_PACKAGES_PATH
+            : $configured;
     }
 
     /**
@@ -699,7 +729,7 @@ class ScrapingDmsClient implements DmsVendorClient
     {
         $base = rtrim((string) $config->dms_base_url, '/');
         $client = $this->login($config, $base, $this->credentialFallback($config));
-        $res = $client->get($base.$this->path($config->dms_packages_path, self::DEFAULT_PACKAGES_PATH));
+        $res = $client->get($base.$this->packagesPath($config));
 
         if (! $res->successful()) {
             return [];
@@ -794,7 +824,7 @@ class ScrapingDmsClient implements DmsVendorClient
     ): ?string {
         $base = rtrim((string) $config->dms_base_url, '/');
         $client = $this->login($config, $base, $this->credentialFallback($config));
-        $path = $base.$this->path($config->dms_packages_path, self::DEFAULT_PACKAGES_PATH);
+        $path = $base.$this->packagesPath($config);
 
         $unfiltered = null;
         $landed = null;
