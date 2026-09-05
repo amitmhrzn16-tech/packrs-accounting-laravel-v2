@@ -228,6 +228,9 @@ class ScrapingDmsClient implements DmsVendorClient
      */
     public array $lastSearches = [];
 
+    /** The vendor ids this session's panel offers; null until looked up. */
+    private ?array $knownVendorIds = null;
+
     public function fetchPackages(
         DmsSyncConfig $config,
         string $from,
@@ -272,11 +275,28 @@ class ScrapingDmsClient implements DmsVendorClient
          * whatever else it may be, and the fetch is scoped by name afterwards
          * instead of being emptied at the source.
          */
-        $scopedAtSource = $vendor !== null && ctype_digit((string) $vendor->dms_vendor_ref);
+        /*
+         * And only an id this session's panel actually offers.
+         *
+         * The ids come from the vendor dropdown, and that dropdown is not the
+         * same for everyone: signed in as the courier's admin it lists 762
+         * shops, signed in as a shop's own login it lists 48. An id read from
+         * one list and sent in the other's session matches no vendor, and the
+         * panel answers "No Package Found" — nought rows, no error, exactly the
+         * empty report that a connection with no traffic would produce.
+         *
+         * A shop's own login is already scoped to its own parcels by the panel,
+         * so dropping the filter costs nothing there: the rows that come back
+         * are the same rows, and ownVendorNames() still checks them.
+         */
+        $scopedAtSource = $vendor !== null
+            && ctype_digit((string) $vendor->dms_vendor_ref)
+            && $this->panelKnowsVendor($client, $path, (string) $vendor->dms_vendor_ref);
 
         $dropped = [];
         $rowsSeen = 0;
         $this->lastSearches = [];
+        $this->knownVendorIds = null;
 
         $records = array_merge(
             /*
@@ -362,6 +382,58 @@ class ScrapingDmsClient implements DmsVendorClient
         }
 
         return $records;
+    }
+
+    /**
+     * Whether this session's vendor filter would recognise that id.
+     *
+     * Read from the same select the ids were discovered from, in the session
+     * doing the fetching — which is the whole point: the question is not "is
+     * this a real vendor" but "is this a vendor *this login* can name".
+     *
+     * A page that cannot be read is not evidence either way, so the id is
+     * trusted and sent. Refusing to scope on a failed lookup would silently
+     * widen the fetch, which is the worse mistake of the two.
+     */
+    private function panelKnowsVendor(PendingRequest $client, string $path, string $ref): bool
+    {
+        if ($this->knownVendorIds === null) {
+            $res = $client->get($path);
+
+            $this->knownVendorIds = $res->successful()
+                ? $this->vendorOptionIds($res->body())
+                : [];
+        }
+
+        return $this->knownVendorIds === [] || in_array($ref, $this->knownVendorIds, true);
+    }
+
+    /**
+     * The values of the vendor select, if the page has one.
+     *
+     * @return list<string>
+     */
+    private function vendorOptionIds(string $html): array
+    {
+        $prev = libxml_use_internal_errors(true);
+        $doc = new \DOMDocument;
+        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+
+        if (! $loaded) {
+            return [];
+        }
+
+        $ids = [];
+        foreach ((new \DOMXPath($doc))->query('//select[@name="vendor"]/option') as $option) {
+            $value = trim($option->getAttribute('value'));
+            if (ctype_digit($value)) {
+                $ids[] = $value;
+            }
+        }
+
+        return $ids;
     }
 
     /**
