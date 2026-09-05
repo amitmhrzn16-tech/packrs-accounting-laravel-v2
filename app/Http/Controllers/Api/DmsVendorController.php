@@ -484,6 +484,24 @@ class DmsVendorController extends Controller
             ? $this->diagnoseEmptyReport($client, $config, $from, $date, $account)
             : null;
 
+        /*
+         * Fold the trace into the sentence, not only the payload.
+         *
+         * The per-search detail added in #255 renders in a panel the installed
+         * Android app does not have — it carries its own frontend build and does
+         * not pick up a web deploy. Three rounds of asking for that block have
+         * come back without it, which is a fair sign it is not on the screen
+         * being read. `warning` is a plain string every build already shows.
+         */
+        if ($emptyReport !== null && $client instanceof ScrapingDmsClient && $client->lastSearches !== []) {
+            $emptyReport .= ' | What the fetch asked: '.collect($client->lastSearches)
+                ->map(fn (array $s) => $s['bucket'].' → '.$s['rows'].' row(s), '.$s['kept'].' kept ['
+                    .collect($s['query'])
+                        ->map(fn ($v, $k) => $k.'='.(is_array($v) ? implode(',', $v) : $v))
+                        ->implode(' ').']')
+                ->implode(' ; ');
+        }
+
         return response()->json([
             'ok' => true,
             'date' => $date,
