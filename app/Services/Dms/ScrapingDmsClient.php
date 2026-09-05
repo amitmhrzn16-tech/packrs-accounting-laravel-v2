@@ -371,17 +371,61 @@ class ScrapingDmsClient implements DmsVendorClient
             );
         }
 
-        // Only when the panel could not do it for us: filtering by name after
-        // the fact drops everything whenever the courier spells the vendor
-        // differently than we do, so it is a fallback and not a belt-and-braces.
+        /*
+         * Only when the panel could not do it for us.
+         *
+         * And loudly when it takes everything. The comment that stood here
+         * said, correctly, that filtering by name after the fact "drops
+         * everything whenever the courier spells the vendor differently than we
+         * do" — and then dropped it in silence, which turned 48 packages that
+         * had been fetched, parsed and status-checked into "there were simply
+         * no packages in the last 30 days".
+         *
+         * Every other step that can empty the result now says so. This was the
+         * last one that could not, and being last is why the report kept
+         * surviving each fix and arriving unchanged.
+         */
         if ($vendor && ! $scopedAtSource) {
+            $before = count($records);
+            $records0 = $records;
+
             $records = array_values(array_filter(
                 $records,
                 fn (DmsPackageRecord $r) => VendorName::same($r->vendorName, $vendor->vendor_name),
             ));
+
+            if ($records === [] && $before > 0) {
+                throw new RuntimeException(
+                    'The panel returned '.$before.' package(s) and none of them are "'
+                        .$vendor->vendor_name.'". This login could not be scoped to that vendor at '
+                        .'the source — the panel\'s vendor filter did not recognise the id we hold '
+                        .'for it — so the rows were matched by name instead, and the names it sent '
+                        .'were: '.$this->vendorNamesIn($records0 ?? []).'. Either this connection is '
+                        .'pointed at a login that cannot see that shop, or the shop is named '
+                        .'differently on the DMS than it is here.'
+                );
+            }
         }
 
         return $records;
+    }
+
+    /**
+     * The distinct vendor names in a set of rows, for saying who did come back.
+     *
+     * @param  DmsPackageRecord[]  $records
+     */
+    private function vendorNamesIn(array $records): string
+    {
+        $names = collect($records)
+            ->map(fn (DmsPackageRecord $r) => trim((string) $r->vendorName))
+            ->filter()
+            ->unique()
+            ->values();
+
+        return $names->isEmpty()
+            ? '(none named)'
+            : $names->take(12)->implode(', ').($names->count() > 12 ? ', …' : '');
     }
 
     /**
