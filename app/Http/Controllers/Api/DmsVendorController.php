@@ -34,10 +34,11 @@ class DmsVendorController extends Controller
      * How far back the connection test looks.
      *
      * A single day answers "were there deliveries on this exact date", which is
-     * not the question the button is asked. Sixty days is long enough that any
-     * connection carrying real traffic returns something.
+     * not the question the button is asked. A month is long enough that any
+     * connection carrying real traffic returns something, and short enough that
+     * the panel answers it quickly.
      */
-    private const TEST_LOOKBACK_DAYS = 60;
+    private const TEST_LOOKBACK_DAYS = 30;
 
     /**
      * Packages, newest delivery first, filtered by the usual things an operator
@@ -350,6 +351,10 @@ class DmsVendorController extends Controller
         $validated = $request->validate([
             'date' => ['nullable', 'date_format:Y-m-d'],
             'days' => ['nullable', 'integer', 'between:1,365'],
+            // Test one shop rather than whatever the connection resolves to.
+            // Which vendor is being asked for has been the open question for
+            // several rounds; naming it settles it instead of inferring it.
+            'vendor_account_id' => ['nullable', 'uuid'],
         ]);
 
         /*
@@ -379,12 +384,19 @@ class DmsVendorController extends Controller
 
             // Under a per-vendor auth mode the fetch needs a vendor; use the
             // first configured account so the test exercises the real path.
-            $account = $config->fetchesPerVendor()
+            // Whoever was named, else whoever the connection resolves to.
+            $chosen = filled($validated['vendor_account_id'] ?? null)
+                ? DmsVendorAccount::where('config_id', $config->id)
+                    ->whereKey($validated['vendor_account_id'])
+                    ->first()
+                : null;
+
+            $account = $chosen ?? ($config->fetchesPerVendor()
                 ? DmsVendorAccount::where('config_id', $config->id)->where('is_active', true)->first()
                 // A shop under `master` still knows which vendor it is, and the
                 // panel filters by that id — so the test exercises the same
                 // scoped fetch the sync will run, not a broader one.
-                : $config->scopingVendor();
+                : $config->scopingVendor());
 
             if ($config->fetchesPerVendor() && ! $account) {
                 return response()->json([
@@ -478,6 +490,16 @@ class DmsVendorController extends Controller
             // The window actually searched, so "0 packages" is readable.
             'from_date' => $from,
             'days' => $days,
+            // Which vendor the fetch was actually scoped to, if any.
+            'vendor_scope' => $account?->only(['id', 'vendor_name', 'dms_vendor_ref']),
+            /*
+             * What each search asked and what came back.
+             *
+             * The probe kept reporting rows for a query while the fetch
+             * reported none for what should have been the same query, and
+             * nobody could see the two side by side. Now they are.
+             */
+            'searches' => $client instanceof ScrapingDmsClient ? $client->lastSearches : [],
             'provider' => $config->provider(),
             'extra_checks' => $extra,
             'auth_mode' => $config->authMode(),
