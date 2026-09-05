@@ -166,6 +166,49 @@ class DmsPathDefaultsTest extends TestCase
         $this->assertSame('/api/deliveries', $config->fetchPath());
     }
 
+    // ── The packages report ─────────────────────────────────────────────────
+
+    /**
+     * `packagesPath()` fell back to the deliveries path, from when the two were
+     * the same report. They are not: All Packages carries the filters the sync
+     * sends and the parcels still in flight, Deliveries carries neither.
+     *
+     * The fallback outlived its reason and became a lie the diagnostics
+     * repeated — with the column empty it still answered
+     * `/dmsadmin/package/deliveries`, so the connection test named a path
+     * nobody had set while the fetch read somewhere else.
+     */
+    public function test_an_unset_packages_path_names_all_packages(): void
+    {
+        $this->assertSame('/dmsadmin/package', $this->config()->packagesPath());
+    }
+
+    /** A stored deliveries path cannot answer the query, so it is not named. */
+    public function test_a_packages_path_aimed_at_deliveries_is_declined(): void
+    {
+        $config = $this->config(['dms_packages_path' => '/dmsadmin/package/deliveries']);
+
+        $this->assertSame('/dmsadmin/package', $config->packagesPath());
+    }
+
+    public function test_a_deliberately_chosen_packages_path_is_kept(): void
+    {
+        $config = $this->config(['dms_packages_path' => '/dmsadmin/parcels']);
+
+        $this->assertSame('/dmsadmin/parcels', $config->packagesPath());
+    }
+
+    /** A JSON connection keeps the old fallback; its provider fills it in. */
+    public function test_a_json_connection_still_falls_back_to_its_fetch_path(): void
+    {
+        $config = $this->config([
+            'driver' => DmsSyncConfig::DRIVER_API,
+            'dms_base_url' => 'https://tms.example.test/api/v1',
+        ]);
+
+        $this->assertSame('/api/deliveries', $config->packagesPath());
+    }
+
     // ── The vendor list ─────────────────────────────────────────────────────
 
     /**
