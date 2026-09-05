@@ -270,7 +270,10 @@ class DmsSyncConfig extends Model
             return null;
         }
 
+        // Active only, and for the same reason scopingVendor() is: a mapping
+        // switched off is not a claim on anybody's parcels.
         $names = $this->vendorAccounts()
+            ->where('is_active', true)
             ->get(['vendor_name', 'cashout_vendor_name'])
             ->flatMap(fn ($a) => [$a->vendor_name, $a->cashout_vendor_name])
             ->filter(fn ($n) => filled($n))

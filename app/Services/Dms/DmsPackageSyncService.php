@@ -669,6 +669,8 @@ class DmsPackageSyncService
      * don't have yet. Existing rows keep their mapping and commission rate —
      * only the name is refreshed, since that is the DMS's to own.
      *
+     * A shop gets one row: its own. See {@see onlyThisShop}.
+     *
      * @return array{created: int, updated: int}
      */
     public function discoverVendors(DmsSyncConfig $config): array
@@ -676,17 +678,40 @@ class DmsPackageSyncService
         $created = 0;
         $updated = 0;
 
-        DB::transaction(function () use ($config, &$created, &$updated) {
-            foreach ($this->client->fetchVendors($config) as $vendor) {
-                $account = DmsVendorAccount::firstOrNew([
-                    'config_id' => $config->id,
-                    'dms_vendor_ref' => $vendor->ref,
-                ]);
+        $vendors = $this->client->fetchVendors($config);
 
-                $account->exists ? $updated++ : $created++;
+        if ($config->isVendorSide()) {
+            $vendors = $this->onlyThisShop($config, $vendors);
+        }
+
+        DB::transaction(function () use ($config, $vendors, &$created, &$updated) {
+            $existing = DmsVendorAccount::where('config_id', $config->id)->get();
+
+            foreach ($vendors as $vendor) {
+                /*
+                 * Matched on the name as well as the reference, because the
+                 * reference changed under us. Discovery used to store the
+                 * vendor's name in `dms_vendor_ref`, having nothing better;
+                 * it stores the panel's numeric id now. Keyed on the reference
+                 * alone, every vendor already known would be created a second
+                 * time — the same shop twice, once with a name for an id.
+                 */
+                $account = $existing->first(fn (DmsVendorAccount $a) => $a->dms_vendor_ref === $vendor->ref)
+                    ?? $existing->first(fn (DmsVendorAccount $a) => VendorName::same($a->vendor_name, $vendor->name)
+                        || VendorName::same($a->cashout_vendor_name, $vendor->name));
+
+                if ($account === null) {
+                    $account = new DmsVendorAccount(['config_id' => $config->id]);
+                    $existing->push($account);
+                    $created++;
+                } else {
+                    $updated++;
+                }
 
                 $account->fill([
                     'company_id' => $config->company_id,
+                    'config_id' => $config->id,
+                    'dms_vendor_ref' => $vendor->ref,
                     'vendor_name' => $vendor->name,
                 ]);
 
@@ -699,6 +724,47 @@ class DmsPackageSyncService
         });
 
         return ['created' => $created, 'updated' => $updated];
+    }
+
+    /**
+     * The one entry in the courier's vendor list that is this shop.
+     *
+     * A vendor-side connection is one vendor — itself. The list it is reading
+     * is the courier's, and every other name on it is a competitor's. Importing
+     * all of them was doing two kinds of damage at once.
+     *
+     * It broke scoping: `scopingVendor()` wants a single identity to hand the
+     * panel's `vendor=` filter, and 43 accounts is no identity at all, so the
+     * fetch fell back to asking for every vendor's parcels — which is exactly
+     * what "it can see 62 packages belonging to other vendors" was reporting.
+     *
+     * And it would have broken the books: `ownVendorNames()` reads those rows
+     * to decide which parcels are this company's, so a shop holding 43 vendor
+     * accounts would book 43 vendors' COD as its own receivable.
+     *
+     * Matched against what we already call ourselves, and against the company's
+     * own name. No match means the shop is not in the list under any name we
+     * know, and inventing one would attach a competitor's parcels to these
+     * books — so nothing is imported and the operator maps it by hand.
+     *
+     * @param  DmsVendorRecord[]  $vendors
+     * @return DmsVendorRecord[]
+     */
+    private function onlyThisShop(DmsSyncConfig $config, array $vendors): array
+    {
+        $names = DmsVendorAccount::where('config_id', $config->id)
+            ->get(['vendor_name', 'cashout_vendor_name'])
+            ->flatMap(fn (DmsVendorAccount $a) => [$a->vendor_name, $a->cashout_vendor_name])
+            ->push($config->company?->name)
+            ->filter(fn ($n) => filled($n))
+            ->map(fn ($n) => VendorName::key($n))
+            ->unique()
+            ->all();
+
+        return array_values(array_filter(
+            $vendors,
+            fn (DmsVendorRecord $v) => in_array(VendorName::key($v->name), $names, true),
+        ));
     }
 
     /** @see VendorName — the courier writes its branch into the name. */

@@ -961,6 +961,173 @@ class DmsVendorPackageSyncTest extends TestCase
         );
     }
 
+    // ── Discovery on a shop's connection ────────────────────────────────────
+
+    /**
+     * A shop is one vendor — itself. The list it reads is the courier's, and
+     * every other name on it is a competitor's.
+     *
+     * Importing all of them broke scoping (43 accounts is no single identity,
+     * so the fetch asked for every vendor's parcels) and would have broken the
+     * books (`ownVendorNames()` reads those rows, so the shop would book 43
+     * vendors' COD as its own receivable).
+     */
+    public function test_a_shop_discovers_only_itself(): void
+    {
+        $this->config->forceFill(['perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR])->save();
+
+        DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'AMORELLE',   // the old name-as-reference
+            'vendor_name' => 'AMORELLE',
+            'is_active' => true,
+        ]);
+
+        $this->fakeVendorDms([], [
+            new DmsVendorRecord(ref: '490', name: 'AMORELLE'),
+            new DmsVendorRecord(ref: '808', name: 'beads and bloom'),
+            new DmsVendorRecord(ref: '1247', name: 'Aeligance'),
+        ]);
+
+        app(DmsPackageSyncService::class)->discoverVendors($this->config);
+
+        $accounts = DmsVendorAccount::where('config_id', $this->config->id)->get();
+
+        $this->assertCount(1, $accounts);
+        $this->assertSame('AMORELLE', $accounts[0]->vendor_name);
+        // Matched on the name, so the row it already had is the row updated —
+        // and it now carries the id the panel's filter wants.
+        $this->assertSame('490', $accounts[0]->dms_vendor_ref);
+
+        // And with one identity again, the fetch can be scoped at the source.
+        $this->assertNotNull($this->config->fresh()->scopingVendor());
+    }
+
+    /** A shop the courier does not list under any name we know is left alone. */
+    public function test_a_shop_that_is_not_in_the_list_imports_nothing(): void
+    {
+        $this->config->forceFill(['perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR])->save();
+
+        DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'V-1',
+            'vendor_name' => 'Some Shop',
+            'is_active' => true,
+        ]);
+
+        $this->fakeVendorDms([], [
+            new DmsVendorRecord(ref: '808', name: 'beads and bloom'),
+            new DmsVendorRecord(ref: '1247', name: 'Aeligance'),
+        ]);
+
+        app(DmsPackageSyncService::class)->discoverVendors($this->config);
+
+        $accounts = DmsVendorAccount::where('config_id', $this->config->id)->get();
+
+        // Untouched: attaching a competitor's parcels to these books because
+        // the shop could not be found would be worse than importing nothing.
+        $this->assertCount(1, $accounts);
+        $this->assertSame('V-1', $accounts[0]->dms_vendor_ref);
+    }
+
+    /** The courier keeps every vendor, because every one of them is its business. */
+    public function test_a_courier_discovers_all_of_them(): void
+    {
+        $this->fakeVendorDms([], [
+            new DmsVendorRecord(ref: '490', name: 'AMORELLE'),
+            new DmsVendorRecord(ref: '808', name: 'beads and bloom'),
+        ]);
+
+        app(DmsPackageSyncService::class)->discoverVendors($this->config);
+
+        $this->assertSame(2, DmsVendorAccount::where('config_id', $this->config->id)->count());
+    }
+
+    /**
+     * The reference changed under us: discovery used to store the name, and
+     * stores the panel's id now. Keyed on the reference alone, every vendor
+     * already known would be created a second time.
+     */
+    public function test_a_vendor_already_known_by_name_is_updated_not_duplicated(): void
+    {
+        DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'AMORELLE',
+            'vendor_name' => 'AMORELLE',
+            'commission_rate' => 0.12,
+            'is_active' => true,
+        ]);
+
+        $this->fakeVendorDms([], [new DmsVendorRecord(ref: '490', name: 'AMORELLE')]);
+
+        app(DmsPackageSyncService::class)->discoverVendors($this->config);
+
+        $accounts = DmsVendorAccount::where('config_id', $this->config->id)->get();
+
+        $this->assertCount(1, $accounts);
+        $this->assertSame('490', $accounts[0]->dms_vendor_ref);
+        // The mapping it already carried is the operator's, not the DMS's.
+        $this->assertSame('0.1200', $accounts[0]->commission_rate);
+    }
+
+    /**
+     * The 43 accounts already sitting on a shop's connection in production.
+     * Switched off, not deleted — they may carry a mapping somebody set by
+     * hand, and both scopingVendor() and ownVendorNames() read only the active.
+     */
+    public function test_a_shop_already_holding_every_vendor_is_repaired(): void
+    {
+        $this->config->forceFill(['perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR])->save();
+
+        foreach (['Packrs DMS Co', 'beads and bloom', 'Aeligance'] as $i => $name) {
+            DmsVendorAccount::create([
+                'company_id' => $this->company->id,
+                'config_id' => $this->config->id,
+                'dms_vendor_ref' => (string) (100 + $i),
+                'vendor_name' => $name,
+                'is_active' => true,
+            ]);
+        }
+
+        (require base_path(
+            'database/migrations/2026_09_05_000001_a_shop_holds_one_vendor_account_its_own.php'
+        ))->up();
+
+        $active = DmsVendorAccount::where('config_id', $this->config->id)
+            ->where('is_active', true)->get();
+
+        $this->assertCount(1, $active);
+        $this->assertSame('Packrs DMS Co', $active[0]->vendor_name);
+        // Nothing lost: the others are still there, switched off.
+        $this->assertSame(3, DmsVendorAccount::where('config_id', $this->config->id)->count());
+        // And the connection has one identity again.
+        $this->assertNotNull($this->config->fresh()->scopingVendor());
+    }
+
+    /** A courier keeps all of its vendors active — they are all its business. */
+    public function test_the_repair_leaves_a_courier_alone(): void
+    {
+        foreach (['AMORELLE', 'beads and bloom'] as $i => $name) {
+            DmsVendorAccount::create([
+                'company_id' => $this->company->id,
+                'config_id' => $this->config->id,
+                'dms_vendor_ref' => (string) (200 + $i),
+                'vendor_name' => $name,
+                'is_active' => true,
+            ]);
+        }
+
+        (require base_path(
+            'database/migrations/2026_09_05_000001_a_shop_holds_one_vendor_account_its_own.php'
+        ))->up();
+
+        $this->assertSame(2, DmsVendorAccount::where('config_id', $this->config->id)
+            ->where('is_active', true)->count());
+    }
+
     /** A courier has many vendors and no single identity to scope by. */
     public function test_a_courier_scopes_nothing_at_the_source(): void
     {
