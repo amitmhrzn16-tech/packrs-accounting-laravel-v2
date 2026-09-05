@@ -659,7 +659,7 @@ class DmsScrapingClientTest extends TestCase
             app(ScrapingDmsClient::class)->fetchPackages($this->config, '2026-07-01', '2026-07-31');
             $this->fail('Expected a report of nothing collectable to raise.');
         } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('none carries a status this sync collects', $e->getMessage());
+            $this->assertStringContainsString('thrown away on its status', $e->getMessage());
             // Named, so the mismatch is visible rather than inferred.
             $this->assertStringContainsString('Cancelled', $e->getMessage());
             $this->assertStringContainsString('Return Complete', $e->getMessage());
