@@ -670,8 +670,12 @@ class ScrapingDmsClient implements DmsVendorClient
      * whatever window the panel defaults to, which is a far worse failure than
      * reporting zero.
      */
-    public function diagnoseEmptyReport(DmsSyncConfig $config, string $from, string $to): ?string
-    {
+    public function diagnoseEmptyReport(
+        DmsSyncConfig $config,
+        string $from,
+        string $to,
+        ?DmsVendorAccount $vendor = null,
+    ): ?string {
         $base = rtrim((string) $config->dms_base_url, '/');
         $client = $this->login($config, $base, $this->credentialFallback($config));
         $path = $base.$this->path($config->dms_packages_path, self::DEFAULT_PACKAGES_PATH);
@@ -716,7 +720,17 @@ class ScrapingDmsClient implements DmsVendorClient
          * twice, because the dates were never what was wrong and the loop had
          * nothing else to blame.
          */
-        $vendor = $config->scopingVendor();
+        /*
+         * The vendor the fetch used, not one guessed at again.
+         *
+         * This recomputed `scopingVendor()`, which is only the same account the
+         * fetch used when nothing else chose one — not when a vendor is named
+         * on the test, and not under a per-vendor auth mode. So "the query the
+         * sync sends" was a claim this could not make, and three rounds of
+         * "the probe sees rows and the fetch does not" may be nothing more than
+         * the two of them asking about different shops.
+         */
+        $vendor ??= $config->scopingVendor();
         $full = $this->packageQuery($config, $vendor, $from, $to, self::STATUS_DELIVERED_BUCKET);
 
         /*

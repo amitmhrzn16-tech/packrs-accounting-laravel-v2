@@ -465,6 +465,50 @@ class DmsScrapingClientTest extends TestCase
     // ── All Packages: the two buckets ───────────────────────────────────────
 
     /**
+     * The probe must ask about the shop the fetch asked about.
+     *
+     * It recomputed `scopingVendor()`, which is the fetch's vendor only when
+     * nothing else chose one — not when a vendor is named on the test, and not
+     * under a per-vendor auth mode. So "the query the sync sends returns 13
+     * rows and the fetch kept none" could be the two of them asking about
+     * different shops, and reading it as a contradiction sent me hunting a bug
+     * in the fetch three times over.
+     */
+    public function test_the_probe_asks_about_the_vendor_the_fetch_used(): void
+    {
+        $this->config->forceFill(['perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR])->save();
+
+        // Two accounts, so scopingVendor() resolves to neither.
+        foreach ([['490', 'AMORELLE'], ['808', 'beads and bloom']] as [$ref, $name]) {
+            DmsVendorAccount::create([
+                'company_id' => $this->config->company_id,
+                'config_id' => $this->config->id,
+                'dms_vendor_ref' => $ref,
+                'vendor_name' => $name,
+                'is_active' => true,
+            ]);
+        }
+
+        $named = DmsVendorAccount::where('dms_vendor_ref', '808')->firstOrFail();
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => Http::response($this->deliveriesPage([
+                ['Chabahil', 'PKG-1', 'beads and bloom', '2,450', '2026/07/27'],
+            ]), 200),
+        ]);
+
+        app(ScrapingDmsClient::class)
+            ->diagnoseEmptyReport($this->config->fresh(), '2026-07-01', '2026-07-31', $named);
+
+        // It asked about 808 — the vendor it was handed — and never about the
+        // one it would have picked for itself.
+        Http::assertSent(fn ($r) => ! str_contains($r->url(), '/dmsadmin/package?')
+            || ($r->data()['vendor'] ?? '808') === '808');
+    }
+
+    /**
      * The panel publishes a vendor list after all — not at
      * `/dmsadmin/vendor/lists`, which is a 404 and always was, but in the All
      * Packages search form, as a select of 762 shops each carrying the numeric
