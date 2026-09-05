@@ -582,6 +582,75 @@ class DmsScrapingClientTest extends TestCase
     }
 
     /**
+     * The last step that could empty the result in silence.
+     *
+     * The trace proved it: 13 delivered, 29 moving, 6 outcome — every row
+     * fetched, parsed and status-checked, 48 kept — and then the name filter
+     * took all 48 and the test reported "there were simply no packages in the
+     * last 30 days". Being the last step is why the report survived every fix
+     * before it and arrived unchanged each time.
+     */
+    public function test_a_name_filter_that_takes_everything_says_so(): void
+    {
+        $account = DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            // Not numeric, so the panel cannot be asked to scope; the rows get
+            // matched by name here instead.
+            'dms_vendor_ref' => 'AMORELLE',
+            'vendor_name' => 'AMORELLE',
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
+                ['Chabahil', 'PKG-1', 'Shoesmandu', '2,450', '2026/07/27'],
+                ['Chabahil', 'PKG-2', 'Girliyapa', '1,000', '2026/07/27'],
+            ])),
+        ]);
+
+        try {
+            app(ScrapingDmsClient::class)
+                ->fetchPackages($this->config, '2026-07-01', '2026-07-31', $account);
+            $this->fail('Expected a name filter that keeps nothing to raise.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('none of them are "AMORELLE"', $e->getMessage());
+            // Names the shops that did come back, so the mismatch is visible.
+            $this->assertStringContainsString('Shoesmandu', $e->getMessage());
+            $this->assertStringContainsString('Girliyapa', $e->getMessage());
+        }
+    }
+
+    /** It keeps quiet when it has something to keep. */
+    public function test_a_name_filter_that_keeps_rows_raises_nothing(): void
+    {
+        $account = DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'AMORELLE',
+            'vendor_name' => 'AMORELLE',
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
+                ['Chabahil', 'PKG-1', 'Shoesmandu', '2,450', '2026/07/27'],
+                ['Chabahil', 'PKG-2', 'AMORELLE', '1,000', '2026/07/27'],
+            ])),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config, '2026-07-01', '2026-07-31', $account);
+
+        $this->assertCount(1, $records);
+        $this->assertSame('PKG-2', $records[0]->packageNumber);
+    }
+
+    /**
      * The panel publishes a vendor list after all — not at
      * `/dmsadmin/vendor/lists`, which is a 404 and always was, but in the All
      * Packages search form, as a select of 762 shops each carrying the numeric
