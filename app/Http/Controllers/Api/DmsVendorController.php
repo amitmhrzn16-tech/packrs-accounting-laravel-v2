@@ -481,7 +481,7 @@ class DmsVendorController extends Controller
          * unfiltered fetch.
          */
         $emptyReport = $packages === [] && $client instanceof ScrapingDmsClient
-            ? $this->diagnoseEmptyReport($client, $config, $from, $date)
+            ? $this->diagnoseEmptyReport($client, $config, $from, $date, $account)
             : null;
 
         return response()->json([
@@ -541,10 +541,10 @@ class DmsVendorController extends Controller
      * a successful test into an error because a diagnostic could not run would
      * be the diagnostic doing harm.
      */
-    private function diagnoseEmptyReport(ScrapingDmsClient $client, DmsSyncConfig $config, string $from, string $date): ?string
+    private function diagnoseEmptyReport(ScrapingDmsClient $client, DmsSyncConfig $config, string $from, string $date, ?DmsVendorAccount $vendor): ?string
     {
         try {
-            return $client->diagnoseEmptyReport($config, $from, $date);
+            return $client->diagnoseEmptyReport($config, $from, $date, $vendor);
         } catch (\Throwable) {
             return null;
         }
