@@ -139,13 +139,41 @@ class DmsSyncConfig extends Model
     }
 
     /**
-     * Package-level endpoint. Falls back to the deliveries path so a config
-     * saved before the vendor API existed still resolves to something real
-     * rather than a 404 against a guessed route.
+     * Package-level endpoint.
+     *
+     * This fell back to the deliveries path, from when the two were the same
+     * report and anything was better than a guessed route. They are not the
+     * same report any more: All Packages carries the filters the sync sends and
+     * the parcels still in flight, Deliveries carries neither.
+     *
+     * The fallback outlived its reason and became a lie the diagnostics
+     * repeated. With the column empty this still answered
+     * `/dmsadmin/package/deliveries`, so the connection test reported a
+     * packages path nobody had set and the fetch was reading somewhere else —
+     * which is a day of chasing the wrong thing.
+     *
+     * A stored deliveries path is declined for the same reason the client
+     * declines it: the query cannot be answered by that report, so naming it
+     * would only describe a request that is not being made.
      */
     public function packagesPath(): string
     {
-        return '/'.ltrim($this->dms_packages_path ?: ltrim($this->fetchPath(), '/'), '/');
+        $panelDefault = '/dmsadmin/package';
+        $deliveries = '/dmsadmin/package/deliveries';
+
+        $configured = $this->dms_packages_path
+            ? '/'.ltrim($this->dms_packages_path, '/')
+            : null;
+
+        if ($configured !== null && rtrim($configured, '/') !== $deliveries) {
+            return $configured;
+        }
+
+        // A JSON connection keeps the old fallback: its provider fills the path
+        // in at save, and there is no second report to confuse it with.
+        return $this->driver === self::DRIVER_API
+            ? '/'.ltrim($this->fetchPath(), '/')
+            : $panelDefault;
     }
 
     /**
