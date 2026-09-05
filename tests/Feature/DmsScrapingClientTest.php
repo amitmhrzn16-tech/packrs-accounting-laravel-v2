@@ -651,6 +651,54 @@ class DmsScrapingClientTest extends TestCase
     }
 
     /**
+     * A packages path left pointing at the Deliveries report.
+     *
+     * The two are not interchangeable — every filter the fetch sends belongs to
+     * All Packages' form — but aimed at Deliveries the query still returns
+     * rows, with the filters ignored and the columns read out of the wrong
+     * positions. That is how 48 packages came back with their "vendor" taken
+     * from the customer address column: ganesh mandir, dhapakhel, chabahil.
+     */
+    public function test_a_packages_path_aimed_at_deliveries_is_declined(): void
+    {
+        $this->config->forceFill(['dms_packages_path' => '/dmsadmin/package/deliveries'])->save();
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
+                ['Chabahil', 'PKG-1', 'AMORELLE', '2,450', '2026/07/27'],
+            ])),
+        ]);
+
+        app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config->fresh(), '2026-07-27', '2026-07-27');
+
+        // All Packages, never the Deliveries report the column stored.
+        Http::assertSent(fn ($r) => ! str_contains($r->url(), 'package_status')
+            || ! str_contains($r->url(), '/package/deliveries'));
+    }
+
+    /** A genuinely custom path is still honoured. */
+    public function test_a_custom_packages_path_is_still_used(): void
+    {
+        $this->config->forceFill(['dms_packages_path' => '/dmsadmin/parcels'])->save();
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/parcels*' => $this->deliveredOnly($this->deliveriesPage([
+                ['Chabahil', 'PKG-1', 'AMORELLE', '2,450', '2026/07/27'],
+            ])),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config->fresh(), '2026-07-27', '2026-07-27');
+
+        $this->assertCount(1, $records);
+    }
+
+    /**
      * The panel publishes a vendor list after all — not at
      * `/dmsadmin/vendor/lists`, which is a 404 and always was, but in the All
      * Packages search form, as a select of 762 shops each carrying the numeric
