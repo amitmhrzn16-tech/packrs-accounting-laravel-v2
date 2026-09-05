@@ -368,6 +368,87 @@ class DmsVendorApiTest extends TestCase
         $this->assertNotNull($res->json('checked.driver'));
     }
 
+    /**
+     * Which vendor and which window the test asked about has been the open
+     * question for several rounds. Naming them settles it rather than leaving
+     * "0 packages" to be interpreted.
+     */
+    public function test_the_test_can_be_pointed_at_one_vendor_and_a_window(): void
+    {
+        $account = DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => '490',
+            'vendor_name' => 'AMORELLE',
+            'is_active' => true,
+        ]);
+
+        $seen = [];
+
+        $this->app->instance(DmsClient::class, new class($seen) implements DmsVendorClient
+        {
+            public function __construct(private array &$seen) {}
+
+            public function fetchDeliveries(DmsSyncConfig $config, string $date): array
+            {
+                return [];
+            }
+
+            public function fetchVendors(DmsSyncConfig $config): array
+            {
+                return [];
+            }
+
+            public function fetchPackages(DmsSyncConfig $config, string $from, string $to, ?DmsVendorAccount $vendor = null): array
+            {
+                $this->seen = ['from' => $from, 'to' => $to, 'vendor' => $vendor?->dms_vendor_ref];
+
+                return [];
+            }
+        });
+
+        $res = $this->postJson($this->url('test-connection'), [
+            'date' => '2026-09-04',
+            'days' => 7,
+            'vendor_account_id' => $account->id,
+        ])->assertOk();
+
+        $this->assertSame('2026-08-29', $seen['from']);
+        $this->assertSame('2026-09-04', $seen['to']);
+        $this->assertSame('490', $seen['vendor']);
+
+        // And the answer says which vendor it was scoped to.
+        $this->assertSame('490', $res->json('vendor_scope.dms_vendor_ref'));
+        $this->assertSame(7, $res->json('days'));
+    }
+
+    /** No window given is a month, not a day. */
+    public function test_the_test_looks_back_a_month_by_default(): void
+    {
+        $this->app->instance(DmsClient::class, new class implements DmsVendorClient
+        {
+            public function fetchDeliveries(DmsSyncConfig $config, string $date): array
+            {
+                return [];
+            }
+
+            public function fetchVendors(DmsSyncConfig $config): array
+            {
+                return [];
+            }
+
+            public function fetchPackages(DmsSyncConfig $config, string $from, string $to, ?DmsVendorAccount $vendor = null): array
+            {
+                return [];
+            }
+        });
+
+        $this->postJson($this->url('test-connection'), ['date' => '2026-09-04'])
+            ->assertOk()
+            ->assertJsonPath('days', 30)
+            ->assertJsonPath('from_date', '2026-08-06');
+    }
+
     public function test_test_connection_writes_nothing(): void
     {
         $this->app->instance(DmsClient::class, new class implements DmsVendorClient

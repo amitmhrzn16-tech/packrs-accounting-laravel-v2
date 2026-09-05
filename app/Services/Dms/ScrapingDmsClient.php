@@ -215,6 +215,19 @@ class ScrapingDmsClient implements DmsVendorClient
      *
      * @return DmsPackageRecord[]
      */
+    /**
+     * What the last fetch asked of the panel, and what came back.
+     *
+     * Deliberately kept on the client and read only by the connection test.
+     * Three rounds have now gone: the probe reports rows for a query, the fetch
+     * reports none for what should be the same query, and nobody can see both
+     * side by side to say where they differ. This is that pair of numbers, and
+     * it costs nothing when nobody asks for it.
+     *
+     * @var list<array{bucket: string, query: array<string, mixed>, rows: int, kept: int}>
+     */
+    public array $lastSearches = [];
+
     public function fetchPackages(
         DmsSyncConfig $config,
         string $from,
@@ -263,6 +276,7 @@ class ScrapingDmsClient implements DmsVendorClient
 
         $dropped = [];
         $rowsSeen = 0;
+        $this->lastSearches = [];
 
         $records = array_merge(
             /*
@@ -435,6 +449,7 @@ class ScrapingDmsClient implements DmsVendorClient
         int &$rowsSeen = 0,
     ): array {
         $records = [];
+        $before = $rowsSeen;
 
         for ($page = 1; $page <= self::MAX_PAGES; $page++) {
             $res = $client->get($path, $query + ['page' => $page, 'limit' => self::PAGE_SIZE]);
@@ -519,6 +534,14 @@ class ScrapingDmsClient implements DmsVendorClient
                 break;
             }
         }
+
+        $this->lastSearches[] = [
+            'bucket' => $bucket ?? 'unfiltered',
+            // The credential is not in here; the query is paths and filters.
+            'query' => $query,
+            'rows' => $rowsSeen - $before,
+            'kept' => count($records),
+        ];
 
         return $records;
     }

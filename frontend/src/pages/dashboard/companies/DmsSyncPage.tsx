@@ -84,6 +84,8 @@ interface DmsTestResult {
   /** The window actually searched — the test looks back, not at one day. */
   from_date?: string;
   days?: number;
+  vendor_scope?: { id: string; vendor_name: string; dms_vendor_ref: string } | null;
+  searches?: { bucket: string; query: Record<string, unknown>; rows: number; kept: number }[];
   /** Null for a courier, which owns every row the login can see. */
   packages_for_this_company?: number | null;
   delivered?: number;
@@ -221,6 +223,30 @@ export default function DmsSyncPage() {
     }
   }
 
+  // Test Connection scope: which shop, over how many days. Both default to
+  // what the connection would do on its own.
+  const [testVendorId, setTestVendorId] = useState<string>('');
+  const [testDays, setTestDays] = useState<number>(30);
+  const [testVendors, setTestVendors] = useState<{ id: string; name: string; ref: string }[]>([]);
+
+  useEffect(() => {
+    if (!companyId) return;
+    api
+      .get(`/companies/${companyId}/dms-sync/vendors`, { params: { per_page: 100 } })
+      .then((res) => {
+        const rows = Array.isArray(res.data) ? res.data : (res.data?.data ?? []);
+        setTestVendors(
+          rows.map((v: any) => ({
+            id: String(v.id),
+            name: String(v.vendor_name ?? ''),
+            ref: String(v.dms_vendor_ref ?? ''),
+          })),
+        );
+      })
+      // No vendors yet is an ordinary state — discovery has not run.
+      .catch(() => setTestVendors([]));
+  }, [companyId]);
+
   /**
    * Dry-run the connection. Writes nothing, so it is safe to press repeatedly
    * while working out the right paths and credentials.
@@ -229,7 +255,12 @@ export default function DmsSyncPage() {
     try {
       setTesting(true);
       setTestResult(null);
-      const res = await api.post(`/companies/${companyId}/dms-sync/test-connection`);
+      const res = await api.post(`/companies/${companyId}/dms-sync/test-connection`, {
+        days: testDays,
+        // Empty means "whoever the connection resolves to", which is what it
+        // did before there was anything to choose.
+        ...(testVendorId ? { vendor_account_id: testVendorId } : {}),
+      });
       setTestResult(res.data);
       toast.success(
         `Connected — ${res.data.packages_found ?? 0} package(s), ${res.data.vendors_found ?? 0} vendor(s)`,
@@ -688,7 +719,46 @@ export default function DmsSyncPage() {
                   </div>
                 </div>
               </div>
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap items-end justify-end gap-2">
+                {/* What to test, so "0 packages" stops being a question about
+                    which vendor and which window it was even asking for. */}
+                <div className="mr-auto flex flex-wrap items-end gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-xs text-muted-foreground" htmlFor="test_vendor">
+                      Test vendor
+                    </Label>
+                    <select
+                      id="test_vendor"
+                      className="h-9 w-56 rounded-md border border-input bg-background px-3 text-sm"
+                      value={testVendorId}
+                      onChange={(e) => setTestVendorId(e.target.value)}
+                    >
+                      <option value="">
+                        {testVendors.length ? 'This connection’s own vendor' : 'No vendors discovered yet'}
+                      </option>
+                      {testVendors.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.name}
+                          {v.ref ? ` (${v.ref})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs text-muted-foreground" htmlFor="test_days">
+                      Days back
+                    </Label>
+                    <Input
+                      id="test_days"
+                      type="number"
+                      min={1}
+                      max={365}
+                      className="w-24"
+                      value={testDays}
+                      onChange={(e) => setTestDays(Math.max(1, Math.min(365, Number(e.target.value) || 1)))}
+                    />
+                  </div>
+                </div>
                 <Button
                   type="button"
                   variant="outline"
@@ -796,6 +866,31 @@ export default function DmsSyncPage() {
 
                   {testResult.warning && (
                     <p className="mt-2 text-amber-600">{testResult.warning}</p>
+                  )}
+
+                  {/* What each search actually asked, and what came back. The
+                      probe and the fetch kept disagreeing about the same query
+                      with no way to see both. */}
+                  {!!testResult.searches?.length && (
+                    <details className="mt-3">
+                      <summary className="cursor-pointer text-xs text-muted-foreground">
+                        What each search asked for
+                      </summary>
+                      <div className="mt-2 space-y-2">
+                        {testResult.searches.map((s, i) => (
+                          <div key={i} className="rounded bg-muted p-2 text-xs">
+                            <div className="font-medium">
+                              {s.bucket} — {s.rows} row(s) read, {s.kept} kept
+                            </div>
+                            <pre className="mt-1 overflow-x-auto">
+                              {Object.entries(s.query)
+                                .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(',') : v}`)
+                                .join('  ')}
+                            </pre>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
                   )}
                 </>
               ) : (
