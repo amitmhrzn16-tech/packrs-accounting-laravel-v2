@@ -509,6 +509,79 @@ class DmsScrapingClientTest extends TestCase
     }
 
     /**
+     * The ids come from the vendor dropdown, and that dropdown differs by who
+     * is asking: 762 shops for the courier's admin, 48 for a shop's own login.
+     * An id read from one list and sent in the other's session names no vendor,
+     * and the panel answers "No Package Found" — nought rows, no error.
+     */
+    public function test_a_vendor_id_this_session_does_not_know_is_not_sent(): void
+    {
+        $account = DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            // Real in the admin's list, absent from this session's.
+            'dms_vendor_ref' => '490',
+            'vendor_name' => 'AMORELLE',
+            'is_active' => true,
+        ]);
+
+        $withOtherVendors = str_replace(
+            '<body>',
+            '<body><select name="vendor"><option value="">Select</option>'
+                .'<option value="11">Someone Else</option></select>',
+            $this->deliveriesPage([['Chabahil', 'PKG-1', 'AMORELLE', '2,450', '2026/07/27']]),
+        );
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => Http::response($withOtherVendors, 200),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config, '2026-07-27', '2026-07-27', $account);
+
+        // Never sent, because naming a vendor this session cannot see empties
+        // the report instead of narrowing it.
+        Http::assertSent(fn ($r) => ! str_contains($r->url(), 'package_status')
+            || ! isset($r->data()['vendor']));
+
+        // The shop's own login is already scoped, so the rows are still hers.
+        $this->assertCount(1, $records);
+    }
+
+    /** An id the session does know is sent, and scopes at the source. */
+    public function test_a_vendor_id_this_session_knows_is_sent(): void
+    {
+        $account = DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => '490',
+            'vendor_name' => 'AMORELLE',
+            'is_active' => true,
+        ]);
+
+        $withAmorelle = str_replace(
+            '<body>',
+            '<body><select name="vendor"><option value="">Select</option>'
+                .'<option value="490">AMORELLE (Chabahil)</option></select>',
+            $this->deliveriesPage([['Chabahil', 'PKG-1', 'AMORELLE', '2,450', '2026/07/27']]),
+        );
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => Http::response($withAmorelle, 200),
+        ]);
+
+        app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config, '2026-07-27', '2026-07-27', $account);
+
+        Http::assertSent(fn ($r) => ! str_contains($r->url(), 'package_status')
+            || ($r->data()['vendor'] ?? null) === '490');
+    }
+
+    /**
      * The panel publishes a vendor list after all — not at
      * `/dmsadmin/vendor/lists`, which is a 404 and always was, but in the All
      * Packages search form, as a select of 762 shops each carrying the numeric
