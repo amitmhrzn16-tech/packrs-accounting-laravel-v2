@@ -295,6 +295,7 @@ class ScrapingDmsClient implements DmsVendorClient
 
         $dropped = [];
         $rowsSeen = 0;
+        $hasVendorColumn = null;
         $this->lastSearches = [];
         $this->knownVendorIds = null;
 
@@ -317,6 +318,7 @@ class ScrapingDmsClient implements DmsVendorClient
                 self::STATUS_DELIVERED_BUCKET,
                 $dropped,
                 $rowsSeen,
+                $hasVendorColumn,
             ),
 
             // Still moving, dated by when it was created — it has no delivery
@@ -330,6 +332,7 @@ class ScrapingDmsClient implements DmsVendorClient
                 self::STATUS_PENDING_BUCKET,
                 $dropped,
                 $rowsSeen,
+                $hasVendorColumn,
             ),
 
             // The same question again for the other family, because asking for
@@ -343,6 +346,7 @@ class ScrapingDmsClient implements DmsVendorClient
                 self::STATUS_OUTCOME_BUCKET,
                 $dropped,
                 $rowsSeen,
+                $hasVendorColumn,
             ),
         );
 
@@ -385,6 +389,21 @@ class ScrapingDmsClient implements DmsVendorClient
          * last one that could not, and being last is why the report kept
          * surviving each fix and arriving unchanged.
          */
+        /*
+         * A report with no vendor column is already one vendor's.
+         *
+         * Nothing on those rows names a shop, so matching them by name rejects
+         * every one. The login is the scope, the connection knows which vendor
+         * it is, and saying so on the row is both true and what everything
+         * downstream — the ledger, ownVendorNames() — needs in order to file it.
+         */
+        if ($vendor && $hasVendorColumn === false) {
+            return array_map(
+                fn (DmsPackageRecord $r) => $r->forVendor($vendor->vendor_name),
+                $records,
+            );
+        }
+
         if ($vendor && ! $scopedAtSource) {
             $before = count($records);
             $records0 = $records;
@@ -593,6 +612,7 @@ class ScrapingDmsClient implements DmsVendorClient
         ?string $bucket = null,
         array &$dropped = [],
         int &$rowsSeen = 0,
+        ?bool &$hasVendorColumn = null,
     ): array {
         $records = [];
         $before = $rowsSeen;
@@ -622,6 +642,7 @@ class ScrapingDmsClient implements DmsVendorClient
             }
 
             $rowsSeen += $parsed['rowCount'];
+            $hasVendorColumn ??= $parsed['hasVendorColumn'];
 
             /*
              | The other half of the bounce check above, for a panel whose login
@@ -1315,6 +1336,9 @@ class ScrapingDmsClient implements DmsVendorClient
         return [
             'records' => $records,
             'rowCount' => $rowCount,
+            // Whether the report named a vendor column at all. When it does
+            // not, the login is scoped to one vendor and every row is theirs.
+            'hasVendorColumn' => isset($cols['vendor']),
             // Carried up so a report that yielded nothing can say what it saw.
             'headers' => $this->headerTexts($xpath, $table),
         ];
@@ -1430,11 +1454,15 @@ class ScrapingDmsClient implements DmsVendorClient
     /** @return array<string, int> */
     private function resolveColumns(\DOMXPath $xpath, \DOMElement $table): array
     {
-        $cols = self::COLUMN_FALLBACK;
-
         $headers = $this->headerTexts($xpath, $table);
 
+        $cols = [];
+
         foreach (self::COLUMN_HINTS as $needle => $field) {
+            if (isset($cols[$field])) {
+                continue;
+            }
+
             foreach ($headers as $i => $text) {
                 if ($text !== '' && str_contains($text, $needle)) {
                     $cols[$field] = $i;
@@ -1443,7 +1471,22 @@ class ScrapingDmsClient implements DmsVendorClient
             }
         }
 
-        return $cols;
+        /*
+         * All or nothing. Never a header row plus a guess for what it omits.
+         *
+         * This started from the fixed positions and let the headers overwrite
+         * what they named — so a column the header did not mention silently
+         * kept a position belonging to a different table. This login's report
+         * has no Vendor Name column, reasonably enough: it is scoped to one
+         * vendor, so every row is that vendor's. Position 4 there is the
+         * customer's address, and 83 of this shop's own parcels came back with
+         * their vendor reading `ganesh mandir`, `dhapakhel`, `chabahil`, and
+         * matched against a shop name, matched nothing.
+         *
+         * A table with no header row at all still gets the positions, because
+         * then there is nothing to contradict them.
+         */
+        return $cols === [] ? self::COLUMN_FALLBACK : $cols;
     }
 
     /** @param array<int, string> $cells */

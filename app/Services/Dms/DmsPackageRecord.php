@@ -65,6 +65,37 @@ class DmsPackageRecord
     }
 
     /**
+     * The same package, attributed to the vendor whose report it came from.
+     *
+     * A report scoped to one vendor has no reason to print a Vendor Name
+     * column, and this panel's does not. The rows are still that vendor's —
+     * the login says so — but nothing on the row says it, so it is said here
+     * rather than left blank for a name filter to reject.
+     */
+    public function forVendor(string $vendorName): self
+    {
+        return new self(
+            packageNumber: $this->packageNumber,
+            vendorName: $vendorName,
+            vendorRef: $this->vendorRef,
+            orderRef: $this->orderRef,
+            customerName: $this->customerName,
+            customerPhone: $this->customerPhone,
+            customerAddress: $this->customerAddress,
+            branch: $this->branch,
+            packageType: $this->packageType,
+            status: $this->status,
+            codAmount: $this->codAmount,
+            deliveryCharge: $this->deliveryCharge,
+            riderName: $this->riderName,
+            riderRef: $this->riderRef,
+            createdDate: $this->createdDate,
+            deliveryDate: $this->deliveryDate,
+            raw: $this->raw,
+        );
+    }
+
+    /**
      * The same package, with the date it was delivered on filled in.
      *
      * All Packages has no delivery-date column, so when a search is scoped to a

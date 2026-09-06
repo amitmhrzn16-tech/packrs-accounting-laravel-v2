@@ -699,6 +699,85 @@ class DmsScrapingClientTest extends TestCase
     }
 
     /**
+     * A report scoped to one vendor has no reason to print a Vendor Name
+     * column, and this panel's does not.
+     *
+     * The resolver started from fixed positions and let headers overwrite only
+     * what they named, so the missing column silently kept position 4 —
+     * the customer's address on that table. Eighty-three of this shop's own
+     * parcels came back with their vendor reading `ganesh mandir`, `dhapakhel`,
+     * `chabahil`, matched against the shop's name, and matched nothing.
+     */
+    public function test_a_report_without_a_vendor_column_is_read_as_this_vendors(): void
+    {
+        $account = DmsVendorAccount::create([
+            'company_id' => $this->config->company_id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => 'AMORELLE',
+            'vendor_name' => 'AMORELLE',
+            'is_active' => true,
+        ]);
+
+        // No Vendor Name column, and no leading checkbox column either — so
+        // position 4 is the customer's address.
+        $page = '<html><body><table><thead><tr>'
+            .'<th>Branch</th><th>Package ID</th><th>Customer Name</th><th>Customer Mobile</th>'
+            .'<th>Customer Address</th><th>Package Amount</th><th>Package Type</th>'
+            .'<th>Created Date</th><th>Status</th>'
+            .'</tr></thead><tbody><tr>'
+            .'<td>Chabahil</td><td>D39GVHEI</td><td>sher magar</td><td>9843585600</td>'
+            .'<td>ganesh mandir</td><td>2,450</td><td>Inside Valley</td><td>2026/09/04</td>'
+            .'<td>Delivered</td>'
+            .'</tr></tbody></table></body></html>';
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($page),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config, '2026-09-04', '2026-09-04', $account);
+
+        $this->assertCount(1, $records);
+        // The shop the login belongs to, never the street it delivered to.
+        $this->assertSame('AMORELLE', $records[0]->vendorName);
+        $this->assertSame('ganesh mandir', $records[0]->customerAddress);
+        $this->assertSame(2450.0, $records[0]->codAmount);
+    }
+
+    /**
+     * Headers and fixed positions are never mixed. A column the header does not
+     * name is unknown, not guessed at from a different table's layout.
+     */
+    public function test_a_column_the_header_does_not_name_is_not_guessed(): void
+    {
+        $page = '<html><body><table><thead><tr>'
+            .'<th>Branch</th><th>Package ID</th><th>Customer Name</th><th>Customer Mobile</th>'
+            .'<th>Customer Address</th><th>Package Amount</th><th>Package Type</th>'
+            .'<th>Created Date</th><th>Status</th>'
+            .'</tr></thead><tbody><tr>'
+            .'<td>Chabahil</td><td>D39GVHEI</td><td>sher magar</td><td>9843585600</td>'
+            .'<td>ganesh mandir</td><td>2,450</td><td>Inside Valley</td><td>2026/09/04</td>'
+            .'<td>Delivered</td>'
+            .'</tr></tbody></table></body></html>';
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($page),
+        ]);
+
+        // No vendor account, so nothing to attribute the rows to.
+        $records = app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config, '2026-09-04', '2026-09-04');
+
+        $this->assertCount(1, $records);
+        // Unknown beats an address wearing a vendor's name.
+        $this->assertSame('Unknown', $records[0]->vendorName);
+    }
+
+    /**
      * The panel publishes a vendor list after all — not at
      * `/dmsadmin/vendor/lists`, which is a 404 and always was, but in the All
      * Packages search form, as a select of 762 shops each carrying the numeric
