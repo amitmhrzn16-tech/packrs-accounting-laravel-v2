@@ -544,9 +544,7 @@ class ScrapingDmsClient implements DmsVendorClient
             return true; // no bucket named: an unfiltered read, nothing to check
         }
 
-        $status = mb_strtolower(trim(explode('#', (string) $record->status)[0]));
-
-        return in_array(trim(preg_replace('/\s+/u', ' ', $status)), $allowed, true);
+        return in_array($record->statusLabel(), $allowed, true);
     }
 
     /**
@@ -679,8 +677,8 @@ class ScrapingDmsClient implements DmsVendorClient
                 // a Delivered parcel among the pending ones is settled money
                 // reported as still in flight.
                 if (! $this->wanted($record, $bucket)) {
-                    $status = trim(explode('#', (string) $record->status)[0]);
-                    $dropped[$status !== '' ? $status : '(blank)'] = true;
+                    $label = $record->statusText();
+                    $dropped[$label !== '' ? $label : '(blank)'] = true;
 
                     continue;
                 }
@@ -971,8 +969,8 @@ class ScrapingDmsClient implements DmsVendorClient
 
         $seen = [];
         foreach ($records as $record) {
-            $status = trim(explode('#', (string) $record->status)[0]);
-            $seen[$status !== '' ? $status : '(blank)'] = true;
+            $label = $record->statusText();
+            $seen[$label !== '' ? $label : '(blank)'] = true;
         }
 
         $kept = array_filter(

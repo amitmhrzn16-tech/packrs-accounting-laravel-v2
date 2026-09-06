@@ -778,6 +778,37 @@ class DmsScrapingClientTest extends TestCase
     }
 
     /**
+     * The panel hangs a reference off some statuses — "Delivered # 24638" —
+     * and pads the cell across lines.
+     *
+     * Three places in the scraper stripped that and isDelivered() did not, so
+     * such a row was kept as a package and then never counted as a delivered
+     * one: the parcel present, its COD absent, and no error anywhere. Which is
+     * a vendor's money owed to them and not on their statement.
+     */
+    public function test_a_reference_hung_off_the_status_does_not_hide_a_delivery(): void
+    {
+        $page = $this->deliveriesPage([
+            ['Chabahil', 'PKG-1', 'AMORELLE', '2,450', '2026/07/27', 'Ram', 'Delivered # 24638'],
+        ]);
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($page),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)
+            ->fetchPackages($this->config, '2026-07-01', '2026-07-31');
+
+        $this->assertCount(1, $records);
+        $this->assertTrue($records[0]->isDelivered(), 'a delivered parcel must count as delivered');
+        $this->assertSame('delivered', $records[0]->statusLabel());
+        // Reported back in the panel's own capitals, not ours.
+        $this->assertSame('Delivered', $records[0]->statusText());
+    }
+
+    /**
      * The panel publishes a vendor list after all — not at
      * `/dmsadmin/vendor/lists`, which is a 404 and always was, but in the All
      * Packages search form, as a select of 762 shops each carrying the numeric
