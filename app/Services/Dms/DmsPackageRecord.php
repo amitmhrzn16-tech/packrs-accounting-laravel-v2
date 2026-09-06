@@ -61,7 +61,36 @@ class DmsPackageRecord
     public function isDelivered(): bool
     {
         return $this->deliveryDate !== null
-            || in_array(mb_strtolower(trim((string) $this->status)), self::DELIVERED_STATUSES, true);
+            || in_array($this->statusLabel(), self::DELIVERED_STATUSES, true);
+    }
+
+    /**
+     * The status as a word, without whatever the panel hangs off it.
+     *
+     * It appends a reference to some of them — "Invoiced # 24638" — and pads
+     * the cell across several lines. Three places in the scraper stripped that
+     * and this did not, so a row reading "Delivered # 24638" was kept as a
+     * package and then never counted as a delivered one: the parcel present,
+     * its COD absent, and no error anywhere.
+     *
+     * One normalisation, so the two answers cannot disagree.
+     */
+    public function statusLabel(): string
+    {
+        return mb_strtolower($this->statusText());
+    }
+
+    /**
+     * The same, in the panel's own capitals — for saying it back to a person.
+     *
+     * Comparing wants one case and reporting wants the other, and a message
+     * that lowercases the panel's wording reads like our word rather than its.
+     */
+    public function statusText(): string
+    {
+        $status = explode('#', (string) $this->status)[0];
+
+        return trim((string) preg_replace('/\s+/u', ' ', $status));
     }
 
     /**
