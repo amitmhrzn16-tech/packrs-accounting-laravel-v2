@@ -1758,14 +1758,34 @@ class VendorPortalTest extends TestCase
 
         // The settlement is visible...
         $this->assertSame(1, CodCashout::where('company_id', $portal->id)->count());
+
         // ...but it is not a second sale. The receivable settling moves nothing
-        // through the P&L, and the ledger here cannot express that, so nothing
-        // is written rather than something wrong. The portal's own sale stays;
-        // only the cashout's own postings are absent.
+        // through the P&L, and the ledger here cannot express that, so no
+        // income is written rather than something wrong.
         $this->assertSame(
             0,
-            Transaction::where('company_id', $portal->id)->where('source', 'courier_cashout')->count(),
+            Transaction::where('company_id', $portal->id)
+                ->where('source', 'courier_cashout')->where('type', 'income')->count(),
         );
+
+        /*
+         * The fee is not part of that, and this asserted it away.
+         *
+         * 25,000 collected against 23,500 paid is 1,500 the courier kept. It is
+         * a delivery cost on any reading, and nobody itemised it — which is the
+         * ordinary shape of these settlements, not an edge case. This branch
+         * only ever posted the declared columns, so a shop keeping its own
+         * sales got no expense at all: its income came from its own records,
+         * its costs never got the courier's bill, and its margin read as if
+         * shipping were free. Which is what the comment beside that guard has
+         * said all along.
+         */
+        $charge = Transaction::where('company_id', $portal->id)
+            ->where('source', 'courier_cashout')->where('type', 'expense')->sole();
+
+        $this->assertEqualsWithDelta(1500, (float) $charge->amount, 0.01);
+
+        // And the portal's own sale is untouched.
         $this->assertSame(1, Transaction::where('company_id', $portal->id)->where('source', 'dms_sync')->count());
     }
 

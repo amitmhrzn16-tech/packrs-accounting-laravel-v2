@@ -134,22 +134,38 @@ class CashoutMirror
         //
         // So the guard stops the SALE being counted twice, which is all it was
         // ever for, and the fee posts either way.
+        $amount = (float) $cashout->total_cod_payment ?: (float) $cashout->cashout_amount;
+
         if ($this->alreadyBooksCodAsSales($company->id)) {
             $this->withdrawTransaction($company->id, $reference);
 
             $config = DmsSyncConfig::where('company_id', $company->id)->first();
-            $declared = $this->chargesOn($cashout);
 
-            if ($declared > 0.01) {
-                $this->postExpense($company, $cashout, $config, $declared, 0.0, $reference, $mode);
+            /*
+             * The same charges the other path posts, by the same arithmetic.
+             *
+             * This read only the declared columns, so a settlement whose fee was
+             * never itemised produced no expense here at all — while the path a
+             * few lines down would have posted the gap between what was
+             * collected and what was paid as an unitemised deduction.
+             *
+             * A shop that keeps its own sales is precisely the shop whose
+             * courier charges appear nowhere else, and 25,000 collected against
+             * 23,500 paid is 1,500 it was charged whether or not anybody typed
+             * it into a commission field. Two readings of one settlement, and
+             * the stricter one applied only to the books least able to spare it.
+             */
+            ['declared' => $declared, 'unitemised' => $unitemised, 'charges' => $charges]
+                = $this->split($cashout, $amount);
+
+            if ($charges > 0.01) {
+                $this->postExpense($company, $cashout, $config, $declared, $unitemised, $reference, $mode);
             } else {
                 $this->withdrawChargeLegs($company->id, $reference);
             }
 
             return null;
         }
-
-        $amount = (float) $cashout->total_cod_payment ?: (float) $cashout->cashout_amount;
 
         if (abs($amount) < 0.01) {
             $this->withdraw($company->id, $reference);
