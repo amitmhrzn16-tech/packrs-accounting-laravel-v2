@@ -82,8 +82,10 @@ class DmsVendorController extends Controller
                     });
             });
 
-        $inTransit = (clone $base)->whereNull('delivery_date');
-        $delivered = (clone $base)->whereNotNull('delivery_date');
+        // Complementary by construction: a parcel is delivered or it is still
+        // carrying its COD, and nothing may fall into both or neither.
+        $inTransit = (clone $base)->stillInFlight();
+        $delivered = (clone $base)->delivered();
         $deliveredTotal = round((float) (clone $delivered)->sum('cod_amount'), 2);
 
         $settled = round((float) CodCashout::where('company_id', $companyId)

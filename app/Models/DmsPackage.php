@@ -67,12 +67,38 @@ class DmsPackage extends Model
 
     /**
      * Delivered packages only — the ones whose COD has actually been collected.
-     * A delivery date is the structural signal; status strings vary between DMS
-     * installs and can't be relied on alone.
+     *
+     * A delivery date is the structural signal and stays the first one. It is
+     * not the only one, because not every report carries the column: the
+     * panel's All Packages says "Delivered" in words and dates the row by
+     * creation, so a fetch over a range has no delivery date to record and
+     * stores none.
+     *
+     * Reading only the date there filed every delivered parcel as still in
+     * flight. On a vendor's COD position that showed as 97 out for delivery,
+     * nought collected, and a courier "holding" minus sixty-two lakh — the
+     * settled total subtracted from a collected total of zero.
+     *
+     * Matched with a wildcard because the panel hangs a reference off it
+     * ("Delivered # 24638"), and anchored at the start so "Delivery Return
+     * Receive" — a parcel that came back and collected nothing — cannot match.
      */
     public function scopeDelivered(Builder $query): Builder
     {
-        return $query->whereNotNull('delivery_date');
+        return $query->where(function (Builder $q) {
+            $q->whereNotNull('delivery_date')
+                ->orWhere('status', 'like', 'delivered%');
+        });
+    }
+
+    /** Everything still carrying uncollected COD: the complement of delivered. */
+    public function scopeStillInFlight(Builder $query): Builder
+    {
+        return $query->whereNull('delivery_date')
+            ->where(function (Builder $q) {
+                $q->whereNull('status')
+                    ->orWhere('status', 'not like', 'delivered%');
+            });
     }
 
     public function scopeForDate(Builder $query, string $date): Builder
