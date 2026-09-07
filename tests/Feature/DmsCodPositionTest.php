@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\CompanyUser;
 use App\Models\Currency;
@@ -90,6 +91,73 @@ class DmsCodPositionTest extends TestCase
             ->getJson("/api/companies/{$this->company->id}/dms-sync/cod-position")
             ->assertOk()
             ->json();
+    }
+
+    private function cashout(string $date, float $amount, string $status = 'completed'): CodCashout
+    {
+        return CodCashout::create([
+            'company_id' => $this->company->id,
+            'vendor_name' => 'AMORELLE',
+            'date' => $date,
+            'collection_amount' => $amount,
+            'cashout_amount' => $amount,
+            'payment_method' => 'bank',
+            'status' => $status,
+            'created_by' => $this->user->id,
+        ]);
+    }
+
+    /**
+     * Both sides of the subtraction must cover the same time.
+     *
+     * It took every completed cashout ever against the parcels this portal
+     * happens to hold, and the parcels are a recent window. Years of
+     * settlements less a month of collections is a large negative, which reads
+     * as the courier owing the shop nothing and the shop owing a fortune.
+     */
+    public function test_settlements_older_than_the_parcels_held_are_not_subtracted(): void
+    {
+        $this->package(['status' => 'Delivered', 'delivery_date' => null,
+            'cod_amount' => 45450, 'created_date' => '2026-09-01']);
+        $this->package(['status' => 'In Transit', 'delivery_date' => null,
+            'cod_amount' => 253490, 'created_date' => '2026-09-01']);
+
+        // Years of history, long before anything this portal holds.
+        $this->cashout('2024-05-01', 6_211_805);
+
+        $position = $this->position();
+
+        $this->assertEqualsWithDelta(0, $position['settled_to_you'], 0.001);
+        // What the courier has taken and not handed over.
+        $this->assertEqualsWithDelta(45450, $position['awaiting_settlement'], 0.001);
+        // And the whole of what is outstanding: on a bike, plus collected.
+        $this->assertEqualsWithDelta(253490 + 45450, $position['still_to_reach_you'], 0.001);
+        $this->assertSame('2026-09-01', $position['since']);
+    }
+
+    /** A settlement inside the window is subtracted, as it should be. */
+    public function test_a_settlement_within_the_window_is_subtracted(): void
+    {
+        $this->package(['status' => 'Delivered', 'delivery_date' => null,
+            'cod_amount' => 45450, 'created_date' => '2026-09-01']);
+
+        $this->cashout('2026-09-03', 20000);
+
+        $position = $this->position();
+
+        $this->assertEqualsWithDelta(20000, $position['settled_to_you'], 0.001);
+        $this->assertEqualsWithDelta(45450 - 20000, $position['awaiting_settlement'], 0.001);
+    }
+
+    /** A draft cashout has settled nothing. */
+    public function test_an_uncompleted_cashout_settles_nothing(): void
+    {
+        $this->package(['status' => 'Delivered', 'delivery_date' => null,
+            'cod_amount' => 45450, 'created_date' => '2026-09-01']);
+
+        $this->cashout('2026-09-03', 20000, 'pending');
+
+        $this->assertEqualsWithDelta(45450, $this->position()['awaiting_settlement'], 0.001);
     }
 
     /**
