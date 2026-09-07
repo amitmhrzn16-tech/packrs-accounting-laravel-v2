@@ -178,6 +178,9 @@ export default function CodCashoutPage() {
     collected: { parcels: number; cod: number };
     settled_to_you: number;
     awaiting_settlement: number;
+    still_to_reach_you?: number;
+    /** The earliest parcel held: every figure here covers that date onward. */
+    since?: string | null;
     last_synced_at: string | null;
   } | null>(null);
 
@@ -888,13 +891,36 @@ export default function CodCashoutPage() {
               <span className="tabular-nums">{formatCurrency(codPosition.collected.cod)}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Already settled to you</span>
+              <span className="text-muted-foreground">
+                Already settled to you
+                {codPosition.since ? ` — since ${codPosition.since}` : ''}
+              </span>
               <span className="tabular-nums">{formatCurrency(codPosition.settled_to_you)}</span>
             </div>
-            <div className="flex items-center justify-between border-t pt-2 font-semibold">
-              <span>Courier is holding</span>
+            <div className="flex items-center justify-between border-t pt-2">
+              <span className="text-muted-foreground">
+                Courier is holding — collected, not yet paid over
+              </span>
               <span className="tabular-nums">{formatCurrency(codPosition.awaiting_settlement)}</span>
             </div>
+            {/* The card's own question. Money on a bike has not reached the
+                shop either, so the outstanding total is both halves. */}
+            <div className="flex items-center justify-between border-t pt-2 font-semibold">
+              <span>Still to reach you</span>
+              <span className="tabular-nums">
+                {formatCurrency(
+                  codPosition.still_to_reach_you
+                    ?? codPosition.in_transit.cod + codPosition.awaiting_settlement,
+                )}
+              </span>
+            </div>
+            {codPosition.since && (
+              // Both halves of that total cover the same period, and saying
+              // which one stops it reading as an all-time figure.
+              <p className="text-xs text-muted-foreground">
+                Counting parcels and settlements from {codPosition.since} onward.
+              </p>
+            )}
             {codPosition.last_synced_at && (
               <p className="pt-1 text-xs text-muted-foreground">
                 From the courier's system, refreshed hourly. Last read{' '}

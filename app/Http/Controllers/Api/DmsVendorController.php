@@ -88,23 +88,55 @@ class DmsVendorController extends Controller
         $delivered = (clone $base)->delivered();
         $deliveredTotal = round((float) (clone $delivered)->sum('cod_amount'), 2);
 
+        /*
+         * Both sides of the subtraction must cover the same time.
+         *
+         * This took every completed cashout ever against the parcels this
+         * portal happens to hold, and the parcels are a recent window — the
+         * sync keeps what it has fetched, the cashouts go back to the
+         * beginning. Sixty-two lakh settled over the years, less a month of
+         * collections, is minus sixty-two lakh, which reads as the courier
+         * owing the shop nothing and the shop owing the courier a fortune.
+         *
+         * So the settled figure is bounded by the earliest parcel held. It
+         * answers the same question over the same period, and `since` says
+         * which period that is rather than leaving it to be assumed.
+         */
+        $since = DmsPackage::where('company_id', $companyId)->min('created_date');
+
         $settled = round((float) CodCashout::where('company_id', $companyId)
             ->where('status', 'completed')
+            ->when($since, fn ($q) => $q->whereDate('date', '>=', $since))
             ->sum('collection_amount'), 2);
+
+        $inTransitCod = round((float) (clone $inTransit)->sum('cod_amount'), 2);
 
         return response()->json([
             'in_transit' => [
                 'parcels' => (clone $inTransit)->count(),
-                'cod' => round((float) (clone $inTransit)->sum('cod_amount'), 2),
+                'cod' => $inTransitCod,
             ],
             'collected' => [
                 'parcels' => (clone $delivered)->count(),
                 'cod' => $deliveredTotal,
             ],
             'settled_to_you' => $settled,
-            // Can go negative when the courier has settled parcels this portal
-            // has not synced yet — a real thing to see, not something to clamp.
+            // Cash the courier has actually taken and not yet handed over.
+            // A parcel out for delivery is not in this: nobody has paid for it.
             'awaiting_settlement' => round($deliveredTotal - $settled, 2),
+            /*
+             * And the whole of what has not reached the shop yet.
+             *
+             * The card is headed "COD still to reach you", and until now the
+             * only total on it answered a narrower question — what has been
+             * collected and not settled. Money on a bike has not reached the
+             * shop either, and a vendor asking "how much is outstanding" means
+             * both halves.
+             */
+            'still_to_reach_you' => round($inTransitCod + $deliveredTotal - $settled, 2),
+            // The period both figures above cover, being the earliest parcel
+            // this portal holds. Everything here is "since then", not all time.
+            'since' => $since,
             'last_synced_at' => DmsSyncConfig::where('company_id', $companyId)
                 ->value('last_sync_at')?->toIso8601String(),
         ]);
