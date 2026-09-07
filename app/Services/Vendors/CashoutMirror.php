@@ -225,14 +225,9 @@ class CashoutMirror
         //
         // The invariant that matters holds in every case: income minus the
         // charge legs equals what actually arrived.
-        $declared = $this->chargesOn($cashout);
-        $recorded = round((float) $cashout->collection_amount, 2);
-        $net = abs($amount);
+        ['gross' => $gross, 'declared' => $declared, 'unitemised' => $unitemised, 'charges' => $charges]
+            = $this->split($cashout, $amount);
 
-        $gross = round(max($recorded, $net + $declared), 2);
-        $unitemised = round($gross - $net - $declared, 2);
-
-        $charges = round($declared + max($unitemised, 0.0), 2);
         $split = $charges > 0.01;
 
         if ($split) {
@@ -400,6 +395,36 @@ class CashoutMirror
      *
      * @return array{mirrored: bool, reason: string, portal: ?string}
      */
+    /**
+     * How a settlement divides into what was collected and what was kept.
+     *
+     * Shared with {@see explain} deliberately. The two drifted apart — the
+     * posting stopped refusing settlements whose figures disagree, and the
+     * explanation went on reporting that refusal — so a vendor was told their
+     * charges "cannot be split" while the split sat in their ledger. One
+     * calculation cannot contradict itself.
+     *
+     * @return array{gross: float, declared: float, unitemised: float, charges: float}
+     */
+    private function split(CodCashout $cashout, float $amount): array
+    {
+        $declared = $this->chargesOn($cashout);
+        $recorded = round((float) $cashout->collection_amount, 2);
+        $net = abs($amount);
+
+        // The two ways of knowing what was collected; take the one that
+        // accounts for more money.
+        $gross = round(max($recorded, $net + $declared), 2);
+        $unitemised = round($gross - $net - $declared, 2);
+
+        return [
+            'gross' => $gross,
+            'declared' => $declared,
+            'unitemised' => max($unitemised, 0.0),
+            'charges' => round($declared + max($unitemised, 0.0), 2),
+        ];
+    }
+
     public function explain(CodCashout $cashout): array
     {
         $vendor = Vendor::where('company_id', $cashout->company_id)
@@ -464,18 +489,43 @@ class CashoutMirror
             return ['mirrored' => false, 'portal' => $portal, 'reason' => 'No amount was paid over.'];
         }
 
-        $declared = $this->chargesOn($cashout);
-        $gross = round((float) $cashout->collection_amount, 2);
-        $gap = round($gross - abs($amount), 2);
+        ['gross' => $gross, 'declared' => $declared, 'unitemised' => $unitemised, 'charges' => $charges]
+            = $this->split($cashout, $amount);
 
-        if ($gross > 0.01 && $declared > 0.01 && abs($gap - $declared) > 0.01) {
+        /*
+         * Income without an expense beside it is the thing people ask about,
+         * and it has an innocent cause: nothing was kept.
+         *
+         * The charges are whatever the courier declared plus whatever is
+         * missing between the collection and the payment. When a settlement
+         * records no charge columns and pays over everything it collected,
+         * both are nought — there is no cost to post, and the ledger showing
+         * income alone is correct rather than broken. Saying so is the
+         * difference between a vendor checking their paperwork and a vendor
+         * reporting a bug.
+         */
+        if ($charges <= 0.01) {
+            return [
+                'mirrored' => true,
+                'portal' => $portal,
+                'reason' => $gross > abs($amount) + 0.01
+                    ? 'Posted as income only. No charge columns are filled in.'
+                    : sprintf(
+                        'Posted as income only — no expense, because nothing was kept: %s collected, '
+                        .'%s paid over, and no charges recorded.',
+                        number_format($gross, 2), number_format(abs($amount), 2),
+                    ),
+            ];
+        }
+
+        if ($unitemised > 0.01) {
             return [
                 'mirrored' => true,
                 'portal' => $portal,
                 'reason' => sprintf(
-                    'Posted as one net entry: %s collected less %s charges does not equal the %s paid, '
-                    .'so it cannot be split into income and expense.',
-                    number_format($gross, 2), number_format($declared, 2), number_format(abs($amount), 2),
+                    'Posted split: %s income, %s expense — of which %s is an unexplained deduction, '
+                    .'the gap between what was collected and what was paid over.',
+                    number_format($gross, 2), number_format($charges, 2), number_format($unitemised, 2),
                 ),
             ];
         }
