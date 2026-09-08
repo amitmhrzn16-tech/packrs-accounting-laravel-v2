@@ -160,6 +160,28 @@ function cycleFromJoinDate(joinDate: string, month: string): { start: string; en
   };
 }
 
+/**
+ * The full cycle a date falls inside.
+ *
+ * `cycleFromJoinDate` answers "the cycle starting in this month"; this answers
+ * "the cycle this day belongs to", which is the one before it when the day is
+ * earlier than the anchor. Needed because pay is a fraction of the cycle a
+ * period sits in, and a period starting on the 5th belongs to the cycle that
+ * began on the 10th of the month before.
+ */
+function cycleContaining(joinDate: string, date: string): { start: string; end: string } | null {
+  const month = date.slice(0, 7);
+  const here = cycleFromJoinDate(joinDate, month);
+
+  if (!here) return null;
+  if (date >= here.start) return here;
+
+  const [y, m] = month.split('-').map(Number);
+  const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
+
+  return cycleFromJoinDate(joinDate, prev);
+}
+
 function daysBetween(start: string, end: string): number {
   if (!start || !end) return 0;
   const s = new Date(start).getTime();
@@ -260,6 +282,60 @@ export default function SalaryPage() {
   /** The join date of whoever is selected, if we know it. */
   const selectedJoinDate =
     staffList.find((s) => String(s.id) === form.staff_id)?.join_date ?? null;
+
+  /**
+   * How many days the current period's cycle runs, for the hint beneath it.
+   */
+  const cycleBasis = (() => {
+    const staff = staffList.find((x) => String(x.id) === form.staff_id);
+
+    if (!staff || !form.period_start) return null;
+
+    const cycle = staff.join_date
+      ? cycleContaining(String(staff.join_date), form.period_start)
+      : null;
+
+    return cycle
+      ? daysBetween(cycle.start, cycle.end)
+      : daysBetween(
+          monthStart(form.period_start.slice(0, 7)),
+          monthEnd(form.period_start.slice(0, 7)),
+        );
+  })();
+
+  /**
+   * The gross for a period: the month's pay, in proportion to the cycle.
+   *
+   * Salary was the staff member's monthly figure typed in whole, whatever the
+   * period covered — so a fortnight and a full month paid the same. Divided by
+   * the length of the cycle the period sits in, a full cycle still pays exactly
+   * the monthly salary whether it ran 28 days or 31, and only a part-period is
+   * reduced. Which is the point: a cycle is a month's work, however many days
+   * the calendar gave it.
+   *
+   * Prefilled, not enforced — the field stays editable for the month somebody
+   * has to settle differently.
+   */
+  const grossFor = (staffId: string, from: string, to: string): string | null => {
+    const staff = staffList.find((s) => String(s.id) === staffId);
+    const monthly = Number(staff?.salary ?? 0);
+
+    if (!staff || !monthly || !from || !to) return null;
+
+    const worked = daysBetween(from, to);
+    if (worked <= 0) return null;
+
+    // Their cycle when we know it; the calendar month of the start when we do
+    // not, which is the same rule applied to the only period they can have.
+    const cycle = staff.join_date ? cycleContaining(String(staff.join_date), from) : null;
+    const cycleDays = cycle
+      ? daysBetween(cycle.start, cycle.end)
+      : daysBetween(monthStart(from.slice(0, 7)), monthEnd(from.slice(0, 7)));
+
+    if (cycleDays <= 0) return null;
+
+    return (Math.round((monthly * worked) / cycleDays * 100) / 100).toFixed(2);
+  };
 
   /**
    * The period to offer for a staff member in a given month.
@@ -1198,7 +1274,9 @@ export default function SalaryPage() {
                     setForm({
                       ...form,
                       staff_id: v,
-                      base_salary: s ? String(s.salary) : form.base_salary,
+                      base_salary:
+                        grossFor(v, cycle.start, cycle.end)
+                        ?? (s ? String(s.salary) : form.base_salary),
                       period_start: cycle.start,
                       period_end: cycle.end,
                     });
@@ -1230,6 +1308,8 @@ export default function SalaryPage() {
                       month: m,
                       period_start: cycle.start,
                       period_end: cycle.end,
+                      base_salary:
+                        grossFor(form.staff_id, cycle.start, cycle.end) ?? form.base_salary,
                     });
                   }}
                   required
@@ -1253,6 +1333,9 @@ export default function SalaryPage() {
                       ...form,
                       period_start: e.target.value,
                       month: e.target.value ? e.target.value.slice(0, 7) : form.month,
+                      base_salary:
+                        grossFor(form.staff_id, e.target.value, form.period_end)
+                        ?? form.base_salary,
                     })
                   }
                   required
@@ -1264,7 +1347,15 @@ export default function SalaryPage() {
                   type="date"
                   value={form.period_end}
                   min={form.period_start || undefined}
-                  onChange={(e) => setForm({ ...form, period_end: e.target.value })}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      period_end: e.target.value,
+                      base_salary:
+                        grossFor(form.staff_id, form.period_start, e.target.value)
+                        ?? form.base_salary,
+                    })
+                  }
                   required
                 />
               </div>
@@ -1278,6 +1369,16 @@ export default function SalaryPage() {
                     {' '}Cycle anchored to a join date of{' '}
                     <strong>{selectedJoinDate.slice(0, 10)}</strong>, so this runs to the day before
                     the next one starts.
+                  </>
+                ) : null}
+                {cycleBasis ? (
+                  <>
+                    {' '}Gross prefilled as{' '}
+                    <strong>
+                      {daysBetween(form.period_start, form.period_end)}/{cycleBasis} of the monthly
+                      salary
+                    </strong>{' '}
+                    — a full cycle pays the month in full, a part of one pays that part. Editable.
                   </>
                 ) : null}{' '}
                 Each staff member can have a different period — duplicates for the same staff/range are blocked.
