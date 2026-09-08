@@ -81,7 +81,10 @@ const emptyForm = {
   notes: '',
 };
 
-const OUTSTANDING_CAP_PER_STAFF = 3000;
+// Mirrors AdvancePaymentController::OUTSTANDING_CAP_PER_STAFF, which is the
+// one that decides. This only draws the banner and blocks the button early;
+// if the two ever disagree the server wins and the screen lies.
+const OUTSTANDING_CAP_PER_STAFF = 7000;
 
 export default function AdvancesPage() {
   const { companyId } = useParams<{ companyId: string }>();
