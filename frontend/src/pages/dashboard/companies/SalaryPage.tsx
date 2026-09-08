@@ -76,6 +76,8 @@ interface Staff {
   id: number;
   name: string;
   salary: number;
+  /** Anchors the payout cycle: joined the 10th, paid the 10th. */
+  join_date?: string | null;
 }
 
 interface OutstandingAdvance {
@@ -114,6 +116,48 @@ function monthStart(month: string): string {
 function monthEnd(month: string): string {
   const [y, m] = month.split('-').map(Number);
   return new Date(Date.UTC(y, m, 0)).toISOString().split('T')[0];
+}
+
+/**
+ * The payout cycle a staff member is actually on.
+ *
+ * Payroll here does not run on calendar months. Somebody who joined on the 10th
+ * of April is paid on the 10th of May, for the 10th to the 9th — so the cycle
+ * is anchored to their join date, and every staff member's differs.
+ *
+ * The form defaulted to the 1st–31st of whatever month was picked, which meant
+ * retyping both dates for every person, every month, and getting the overlap
+ * error when the retyping was wrong. The backend has always accepted an
+ * arbitrary range; only the default was wrong.
+ *
+ * `month` selects which cycle: the one that STARTS in that month. Joined 10
+ * April, month = April, gives 10 Apr → 9 May.
+ *
+ * A join day the month cannot hold is clamped to its last day — joined the 31st,
+ * the February cycle starts on the 28th — because a cycle has to start on a day
+ * that exists, and the alternative is rolling into March and skipping February
+ * altogether.
+ */
+function cycleFromJoinDate(joinDate: string, month: string): { start: string; end: string } | null {
+  const join = new Date(`${joinDate.slice(0, 10)}T00:00:00Z`);
+  const [y, m] = month.split('-').map(Number);
+
+  if (Number.isNaN(join.getTime()) || !y || !m) return null;
+
+  const anchor = join.getUTCDate();
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const startDay = Math.min(anchor, daysInMonth);
+
+  const start = new Date(Date.UTC(y, m - 1, startDay));
+  // The day before the next cycle begins, which is the same clamping again.
+  const nextDays = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const next = new Date(Date.UTC(y, m, Math.min(anchor, nextDays)));
+  const end = new Date(next.getTime() - 86400000);
+
+  return {
+    start: start.toISOString().split('T')[0],
+    end: end.toISOString().split('T')[0],
+  };
 }
 
 function daysBetween(start: string, end: string): number {
@@ -212,6 +256,23 @@ export default function SalaryPage() {
   const [bonuses, setBonusesState] = useState<LineItem[]>([...DEFAULT_BONUSES]);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [filters, setFilters] = useState({ month: currentMonth(), staff_id: 'all' });
+
+  /** The join date of whoever is selected, if we know it. */
+  const selectedJoinDate =
+    staffList.find((s) => String(s.id) === form.staff_id)?.join_date ?? null;
+
+  /**
+   * The period to offer for a staff member in a given month.
+   *
+   * Their cycle when we know when they joined, the calendar month when we do
+   * not — a staff member with no join date on file is no worse off than before.
+   */
+  const periodFor = (staffId: string, month: string): { start: string; end: string } => {
+    const joined = staffList.find((s) => String(s.id) === staffId)?.join_date;
+    const cycle = joined ? cycleFromJoinDate(String(joined), month) : null;
+
+    return cycle ?? { start: monthStart(month), end: monthEnd(month) };
+  };
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
   const [attendanceInfo, setAttendanceInfo] = useState<{
@@ -1129,10 +1190,17 @@ export default function SalaryPage() {
                   value={form.staff_id}
                   onValueChange={(v) => {
                     const s = staffList.find((x) => String(x.id) === v);
+                    // Their own cycle, not the calendar's. Editing an existing
+                    // payment leaves the dates it was saved with alone.
+                    const cycle = editingId
+                      ? { start: form.period_start, end: form.period_end }
+                      : periodFor(v, form.month);
                     setForm({
                       ...form,
                       staff_id: v,
                       base_salary: s ? String(s.salary) : form.base_salary,
+                      period_start: cycle.start,
+                      period_end: cycle.end,
                     });
                     setAdvanceRecoveryPlan(editingId ? {} : buildRecoveryPlan(v));
                   }}
@@ -1156,17 +1224,20 @@ export default function SalaryPage() {
                   value={form.month}
                   onChange={(e) => {
                     const m = e.target.value;
+                    const cycle = periodFor(form.staff_id, m);
                     setForm({
                       ...form,
                       month: m,
-                      period_start: monthStart(m),
-                      period_end: monthEnd(m),
+                      period_start: cycle.start,
+                      period_end: cycle.end,
                     });
                   }}
                   required
                 />
                 <p className="text-xs text-muted-foreground">
-                  Changing the month resets the date range below.
+                  {selectedJoinDate
+                    ? 'Picks the cycle starting in this month. Both dates below stay editable.'
+                    : 'Changing the month resets the date range below.'}
                 </p>
               </div>
             </div>
@@ -1202,6 +1273,13 @@ export default function SalaryPage() {
               <p className="text-xs text-muted-foreground">
                 Calculating salary for{' '}
                 <strong>{daysBetween(form.period_start, form.period_end)} day(s)</strong>.
+                {selectedJoinDate ? (
+                  <>
+                    {' '}Cycle anchored to a join date of{' '}
+                    <strong>{selectedJoinDate.slice(0, 10)}</strong>, so this runs to the day before
+                    the next one starts.
+                  </>
+                ) : null}{' '}
                 Each staff member can have a different period — duplicates for the same staff/range are blocked.
               </p>
             )}
