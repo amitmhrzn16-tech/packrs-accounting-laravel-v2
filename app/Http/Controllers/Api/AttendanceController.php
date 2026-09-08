@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class AttendanceController extends Controller
 {
@@ -106,7 +107,19 @@ class AttendanceController extends Controller
         $data = $request->validate([
             'date' => ['required', 'date_format:Y-m-d'],
             'entries' => ['required', 'array', 'min:1'],
-            'entries.*.staff_id' => ['required', 'string', 'exists:staff,id'],
+            /*
+             * This company's staff, and only its own.
+             *
+             * `exists:staff,id` accepts any id in the table, so an id belonging
+             * to another company validated cleanly and the row was then written
+             * with this company_id and that staff_id — a record in one set of
+             * books pointing at somebody else's employee, whose name the
+             * attendance list would then display.
+             */
+            'entries.*.staff_id' => [
+                'required', 'string',
+                Rule::exists('staff', 'id')->where('company_id', $companyId),
+            ],
             'entries.*.status' => ['required', 'in:present,absent,half_day,leave,holiday,weekend'],
             'entries.*.half_day_period' => ['nullable', 'in:first_half,second_half'],
             'entries.*.check_in' => ['nullable', 'date_format:H:i'],
@@ -114,6 +127,28 @@ class AttendanceController extends Controller
             'entries.*.hours' => ['nullable', 'numeric', 'between:0,24'],
             'entries.*.notes' => ['nullable', 'string', 'max:500'],
         ]);
+
+        /*
+         * Nobody who has left is marked present.
+         *
+         * Deactivating a staff member takes them off the attendance sheet — the
+         * screen stops listing them and the summary stops counting them. The
+         * endpoint did neither, so a stale page, a queued request or a direct
+         * call still wrote rows for somebody who had gone; rows the summary then
+         * hid, which is the worst of both — recorded, and invisible.
+         */
+        $inactive = Staff::where('company_id', $companyId)
+            ->whereIn('id', array_column($data['entries'], 'staff_id'))
+            ->where('is_active', false)
+            ->pluck('name', 'id');
+
+        if ($inactive->isNotEmpty()) {
+            return response()->json([
+                'message' => 'These staff are inactive and cannot be marked: '
+                    .$inactive->values()->implode(', ').'. Reactivate them first if this is wrong.',
+                'inactive_staff_ids' => $inactive->keys()->all(),
+            ], 422);
+        }
 
         $canOverrideLock = $user->hasFeatureAccess($companyId, 'attendance', 'approve');
 
