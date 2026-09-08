@@ -14,16 +14,18 @@ use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 /**
- * Taking the DMS-drafted settlements off one company.
+ * Stopping the DMS sync drafting settlements for one company.
  *
  * The sync drafts a pending cashout per vendor per date and deliberately leaves
  * the payment at nought — what is actually paid is a person's decision. Useful
  * to a courier working from those drafts; to one that is not, it fills the COD
  * Cashout page with rows reading zero and buries the real settlements.
  *
- * Removal has to be narrow, because the same table holds money that moved.
+ * Switching the setting off stops everything still to come. The drafts already
+ * on file are left alone: the same table holds money that moved, and a
+ * migration cannot tell a draft somebody means to settle from clutter.
  */
-class RemoveDmsDraftedCashoutsTest extends TestCase
+class StopDraftingDmsCashoutsTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -81,52 +83,43 @@ class RemoveDmsDraftedCashoutsTest extends TestCase
     private function cleanUp(): void
     {
         (require base_path(
-            'database/migrations/2026_09_08_000002_remove_dms_drafted_cashouts_for_kumari_express.php'
+            'database/migrations/2026_09_08_000002_stop_drafting_dms_cashouts_for_kumari_express.php'
         ))->up();
     }
 
-    public function test_it_removes_the_drafts_the_sync_wrote(): void
+    /**
+     * Nothing is deleted. These are pending rows in the table that also holds
+     * money that moved, and some may be ones somebody means to fill in and
+     * settle — which a migration cannot tell from clutter. Clearing a page is
+     * worth nothing set against removing a settlement somebody was going to
+     * complete, and the page can be cleared by hand in a way this could not be
+     * undone.
+     */
+    public function test_the_drafts_already_on_file_are_left_alone(): void
     {
         $this->cashout($this->kumari, ['reference_no' => 'DMS-2026-09-01-acme']);
         $this->cashout($this->kumari, ['reference_no' => 'DMS-2026-09-02-acme']);
 
         $this->cleanUp();
 
-        $this->assertSame(0, CodCashout::where('company_id', $this->kumari->id)->count());
+        $this->assertSame(2, CodCashout::where('company_id', $this->kumari->id)->count());
     }
 
-    /** Money that moved is not a draft, whoever keyed it. */
-    public function test_a_settled_draft_is_left_alone(): void
+    /** And no other company's drafting is switched off. */
+    public function test_another_companys_setting_is_left_alone(): void
     {
-        $this->cashout($this->kumari, [
-            'reference_no' => 'DMS-2026-09-01-acme',
-            'status' => 'completed',
-            'cashout_amount' => 1900,
+        DmsSyncConfig::create([
+            'company_id' => $this->other->id,
+            'dms_base_url' => 'https://dms.example.test',
+            'dms_username' => 'u', 'dms_password' => 'p', 'branch_id' => '1',
+            'sync_cod_cashouts' => true, 'sync_enabled' => true,
         ]);
 
         $this->cleanUp();
 
-        $this->assertSame(1, CodCashout::where('company_id', $this->kumari->id)->count());
-    }
-
-    /** A person's own entry is not the sync's to remove. */
-    public function test_a_hand_entered_cashout_is_left_alone(): void
-    {
-        $this->cashout($this->kumari, ['reference_no' => 'COD-00123']);
-
-        $this->cleanUp();
-
-        $this->assertSame(1, CodCashout::where('company_id', $this->kumari->id)->count());
-    }
-
-    /** And no other company is touched. */
-    public function test_another_companys_drafts_are_left_alone(): void
-    {
-        $this->cashout($this->other, ['reference_no' => 'DMS-2026-09-01-acme']);
-
-        $this->cleanUp();
-
-        $this->assertSame(1, CodCashout::where('company_id', $this->other->id)->count());
+        $this->assertTrue(
+            (bool) DmsSyncConfig::where('company_id', $this->other->id)->value('sync_cod_cashouts'),
+        );
     }
 
     /** Without this the next hourly sync writes them all back. */
