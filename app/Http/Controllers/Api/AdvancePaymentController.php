@@ -11,7 +11,15 @@ use Illuminate\Http\Request;
 
 class AdvancePaymentController extends Controller
 {
-    public const OUTSTANDING_CAP_PER_STAFF = 3000.0;
+    /**
+     * How much a staff member may owe before an admin has to approve it.
+     *
+     * Outstanding, not lifetime: recovering an advance frees the headroom back
+     * up, and a cancelled one stops counting. Duplicated in AdvancesPage.tsx,
+     * which draws the warning banner — change one and the screen disagrees with
+     * the server about what it will accept.
+     */
+    public const OUTSTANDING_CAP_PER_STAFF = 7000.0;
 
     /**
      * List advance payments with filters.
