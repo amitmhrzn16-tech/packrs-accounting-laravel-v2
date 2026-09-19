@@ -29,7 +29,7 @@ class ComplaintController extends Controller
         $rows = Complaint::with('reviewer:id,name')
             ->where('staff_id', $staff->id)
             ->orderBy('created_at', 'desc')
-            ->paginate((int) $request->query('per_page', 20));
+            ->paginate($this->perPage($request, 20));
 
         return response()->json($rows);
     }

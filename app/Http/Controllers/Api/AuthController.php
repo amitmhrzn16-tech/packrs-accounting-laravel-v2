@@ -10,6 +10,7 @@ use App\Http\Requests\Auth\RegisterRequest;
 use App\Http\Requests\Auth\ResetPasswordRequest;
 use App\Models\PasswordResetToken;
 use App\Models\User;
+use App\Services\CredentialRevoker;
 use App\Services\LoginAttemptService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,7 +25,10 @@ use PragmaRX\Google2FA\Google2FA;
 
 class AuthController extends Controller
 {
-    public function __construct(private readonly LoginAttemptService $attempts) {}
+    public function __construct(
+        private readonly LoginAttemptService $attempts,
+        private readonly CredentialRevoker $revoker,
+    ) {}
 
     public function login(LoginRequest $request): JsonResponse
     {
@@ -196,6 +200,16 @@ class AuthController extends Controller
         $resetToken->used = true;
         $resetToken->save();
 
+        // A reset is the recovery path for an account somebody else may be
+        // holding. Leaving their session or mobile token alive would hand the
+        // account straight back to them, so everything signed in as this user
+        // is cut off — including any other reset link still outstanding.
+        PasswordResetToken::where('user_id', $user->id)
+            ->where('used', false)
+            ->update(['used' => true]);
+
+        $this->revoker->revokeAll($user);
+
         return response()->json(['message' => 'Password reset successfully']);
     }
 
@@ -212,6 +226,16 @@ class AuthController extends Controller
         $user->password_changed_at = now();
         $user->must_change_password = false;
         $user->save();
+
+        // Everywhere else that was signed in on the old password goes with it;
+        // the tab doing the changing stays put.
+        $current = $user->currentAccessToken();
+
+        $this->revoker->revokeAll(
+            $user,
+            $request->hasSession() ? $request->session()->getId() : null,
+            $current instanceof PersonalAccessToken ? $current->getKey() : null,
+        );
 
         return response()->json(['message' => 'Password changed successfully']);
     }

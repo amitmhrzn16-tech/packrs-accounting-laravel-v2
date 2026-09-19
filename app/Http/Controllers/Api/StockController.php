@@ -34,7 +34,7 @@ class StockController extends Controller
             ->when($request->query('to'), fn ($q, $v) => $q->whereDate('movement_date', '<=', $v))
             ->orderByDesc('movement_date')
             ->orderByDesc('id')
-            ->paginate((int) $request->query('per_page', 50));
+            ->paginate($this->perPage($request));
 
         return response()->json($rows);
     }

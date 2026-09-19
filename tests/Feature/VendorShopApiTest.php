@@ -12,6 +12,7 @@ use App\Models\IntegrationConnection;
 use App\Models\Staff;
 use App\Models\User;
 use App\Models\Vendor;
+use Carbon\Carbon;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -43,6 +44,14 @@ class VendorShopApiTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // Every fixture below is dated in August 2026, and the statements
+        // endpoint defaults to the last 31 days when the caller names no
+        // range. Without a fixed clock these tests passed only while the suite
+        // was run within a month of those dates and then began failing on a
+        // date nobody changed anything on. Laravel resets this in tearDown().
+        Carbon::setTestNow('2026-08-31 12:00:00');
+
         $this->seed([CurrencySeeder::class, PermissionSeeder::class]);
 
         $admin = User::create([

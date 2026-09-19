@@ -8,6 +8,7 @@ use App\Models\IntegrationConnection;
 use App\Models\IntegrationEvent;
 use App\Models\Vendor;
 use App\Models\VendorShopWebhookDelivery;
+use App\Support\OutboundUrl;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Collection;
@@ -235,6 +236,15 @@ class VendorShopWebhookNotifier
                 $url === null => 'No webhook URL on this connection.',
                 default => 'No signing secret on this connection — an unsigned call would be refused.',
             });
+
+            return false;
+        }
+
+        // The shop names this URL itself when it claims its setup link, so it
+        // is checked here as well as on the way in: a receiver that points at
+        // our own network is refused, not delivered to.
+        if ($reason = OutboundUrl::reasonItIsUnsafe($url)) {
+            $this->fail($delivery, null, 'Webhook URL refused: '.$reason, $connection);
 
             return false;
         }

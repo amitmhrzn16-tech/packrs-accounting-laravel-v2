@@ -9,6 +9,7 @@ use App\Models\ExchangeOrder;
 use App\Models\IntegrationConnection;
 use App\Models\Vendor;
 use App\Models\VendorShopOrder;
+use App\Rules\CallableUrl;
 use App\Services\Vendors\VendorShopStatement;
 use App\Services\Vendors\VendorShopWebhookNotifier;
 use Carbon\CarbonImmutable;
@@ -85,7 +86,7 @@ class VendorShopApiController extends Controller
         // Accepting a caller-supplied URL widens nothing: whoever holds this
         // link is about to receive the read token for the same vendor's money.
         $claimed = $request->validate([
-            'webhook_url' => ['nullable', 'url', 'max:2048'],
+            'webhook_url' => ['nullable', 'url', 'max:2048', new CallableUrl],
         ]);
 
         // Consume it before handing anything back: if the response is lost in

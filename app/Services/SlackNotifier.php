@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Company;
+use App\Support\OutboundUrl;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -107,6 +108,18 @@ class SlackNotifier
 
     private function postWebhook(string $url, string $title, array $fields, string $color, string $context): void
     {
+        // Rows written before the URL was validated — or by any path that
+        // skipped the form — still get checked here, because this is the line
+        // that actually makes the request.
+        if ($reason = OutboundUrl::reasonItIsUnsafe($url)) {
+            Log::warning('SlackNotifier refused an unsafe webhook URL', [
+                'context' => $context,
+                'reason' => $reason,
+            ]);
+
+            return;
+        }
+
         $blocks = [];
         foreach ($fields as $label => $value) {
             if ($value === null || $value === '') {

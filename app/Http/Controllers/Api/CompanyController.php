@@ -11,6 +11,7 @@ use App\Models\CompanyUser;
 use App\Models\Currency;
 use App\Models\PaymentMethod;
 use App\Models\Transaction;
+use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Accounting\OpeningBalanceService;
 use App\Services\PaymentBalanceService;
@@ -38,9 +39,10 @@ class CompanyController extends Controller
         // Which modules each company has on, so callers that fan out across
         // companies can skip endpoints that would 404 on a disabled module
         // instead of firing them and swallowing the error.
-        $companies->getCollection()->transform(function (Company $company) {
+        $companies->getCollection()->transform(function (Company $company) use ($request) {
             $company->setAttribute('enabled_modules', $company->enabledModuleKeys());
             $company->unsetRelation('modules');
+            $this->hideSecretsFromNonAdmins($company, $request);
 
             return $company;
         });
@@ -155,6 +157,7 @@ class CompanyController extends Controller
             ->findOrFail($id);
 
         $company->makeHidden(['created_at', 'updated_at']);
+        $this->hideSecretsFromNonAdmins($company, $request);
 
         // The client needs to know which side of the trade this company is on:
         // a vendor portal offers no "new cashout" (it receives them) and no
@@ -342,7 +345,10 @@ class CompanyController extends Controller
 
     public function testSlack(Request $request, string $id): JsonResponse
     {
-        if (! $request->user()->isSuperAdmin() && ! $request->user()->hasCompanyAccess($id)) {
+        // Firing the webhook is an integration action, not a read: it makes the
+        // server call a URL and posts into the company's channel. Same bar as
+        // changing the webhook.
+        if (! $request->user()->isSuperAdmin() && $request->user()->companyRole($id) !== 'company_admin') {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -370,5 +376,41 @@ class CompanyController extends Controller
         );
 
         return response()->json(['message' => 'Test message sent.']);
+    }
+
+    /**
+     * A Slack webhook URL is a credential: anyone holding it can post into the
+     * company's channel as us, and it is exactly what an attacker would want to
+     * read before repointing it. Only the people who may change it need to see
+     * it, so everyone else gets the row without it.
+     */
+    private function hideSecretsFromNonAdmins(Company $company, Request $request): void
+    {
+        $user = $request->user();
+
+        if ($user->isSuperAdmin() || $this->companyRoleFor($user, $company) === 'company_admin') {
+            return;
+        }
+
+        $company->makeHidden(['slack_webhook_url']);
+    }
+
+    /**
+     * The caller's role in this company, from the pivot the listing already
+     * loaded where there is one.
+     *
+     * `$user->companies()` carries `pivot.role`, so asking the user model
+     * again would be a query per row on a page of fifteen — the listing is the
+     * first thing the dashboard loads.
+     */
+    private function companyRoleFor(User $user, Company $company): ?string
+    {
+        $pivot = $company->getRelationValue('pivot');
+
+        if ($pivot !== null && $pivot->getAttribute('user_id') === $user->id) {
+            return $pivot->getAttribute('role');
+        }
+
+        return $user->companyRole($company->id);
     }
 }

@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\CredentialRevoker;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rules\Password;
 
 class UserController extends Controller
 {
@@ -59,7 +61,11 @@ class UserController extends Controller
             'phone' => 'nullable|string|max:50',
             'email' => 'required|email|unique:users,email',
             'role' => 'required|in:super_admin,company_admin,accountant,viewer',
-            'password' => 'required|string|min:6',
+            // The same policy the self-service flows enforce. An account an
+            // admin creates is not a weaker account: a six-character password
+            // here was a way around RegisterRequest, and these are the
+            // accounts that come with the most access.
+            'password' => ['required', 'string', self::passwordPolicy()],
         ]);
 
         $user = User::create([
@@ -122,7 +128,7 @@ class UserController extends Controller
             'phone' => 'sometimes|nullable|string|max:50',
             'role' => 'sometimes|required|in:super_admin,company_admin,accountant,viewer',
             'email' => 'sometimes|required|email|unique:users,email,'.$id,
-            'password' => 'sometimes|required|string|min:6',
+            'password' => ['sometimes', 'required', 'string', self::passwordPolicy()],
         ]);
 
         $updates = collect($validated)->except('password')->all();
@@ -134,6 +140,13 @@ class UserController extends Controller
         }
 
         $user->update($updates);
+
+        // An admin setting somebody else's password is either onboarding them
+        // or locking an account down. Either way the credentials that were
+        // signed in on the old password must not survive it.
+        if (isset($validated['password'])) {
+            app(CredentialRevoker::class)->revokeAll($user);
+        }
 
         $user->load('companyUsers.company');
 
@@ -158,5 +171,14 @@ class UserController extends Controller
             ->get();
 
         return response()->json($companies);
+    }
+
+    /**
+     * Matches RegisterRequest / ChangePasswordRequest / ResetPasswordRequest —
+     * one policy, wherever a password is set.
+     */
+    private static function passwordPolicy(): Password
+    {
+        return Password::min(12)->letters()->mixedCase()->numbers()->symbols();
     }
 }

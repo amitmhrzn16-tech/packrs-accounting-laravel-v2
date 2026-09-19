@@ -23,7 +23,7 @@ class LeaveRequestController extends Controller
 
         $rows = LeaveRequest::where('staff_id', $staff->id)
             ->orderBy('start_date', 'desc')
-            ->paginate((int) $request->query('per_page', 20));
+            ->paginate($this->perPage($request, 20));
 
         return response()->json($rows);
     }

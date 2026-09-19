@@ -33,7 +33,7 @@ class BillController extends Controller
             ->when($request->query('from'), fn ($q, $v) => $q->whereDate('bill_date', '>=', $v))
             ->when($request->query('to'), fn ($q, $v) => $q->whereDate('bill_date', '<=', $v))
             ->orderByDesc('bill_date')
-            ->paginate((int) $request->query('per_page', 50));
+            ->paginate($this->perPage($request));
 
         return response()->json($bills);
     }

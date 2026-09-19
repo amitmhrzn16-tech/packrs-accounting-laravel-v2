@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Models\Concerns\BelongsToCompany;
 use App\Models\Concerns\LogsAuditActivity;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -83,11 +85,19 @@ class JournalEntry extends Model
         return $query->where('is_posted', true)->where('is_reversed', false);
     }
 
+    /**
+     * Compared with brick/math rather than bccomp(): the same exact decimal
+     * arithmetic, from a package this app already requires, instead of from
+     * ext-bcmath — which composer.json never asked for, so a server built
+     * without it fatals here on every posting rather than reporting an
+     * unbalanced entry.
+     */
     public function isBalanced(): bool
     {
-        $debit = (string) $this->lines()->sum('debit_base');
-        $credit = (string) $this->lines()->sum('credit_base');
+        $debit = BigDecimal::of((string) $this->lines()->sum('debit_base'));
+        $credit = BigDecimal::of((string) $this->lines()->sum('credit_base'));
 
-        return bccomp($debit, $credit, 4) === 0;
+        return $debit->toScale(4, RoundingMode::HALF_UP)
+            ->isEqualTo($credit->toScale(4, RoundingMode::HALF_UP));
     }
 }

@@ -2,12 +2,24 @@
 
 namespace App\Http\Requests\Companies;
 
+use App\Rules\CallableUrl;
 use App\Services\Accounting\ChartOfAccountsTemplates;
+use App\Support\CompanyFeature;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class UpdateCompanySettingsRequest extends FormRequest
 {
+    /**
+     * Settings are an admin's to change, not every member's.
+     *
+     * This route sits outside the `companies/{companyId}` group, so the
+     * `role.cap` middleware that stops a viewer writing anywhere else never
+     * runs here. Membership alone used to be enough, which meant a read-only
+     * viewer could archive the company, repoint its Slack webhook at a
+     * receiver of their choosing, or rewrite the payroll defaults. The cap has
+     * to be applied by hand for the same reason it exists elsewhere.
+     */
     public function authorize(): bool
     {
         $user = $this->user();
@@ -17,10 +29,16 @@ class UpdateCompanySettingsRequest extends FormRequest
         if (method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) {
             return true;
         }
-        $companyId = $this->route('id') ?? $this->route('companyId');
 
-        return $companyId && method_exists($user, 'hasCompanyAccess')
-            && $user->hasCompanyAccess((string) $companyId);
+        $companyId = $this->route('id') ?? $this->route('companyId');
+        if (! $companyId || ! method_exists($user, 'companyRole')) {
+            return false;
+        }
+
+        $role = $user->companyRole((string) $companyId);
+
+        return $role !== null
+            && in_array('edit', CompanyFeature::actionsForRole($role), true);
     }
 
     public function rules(): array
@@ -52,7 +70,11 @@ class UpdateCompanySettingsRequest extends FormRequest
             'address' => ['sometimes', 'nullable', 'string'],
             'logo_url' => ['sometimes', 'nullable', 'url'],
             'is_archived' => ['sometimes', 'boolean'],
-            'slack_webhook_url' => ['sometimes', 'nullable', 'url', 'max:500'],
+            // Where approval notifications go. Whoever sets this reads every
+            // approval the company raises, so it is checked twice: a caller
+            // who cannot administer the company may not touch it at all, and
+            // the URL itself may not point back inside our own network.
+            'slack_webhook_url' => ['sometimes', 'nullable', 'url', 'max:500', new CallableUrl],
             'slack_modules' => ['sometimes', 'nullable', 'array'],
             'slack_modules.*' => ['boolean'],
             'notification_email' => ['sometimes', 'nullable', 'email', 'max:255'],
@@ -65,5 +87,40 @@ class UpdateCompanySettingsRequest extends FormRequest
             'payroll_default_bonuses.*.amount' => ['required_with:payroll_default_bonuses', 'numeric', 'min:0'],
             'rider_parcel_rate' => ['sometimes', 'nullable', 'numeric', 'min:0'],
         ];
+    }
+
+    /**
+     * The Slack fields are integration credentials, not preferences: the
+     * webhook URL is the address every approval notice is copied to. Editing
+     * the rest of the settings is an accountant's job; editing where the
+     * company's notifications are delivered is not.
+     */
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            $touchesSlack = $this->has('slack_webhook_url') || $this->has('slack_modules');
+
+            if ($touchesSlack && ! $this->userAdministersCompany()) {
+                $validator->errors()->add(
+                    'slack_webhook_url',
+                    'Only a company admin can change the Slack integration.'
+                );
+            }
+        });
+    }
+
+    private function userAdministersCompany(): bool
+    {
+        $user = $this->user();
+
+        if (method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) {
+            return true;
+        }
+
+        $companyId = $this->route('id') ?? $this->route('companyId');
+
+        return $companyId
+            && method_exists($user, 'companyRole')
+            && $user->companyRole((string) $companyId) === 'company_admin';
     }
 }

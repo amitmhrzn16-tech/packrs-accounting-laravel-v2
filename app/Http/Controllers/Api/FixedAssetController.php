@@ -21,7 +21,7 @@ class FixedAssetController extends Controller
                 ->where('company_id', $companyId)
                 ->with('category')
                 ->orderBy('code')
-                ->paginate((int) $request->query('per_page', 50))
+                ->paginate($this->perPage($request))
         );
     }
 

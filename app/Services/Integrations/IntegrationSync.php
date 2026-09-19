@@ -5,6 +5,7 @@ namespace App\Services\Integrations;
 use App\Models\IntegrationConnection;
 use App\Models\IntegrationEvent;
 use App\Support\IntegrationModules;
+use App\Support\OutboundUrl;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -78,6 +79,21 @@ class IntegrationSync
             return;
         }
 
+        if ($reason = OutboundUrl::reasonItIsUnsafe($url)) {
+            IntegrationEvent::record([
+                'connection_id' => $connection->id,
+                'company_id' => $connection->company_id,
+                'direction' => IntegrationEvent::DIRECTION_PUSH,
+                'module' => $module,
+                'action' => $action,
+                'record_id' => (string) $record->getKey(),
+                'status' => IntegrationEvent::STATUS_SKIPPED,
+                'message' => 'Target URL refused: '.$reason,
+            ]);
+
+            return;
+        }
+
         $body = [
             'module' => $module,
             'action' => $action,
@@ -131,6 +147,20 @@ class IntegrationSync
         foreach ($connection->syncableModules() as $module) {
             $url = $connection->urlFor($module);
             if ($url === null) {
+                continue;
+            }
+
+            if ($reason = OutboundUrl::reasonItIsUnsafe($url)) {
+                $failed++;
+                IntegrationEvent::record([
+                    'connection_id' => $connection->id,
+                    'company_id' => $connection->company_id,
+                    'direction' => IntegrationEvent::DIRECTION_PULL,
+                    'module' => $module,
+                    'status' => IntegrationEvent::STATUS_SKIPPED,
+                    'message' => 'Source URL refused: '.$reason,
+                ]);
+
                 continue;
             }
 

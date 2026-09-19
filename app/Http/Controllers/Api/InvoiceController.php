@@ -38,7 +38,7 @@ class InvoiceController extends Controller
             ->when($from, fn ($q, $v) => $q->whereDate('issue_date', '>=', $v))
             ->when($to, fn ($q, $v) => $q->whereDate('issue_date', '<=', $v))
             ->orderByDesc('issue_date')
-            ->paginate((int) $request->query('per_page', 50));
+            ->paginate($this->perPage($request));
 
         return response()->json($invoices);
     }

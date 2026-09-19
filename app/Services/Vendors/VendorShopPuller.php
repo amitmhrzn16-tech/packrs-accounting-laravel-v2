@@ -10,6 +10,7 @@ use App\Models\VendorShopOrder;
 use App\Models\VendorShopPurchase;
 use App\Models\VendorShopStockItem;
 use App\Models\VendorShopSupplier;
+use App\Support\OutboundUrl;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -246,10 +247,16 @@ class VendorShopPuller
      */
     private function body(IntegrationConnection $connection, string $dataset, array $query): array
     {
+        $url = $this->url($connection, $dataset);
+
+        if ($reason = OutboundUrl::reasonItIsUnsafe($url)) {
+            throw new ShopPullFailed('Source URL refused: '.$reason, 0);
+        }
+
         $response = Http::timeout(self::TIMEOUT_SECONDS)
             ->withToken((string) $connection->shop_token)
             ->acceptJson()
-            ->get($this->url($connection, $dataset), $query);
+            ->get($url, $query);
 
         if (! $response->successful()) {
             throw new ShopPullFailed($response->body() ?: 'Request failed.', $response->status());

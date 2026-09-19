@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\IntegrationConnection;
 use App\Models\IntegrationEvent;
+use App\Rules\CallableUrl;
 use App\Services\Integrations\IntegrationSync;
 use App\Services\Vendors\VendorShopPuller;
 use App\Services\Vendors\VendorShopWebhookNotifier;
@@ -227,10 +228,10 @@ class IntegrationController extends Controller
                 'nullable', 'uuid',
                 Rule::exists('vendors', 'id')->where('company_id', $companyId),
             ],
-            'target_url' => 'nullable|url|max:2048',
+            'target_url' => ['nullable', 'url', 'max:2048', new CallableUrl],
             // Where their receiver listens. Left blank we derive it from
             // target_url, so most connections never set this.
-            'webhook_url' => 'nullable|url|max:2048',
+            'webhook_url' => ['nullable', 'url', 'max:2048', new CallableUrl],
             'modules' => 'nullable|array',
             'modules.*' => ['string', Rule::in(IntegrationModules::keys())],
             // A staff token for the shop's own admin API. Write-only: it is
