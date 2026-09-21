@@ -68,6 +68,8 @@ interface CompanySettings {
   address?: string;
   payroll_default_deductions?: Array<{ label: string; amount: number }>;
   payroll_default_bonuses?: Array<{ label: string; amount: number }>;
+  advance_limit_enabled?: boolean;
+  advance_limit_amount?: number | string | null;
   created_at: string;
 }
 
@@ -139,6 +141,11 @@ const SLACK_MODULES: Array<{ key: string; label: string }> = [
   { key: 'cod_cashout', label: 'COD cashouts' },
 ];
 
+// The figure a company starts on, mirrored from Company::DEFAULT_ADVANCE_LIMIT.
+// Only used to pre-fill the input before anything has been saved — the server
+// decides what is actually enforced.
+const DEFAULT_ADVANCE_LIMIT = 7000;
+
 function defaultSlackModules(): Record<string, boolean> {
   return SLACK_MODULES.reduce<Record<string, boolean>>((acc, m) => {
     acc[m.key] = true;
@@ -153,8 +160,11 @@ export default function SettingsPage() {
   // Company admins can manage their own company's modules (enable/disable),
   // matching the backend which authorises isAdmin() for /modules.
   const isAdmin = isSuperAdmin || currentUser?.role === 'company_admin';
-  const { has: hasFeature } = useCompanyFeatures(companyId);
+  const { has: hasFeature, canApproveAdvancesHere } = useCompanyFeatures(companyId);
   const bankReconAvailable = hasFeature('bank_recon');
+  // The advance limit is gated on the role in THIS company, the same test the
+  // API applies — the global role says nothing about who runs these books.
+  const canSetAdvanceLimit = canApproveAdvancesHere();
   const [company, setCompany] = useState<CompanySettings | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -178,6 +188,8 @@ export default function SettingsPage() {
     notification_email: '',
     slack_modules: defaultSlackModules(),
     vendor_label: '',
+    advance_limit_enabled: true,
+    advance_limit_amount: String(DEFAULT_ADVANCE_LIMIT),
   });
   const [testingSlack, setTestingSlack] = useState(false);
 
@@ -212,6 +224,8 @@ export default function SettingsPage() {
         notification_email: data.notification_email || '',
         slack_modules: { ...defaultSlackModules(), ...(data.slack_modules ?? {}) },
         vendor_label: data.vendor_label || '',
+        advance_limit_enabled: data.advance_limit_enabled ?? true,
+        advance_limit_amount: String(data.advance_limit_amount ?? DEFAULT_ADVANCE_LIMIT),
       });
       setDeductions(
         Array.isArray(data.payroll_default_deductions)
@@ -264,6 +278,15 @@ export default function SettingsPage() {
         payroll_default_bonuses: bonuses
           .filter((b) => b.label.trim())
           .map((b) => ({ label: b.label, amount: parseFloat(b.amount) || 0 })),
+        // The API rejects these from anyone who can't approve advances, so
+        // don't send them at all unless the fields were on screen.
+        ...(canSetAdvanceLimit
+          ? {
+              advance_limit_enabled: form.advance_limit_enabled,
+              advance_limit_amount:
+                parseFloat(form.advance_limit_amount) || 0,
+            }
+          : {}),
       });
       setSuccess(true);
       toast.success('Settings saved');
@@ -522,6 +545,62 @@ export default function SettingsPage() {
               />
             </CardContent>
           </Card>
+
+          {/* Advance limit — admins only, because turning it off removes the
+              approval step that exists to keep them in the loop. */}
+          {canSetAdvanceLimit && (
+            <Card className="mt-6">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Wallet className="h-4 w-4" /> Advance Limit
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <p className="text-xs text-muted-foreground">
+                  The most a staff member may have outstanding in advances before an admin has
+                  to approve the advance. Outstanding, not lifetime — recovering an advance
+                  frees the headroom back up.
+                </p>
+
+                <label className="flex items-start gap-2 rounded-md border p-3">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={form.advance_limit_enabled}
+                    onChange={(e) =>
+                      setForm({ ...form, advance_limit_enabled: e.target.checked })
+                    }
+                  />
+                  <span className="text-sm">
+                    <span className="font-medium">Enforce an advance limit</span>
+                    <span className="block text-xs text-muted-foreground">
+                      Off means advances of any size go through without admin approval.
+                    </span>
+                  </span>
+                </label>
+
+                <div className="space-y-2">
+                  <Label>Limit per staff ({form.currency})</Label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={form.advance_limit_amount}
+                    disabled={!form.advance_limit_enabled}
+                    onChange={(e) =>
+                      setForm({ ...form, advance_limit_amount: e.target.value })
+                    }
+                    className="max-w-xs"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Defaults to {DEFAULT_ADVANCE_LIMIT.toLocaleString()}. Advances that would
+                    take a staff member past this still go through, but only with an admin's
+                    explicit approval, which is stamped on the record.
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+          )}
         </TabsContent>
 
         {/* Categories */}

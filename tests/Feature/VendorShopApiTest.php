@@ -207,7 +207,13 @@ class VendorShopApiTest extends TestCase
 
     public function test_every_settlement_carries_a_sequential_invoice_number(): void
     {
-        $s = $this->pull('get_payment_statements')->json('data.0');
+        // Asked for by date rather than left to the default window, which is
+        // the last 31 days: the fixtures are dated, so once they fell far
+        // enough behind today's date this test began failing on the calendar
+        // rather than on anything in the code.
+        $s = $this->pull('get_payment_statements', null, [
+            'from_date' => '2026-08-01', 'to_date' => '2026-08-31',
+        ])->json('data.0');
 
         // Quotable, stable, and per-company sequential — unlike reference_no,
         // which is free text.

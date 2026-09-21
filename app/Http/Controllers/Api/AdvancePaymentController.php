@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AdvancePayment;
 use App\Models\AdvanceRecovery;
+use App\Models\Company;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
@@ -15,11 +16,20 @@ class AdvancePaymentController extends Controller
      * How much a staff member may owe before an admin has to approve it.
      *
      * Outstanding, not lifetime: recovering an advance frees the headroom back
-     * up, and a cancelled one stops counting. Duplicated in AdvancesPage.tsx,
-     * which draws the warning banner — change one and the screen disagrees with
-     * the server about what it will accept.
+     * up, and a cancelled one stops counting. The figure is per company and
+     * can be switched off entirely (Settings → Payroll & Cash), so it is read
+     * from the company rather than hard-coded here; null means no limit, which
+     * is not the same as a very large one. AdvancesPage.tsx draws its warning
+     * banner from the same two fields, served by /companies/{id}.
      */
-    public const OUTSTANDING_CAP_PER_STAFF = 7000.0;
+    private function capFor(string $companyId): ?float
+    {
+        $company = Company::find($companyId);
+
+        return $company
+            ? $company->advanceOutstandingCap()
+            : Company::DEFAULT_ADVANCE_LIMIT;
+    }
 
     /**
      * List advance payments with filters.
@@ -101,7 +111,8 @@ class AdvancePaymentController extends Controller
             ->selectRaw('COALESCE(SUM(amount - recovered_amount), 0) as total')
             ->value('total');
         $projected = $outstanding + (float) $validated['amount'];
-        $overCap = $projected > self::OUTSTANDING_CAP_PER_STAFF;
+        $cap = $this->capFor((string) $companyId);
+        $overCap = $cap !== null && $projected > $cap;
 
         if ($overCap) {
             if (! $overrideRequested || ! $request->user()->canApproveAdvances($companyId)) {
@@ -109,10 +120,10 @@ class AdvancePaymentController extends Controller
                     'message' => sprintf(
                         'Outstanding advance for this staff would reach %s, which exceeds the %s limit. Admin approval is required.',
                         number_format($projected, 2),
-                        number_format(self::OUTSTANDING_CAP_PER_STAFF, 2)
+                        number_format($cap, 2)
                     ),
                     'outstanding' => $outstanding,
-                    'cap' => self::OUTSTANDING_CAP_PER_STAFF,
+                    'cap' => $cap,
                     'requires_override' => true,
                 ], 422);
             }
@@ -144,7 +155,7 @@ class AdvancePaymentController extends Controller
                 'Amount' => number_format((float) $advance->amount, 2),
                 'Date' => $advance->date?->toDateString() ?? $advance->date,
                 'Outstanding after this' => number_format($totalOutstandingAfter, 2),
-                'Cap' => number_format(self::OUTSTANDING_CAP_PER_STAFF, 2),
+                'Cap' => $cap === null ? 'No limit' : number_format($cap, 2),
                 'Created by' => $request->user()->name ?? $request->user()->email,
                 'Reason' => $advance->reason,
             ]

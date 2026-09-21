@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Http\Controllers\Api\AdvancePaymentController;
 use App\Models\AdvancePayment;
 use App\Models\Company;
 use App\Models\CompanyModule;
@@ -20,7 +19,8 @@ use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 /**
- * The outstanding advance cap: 3,000 per staff member, per company.
+ * The outstanding advance cap: per staff member, per company, 7,000 until a
+ * company sets its own figure or switches the control off.
  *
  * A soft cap, not a wall. Over it the request is refused and an admin may
  * approve it through — and the approval is stamped on the record rather than
@@ -38,7 +38,7 @@ class AdvanceOutstandingCapTest extends TestCase
      * moving it is one edit in the controller, one in the page, and the
      * assertion that names it.
      */
-    private const CAP = AdvancePaymentController::OUTSTANDING_CAP_PER_STAFF;
+    private const CAP = Company::DEFAULT_ADVANCE_LIMIT;
 
     private Company $company;
 
@@ -134,10 +134,62 @@ class AdvanceOutstandingCapTest extends TestCase
         );
     }
 
-    /** The figure itself, so a change to it is a deliberate edit here too. */
-    public function test_the_cap_is_seven_thousand_per_staff(): void
+    /** The default figure itself, so a change to it is a deliberate edit here too. */
+    public function test_the_default_cap_is_seven_thousand_per_staff(): void
     {
-        $this->assertSame(7000.0, AdvancePaymentController::OUTSTANDING_CAP_PER_STAFF);
+        $this->assertSame(7000.0, Company::DEFAULT_ADVANCE_LIMIT);
+        $this->assertSame(7000.0, $this->company->fresh()->advanceOutstandingCap());
+    }
+
+    /** A company that sets its own figure is held to that one, not the default. */
+    public function test_a_company_may_set_its_own_limit(): void
+    {
+        $this->company->forceFill(['advance_limit_amount' => 1000])->save();
+
+        $this->give($this->clerk, 1000)->assertCreated();
+
+        $res = $this->give($this->clerk, 0.01)->assertStatus(422);
+        $this->assertEqualsWithDelta(1000.0, $res->json('cap'), 0.01);
+    }
+
+    /** Switched off, nothing needs an override however large. */
+    public function test_switching_the_limit_off_lets_any_amount_through(): void
+    {
+        $this->company->forceFill(['advance_limit_enabled' => false])->save();
+
+        $this->give($this->clerk, self::CAP * 10)->assertCreated();
+
+        $this->assertNull($this->company->fresh()->advanceOutstandingCap());
+    }
+
+    /** And switching it back on starts refusing again, counting what is owed. */
+    public function test_switching_the_limit_back_on_resumes_refusing(): void
+    {
+        $this->company->forceFill(['advance_limit_enabled' => false])->save();
+        $this->give($this->clerk, self::CAP + 1000)->assertCreated();
+
+        $this->company->forceFill(['advance_limit_enabled' => true])->save();
+
+        $this->give($this->clerk, 1)->assertStatus(422);
+    }
+
+    /** An admin sets the limit from company settings; an accountant may not. */
+    public function test_only_an_admin_may_change_the_limit(): void
+    {
+        $this->actingAs($this->admin)->putJson("/api/companies/{$this->company->id}", [
+            'advance_limit_enabled' => false,
+            'advance_limit_amount' => 12345,
+        ])->assertOk();
+
+        $this->company->refresh();
+        $this->assertFalse((bool) $this->company->advance_limit_enabled);
+        $this->assertEqualsWithDelta(12345.0, (float) $this->company->advance_limit_amount, 0.01);
+
+        $this->actingAs($this->clerk)->putJson("/api/companies/{$this->company->id}", [
+            'advance_limit_amount' => 1,
+        ])->assertStatus(422);
+
+        $this->assertEqualsWithDelta(12345.0, (float) $this->company->fresh()->advance_limit_amount, 0.01);
     }
 
     /** Exactly at the cap is under it: the test is `>`, not `>=`. */
