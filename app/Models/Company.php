@@ -13,6 +13,13 @@ class Company extends Model
 {
     use HasFactory, HasUuids, LogsAuditActivity, SoftDeletes;
 
+    /**
+     * The outstanding-advance cap a company gets before anyone edits it, and
+     * the fallback when the column is null. Companies set their own figure —
+     * or switch the control off — in Settings → Payroll & Cash.
+     */
+    public const DEFAULT_ADVANCE_LIMIT = 7000.0;
+
     protected $fillable = [
         'name',
         // Which kind of business this is — the chart-of-accounts template key.
@@ -44,6 +51,8 @@ class Company extends Model
         'notification_email',
         'rider_parcel_rate',
         'vendor_label',
+        'advance_limit_enabled',
+        'advance_limit_amount',
     ];
 
     protected $casts = [
@@ -55,7 +64,25 @@ class Company extends Model
         'payroll_default_deductions' => 'array',
         'payroll_default_bonuses' => 'array',
         'slack_modules' => 'array',
+        'advance_limit_enabled' => 'boolean',
+        'advance_limit_amount' => 'decimal:2',
     ];
+
+    /**
+     * The outstanding-advance cap this company enforces, or null when the
+     * control is switched off. Callers check for null rather than comparing
+     * against a sentinel figure — "no cap" is not "a very large cap".
+     */
+    public function advanceOutstandingCap(): ?float
+    {
+        if (! $this->advance_limit_enabled) {
+            return null;
+        }
+
+        return $this->advance_limit_amount === null
+            ? self::DEFAULT_ADVANCE_LIMIT
+            : (float) $this->advance_limit_amount;
+    }
 
     public function creator()
     {

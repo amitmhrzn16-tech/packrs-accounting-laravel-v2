@@ -81,10 +81,12 @@ const emptyForm = {
   notes: '',
 };
 
-// Mirrors AdvancePaymentController::OUTSTANDING_CAP_PER_STAFF, which is the
-// one that decides. This only draws the banner and blocks the button early;
-// if the two ever disagree the server wins and the screen lies.
-const OUTSTANDING_CAP_PER_STAFF = 7000;
+// What a company gets before anyone edits the setting — mirrors
+// Company::DEFAULT_ADVANCE_LIMIT. The live figure comes from the company
+// record below; this is only the fallback while it loads or if the field is
+// missing. The server is the one that decides, either way: this draws the
+// banner and blocks the button early.
+const DEFAULT_ADVANCE_LIMIT = 7000;
 
 export default function AdvancesPage() {
   const { companyId } = useParams<{ companyId: string }>();
@@ -109,6 +111,9 @@ export default function AdvancesPage() {
   const [recoveryId, setRecoveryId] = useState<number | null>(null);
   const [recoveryAmount, setRecoveryAmount] = useState('');
   const [overrideApproved, setOverrideApproved] = useState(false);
+  // null once loaded means the company has the limit switched off, so nothing
+  // needs an override however large.
+  const [cap, setCap] = useState<number | null>(DEFAULT_ADVANCE_LIMIT);
 
   useEffect(() => {
     loadData();
@@ -117,12 +122,19 @@ export default function AdvancesPage() {
   async function loadData() {
     try {
       setIsLoading(true);
-      const [advRows, staffRows] = await Promise.all([
+      const [advRows, staffRows, companyRes] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/advance-payments`),
         fetchAllPages<any>(`/companies/${companyId}/staff`),
+        api.get(`/companies/${companyId}`),
       ]);
       setAdvances(advRows);
       setStaffList(staffRows);
+      const companyData = companyRes.data?.data ?? companyRes.data ?? {};
+      setCap(
+        companyData.advance_limit_enabled === false
+          ? null
+          : Number(companyData.advance_limit_amount ?? DEFAULT_ADVANCE_LIMIT),
+      );
     } catch {
       toast.error('Failed to load advances');
     } finally {
@@ -260,7 +272,8 @@ export default function AdvancesPage() {
     .filter((a) => String(a.staff_id) === form.staff_id && a.id !== editingId && (a as any).status !== 'cancelled')
     .reduce((s, a) => s + Number(a.remaining ?? 0), 0);
   const projectedOutstanding = staffOutstanding + (parseFloat(form.amount) || 0);
-  const overCap = !editingId && form.staff_id !== '' && projectedOutstanding > OUTSTANDING_CAP_PER_STAFF;
+  const overCap =
+    cap !== null && !editingId && form.staff_id !== '' && projectedOutstanding > cap;
   const submitBlocked = overCap && !(canApprove && overrideApproved);
 
   const filteredAdvances = advances.filter((a) => {
@@ -586,8 +599,14 @@ export default function AdvancesPage() {
               <AlertTriangle className="h-4 w-4 text-orange-600 mt-0.5 shrink-0" />
               <p className="text-xs text-orange-800">
                 The advance amount will automatically be set as <strong>DUE</strong> (receivable) to
-                the staff member. Outstanding cap per staff:{' '}
-                <strong>{formatCurrency(OUTSTANDING_CAP_PER_STAFF)}</strong>
+                the staff member.{' '}
+                {cap === null ? (
+                  <>No outstanding cap is set for this company.</>
+                ) : (
+                  <>
+                    Outstanding cap per staff: <strong>{formatCurrency(cap)}</strong>
+                  </>
+                )}
               </p>
             </div>
             <div className="space-y-2">
@@ -617,6 +636,7 @@ export default function AdvancesPage() {
               canApprove={canApprove}
               overrideApproved={overrideApproved}
               onOverrideChange={setOverrideApproved}
+              cap={cap}
             />
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
@@ -831,6 +851,7 @@ function UnrecoveredAdvances({
   canApprove,
   overrideApproved,
   onOverrideChange,
+  cap,
 }: {
   advances: Advance[];
   staffId: string;
@@ -839,6 +860,8 @@ function UnrecoveredAdvances({
   canApprove: boolean;
   overrideApproved: boolean;
   onOverrideChange: (v: boolean) => void;
+  /** null when this company has the advance limit switched off. */
+  cap: number | null;
 }) {
   if (!staffId) return null;
 
@@ -853,7 +876,7 @@ function UnrecoveredAdvances({
   const totalRecovered = unrecovered.reduce((s, a) => s + Number(a.recovered ?? 0), 0);
   const totalOutstanding = unrecovered.reduce((s, a) => s + Number(a.remaining ?? 0), 0);
   const projectedOutstanding = totalOutstanding + newAmount;
-  const overCap = !editingId && projectedOutstanding > OUTSTANDING_CAP_PER_STAFF;
+  const overCap = cap !== null && !editingId && projectedOutstanding > cap;
 
   const capBanner = overCap ? (
     <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-900 space-y-2">
@@ -861,7 +884,7 @@ function UnrecoveredAdvances({
         <AlertTriangle className="h-4 w-4 text-red-600 mt-0.5 shrink-0" />
         <div>
           <div className="font-semibold">
-            Outstanding cap of {formatCurrency(OUTSTANDING_CAP_PER_STAFF)} exceeded
+            Outstanding cap of {formatCurrency(cap ?? 0)} exceeded
           </div>
           <div className="text-red-800">
             After this advance the staff would owe <strong>{formatCurrency(projectedOutstanding)}</strong>.
@@ -878,7 +901,7 @@ function UnrecoveredAdvances({
             checked={overrideApproved}
             onChange={(e) => onOverrideChange(e.target.checked)}
           />
-          <span className="font-medium">I approve exceeding the {formatCurrency(OUTSTANDING_CAP_PER_STAFF)} cap for this advance.</span>
+          <span className="font-medium">I approve exceeding the {formatCurrency(cap ?? 0)} cap for this advance.</span>
         </label>
       )}
     </div>
