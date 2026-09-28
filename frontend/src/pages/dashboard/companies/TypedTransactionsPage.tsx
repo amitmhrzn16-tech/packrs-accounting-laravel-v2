@@ -234,7 +234,7 @@ export default function TypedTransactionsPage({ type }: Props) {
         // that has it off is a guaranteed 404 the browser logs regardless of
         // the catch. Skip rather than fire-and-swallow.
         can('staff', 'view')
-          ? fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[])
+          ? fetchAllPages<any>(`/companies/${companyId}/staff/options`).catch(() => [] as any[])
           : Promise.resolve([] as any[]),
         // Vehicle tagging is expense-only, and fixed_assets is opt-in — with it
         // off the call 404s, which the browser logs whether or not the catch

@@ -146,7 +146,7 @@ export default function StaffReportPage() {
       try {
         setLoading(true);
         const [s, dc, dcash, adv, tx, ct] = await Promise.all([
-          fetchAllPages<Staff>(`/companies/${companyId}/staff`),
+          fetchAllPages<Staff>(`/companies/${companyId}/staff/options`),
           fetchAllPages<DailyCollection>(`/companies/${companyId}/daily-collections`).catch(() => [] as DailyCollection[]),
           fetchAllPages<DailyCashRow>(`/companies/${companyId}/daily-cash`).catch(() => [] as DailyCashRow[]),
           fetchAllPages<Advance>(`/companies/${companyId}/advance-payments`).catch(() => [] as Advance[]),

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\SalaryPayment;
 use App\Models\Staff;
 use App\Services\SpreadsheetImporter;
+use App\Support\CompanyFeature;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
@@ -68,6 +69,56 @@ class StaffController extends Controller
     /**
      * List staff with optional filters for active status and search.
      */
+    /**
+     * The staff picker: names, for every screen that needs to say who.
+     *
+     * Advances, attendance, daily cash, the transaction forms and the rest all
+     * need a list of people to choose from or to label a row with. Asking them
+     * to hold the Staff module for that made the module they were granted
+     * unusable without one they were not — the request 403'd and the page came
+     * up blank. So this answers to any of CompanyFeature::STAFF_PICKER_MODULES,
+     * and hands back names rather than staff records: no phone, no bank
+     * account, no address, and pay only to callers who hold the salary module,
+     * which is already the grant that means "may see what people are paid".
+     */
+    public function options(Request $request, $companyId)
+    {
+        $user = $request->user();
+        if (! $user || ! $user->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $allowed = collect(CompanyFeature::STAFF_PICKER_MODULES)
+            ->contains(fn (string $module) => $user->hasFeatureAccess($companyId, $module, 'view'));
+
+        if (! $allowed) {
+            return response()->json([
+                'message' => 'You do not have permission to view staff in this company.',
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'include_inactive' => 'nullable|boolean',
+        ]);
+
+        $query = Staff::where('company_id', $companyId);
+        if (empty($validated['include_inactive'])) {
+            $query->where('is_active', true);
+        }
+
+        $withPay = $user->hasFeatureAccess($companyId, 'salary', 'view');
+
+        $columns = ['id', 'name', 'position', 'is_active'];
+        if ($withPay) {
+            $columns[] = 'salary';
+            $columns[] = 'join_date';
+        }
+
+        return response()->json([
+            'data' => $query->orderBy('name')->get($columns),
+        ]);
+    }
+
     public function index(Request $request, $companyId)
     {
         if (! $request->user()->hasCompanyAccess($companyId)) {

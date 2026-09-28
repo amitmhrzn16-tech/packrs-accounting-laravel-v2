@@ -632,6 +632,13 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::post('/scheduled-payments/{id}/advance', [ScheduledPaymentController::class, 'advance'])->middleware('feature:vendors,edit');
             });
 
+            // The staff picker. Deliberately outside `module:payroll` and gated on
+            // no single feature: it serves names to whichever module the caller
+            // already holds (see StaffController::options), and several of those
+            // modules need names without being payroll.
+            Route::get('/staff/options', [StaffController::class, 'options'])
+                ->middleware('throttle:api-read');
+
             // === Creditors (vendor receivables — delivery charges to collect) ===
             Route::middleware('throttle:api-read')->group(function () {
                 Route::get('/creditors', [CreditorController::class, 'index'])->middleware('feature:vendors,view');

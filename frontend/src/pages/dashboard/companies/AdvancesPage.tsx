@@ -124,7 +124,7 @@ export default function AdvancesPage() {
       setIsLoading(true);
       const [advRows, staffRows, companyRes] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/advance-payments`),
-        fetchAllPages<any>(`/companies/${companyId}/staff`),
+        fetchAllPages<any>(`/companies/${companyId}/staff/options`),
         api.get(`/companies/${companyId}`),
       ]);
       setAdvances(advRows);

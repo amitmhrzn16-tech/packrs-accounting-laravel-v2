@@ -197,7 +197,7 @@ export default function DailyCashPage() {
       if (filters.status !== 'all') params.status = filters.status;
       const [cashRows, staffRows] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/daily-cash`, params),
-        fetchAllPages<any>(`/companies/${companyId}/staff`),
+        fetchAllPages<any>(`/companies/${companyId}/staff/options`),
       ]);
       setEntries(cashRows);
       setStaffList(staffRows);
