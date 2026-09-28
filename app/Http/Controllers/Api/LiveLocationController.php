@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Attendance;
+use App\Models\Company;
 use App\Models\RiderLocationPing;
+use App\Services\Hr\OfficeAttendanceRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -25,7 +27,11 @@ class LiveLocationController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $today = Carbon::today()->toDateString();
+        // The same local day the rider apps file their rows under. Read off
+        // UTC these two disagree for the 5 hours 45 minutes either side of
+        // midnight in Kathmandu, and the map goes empty for riders who are
+        // plainly out working.
+        $today = OfficeAttendanceRules::for(Company::findOrFail($companyId))->now()->toDateString();
 
         $rows = Attendance::with(['staff:id,name,position,phone'])
             ->where('company_id', $companyId)
@@ -74,7 +80,11 @@ class LiveLocationController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $today = Carbon::today()->toDateString();
+        // The same local day the rider apps file their rows under. Read off
+        // UTC these two disagree for the 5 hours 45 minutes either side of
+        // midnight in Kathmandu, and the map goes empty for riders who are
+        // plainly out working.
+        $today = OfficeAttendanceRules::for(Company::findOrFail($companyId))->now()->toDateString();
 
         $att = Attendance::with(['staff:id,name,position,phone'])
             ->where('company_id', $companyId)

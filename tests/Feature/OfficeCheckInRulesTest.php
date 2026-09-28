@@ -82,6 +82,7 @@ class OfficeCheckInRulesTest extends TestCase
             'default_check_in_time' => '10:00',
             'default_check_out_time' => '18:00',
             'weekly_off_days' => [6],
+            'timezone' => self::TZ,
         ])->save();
 
         $this->clerk = Staff::create([
@@ -99,9 +100,12 @@ class OfficeCheckInRulesTest extends TestCase
         ]);
     }
 
+    /** Office-local wall clock — Kathmandu is UTC+05:45, so this matters. */
+    private const TZ = 'Asia/Kathmandu';
+
     private function checkIn(Staff $staff, string $at, ?float $lat, ?float $lng)
     {
-        Carbon::setTestNow(Carbon::parse($at));
+        Carbon::setTestNow(Carbon::parse($at, self::TZ));
         Sanctum::actingAs($staff, ['*'], 'staff');
 
         return $this->postJson('/api/rider/attendance/check-in', array_filter([
@@ -111,7 +115,7 @@ class OfficeCheckInRulesTest extends TestCase
 
     private function checkOut(Staff $staff, string $at)
     {
-        Carbon::setTestNow(Carbon::parse($at));
+        Carbon::setTestNow(Carbon::parse($at, self::TZ));
         Sanctum::actingAs($staff, ['*'], 'staff');
 
         return $this->postJson('/api/rider/attendance/check-out', []);
@@ -286,7 +290,7 @@ class OfficeCheckInRulesTest extends TestCase
     {
         $this->checkIn($this->rider, '2026-09-29 09:00', self::NEARBY_LAT, self::NEARBY_LNG)->assertOk();
 
-        Carbon::setTestNow(Carbon::parse('2026-09-29 18:00'));
+        Carbon::setTestNow(Carbon::parse('2026-09-29 18:00', self::TZ));
         Sanctum::actingAs($this->rider, ['*'], 'staff');
         $this->postJson('/api/rider/attendance/check-out', [
             'lat' => self::ACROSS_TOWN_LAT, 'lng' => self::ACROSS_TOWN_LNG,
@@ -346,5 +350,65 @@ class OfficeCheckInRulesTest extends TestCase
             ->assertSuccessful();
 
         $this->assertSame(0, Attendance::where('staff_id', $this->clerk->id)->count());
+    }
+
+    // ===================== The clock people actually read =====================
+
+    /**
+     * The defect this suite missed the first time.
+     *
+     * The app keeps UTC. Somebody walking in at ten in the morning in Kathmandu
+     * does so at 04:15 UTC, and a check-in stamped from UTC read 04:15 — a time
+     * matching nothing anybody experienced. Worse, measured against a 10:00 due
+     * time built in UTC, nobody was late until the middle of the afternoon.
+     */
+    public function test_the_stamped_time_is_the_clock_on_the_wall(): void
+    {
+        $this->checkIn($this->clerk, '2026-09-29 09:55', self::NEARBY_LAT, self::NEARBY_LNG)
+            ->assertOk();
+
+        $att = Attendance::where('staff_id', $this->clerk->id)->sole();
+        $this->assertSame('09:55', substr((string) $att->check_in, 0, 5));
+        // The instant behind it is still UTC, which is what a timestamp is for.
+        $this->assertSame('04:10', Carbon::parse($att->checked_in_at)->utc()->format('H:i'));
+    }
+
+    public function test_the_stamped_check_out_time_is_local_too(): void
+    {
+        $this->checkIn($this->clerk, '2026-09-29 09:55', self::NEARBY_LAT, self::NEARBY_LNG)->assertOk();
+        $this->checkOut($this->clerk, '2026-09-29 18:05')->assertOk();
+
+        $att = Attendance::where('staff_id', $this->clerk->id)->sole();
+        $this->assertSame('18:05', substr((string) $att->check_out, 0, 5));
+    }
+
+    /** An evening shift belongs to the local day, not to tomorrow in UTC. */
+    public function test_an_evening_check_in_lands_on_the_local_day(): void
+    {
+        // 21:00 in Kathmandu is 15:15 UTC — same day either way — but 05:30 the
+        // next morning local is 23:45 UTC the day before, which is the case
+        // that used to file a row under yesterday.
+        $this->checkIn($this->rider, '2026-09-30 05:30', self::NEARBY_LAT, self::NEARBY_LNG)
+            ->assertOk();
+
+        $att = Attendance::where('staff_id', $this->rider->id)->sole();
+        $this->assertSame('2026-09-30', Carbon::parse($att->date)->toDateString());
+    }
+
+    /** A company on another clock is measured against its own. */
+    public function test_another_timezone_is_honoured(): void
+    {
+        $this->company->forceFill(['timezone' => 'UTC'])->save();
+
+        // 10:21 UTC is past the 10:00 UTC start; the same instant is 16:06 in
+        // Kathmandu and would have been late there too, so the discriminating
+        // case is one that is late in Kathmandu and punctual in UTC.
+        Carbon::setTestNow(Carbon::parse('2026-09-29 09:50', 'UTC'));
+        Sanctum::actingAs($this->clerk, ['*'], 'staff');
+        $this->postJson('/api/rider/attendance/check-in', [
+            'lat' => self::NEARBY_LAT, 'lng' => self::NEARBY_LNG,
+        ])->assertOk();
+
+        $this->assertSame('present', Attendance::where('staff_id', $this->clerk->id)->sole()->status);
     }
 }

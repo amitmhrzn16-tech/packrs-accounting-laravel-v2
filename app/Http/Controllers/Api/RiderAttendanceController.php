@@ -86,7 +86,7 @@ class RiderAttendanceController extends Controller
             return response()->json(['message' => 'Unauthenticated.'], 401);
         }
 
-        $today = Carbon::today()->toDateString();
+        $today = OfficeAttendanceRules::for($staff->company)->now()->toDateString();
         $att = Attendance::where('staff_id', $staff->id)->whereDate('date', $today)->first();
 
         return response()->json($this->summary($att));
@@ -146,8 +146,11 @@ class RiderAttendanceController extends Controller
         if (! $att->checked_in_at) {
             $att->checked_in_at = $now;
         }
+        // checked_in_at is an instant and stays UTC; check_in is the clock on
+        // the wall, so it is stamped in the company's own zone. Stamped in UTC
+        // it read 04:15 for somebody who walked in at ten in the morning.
         if (! $att->check_in) {
-            $att->check_in = $now->format('H:i');
+            $att->check_in = $rules->local($now)->format('H:i');
         }
         if ($lat !== null && $lng !== null) {
             $att->check_in_lat = $lat;
@@ -191,7 +194,7 @@ class RiderAttendanceController extends Controller
             return response()->json(['message' => 'Unauthenticated.'], 401);
         }
 
-        $today = Carbon::today()->toDateString();
+        $today = OfficeAttendanceRules::for($staff->company)->now()->toDateString();
         $att = Attendance::where('staff_id', $staff->id)->whereDate('date', $today)->first();
         if (! $att) {
             return response()->json(['message' => 'You have not checked in today.'], 422);
@@ -202,9 +205,10 @@ class RiderAttendanceController extends Controller
             'lng' => ['nullable', 'numeric', 'between:-180,180'],
         ]);
 
+        $rules = OfficeAttendanceRules::for($staff->company);
         $now = now();
         $att->checked_out_at = $now;
-        $att->check_out = $now->format('H:i');
+        $att->check_out = $rules->local($now)->format('H:i');
         if (isset($data['lat'], $data['lng'])) {
             $att->check_out_lat = $data['lat'];
             $att->check_out_lng = $data['lng'];
@@ -215,7 +219,6 @@ class RiderAttendanceController extends Controller
 
         // Leaving early costs the same half day as arriving late, and costs it
         // only once: a day that is already half is not halved again.
-        $rules = OfficeAttendanceRules::for($staff->company);
         $earlyBy = $rules->appliesTo($staff) ? $rules->minutesEarly($staff, $now) : 0;
         if ($earlyBy > 0) {
             $this->markHalfDay($att, sprintf(
@@ -259,7 +262,7 @@ class RiderAttendanceController extends Controller
      */
     private function ensureTodayAttendance(mixed $staff): Attendance
     {
-        $today = Carbon::today()->toDateString();
+        $today = OfficeAttendanceRules::for($staff->company)->now()->toDateString();
         $att = Attendance::where('staff_id', $staff->id)->whereDate('date', $today)->first();
 
         if (! $att) {
