@@ -104,21 +104,31 @@ export default function HrDashboardPage() {
   const [loading, setLoading] = useState(true);
 
   // Overview + pending leaves load once per company.
+  //
+  // Settled rather than all: the leaves come from the Attendance module and the
+  // overview from this one, so somebody granted HR without Attendance is
+  // entitled to the second and refused the first. Sharing one Promise.all threw
+  // the overview away with the refusal and left this page empty for a person
+  // who was allowed to see most of it.
   useEffect(() => {
     if (!companyId) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
       try {
-        const [ov, pl] = await Promise.all([
+        const [ov, pl] = await Promise.allSettled([
           api.get(`/companies/${companyId}/hr/overview`),
           api.get(`/companies/${companyId}/leave-requests`, {
             params: { status: 'pending', per_page: 6 },
           }),
         ]);
         if (cancelled) return;
-        setOverview(ov.data);
-        setPending(pl.data?.data ?? []);
+        if (ov.status === 'fulfilled') {
+          setOverview(ov.value.data);
+        }
+        // No leaves and "not allowed to see leaves" look the same here on
+        // purpose: the card simply does not appear.
+        setPending(pl.status === 'fulfilled' ? (pl.value.data?.data ?? []) : []);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -147,6 +157,11 @@ export default function HrDashboardPage() {
         const res = await api.get(`/companies/${companyId}/attendance`, { params });
         if (cancelled) return;
         setTodayAttendance(res.data?.data ?? []);
+      } catch {
+        // Attendance is its own module. Somebody with HR alone is refused it,
+        // which is not an error to shout about on a page that still has plenty
+        // to show — the section stays empty.
+        if (!cancelled) setTodayAttendance([]);
       } finally {
         if (!cancelled) setAttendanceLoading(false);
       }
