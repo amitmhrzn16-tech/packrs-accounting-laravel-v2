@@ -188,6 +188,13 @@ class StaffController extends Controller
             'phone' => 'nullable|string|max:20',
             'email' => 'nullable|email|max:255',
             'position' => 'nullable|string|max:255',
+            // Whether the office rules apply to this person, and the hours they
+            // are measured against. Somebody with no times is never late: the
+            // company default fills in when it is set, and nothing is enforced
+            // when neither is.
+            'requires_office_checkin' => ['sometimes', 'boolean'],
+            'check_in_time' => ['sometimes', 'nullable', 'date_format:H:i'],
+            'check_out_time' => ['sometimes', 'nullable', 'date_format:H:i'],
             'designation' => 'nullable|string|max:255',
             'salary' => 'nullable|numeric|min:0',
             'join_date' => 'nullable|date_format:Y-m-d',
@@ -263,6 +270,13 @@ class StaffController extends Controller
             'phone' => 'sometimes|nullable|string|max:20',
             'email' => 'sometimes|nullable|email|max:255',
             'position' => 'sometimes|nullable|string|max:255',
+            // Whether the office rules apply to this person, and the hours they
+            // are measured against. Somebody with no times is never late: the
+            // company default fills in when it is set, and nothing is enforced
+            // when neither is.
+            'requires_office_checkin' => ['sometimes', 'boolean'],
+            'check_in_time' => ['sometimes', 'nullable', 'date_format:H:i'],
+            'check_out_time' => ['sometimes', 'nullable', 'date_format:H:i'],
             'designation' => 'sometimes|nullable|string|max:255',
             'salary' => 'sometimes|nullable|numeric|min:0',
             'join_date' => 'sometimes|nullable|date_format:Y-m-d',

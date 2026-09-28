@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Attendance;
 use App\Models\RiderLocationPing;
+use App\Services\Hr\OfficeAttendanceRules;
 use App\Support\GeoDistance;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -109,6 +110,37 @@ class RiderAttendanceController extends Controller
             'accuracy' => ['nullable', 'numeric', 'min:0'],
         ]);
 
+        $rules = OfficeAttendanceRules::for($staff->company);
+        $officeBound = $rules->appliesTo($staff);
+        $lat = isset($data['lat']) ? (float) $data['lat'] : null;
+        $lng = isset($data['lng']) ? (float) $data['lng'] : null;
+
+        // Office staff check in at the office or not at all. Riders are exempt:
+        // they start the day wherever the parcels are, and may still check in
+        // at the pin without being held to it.
+        if ($officeBound && $rules->officePin()) {
+            if ($lat === null || $lng === null) {
+                return response()->json([
+                    'message' => 'Turn on location to check in — your check-in has to be at the office.',
+                    'requires_location' => true,
+                ], 422);
+            }
+            if (! $rules->isAtOffice($lat, $lng)) {
+                $away = $rules->metresFromOffice($lat, $lng);
+
+                return response()->json([
+                    'message' => sprintf(
+                        'You are about %s from the office, so this check-in was not accepted. Check in when you arrive.',
+                        $away >= 1000
+                            ? number_format($away / 1000, 1).' km'
+                            : number_format($away).' m',
+                    ),
+                    'metres_from_office' => round($away),
+                    'allowed_radius_m' => $rules->officePin()['radius_m'],
+                ], 422);
+            }
+        }
+
         $att = $this->ensureTodayAttendance($staff);
         $now = now();
         if (! $att->checked_in_at) {
@@ -117,17 +149,35 @@ class RiderAttendanceController extends Controller
         if (! $att->check_in) {
             $att->check_in = $now->format('H:i');
         }
-        if (isset($data['lat'], $data['lng'])) {
-            $att->check_in_lat = $data['lat'];
-            $att->check_in_lng = $data['lng'];
+        if ($lat !== null && $lng !== null) {
+            $att->check_in_lat = $lat;
+            $att->check_in_lng = $lng;
         }
-        // Re-opening a shift the rider had checked out of earlier today.
+        // Re-opening a shift the staff member had checked out of earlier today.
         $att->checked_out_at = null;
         $att->check_out = null;
         $att->status = 'present';
+        $att->paid_factor = AttendanceController::paidFactorFor('present');
+
+        // Late past the grace period costs half the day. Measured from the
+        // first check-in of the day, so re-opening a shift in the afternoon
+        // cannot quietly turn a late morning into a punctual one.
+        $lateBy = $officeBound
+            ? $rules->minutesLate($staff, Carbon::parse($att->checked_in_at))
+            : 0;
+        if ($lateBy > 0) {
+            $this->markHalfDay($att, sprintf(
+                'Checked in %d minute%s late (due %s, %d-minute grace).',
+                $lateBy,
+                $lateBy === 1 ? '' : 's',
+                $rules->dueAt($staff, 'in', $now)->format('H:i'),
+                $rules->graceMinutes(),
+            ));
+        }
+
         $att->save();
 
-        return response()->json($this->summary($att));
+        return response()->json($this->summary($att) + ['late_minutes' => $lateBy]);
     }
 
     /**
@@ -147,15 +197,59 @@ class RiderAttendanceController extends Controller
             return response()->json(['message' => 'You have not checked in today.'], 422);
         }
 
+        $data = $request->validate([
+            'lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'lng' => ['nullable', 'numeric', 'between:-180,180'],
+        ]);
+
         $now = now();
         $att->checked_out_at = $now;
         $att->check_out = $now->format('H:i');
+        if (isset($data['lat'], $data['lng'])) {
+            $att->check_out_lat = $data['lat'];
+            $att->check_out_lng = $data['lng'];
+        }
         if ($att->checked_in_at) {
             $att->hours = round(Carbon::parse($att->checked_in_at)->diffInMinutes($now) / 60, 2);
         }
+
+        // Leaving early costs the same half day as arriving late, and costs it
+        // only once: a day that is already half is not halved again.
+        $rules = OfficeAttendanceRules::for($staff->company);
+        $earlyBy = $rules->appliesTo($staff) ? $rules->minutesEarly($staff, $now) : 0;
+        if ($earlyBy > 0) {
+            $this->markHalfDay($att, sprintf(
+                'Checked out %d minute%s early (due %s, %d-minute grace).',
+                $earlyBy,
+                $earlyBy === 1 ? '' : 's',
+                $rules->dueAt($staff, 'out', $now)->format('H:i'),
+                $rules->graceMinutes(),
+            ));
+        }
+
         $att->save();
 
-        return response()->json($this->summary($att));
+        return response()->json($this->summary($att) + ['early_minutes' => $earlyBy]);
+    }
+
+    /**
+     * Halve the day, and say why on the record.
+     *
+     * Once, however many rules were broken: somebody who arrived late and left
+     * early has lost half a day, not the whole of it. The reason is appended
+     * rather than replacing what is there, so both halves of that story survive
+     * for whoever reviews it.
+     */
+    private function markHalfDay(Attendance $att, string $reason): void
+    {
+        $att->status = 'half_day';
+        $att->paid_factor = AttendanceController::paidFactorFor('half_day');
+        $att->half_day_period = $att->half_day_period ?: 'first_half';
+
+        $existing = trim((string) $att->notes);
+        if (! str_contains($existing, $reason)) {
+            $att->notes = trim($existing === '' ? $reason : $existing.' '.$reason);
+        }
     }
 
     /**

@@ -17,6 +17,7 @@ class Staff extends Authenticatable
 
     protected $fillable = [
         'company_id', 'name', 'phone', 'email', 'position',
+        'requires_office_checkin', 'check_in_time', 'check_out_time',
         'salary', 'join_date', 'is_active', 'created_by',
         'designation', 'emergency_contact', 'bank_name',
         'bank_account', 'address', 'notes',
@@ -32,6 +33,7 @@ class Staff extends Authenticatable
         'join_date' => 'date',
         'is_active' => 'boolean',
         'can_login' => 'boolean',
+        'requires_office_checkin' => 'boolean',
         'password' => 'hashed',
         'last_login_at' => 'datetime',
     ];

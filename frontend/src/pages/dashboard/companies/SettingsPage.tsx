@@ -18,6 +18,7 @@ import {
   Wallet,
   Zap,
   ReceiptText,
+  MapPin,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
@@ -70,6 +71,13 @@ interface CompanySettings {
   payroll_default_deductions?: Array<{ label: string; amount: number }>;
   payroll_default_bonuses?: Array<{ label: string; amount: number }>;
   voucher_particulars?: Array<{ label: string; amount?: number | null; category_id?: string | null }>;
+  office_lat?: number | string | null;
+  office_lng?: number | string | null;
+  office_radius_m?: number | null;
+  attendance_grace_minutes?: number | null;
+  default_check_in_time?: string | null;
+  default_check_out_time?: string | null;
+  weekly_off_days?: number[] | null;
   advance_limit_enabled?: boolean;
   advance_limit_amount?: number | string | null;
   created_at: string;
@@ -154,6 +162,18 @@ const SLACK_MODULES: Array<{ key: string; label: string }> = [
 // decides what is actually enforced.
 const DEFAULT_ADVANCE_LIMIT = 7000;
 
+// ISO-8601 weekday numbers, which is what the API stores and what Carbon's
+// isoWeekday() returns on the server.
+const WEEKDAYS = [
+  { iso: 1, label: 'Mon' },
+  { iso: 2, label: 'Tue' },
+  { iso: 3, label: 'Wed' },
+  { iso: 4, label: 'Thu' },
+  { iso: 5, label: 'Fri' },
+  { iso: 6, label: 'Sat' },
+  { iso: 7, label: 'Sun' },
+];
+
 function defaultSlackModules(): Record<string, boolean> {
   return SLACK_MODULES.reduce<Record<string, boolean>>((acc, m) => {
     acc[m.key] = true;
@@ -201,6 +221,13 @@ export default function SettingsPage() {
     vendor_label: '',
     advance_limit_enabled: true,
     advance_limit_amount: String(DEFAULT_ADVANCE_LIMIT),
+    office_lat: '',
+    office_lng: '',
+    office_radius_m: '200',
+    attendance_grace_minutes: '20',
+    default_check_in_time: '',
+    default_check_out_time: '',
+    weekly_off_days: [6] as number[],
   });
   const [testingSlack, setTestingSlack] = useState(false);
 
@@ -250,6 +277,13 @@ export default function SettingsPage() {
         vendor_label: data.vendor_label || '',
         advance_limit_enabled: data.advance_limit_enabled ?? true,
         advance_limit_amount: String(data.advance_limit_amount ?? DEFAULT_ADVANCE_LIMIT),
+        office_lat: data.office_lat == null ? '' : String(data.office_lat),
+        office_lng: data.office_lng == null ? '' : String(data.office_lng),
+        office_radius_m: String(data.office_radius_m ?? 200),
+        attendance_grace_minutes: String(data.attendance_grace_minutes ?? 20),
+        default_check_in_time: (data.default_check_in_time ?? '').slice(0, 5),
+        default_check_out_time: (data.default_check_out_time ?? '').slice(0, 5),
+        weekly_off_days: Array.isArray(data.weekly_off_days) ? data.weekly_off_days : [6],
       });
       setDeductions(
         Array.isArray(data.payroll_default_deductions)
@@ -311,6 +345,13 @@ export default function SettingsPage() {
         payroll_default_bonuses: bonuses
           .filter((b) => b.label.trim())
           .map((b) => ({ label: b.label, amount: parseFloat(b.amount) || 0 })),
+        office_lat: form.office_lat === '' ? null : parseFloat(form.office_lat),
+        office_lng: form.office_lng === '' ? null : parseFloat(form.office_lng),
+        office_radius_m: parseInt(form.office_radius_m, 10) || 200,
+        attendance_grace_minutes: parseInt(form.attendance_grace_minutes, 10) || 0,
+        default_check_in_time: form.default_check_in_time || null,
+        default_check_out_time: form.default_check_out_time || null,
+        weekly_off_days: form.weekly_off_days,
         voucher_particulars: voucherParticulars
           .filter((p) => p.label.trim())
           .map((p) => ({
@@ -638,6 +679,126 @@ export default function SettingsPage() {
                     Defaults to {DEFAULT_ADVANCE_LIMIT.toLocaleString()}. Advances that would
                     take a staff member past this still go through, but only with an admin's
                     explicit approval, which is stamped on the record.
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {isAdmin && (
+            <Card className="mt-6">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <MapPin className="h-4 w-4" /> Office Check-in
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <p className="text-xs text-muted-foreground">
+                  Office staff must check in at this location, within the radius below. Riders are
+                  never held to it — they check in from wherever they are, and may still use this
+                  pin. Leave the coordinates blank and nothing is enforced.
+                </p>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="space-y-2">
+                    <Label>Office latitude</Label>
+                    <Input
+                      value={form.office_lat}
+                      placeholder="27.7172"
+                      onChange={(e) => setForm({ ...form, office_lat: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Office longitude</Label>
+                    <Input
+                      value={form.office_lng}
+                      placeholder="85.3240"
+                      onChange={(e) => setForm({ ...form, office_lng: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Allowed radius (m)</Label>
+                    <Input
+                      type="number"
+                      min="20"
+                      max="20000"
+                      value={form.office_radius_m}
+                      onChange={(e) => setForm({ ...form, office_radius_m: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  In Google Maps, right-click the office and the first item in the menu is the
+                  latitude and longitude — copy them straight in. A phone indoors is often 50m out,
+                  so a tight radius mostly teaches people to stand in the car park.
+                </p>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="space-y-2">
+                    <Label>Default start</Label>
+                    <Input
+                      type="time"
+                      value={form.default_check_in_time}
+                      onChange={(e) => setForm({ ...form, default_check_in_time: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Default finish</Label>
+                    <Input
+                      type="time"
+                      value={form.default_check_out_time}
+                      onChange={(e) => setForm({ ...form, default_check_out_time: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Grace (minutes)</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      max="240"
+                      value={form.attendance_grace_minutes}
+                      onChange={(e) =>
+                        setForm({ ...form, attendance_grace_minutes: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Checking in more than the grace after the start, or out more than the grace before
+                  the finish, marks that day a <strong>half day</strong> — which halves what the day
+                  pays. Doing both still costs half a day, not the whole one. Individual staff can
+                  override these hours on their own record.
+                </p>
+
+                <div className="space-y-2">
+                  <Label>Weekly days off</Label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {WEEKDAYS.map((day) => {
+                      const on = form.weekly_off_days.includes(day.iso);
+                      return (
+                        <Button
+                          key={day.iso}
+                          type="button"
+                          size="sm"
+                          variant={on ? 'default' : 'outline'}
+                          className="h-7 text-xs"
+                          onClick={() =>
+                            setForm({
+                              ...form,
+                              weekly_off_days: on
+                                ? form.weekly_off_days.filter((d) => d !== day.iso)
+                                : [...form.weekly_off_days, day.iso].sort(),
+                            })
+                          }
+                        >
+                          {day.label}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Nobody is marked absent for a day the office was shut. Every other day, an
+                    office staff member who never checks in is marked absent overnight.
                   </p>
                 </div>
               </CardContent>
