@@ -20,6 +20,65 @@ if [ ! -f artisan ]; then
   exit 1
 fi
 
+# Does this server's PHP satisfy what the release needs?
+#
+# Asked first, before anything else touches the box, because of how #283
+# actually failed: five deploys in a row died deep inside composer with a
+# platform_check stack trace, after `artisan down` had already thrown one of
+# its own, and the reason — the server was on 8.2 while the release wanted
+# 8.3 — was four screens into the log. This says it in one line, before the
+# app is put down and before a pull half-updates the checkout.
+#
+# Run through PHP itself rather than the shell so composer.json is parsed
+# properly, and without touching vendor/ so it still works when vendor is
+# exactly the thing that is broken. A constraint it cannot read is not a
+# reason to block a deploy, so anything unparseable just skips the check.
+required_php=$(php -r '
+$file = "composer.json";
+if (! is_readable($file)) { exit; }
+$json = json_decode((string) file_get_contents($file), true);
+if (! is_array($json)) { exit; }
+$wanted = [];
+// The floor the code declares, e.g. "^8.2" or ">=8.2 <8.5".
+if (preg_match("/(\d+\.\d+(\.\d+)?)/", (string) ($json["require"]["php"] ?? ""), $m)) {
+    $wanted[] = $m[1];
+}
+// And the platform the lock was resolved against, which is the stricter of
+// the two whenever it is set: packages may have been chosen for it.
+if (preg_match("/(\d+\.\d+(\.\d+)?)/", (string) ($json["config"]["platform"]["php"] ?? ""), $m)) {
+    $wanted[] = $m[1];
+}
+usort($wanted, "version_compare");
+echo end($wanted) ?: "";
+' 2>/dev/null || true)
+
+if [ -n "${required_php:-}" ]; then
+  running_php=$(php -r 'echo PHP_VERSION;')
+  if ! php -r 'exit(version_compare(PHP_VERSION, $argv[1], ">=") ? 0 : 1);' "$required_php"; then
+    echo "==============================================================="
+    echo " Deploy stopped before changing anything."
+    echo ""
+    echo " This release needs PHP >= ${required_php}."
+    echo " This server is running PHP ${running_php}."
+    echo ""
+    echo " Nothing has been pulled, installed or migrated, and the app is"
+    echo " still serving whatever was deployed before."
+    echo ""
+    echo " Fix it in one of two ways:"
+    echo "   - raise the server's PHP to ${required_php} or newer"
+    echo "     (Cloudways: Settings & Packages -> Packages -> PHP), then"
+    echo "     re-run this deploy; or"
+    echo "   - lower the floor in composer.json and composer.lock to a"
+    echo "     version this server has, and deploy that."
+    echo ""
+    echo " Worth knowing which one moved: if the code's floor did not change"
+    echo " recently, the server's PHP did."
+    echo "==============================================================="
+    exit 1
+  fi
+  echo "PHP ${running_php} satisfies the required ${required_php}."
+fi
+
 php artisan down --retry=60 || true
 
 cleanup() {
