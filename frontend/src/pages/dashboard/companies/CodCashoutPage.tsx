@@ -354,7 +354,7 @@ export default function CodCashoutPage() {
         // time the page loads — the catch swallowed it, which is why it went
         // unnoticed rather than being harmless.
         can('staff', 'view')
-          ? fetchAllPages<any>(`/companies/${companyId}/staff`).catch(() => [] as any[])
+          ? fetchAllPages<any>(`/companies/${companyId}/staff/options`).catch(() => [] as any[])
           : Promise.resolve([] as any[]),
         // Deliberately NOT caught. The two above are: a vendor portal has no
         // staff module and a 404 there is expected. This one is the page. A

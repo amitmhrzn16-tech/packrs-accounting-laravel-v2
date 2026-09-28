@@ -419,7 +419,7 @@ export default function SalaryPage() {
         // Unfiltered by month, so the trend covers the whole history rather than
         // the one month the table happens to be showing.
         fetchAllPages<any>(`/companies/${companyId}/salary-payments`).catch(() => [] as any[]),
-        fetchAllPages<any>(`/companies/${companyId}/staff`),
+        fetchAllPages<any>(`/companies/${companyId}/staff/options`),
         api.get(`/companies/${companyId}`).catch(() => null),
         fetchAllPages<OutstandingAdvance>(`/companies/${companyId}/advance-payments`).catch(() => [] as OutstandingAdvance[]),
       ]);

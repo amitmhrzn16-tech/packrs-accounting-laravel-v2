@@ -95,7 +95,7 @@ export default function AttendancePage() {
     (async () => {
       setLoading(true);
       try {
-        const all = await fetchAllPages<Staff>(`/companies/${companyId}/staff`, { per_page: 100 });
+        const all = await fetchAllPages<Staff>(`/companies/${companyId}/staff/options`, { per_page: 100 });
         if (cancelled) return;
         const active = all.filter((s) => s.is_active !== false).sort((a, b) => a.name.localeCompare(b.name));
         setStaff(active);

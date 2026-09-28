@@ -81,6 +81,35 @@ class CompanyFeature
     public const ACTIONS = ['view', 'add', 'edit', 'delete', 'approve', 'comments'];
 
     /**
+     * Modules whose screens need staff NAMES — a filter, a column, the picker
+     * on a form — without needing the Staff module itself.
+     *
+     * Each of these pages used to fetch the full staff list, so anybody granted
+     * (say) Advances but not Staff got a 403 on that second request and the
+     * page rendered blank: the module they had been granted was unusable
+     * because of one they had not. They read StaffController::options instead,
+     * which serves names and nothing else to holders of any module below.
+     *
+     * Payroll figures are not names: options only adds salary and join date
+     * for a caller who holds the `salary` module, which is the grant that
+     * already means "may see what people are paid".
+     */
+    public const STAFF_PICKER_MODULES = [
+        'staff',
+        'advances',
+        'salary',
+        'daily_cash',
+        'attendance',
+        'hr',
+        'income',
+        'expenses',
+        'transactions',
+        'cod_cashout',
+        'complaints',
+        'reports',
+    ];
+
+    /**
      * Maximum action set a role may be granted, regardless of the payload sent
      * by the client. Used by CompanyUserController to clamp grants on store /
      * update so a "viewer" can never end up with edit/delete/approve, even if
