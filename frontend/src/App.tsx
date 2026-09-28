@@ -29,6 +29,7 @@ import ProfitLossPage from '@/pages/dashboard/companies/ProfitLossPage';
 import LogisticsReportsPage from '@/pages/dashboard/companies/LogisticsReportsPage';
 import AttachmentsLibraryPage from '@/pages/dashboard/companies/AttachmentsLibraryPage';
 import SettingsPage from '@/pages/dashboard/companies/SettingsPage';
+import ExpenseVouchersPage from '@/pages/dashboard/companies/ExpenseVouchersPage';
 import UsersPage from '@/pages/dashboard/UsersPage';
 import AccountPage from '@/pages/dashboard/AccountPage';
 import ComingSoonPage from '@/pages/dashboard/companies/ComingSoonPage';
@@ -61,6 +62,7 @@ import RiderLeavesPage from '@/pages/rider/RiderLeavesPage';
 import RiderComplaintsPage from '@/pages/rider/RiderComplaintsPage';
 import RiderAttendancePage from '@/pages/rider/RiderAttendancePage';
 import RiderExchangeOrdersPage from '@/pages/rider/RiderExchangeOrdersPage';
+import RiderExpenseVouchersPage from '@/pages/rider/RiderExpenseVouchersPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -114,6 +116,7 @@ export default function App() {
           <Route path="companies/:companyId/profit-loss" element={<ProfitLossPage />} />
           <Route path="companies/:companyId/logistics-reports" element={<LogisticsReportsPage />} />
           <Route path="companies/:companyId/attachments" element={<AttachmentsLibraryPage />} />
+          <Route path="companies/:companyId/expense-vouchers" element={<ExpenseVouchersPage />} />
           <Route path="companies/:companyId/settings" element={<SettingsPage />} />
 
           <Route path="companies/:companyId/income" element={<TypedTransactionsPage type="income" />} />
@@ -150,6 +153,7 @@ export default function App() {
           <Route path="attendance" element={<RiderAttendancePage />} />
           <Route path="complaints" element={<RiderComplaintsPage />} />
           <Route path="exchange-orders" element={<RiderExchangeOrdersPage />} />
+          <Route path="expense-vouchers" element={<RiderExpenseVouchersPage />} />
         </Route>
 
         <Route path="/" element={<Navigate to="/dashboard" replace />} />

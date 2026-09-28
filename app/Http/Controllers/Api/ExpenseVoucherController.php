@@ -1,0 +1,456 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Company;
+use App\Models\ExpenseVoucher;
+use App\Models\Transaction;
+use App\Services\PaymentBalanceService;
+use App\Services\SlackNotifier;
+use App\Support\ExpenseVoucherNumber;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+
+/**
+ * Expense vouchers: a rider asks for money, an admin approves it, and the
+ * approval posts the expense.
+ *
+ * The two halves of this controller answer to different guards. The rider*
+ * methods run on the staff guard and are scoped to the caller's own rows —
+ * a rider sees their own vouchers and nobody else's. Everything else is the
+ * admin side, behind the usual company access and `feature:expense_vouchers`
+ * middleware.
+ */
+class ExpenseVoucherController extends Controller
+{
+    private const RELATIONS = [
+        'staff:id,name,phone',
+        'category:id,name',
+        'creator:id,name,email',
+        'approver:id,name,email',
+        'rejecter:id,name,email',
+        'transaction:id,amount,date,payment_method',
+    ];
+
+    // ===================== Rider (staff guard) =====================
+
+    /** Rider — the particulars their company hands out, for the request form. */
+    public function riderPresets(): JsonResponse
+    {
+        $staff = Auth::guard('staff')->user();
+        if (! $staff) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        $company = Company::find($staff->company_id);
+
+        return response()->json([
+            'data' => self::presetsOf($company),
+        ]);
+    }
+
+    /** Rider — list own vouchers, newest first. */
+    public function riderIndex(Request $request): JsonResponse
+    {
+        $staff = Auth::guard('staff')->user();
+        if (! $staff) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        $rows = ExpenseVoucher::where('company_id', $staff->company_id)
+            ->where('staff_id', $staff->id)
+            ->with(self::RELATIONS)
+            ->orderByDesc('date')
+            ->orderByDesc('created_at')
+            ->paginate((int) $request->query('per_page', 20));
+
+        return response()->json($rows);
+    }
+
+    /** Rider — request money. Always lands as pending; it moves nothing yet. */
+    public function riderStore(Request $request): JsonResponse
+    {
+        $staff = Auth::guard('staff')->user();
+        if (! $staff) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        $data = $request->validate([
+            'date' => ['required', 'date_format:Y-m-d'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+            ...self::particularsRules(),
+        ]);
+
+        $company = Company::find($staff->company_id);
+        $particulars = self::cleanParticulars($data['particulars']);
+        if (empty($particulars)) {
+            return response()->json(['message' => 'A voucher needs at least one particular with an amount.'], 422);
+        }
+
+        $voucher = ExpenseVoucher::create([
+            'company_id' => $staff->company_id,
+            'staff_id' => $staff->id,
+            'requested_by_staff_id' => $staff->id,
+            'date' => $data['date'],
+            'particulars' => $particulars,
+            'amount' => ExpenseVoucher::totalOf($particulars),
+            // Carried from the preset the rider picked, so the admin has a
+            // category to confirm rather than one to guess. They can change it
+            // at approval, and only they choose which drawer pays.
+            'category_id' => self::categoryFromPresets($company, $particulars),
+            'status' => 'pending',
+            'notes' => $data['notes'] ?? null,
+        ]);
+
+        ExpenseVoucherNumber::assign($voucher);
+        $voucher->refresh()->load(self::RELATIONS);
+
+        app(SlackNotifier::class)->notifyForCompanyId(
+            $staff->company_id,
+            SlackNotifier::MODULE_TRANSACTIONS,
+            'Expense voucher requested — awaiting approval',
+            [
+                'Voucher' => $voucher->voucher_no,
+                'Rider' => $staff->name,
+                'Amount' => number_format((float) $voucher->amount, 2),
+                'Date' => $voucher->date?->toDateString(),
+                'Particulars' => $voucher->particularsLine(),
+            ],
+        );
+
+        return response()->json($voucher, 201);
+    }
+
+    // ===================== Admin (user guard) =====================
+
+    public function index(Request $request, string $companyId): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'status' => ['nullable', 'in:pending,approved,rejected'],
+            'staff_id' => ['nullable', 'string'],
+            'from_date' => ['nullable', 'date_format:Y-m-d'],
+            'to_date' => ['nullable', 'date_format:Y-m-d'],
+            'per_page' => ['nullable', 'integer', 'between:1,100'],
+        ]);
+
+        $query = ExpenseVoucher::where('company_id', $companyId)->with(self::RELATIONS);
+
+        foreach (['status', 'staff_id'] as $field) {
+            if (! empty($validated[$field])) {
+                $query->where($field, $validated[$field]);
+            }
+        }
+        if (! empty($validated['from_date'])) {
+            $query->whereDate('date', '>=', $validated['from_date']);
+        }
+        if (! empty($validated['to_date'])) {
+            $query->whereDate('date', '<=', $validated['to_date']);
+        }
+
+        return response()->json(
+            $query->orderByDesc('date')
+                ->orderByDesc('created_at')
+                ->paginate($validated['per_page'] ?? 20)
+        );
+    }
+
+    public function show(Request $request, string $companyId, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        return response()->json(
+            ExpenseVoucher::where('company_id', $companyId)->with(self::RELATIONS)->findOrFail($id)
+        );
+    }
+
+    /** Admin — raise a voucher, for a rider or for themselves to approve. */
+    public function store(Request $request, string $companyId): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $data = $request->validate([
+            'staff_id' => ['nullable', 'string', Rule::exists('staff', 'id')->where('company_id', $companyId)],
+            'date' => ['required', 'date_format:Y-m-d'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+            'category_id' => ['nullable', 'string', Rule::exists('categories', 'id')->where('company_id', $companyId)],
+            'payment_method' => ['nullable', 'string', 'max:100'],
+            ...self::particularsRules(),
+        ]);
+
+        $particulars = self::cleanParticulars($data['particulars']);
+        if (empty($particulars)) {
+            return response()->json(['message' => 'A voucher needs at least one particular with an amount.'], 422);
+        }
+
+        $company = Company::find($companyId);
+
+        $voucher = ExpenseVoucher::create([
+            'company_id' => $companyId,
+            'staff_id' => $data['staff_id'] ?? null,
+            'date' => $data['date'],
+            'particulars' => $particulars,
+            'amount' => ExpenseVoucher::totalOf($particulars),
+            'category_id' => $data['category_id'] ?? self::categoryFromPresets($company, $particulars),
+            'payment_method' => $data['payment_method'] ?? null,
+            'status' => 'pending',
+            'notes' => $data['notes'] ?? null,
+            'created_by_id' => $request->user()->id,
+        ]);
+
+        ExpenseVoucherNumber::assign($voucher);
+        $voucher->refresh()->load(self::RELATIONS);
+
+        return response()->json($voucher, 201);
+    }
+
+    /** Admin — amend a voucher while it is still a request. */
+    public function update(Request $request, string $companyId, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $voucher = ExpenseVoucher::where('company_id', $companyId)->findOrFail($id);
+        if (! $voucher->isPending()) {
+            return response()->json([
+                'message' => 'Only a pending voucher can be edited. An approved one has already posted its expense.',
+            ], 422);
+        }
+
+        $data = $request->validate([
+            'staff_id' => ['sometimes', 'nullable', 'string', Rule::exists('staff', 'id')->where('company_id', $companyId)],
+            'date' => ['sometimes', 'required', 'date_format:Y-m-d'],
+            'notes' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'category_id' => ['sometimes', 'nullable', 'string', Rule::exists('categories', 'id')->where('company_id', $companyId)],
+            'payment_method' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'particulars' => ['sometimes', 'array', 'min:1', 'max:50'],
+            'particulars.*.label' => ['required_with:particulars', 'string', 'max:255'],
+            'particulars.*.amount' => ['required_with:particulars', 'numeric', 'min:0'],
+        ]);
+
+        if (array_key_exists('particulars', $data)) {
+            $particulars = self::cleanParticulars($data['particulars']);
+            if (empty($particulars)) {
+                return response()->json(['message' => 'A voucher needs at least one particular with an amount.'], 422);
+            }
+            $data['particulars'] = $particulars;
+            $data['amount'] = ExpenseVoucher::totalOf($particulars);
+        }
+
+        $voucher->update($data);
+
+        return response()->json($voucher->fresh(self::RELATIONS));
+    }
+
+    /**
+     * Admin — approve, which is what posts the expense.
+     *
+     * Everything the transaction needs must be settled by now: a category to
+     * book it against and the method that pays it, checked for funds like any
+     * other expense. Both writes happen together, so a voucher never reads as
+     * approved without the expense it claims to have posted.
+     */
+    public function approve(Request $request, string $companyId, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $voucher = ExpenseVoucher::where('company_id', $companyId)->findOrFail($id);
+        if (! $voucher->isPending()) {
+            return response()->json(['message' => 'This voucher has already been decided.'], 422);
+        }
+
+        $data = $request->validate([
+            'category_id' => ['nullable', 'string', Rule::exists('categories', 'id')->where('company_id', $companyId)],
+            'payment_method' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $categoryId = $data['category_id'] ?? $voucher->category_id;
+        $paymentMethod = $data['payment_method'] ?? $voucher->payment_method;
+
+        if (! $categoryId) {
+            return response()->json(['message' => 'Choose the expense category this voucher books to.'], 422);
+        }
+        if (! $paymentMethod) {
+            return response()->json(['message' => 'Choose which payment method pays this voucher.'], 422);
+        }
+
+        app(PaymentBalanceService::class)
+            ->assertSufficient($companyId, $paymentMethod, (float) $voucher->amount);
+
+        $user = $request->user();
+
+        DB::transaction(function () use ($voucher, $companyId, $categoryId, $paymentMethod, $user) {
+            $transaction = Transaction::create([
+                'company_id' => $companyId,
+                'type' => 'expense',
+                'amount' => $voucher->amount,
+                'category_id' => $categoryId,
+                'date' => $voucher->date?->toDateString(),
+                'payment_method' => $paymentMethod,
+                'particulars' => $voucher->particularsLine(),
+                'reference_no' => $voucher->voucher_no,
+                'staff_id' => $voucher->staff_id,
+                'created_by_id' => $user->id,
+            ]);
+
+            $voucher->update([
+                'status' => 'approved',
+                'category_id' => $categoryId,
+                'payment_method' => $paymentMethod,
+                'transaction_id' => $transaction->id,
+                'approved_by' => $user->id,
+                'approved_at' => now(),
+                'rejected_by' => null,
+                'rejected_at' => null,
+                'rejection_reason' => null,
+            ]);
+        });
+
+        $voucher->refresh()->load(self::RELATIONS);
+
+        app(SlackNotifier::class)->notifyForCompanyId(
+            $companyId,
+            SlackNotifier::MODULE_TRANSACTIONS,
+            'Expense voucher approved — expense posted',
+            [
+                'Voucher' => $voucher->voucher_no,
+                'Staff' => optional($voucher->staff)->name,
+                'Amount' => number_format((float) $voucher->amount, 2),
+                'Category' => optional($voucher->category)->name,
+                'Payment method' => $voucher->payment_method,
+                'Particulars' => $voucher->particularsLine(),
+                'Approved by' => $user->name ?? $user->email,
+            ],
+            '#22c55e',
+        );
+
+        return response()->json($voucher);
+    }
+
+    /** Admin — refuse it. Nothing is posted, and the reason is kept. */
+    public function reject(Request $request, string $companyId, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $voucher = ExpenseVoucher::where('company_id', $companyId)->findOrFail($id);
+        if (! $voucher->isPending()) {
+            return response()->json(['message' => 'This voucher has already been decided.'], 422);
+        }
+
+        $data = $request->validate([
+            'reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $voucher->update([
+            'status' => 'rejected',
+            'rejected_by' => $request->user()->id,
+            'rejected_at' => now(),
+            'rejection_reason' => $data['reason'] ?? null,
+        ]);
+
+        return response()->json($voucher->fresh(self::RELATIONS));
+    }
+
+    /**
+     * Admin — remove a voucher.
+     *
+     * An approved one is left alone: its expense is a posted transaction, and
+     * deleting the paperwork while the money stays gone would leave a figure
+     * in the books nobody can trace back. Delete the expense instead.
+     */
+    public function destroy(Request $request, string $companyId, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $voucher = ExpenseVoucher::where('company_id', $companyId)->findOrFail($id);
+        if ($voucher->status === 'approved') {
+            return response()->json([
+                'message' => 'This voucher has posted an expense. Delete that transaction first.',
+            ], 422);
+        }
+
+        $voucher->deletionReason = $request->input('reason');
+        $voucher->delete();
+
+        return response()->json(['message' => 'Voucher deleted']);
+    }
+
+    // ===================== Shared =====================
+
+    private static function particularsRules(): array
+    {
+        return [
+            'particulars' => ['required', 'array', 'min:1', 'max:50'],
+            'particulars.*.label' => ['required', 'string', 'max:255'],
+            'particulars.*.amount' => ['required', 'numeric', 'min:0'],
+        ];
+    }
+
+    /**
+     * Keep the label and the amount and drop everything else the client sent:
+     * the lines are stored as JSON, so without this a caller could park
+     * arbitrary keys in a column the printed voucher reads from.
+     */
+    private static function cleanParticulars(array $lines): array
+    {
+        return array_values(array_filter(array_map(fn ($line) => [
+            'label' => trim((string) ($line['label'] ?? '')),
+            'amount' => round((float) ($line['amount'] ?? 0), 2),
+        ], $lines), fn ($line) => $line['label'] !== '' && $line['amount'] > 0));
+    }
+
+    /** The company's configured particulars, normalised for the client. */
+    public static function presetsOf(?Company $company): array
+    {
+        return collect($company?->voucher_particulars ?? [])
+            ->map(fn ($preset) => [
+                'label' => (string) ($preset['label'] ?? ''),
+                'amount' => isset($preset['amount']) && $preset['amount'] !== '' ? (float) $preset['amount'] : null,
+                'category_id' => $preset['category_id'] ?? null,
+            ])
+            ->filter(fn ($preset) => $preset['label'] !== '')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The category the first recognised particular books to.
+     *
+     * Presets are how a rider's "Fuel" becomes an expense category without
+     * asking them to know the chart of accounts. Lines they typed themselves
+     * match nothing and leave the category for the approver to choose.
+     */
+    private static function categoryFromPresets(?Company $company, array $particulars): ?string
+    {
+        $byLabel = collect(self::presetsOf($company))
+            ->filter(fn ($preset) => filled($preset['category_id']))
+            ->keyBy(fn ($preset) => mb_strtolower($preset['label']));
+
+        foreach ($particulars as $line) {
+            $match = $byLabel->get(mb_strtolower((string) ($line['label'] ?? '')));
+            if ($match) {
+                return $match['category_id'];
+            }
+        }
+
+        return null;
+    }
+}

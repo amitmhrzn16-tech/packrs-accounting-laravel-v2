@@ -38,6 +38,7 @@ class CompanyFeature
         'fixed_assets',
         'inventory',
         'exchange_orders',
+        'expense_vouchers',
         // Previously role-only. They stay auto-granted to company_admin in
         // /my-features, so making them grantable adds a way to give them to
         // somebody else without taking them from anyone.
@@ -72,6 +73,7 @@ class CompanyFeature
         'fixed_assets' => 'Assets',
         'inventory' => 'Inventory',
         'exchange_orders' => 'Exchange Orders',
+        'expense_vouchers' => 'Expense Vouchers',
         'complaints' => 'Complaints',
         'audit_log' => 'Audit Log',
         'deleted_entries' => 'Deleted Entries',
@@ -101,6 +103,7 @@ class CompanyFeature
         'daily_cash',
         'attendance',
         'hr',
+        'expense_vouchers',
         'income',
         'expenses',
         'transactions',
