@@ -56,6 +56,31 @@ class OfficeAttendanceRules
         ];
     }
 
+    /**
+     * The wall clock this company keeps.
+     *
+     * Everything a person reads off a clock — a shift that starts at 10:00, a
+     * check-in stamped on a row, the date a day belongs to — is local. The app
+     * itself runs on UTC, which is right for timestamps and useless for
+     * deciding whether somebody was late for work.
+     */
+    public function timezone(): string
+    {
+        return $this->company->timezone ?: config('app.timezone', 'UTC');
+    }
+
+    /** Now, on that clock. */
+    public function now(): Carbon
+    {
+        return Carbon::now($this->timezone());
+    }
+
+    /** Any instant, moved onto that clock. */
+    public function local(CarbonInterface $moment): Carbon
+    {
+        return Carbon::parse($moment)->setTimezone($this->timezone());
+    }
+
     public function graceMinutes(): int
     {
         return (int) ($this->company->attendance_grace_minutes ?? 20);
@@ -75,11 +100,22 @@ class OfficeAttendanceRules
             return null;
         }
 
-        // The column is a time; the comparison needs it on the day in question.
+        // 10:00 means ten in the morning where the office is, so the due moment
+        // is built on the local day and in the local zone. Built in UTC it
+        // would land 5 hours 45 minutes out in Kathmandu, and everybody would
+        // be punctual until the middle of the afternoon.
         $clock = Carbon::parse((string) $time);
+        $localDay = $this->local($on);
 
-        return Carbon::parse($on->toDateString())
-            ->setTime((int) $clock->format('H'), (int) $clock->format('i'), 0);
+        return Carbon::create(
+            $localDay->year,
+            $localDay->month,
+            $localDay->day,
+            (int) $clock->format('H'),
+            (int) $clock->format('i'),
+            0,
+            $this->timezone(),
+        );
     }
 
     /**
@@ -94,10 +130,11 @@ class OfficeAttendanceRules
             return 0;
         }
 
+        $arrived = $this->local($arrivedAt);
         $cutoff = $due->copy()->addMinutes($this->graceMinutes());
 
-        return $arrivedAt->greaterThan($cutoff)
-            ? (int) ceil($cutoff->diffInSeconds($arrivedAt) / 60)
+        return $arrived->greaterThan($cutoff)
+            ? (int) ceil($cutoff->diffInSeconds($arrived) / 60)
             : 0;
     }
 
@@ -109,10 +146,11 @@ class OfficeAttendanceRules
             return 0;
         }
 
+        $left = $this->local($leftAt);
         $cutoff = $due->copy()->subMinutes($this->graceMinutes());
 
-        return $leftAt->lessThan($cutoff)
-            ? (int) ceil($leftAt->diffInSeconds($cutoff) / 60)
+        return $left->lessThan($cutoff)
+            ? (int) ceil($left->diffInSeconds($cutoff) / 60)
             : 0;
     }
 
@@ -161,6 +199,6 @@ class OfficeAttendanceRules
 
     public function isWorkingDay(CarbonInterface $date): bool
     {
-        return ! in_array((int) $date->isoWeekday(), $this->weeklyOffDays(), true);
+        return ! in_array((int) $this->local($date)->isoWeekday(), $this->weeklyOffDays(), true);
     }
 }

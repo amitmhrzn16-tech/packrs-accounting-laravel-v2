@@ -78,6 +78,7 @@ interface CompanySettings {
   default_check_in_time?: string | null;
   default_check_out_time?: string | null;
   weekly_off_days?: number[] | null;
+  timezone?: string | null;
   advance_limit_enabled?: boolean;
   advance_limit_amount?: number | string | null;
   created_at: string;
@@ -164,6 +165,18 @@ const DEFAULT_ADVANCE_LIMIT = 7000;
 
 // ISO-8601 weekday numbers, which is what the API stores and what Carbon's
 // isoWeekday() returns on the server.
+// Kept short on purpose: the list people here actually need, not the full
+// IANA database in a dropdown.
+const TIMEZONES = [
+  'Asia/Kathmandu',
+  'Asia/Kolkata',
+  'Asia/Dhaka',
+  'Asia/Dubai',
+  'Asia/Singapore',
+  'Europe/London',
+  'UTC',
+];
+
 const WEEKDAYS = [
   { iso: 1, label: 'Mon' },
   { iso: 2, label: 'Tue' },
@@ -228,6 +241,7 @@ export default function SettingsPage() {
     default_check_in_time: '',
     default_check_out_time: '',
     weekly_off_days: [6] as number[],
+    timezone: 'Asia/Kathmandu',
   });
   const [testingSlack, setTestingSlack] = useState(false);
 
@@ -284,6 +298,7 @@ export default function SettingsPage() {
         default_check_in_time: (data.default_check_in_time ?? '').slice(0, 5),
         default_check_out_time: (data.default_check_out_time ?? '').slice(0, 5),
         weekly_off_days: Array.isArray(data.weekly_off_days) ? data.weekly_off_days : [6],
+        timezone: data.timezone || 'Asia/Kathmandu',
       });
       setDeductions(
         Array.isArray(data.payroll_default_deductions)
@@ -352,6 +367,7 @@ export default function SettingsPage() {
         default_check_in_time: form.default_check_in_time || null,
         default_check_out_time: form.default_check_out_time || null,
         weekly_off_days: form.weekly_off_days,
+        timezone: form.timezone,
         voucher_particulars: voucherParticulars
           .filter((p) => p.label.trim())
           .map((p) => ({
@@ -696,8 +712,23 @@ export default function SettingsPage() {
                 <p className="text-xs text-muted-foreground">
                   Office staff must check in at this location, within the radius below. Riders are
                   never held to it — they check in from wherever they are, and may still use this
-                  pin. Leave the coordinates blank and nothing is enforced.
+                  pin.
                 </p>
+
+                {/* The rule fails open without a pin, which is right — an empty
+                    setting must not lock everybody out of their own attendance
+                    — but silently. Said out loud here, because "office staff
+                    can check in from anywhere" otherwise reads as a bug. */}
+                {(!form.office_lat || !form.office_lng) && (
+                  <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <p className="text-xs text-amber-900">
+                      <strong>Location is not being enforced.</strong> Until the office
+                      coordinates below are filled in, office staff can check in from anywhere.
+                      The timing rules below are unaffected.
+                    </p>
+                  </div>
+                )}
 
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="space-y-2">
@@ -732,6 +763,30 @@ export default function SettingsPage() {
                   latitude and longitude — copy them straight in. A phone indoors is often 50m out,
                   so a tight radius mostly teaches people to stand in the car park.
                 </p>
+
+                <div className="space-y-2">
+                  <Label>Time zone</Label>
+                  <Select
+                    value={form.timezone}
+                    onValueChange={(v) => setForm({ ...form, timezone: v })}
+                  >
+                    <SelectTrigger className="max-w-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {TIMEZONES.map((tz) => (
+                        <SelectItem key={tz} value={tz}>
+                          {tz}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    The clock the hours below are read against, and the one check-in and check-out
+                    times are stamped in. The app itself keeps UTC, which is right for records and
+                    wrong for telling whether somebody was late.
+                  </p>
+                </div>
 
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="space-y-2">

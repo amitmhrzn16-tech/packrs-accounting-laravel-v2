@@ -36,6 +36,7 @@ class Company extends Model
         'base_currency_id',
         'date_preference',
         'locale',
+        'timezone',
         'rounding_policy',
         'opening_balance',
         'logo_url',

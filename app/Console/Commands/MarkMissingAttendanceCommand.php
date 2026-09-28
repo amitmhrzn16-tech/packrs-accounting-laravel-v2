@@ -30,10 +30,6 @@ class MarkMissingAttendanceCommand extends Command
 
     public function handle(): int
     {
-        $date = $this->option('date')
-            ? Carbon::parse($this->option('date'))->startOfDay()
-            : Carbon::yesterday();
-
         $companies = Company::query()
             ->when($this->option('company'), fn ($q, $id) => $q->whereKey($id))
             ->get();
@@ -43,6 +39,13 @@ class MarkMissingAttendanceCommand extends Command
 
         foreach ($companies as $company) {
             $rules = OfficeAttendanceRules::for($company);
+
+            // Yesterday on the company's own clock. Read off UTC this runs at
+            // 02:00 there, which is still the previous evening in Kathmandu,
+            // and would close off a day that has not finished.
+            $date = $this->option('date')
+                ? Carbon::parse($this->option('date'), $rules->timezone())->startOfDay()
+                : $rules->now()->subDay()->startOfDay();
 
             // A day the office was shut is not a day anybody failed to attend.
             if (! $rules->isWorkingDay($date)) {
@@ -92,10 +95,9 @@ class MarkMissingAttendanceCommand extends Command
         }
 
         $this->info(sprintf(
-            '%s %d staff absent for %s.%s',
+            '%s %d staff absent.%s',
             $this->option('dry-run') ? 'Would mark' : 'Marked',
             $marked,
-            $date->toDateString(),
             $skippedDays ? " Skipped {$skippedDays} company(s) — not a working day." : '',
         ));
 

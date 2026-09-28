@@ -413,6 +413,16 @@ export default function StaffPage() {
                         <td className="py-3 px-3 text-muted-foreground">
                           {s.position}
                           {s.designation && <span className="text-xs text-muted-foreground"> · {s.designation}</span>}
+                          {/* Who the office rules actually apply to. Without
+                              this the only way to tell was to open each record,
+                              which is how "it isn't enforcing" stays a mystery. */}
+                          {s.requires_office_checkin && (
+                            <span className="ml-1 whitespace-nowrap rounded border border-blue-200 bg-blue-50 px-1 py-0.5 text-[10px] text-blue-800">
+                              office
+                              {s.check_in_time ? ` ${String(s.check_in_time).slice(0, 5)}` : ''}
+                              {s.check_out_time ? `–${String(s.check_out_time).slice(0, 5)}` : ''}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-muted-foreground">{s.phone}</td>
                         <td className="py-3 px-3 text-muted-foreground">{s.email ?? '—'}</td>
@@ -484,6 +494,11 @@ export default function StaffPage() {
                         <p className="text-xs text-muted-foreground">
                           {s.position}
                           {s.designation && <span> · {s.designation}</span>}
+                          {s.requires_office_checkin && (
+                            <span className="ml-1 whitespace-nowrap rounded border border-blue-200 bg-blue-50 px-1 py-0.5 text-[10px] text-blue-800">
+                              office
+                            </span>
+                          )}
                         </p>
                       </div>
                       <p className="shrink-0 text-right font-semibold tabular-nums">{formatCurrency(Number(s.salary))}</p>
@@ -604,7 +619,6 @@ export default function StaffPage() {
                   <Input
                     type="time"
                     value={form.check_in_time}
-                    disabled={!form.requires_office_checkin}
                     onChange={(e) => setForm({ ...form, check_in_time: e.target.value })}
                   />
                 </div>
@@ -613,14 +627,14 @@ export default function StaffPage() {
                   <Input
                     type="time"
                     value={form.check_out_time}
-                    disabled={!form.requires_office_checkin}
                     onChange={(e) => setForm({ ...form, check_out_time: e.target.value })}
                   />
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">
                 Blank uses the company hours from Settings → Payroll &amp; Cash. With neither set,
-                nobody is ever late.
+                nobody is ever late. Hours can be filled in before the switch above is turned on —
+                they simply do nothing until it is.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3">

@@ -93,6 +93,10 @@ class UpdateCompanySettingsRequest extends FormRequest
             'default_check_out_time' => ['sometimes', 'nullable', 'date_format:H:i'],
             'weekly_off_days' => ['sometimes', 'nullable', 'array', 'max:7'],
             'weekly_off_days.*' => ['integer', 'between:1,7'],
+            // The clock the shift hours are read against. Validated against the
+            // real zone list, since a typo here silently shifts everybody's
+            // working day.
+            'timezone' => ['sometimes', 'string', 'timezone'],
             'voucher_particulars.*.category_id' => [
                 'nullable',
                 'string',
