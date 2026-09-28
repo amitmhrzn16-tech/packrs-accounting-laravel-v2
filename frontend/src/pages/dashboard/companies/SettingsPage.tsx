@@ -17,6 +17,7 @@ import {
   FolderTree,
   Wallet,
   Zap,
+  ReceiptText,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
@@ -68,6 +69,7 @@ interface CompanySettings {
   address?: string;
   payroll_default_deductions?: Array<{ label: string; amount: number }>;
   payroll_default_bonuses?: Array<{ label: string; amount: number }>;
+  voucher_particulars?: Array<{ label: string; amount?: number | null; category_id?: string | null }>;
   advance_limit_enabled?: boolean;
   advance_limit_amount?: number | string | null;
   created_at: string;
@@ -76,6 +78,12 @@ interface CompanySettings {
 interface LineItem {
   label: string;
   amount: string;
+}
+
+interface VoucherPresetRow {
+  label: string;
+  amount: string;
+  category_id: string;
 }
 
 type ModuleAction = 'view' | 'add' | 'edit' | 'delete' | 'approve' | 'comments';
@@ -198,9 +206,22 @@ export default function SettingsPage() {
 
   const [deductions, setDeductions] = useState<LineItem[]>([]);
   const [bonuses, setBonuses] = useState<LineItem[]>([]);
+  // The particulars riders pick from on an expense voucher. Each may name the
+  // expense category it books to, which is what spares them the chart of
+  // accounts when they are standing at a petrol pump.
+  const [voucherParticulars, setVoucherParticulars] = useState<VoucherPresetRow[]>([]);
+  const [expenseCategories, setExpenseCategories] = useState<Array<{ id: string; name: string }>>([]);
 
   useEffect(() => {
     load();
+  }, [companyId]);
+
+  useEffect(() => {
+    if (!companyId) return;
+    api
+      .get(`/companies/${companyId}/categories`, { params: { type: 'expense' } })
+      .then((res) => setExpenseCategories(res.data?.data ?? res.data ?? []))
+      .catch(() => setExpenseCategories([]));
   }, [companyId]);
 
   async function load() {
@@ -246,6 +267,15 @@ export default function SettingsPage() {
             }))
           : []
       );
+      setVoucherParticulars(
+        Array.isArray(data.voucher_particulars)
+          ? data.voucher_particulars.map((p: any) => ({
+              label: p.label ?? '',
+              amount: p.amount == null ? '' : String(p.amount),
+              category_id: p.category_id ?? '',
+            }))
+          : []
+      );
     } catch {
       setError('Failed to load company settings');
     } finally {
@@ -281,6 +311,15 @@ export default function SettingsPage() {
         payroll_default_bonuses: bonuses
           .filter((b) => b.label.trim())
           .map((b) => ({ label: b.label, amount: parseFloat(b.amount) || 0 })),
+        voucher_particulars: voucherParticulars
+          .filter((p) => p.label.trim())
+          .map((p) => ({
+            label: p.label.trim(),
+            // A preset with no usual amount is a label the rider fills in
+            // themselves, which is different from one that costs nothing.
+            amount: p.amount === '' ? null : parseFloat(p.amount) || 0,
+            category_id: p.category_id || null,
+          })),
         // The API rejects these from anyone who can't approve advances, so
         // don't send them at all unless the fields were on screen.
         ...(canSetAdvanceLimit
@@ -604,6 +643,107 @@ export default function SettingsPage() {
               </CardContent>
             </Card>
           )}
+
+          <Card className="mt-6">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <ReceiptText className="h-4 w-4" /> Expense Voucher Particulars
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-xs text-muted-foreground">
+                What riders can pick from when they raise an expense voucher. Naming the
+                category a particular books to means their &ldquo;Fuel&rdquo; arrives already
+                classified instead of waiting for somebody to work it out. The usual amount is
+                a starting figure they can change.
+              </p>
+
+              <div className="space-y-2">
+                {voucherParticulars.length === 0 && (
+                  <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">
+                    No particulars yet. Riders can still type their own, and the approver
+                    picks the category.
+                  </p>
+                )}
+                {voucherParticulars.map((row, i) => (
+                  <div key={i} className="grid gap-2 sm:grid-cols-[1fr_120px_1fr_auto]">
+                    <Input
+                      value={row.label}
+                      placeholder="Particular, e.g. Fuel"
+                      onChange={(e) =>
+                        setVoucherParticulars(
+                          voucherParticulars.map((r, idx) =>
+                            idx === i ? { ...r, label: e.target.value } : r,
+                          ),
+                        )
+                      }
+                    />
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={row.amount}
+                      placeholder="Usual amt"
+                      onChange={(e) =>
+                        setVoucherParticulars(
+                          voucherParticulars.map((r, idx) =>
+                            idx === i ? { ...r, amount: e.target.value } : r,
+                          ),
+                        )
+                      }
+                    />
+                    <Select
+                      value={row.category_id || 'none'}
+                      onValueChange={(v) =>
+                        setVoucherParticulars(
+                          voucherParticulars.map((r, idx) =>
+                            idx === i ? { ...r, category_id: v === 'none' ? '' : v } : r,
+                          ),
+                        )
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Category" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">No category</SelectItem>
+                        {expenseCategories.map((c) => (
+                          <SelectItem key={c.id} value={String(c.id)}>
+                            {c.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      title="Remove"
+                      onClick={() =>
+                        setVoucherParticulars(voucherParticulars.filter((_, idx) => idx !== i))
+                      }
+                    >
+                      <Trash2 className="h-4 w-4 text-red-600" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setVoucherParticulars([
+                    ...voucherParticulars,
+                    { label: '', amount: '', category_id: '' },
+                  ])
+                }
+              >
+                <Plus className="mr-1 h-3 w-3" /> Add particular
+              </Button>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         {/* Categories */}

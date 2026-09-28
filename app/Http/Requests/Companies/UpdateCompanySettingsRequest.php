@@ -73,6 +73,19 @@ class UpdateCompanySettingsRequest extends FormRequest
             'rider_parcel_rate' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'advance_limit_enabled' => [...$capRules, 'boolean'],
             'advance_limit_amount' => [...$capRules, 'nullable', 'numeric', 'min:0', 'max:999999999999.99'],
+            // The particulars a rider picks from when asking for money. Each
+            // may carry the expense category it books to, so a rider's "Fuel"
+            // arrives already classified; the category is scoped to this
+            // company, since an id from another tenant's chart would book the
+            // expense into books nobody here can read.
+            'voucher_particulars' => ['sometimes', 'nullable', 'array', 'max:100'],
+            'voucher_particulars.*.label' => ['required_with:voucher_particulars', 'string', 'max:255'],
+            'voucher_particulars.*.amount' => ['nullable', 'numeric', 'min:0'],
+            'voucher_particulars.*.category_id' => [
+                'nullable',
+                'string',
+                Rule::exists('categories', 'id')->where('company_id', $companyId),
+            ],
         ];
     }
 

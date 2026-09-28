@@ -60,6 +60,7 @@ class CompanyModule extends Model
         'reports',
         'dms_sync',
         'exchange_orders',
+        'expense_vouchers',
         'ncm',
         'integrations',
     ];

@@ -5,6 +5,7 @@ import { useSidebarCollapsed, toggleSidebar } from '@/hooks/use-sidebar';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import {
+  ReceiptText,
   LayoutDashboard,
   ArrowDownUp,
   TrendingUp,
@@ -183,6 +184,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
             { to: `/dashboard/companies/${companyId}/attachments`, label: 'Attachments', icon: Paperclip, feature: 'reports' },
           ],
         },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/expense-vouchers`, label: 'Expense Vouchers', icon: ReceiptText, feature: 'expense_vouchers' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/ncm`, label: 'NCM', icon: Truck, feature: 'ncm' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/integrations`, label: 'Integrations', icon: Plug, feature: 'integrations' },

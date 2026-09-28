@@ -1,0 +1,276 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Plus, ReceiptText, Printer } from 'lucide-react';
+import { toast } from 'sonner';
+import api from '@/lib/api';
+import { formatCurrency, formatDate } from '@/lib/utils';
+import { useAuth } from '@/contexts/AuthContext';
+import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
+import {
+  ParticularsEditor,
+  type ParticularLine,
+  type VoucherPreset,
+} from '@/components/VoucherParticularsEditor';
+import ExpenseVoucherPrint, { type PrintableVoucher } from '@/components/ExpenseVoucherPrint';
+import { Pagination } from '@/components/dashboard/Pagination';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import { Textarea } from '@/components/ui/textarea';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+
+interface Voucher extends PrintableVoucher {
+  id: string;
+}
+
+const today = () => new Date().toISOString().split('T')[0];
+
+function statusBadge(status: string) {
+  if (status === 'approved') return <Badge>approved</Badge>;
+  if (status === 'rejected') return <Badge variant="destructive">rejected</Badge>;
+  return <Badge variant="secondary">pending</Badge>;
+}
+
+/**
+ * A rider asking for money they have spent, or are about to.
+ *
+ * Nothing here moves any: a voucher is a request until somebody in the office
+ * approves it, which is when it becomes an expense. The rider's own slip
+ * prints the same as the office copy, so both sides hold the same piece of
+ * paper.
+ */
+export default function RiderExpenseVouchersPage() {
+  const { user } = useAuth();
+  const [rows, setRows] = useState<Voucher[]>([]);
+  const [presets, setPresets] = useState<VoucherPreset[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState(today());
+  const [notes, setNotes] = useState('');
+  const [lines, setLines] = useState<ParticularLine[]>([{ label: '', amount: '' }]);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [printing, setPrinting] = useState<Voucher | null>(null);
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(20);
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function load() {
+    try {
+      setLoading(true);
+      const [vouchers, presetRes] = await Promise.all([
+        api.get('/rider/expense-vouchers', { params: { per_page: 100 } }),
+        api.get('/rider/expense-voucher-presets'),
+      ]);
+      setRows(vouchers.data?.data ?? []);
+      setPresets(presetRes.data?.data ?? []);
+    } catch {
+      toast.error('Failed to load vouchers');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function openNew() {
+    setDate(today());
+    setNotes('');
+    setLines([{ label: '', amount: '' }]);
+    setPendingFiles([]);
+    setOpen(true);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const particulars = lines
+      .filter((l) => l.label.trim() && (parseFloat(l.amount) || 0) > 0)
+      .map((l) => ({ label: l.label.trim(), amount: parseFloat(l.amount) }));
+
+    if (particulars.length === 0) {
+      toast.error('Add at least one particular with an amount');
+      return;
+    }
+
+    try {
+      setSaving(true);
+      const res = await api.post('/rider/expense-vouchers', {
+        date,
+        particulars,
+        notes: notes || null,
+      });
+      const savedId = res.data?.id;
+      if (savedId && pendingFiles.length > 0) {
+        try {
+          await uploadPendingAttachments('expense_vouchers', savedId, pendingFiles, '/rider');
+        } catch {
+          toast.error('Submitted, but the receipt failed to upload');
+        }
+      }
+      toast.success('Voucher sent for approval');
+      setOpen(false);
+      setPage(1);
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to submit');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const pageRows = useMemo(
+    () => rows.slice((page - 1) * perPage, page * perPage),
+    [rows, page, perPage],
+  );
+
+  const pendingTotal = rows
+    .filter((r) => r.status === 'pending')
+    .reduce((sum, r) => sum + Number(r.amount), 0);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">Expense Vouchers</h1>
+          <p className="text-sm text-muted-foreground">
+            Ask for money you have spent on the job. The office approves it before anything is paid.
+          </p>
+        </div>
+        <Button onClick={openNew}>
+          <Plus className="mr-2 h-4 w-4" /> New
+        </Button>
+      </div>
+
+      {pendingTotal > 0 && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          {formatCurrency(pendingTotal)} is waiting for approval.
+        </div>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ReceiptText className="h-4 w-4" /> My vouchers
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <div className="space-y-2">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-16 animate-pulse rounded-md bg-muted" />
+              ))}
+            </div>
+          ) : rows.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              No vouchers yet. Tap New when you spend on the job.
+            </p>
+          ) : (
+            <>
+              <div className="space-y-2">
+                {pageRows.map((v) => (
+                  <div key={v.id} className="rounded-lg border p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-medium">
+                          {(v.particulars ?? []).map((l) => l.label).join(', ') || '—'}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {v.voucher_no ? `${v.voucher_no} · ` : ''}
+                          {v.date ? formatDate(v.date) : '—'}
+                        </p>
+                        {v.status === 'rejected' && v.rejection_reason && (
+                          <p className="mt-1 text-xs text-red-700">{v.rejection_reason}</p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <span className="font-semibold tabular-nums">
+                          {formatCurrency(Number(v.amount))}
+                        </span>
+                        {statusBadge(v.status)}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => setPrinting(v)}
+                        >
+                          <Printer className="mr-1 h-3 w-3" /> Slip
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <Pagination
+                page={page}
+                perPage={perPage}
+                total={rows.length}
+                onPageChange={setPage}
+                onPerPageChange={setPerPage}
+              />
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>New Expense Voucher</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-2">
+              <Label>Date</Label>
+              <Input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                required
+              />
+            </div>
+
+            <ParticularsEditor lines={lines} presets={presets} onChange={setLines} />
+
+            <div className="space-y-2">
+              <Label>Note</Label>
+              <Textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Anything the office should know"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Receipt</Label>
+              <AttachmentsInput
+                entityType="expense_vouchers"
+                pendingFiles={pendingFiles}
+                onPendingChange={setPendingFiles}
+                apiBase="/rider"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 border-t pt-3">
+              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? 'Sending...' : 'Send for approval'}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {printing && (
+        <ExpenseVoucherPrint
+          voucher={{ ...printing, staff_name: printing.staff_name ?? user?.name ?? null }}
+          companyName={(user as any)?.company_name ?? null}
+          onClose={() => setPrinting(null)}
+        />
+      )}
+    </div>
+  );
+}

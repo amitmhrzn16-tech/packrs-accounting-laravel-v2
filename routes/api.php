@@ -33,6 +33,7 @@ use App\Http\Controllers\Api\DmsSyncController;
 use App\Http\Controllers\Api\DmsVendorController;
 use App\Http\Controllers\Api\EntryLogController;
 use App\Http\Controllers\Api\ExchangeOrderController;
+use App\Http\Controllers\Api\ExpenseVoucherController;
 use App\Http\Controllers\Api\FiscalPeriodController;
 use App\Http\Controllers\Api\FixedAssetCategoryController;
 use App\Http\Controllers\Api\FixedAssetController;
@@ -196,6 +197,12 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     Route::get('/rider/exchange-orders', [ExchangeOrderController::class, 'riderIndex']);
     Route::post('/rider/exchange-orders', [ExchangeOrderController::class, 'riderStore']);
     Route::get('/rider/vendors', [ExchangeOrderController::class, 'riderVendors']);
+    // Expense vouchers: the rider asks, an admin approves, and the approval is
+    // what posts the expense. The presets endpoint is what lets the request
+    // form offer the company's own particulars instead of free text.
+    Route::get('/rider/expense-voucher-presets', [ExpenseVoucherController::class, 'riderPresets']);
+    Route::get('/rider/expense-vouchers', [ExpenseVoucherController::class, 'riderIndex']);
+    Route::post('/rider/expense-vouchers', [ExpenseVoucherController::class, 'riderStore']);
 
     // Rider-self read-only views of admin-recorded entries.
     Route::get('/rider/daily-cash', [RiderSelfController::class, 'dailyCash']);
@@ -635,9 +642,22 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             // The staff picker. Deliberately outside `module:payroll` and gated on
             // no single feature: it serves names to whichever module the caller
             // already holds (see StaffController::options), and several of those
-            // modules need names without being payroll.
+            // modules — expense vouchers among them — live outside payroll.
             Route::get('/staff/options', [StaffController::class, 'options'])
                 ->middleware('throttle:api-read');
+
+            // === Expense vouchers (rider requests → admin approval → expense) ===
+            Route::middleware('throttle:api-read')->group(function () {
+                Route::get('/expense-vouchers', [ExpenseVoucherController::class, 'index'])->middleware('feature:expense_vouchers,view');
+                Route::get('/expense-vouchers/{id}', [ExpenseVoucherController::class, 'show'])->middleware('feature:expense_vouchers,view');
+            });
+            Route::middleware('throttle:api-write')->group(function () {
+                Route::post('/expense-vouchers', [ExpenseVoucherController::class, 'store'])->middleware('feature:expense_vouchers,add');
+                Route::put('/expense-vouchers/{id}', [ExpenseVoucherController::class, 'update'])->middleware('feature:expense_vouchers,edit');
+                Route::delete('/expense-vouchers/{id}', [ExpenseVoucherController::class, 'destroy'])->middleware('feature:expense_vouchers,delete');
+                Route::post('/expense-vouchers/{id}/approve', [ExpenseVoucherController::class, 'approve'])->middleware('feature:expense_vouchers,approve');
+                Route::post('/expense-vouchers/{id}/reject', [ExpenseVoucherController::class, 'reject'])->middleware('feature:expense_vouchers,approve');
+            });
 
             // === Creditors (vendor receivables — delivery charges to collect) ===
             Route::middleware('throttle:api-read')->group(function () {

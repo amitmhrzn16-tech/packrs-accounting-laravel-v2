@@ -122,6 +122,9 @@ class StaffAuthController extends Controller
             'phone' => $staff->phone,
             'position' => $staff->position,
             'company_id' => $staff->company_id,
+            // Printed at the head of a rider's expense voucher, which is the
+            // only thing in their portal that leaves the screen on paper.
+            'company_name' => optional($staff->company)->name,
             'role' => 'rider',
             'is_staff_account' => true,
             'last_login_at' => $staff->last_login_at,

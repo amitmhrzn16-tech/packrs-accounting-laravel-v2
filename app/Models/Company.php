@@ -53,6 +53,7 @@ class Company extends Model
         'vendor_label',
         'advance_limit_enabled',
         'advance_limit_amount',
+        'voucher_particulars',
     ];
 
     protected $casts = [
@@ -66,6 +67,7 @@ class Company extends Model
         'slack_modules' => 'array',
         'advance_limit_enabled' => 'boolean',
         'advance_limit_amount' => 'decimal:2',
+        'voucher_particulars' => 'array',
     ];
 
     /**
