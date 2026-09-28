@@ -173,6 +173,72 @@ class AdvanceOutstandingCapTest extends TestCase
         $this->give($this->clerk, 1)->assertStatus(422);
     }
 
+    /**
+     * The limit is moved by whoever could approve an advance past it: the
+     * company_admin role AND the advances:approve grant. A company admin
+     * without that grant cannot approve an over-limit advance, so they cannot
+     * quietly raise the limit instead.
+     */
+    public function test_a_company_admin_without_the_approve_grant_cannot_change_the_limit(): void
+    {
+        $manager = User::create([
+            'name' => 'Branch manager', 'email' => 'cap-manager@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'user', 'password_changed_at' => now(),
+        ]);
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $manager->id,
+            'role' => 'company_admin',
+        ]);
+        foreach (['view', 'add', 'edit'] as $action) {
+            CompanyUserModule::create([
+                'company_id' => $this->company->id,
+                'user_id' => $manager->id,
+                'module_key' => 'advances',
+                'action' => $action,
+            ]);
+        }
+
+        $this->actingAs($manager)->putJson("/api/companies/{$this->company->id}", [
+            'advance_limit_amount' => 50000,
+        ])->assertStatus(422);
+
+        $this->assertEqualsWithDelta(
+            self::CAP,
+            (float) $this->company->fresh()->advance_limit_amount,
+            0.01,
+        );
+
+        // Granted approval on advances, the same person may set it.
+        CompanyUserModule::create([
+            'company_id' => $this->company->id,
+            'user_id' => $manager->id,
+            'module_key' => 'advances',
+            'action' => 'approve',
+        ]);
+
+        $this->actingAs($manager)->putJson("/api/companies/{$this->company->id}", [
+            'advance_limit_amount' => 50000,
+        ])->assertOk();
+
+        $this->assertEqualsWithDelta(
+            50000.0,
+            (float) $this->company->fresh()->advance_limit_amount,
+            0.01,
+        );
+    }
+
+    /** Everything else about their settings still saves; only the pair is refused. */
+    public function test_the_rest_of_the_settings_still_save_for_everyone_else(): void
+    {
+        $this->actingAs($this->clerk)->putJson("/api/companies/{$this->company->id}", [
+            'notification_email' => 'books@example.test',
+        ])->assertOk();
+
+        $this->assertSame('books@example.test', $this->company->fresh()->notification_email);
+    }
+
     /** An admin sets the limit from company settings; an accountant may not. */
     public function test_only_an_admin_may_change_the_limit(): void
     {

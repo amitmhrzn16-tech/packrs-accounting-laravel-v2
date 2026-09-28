@@ -160,11 +160,14 @@ export default function SettingsPage() {
   // Company admins can manage their own company's modules (enable/disable),
   // matching the backend which authorises isAdmin() for /modules.
   const isAdmin = isSuperAdmin || currentUser?.role === 'company_admin';
-  const { has: hasFeature, canApproveAdvancesHere } = useCompanyFeatures(companyId);
+  const { has: hasFeature, can, canApproveAdvancesHere } = useCompanyFeatures(companyId);
   const bankReconAvailable = hasFeature('bank_recon');
-  // The advance limit is gated on the role in THIS company, the same test the
-  // API applies — the global role says nothing about who runs these books.
-  const canSetAdvanceLimit = canApproveAdvancesHere();
+  // Both tests approving an over-limit advance passes: the role in THIS company
+  // (the global one says nothing about who runs these books) and the
+  // advances:approve grant. An admin without that grant cannot approve past the
+  // limit, so they have no business moving it either — the same pair AdvancesPage
+  // uses for its approve button, and the API prohibits the fields to anyone else.
+  const canSetAdvanceLimit = canApproveAdvancesHere() && can('advances', 'approve');
   const [company, setCompany] = useState<CompanySettings | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);

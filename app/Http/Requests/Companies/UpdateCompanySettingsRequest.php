@@ -28,8 +28,8 @@ class UpdateCompanySettingsRequest extends FormRequest
         $companyId = $this->route('id') ?? $this->route('companyId');
 
         // The advance cap is the control that forces an admin to sign off on a
-        // large advance, so an accountant must not be able to raise it or turn
-        // it off from the settings screen they can otherwise save.
+        // large advance, so nobody who cannot give that sign-off may raise it
+        // or turn it off from the settings screen they can otherwise save.
         $capRules = $this->userCanSetAdvanceLimit((string) $companyId)
             ? ['sometimes']
             : ['prohibited'];
@@ -79,17 +79,26 @@ class UpdateCompanySettingsRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'advance_limit_enabled.prohibited' => 'Only a company admin can change the advance limit.',
-            'advance_limit_amount.prohibited' => 'Only a company admin can change the advance limit.',
+            'advance_limit_enabled.prohibited' => 'Only an admin who can approve advances may change the advance limit.',
+            'advance_limit_amount.prohibited' => 'Only an admin who can approve advances may change the advance limit.',
         ];
     }
 
+    /**
+     * The same two tests approving an over-limit advance already passes: the
+     * company_admin role, and the advances:approve grant the route middleware
+     * (`feature:advances,approve`) checks. Whoever may raise the limit is
+     * whoever could have approved past it anyway — and an admin who was never
+     * granted approval on advances does not get the limit through a side door.
+     */
     private function userCanSetAdvanceLimit(string $companyId): bool
     {
         $user = $this->user();
+        if (! $user || $companyId === '') {
+            return false;
+        }
 
-        return $user
-            && method_exists($user, 'canApproveAdvances')
-            && $user->canApproveAdvances($companyId !== '' ? $companyId : null);
+        return $user->canApproveAdvances($companyId)
+            && $user->hasFeatureAccess($companyId, 'advances', 'approve');
     }
 }
