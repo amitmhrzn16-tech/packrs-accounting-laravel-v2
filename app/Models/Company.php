@@ -54,6 +54,13 @@ class Company extends Model
         'advance_limit_enabled',
         'advance_limit_amount',
         'voucher_particulars',
+        'office_lat',
+        'office_lng',
+        'office_radius_m',
+        'attendance_grace_minutes',
+        'default_check_in_time',
+        'default_check_out_time',
+        'weekly_off_days',
     ];
 
     protected $casts = [
@@ -68,6 +75,11 @@ class Company extends Model
         'advance_limit_enabled' => 'boolean',
         'advance_limit_amount' => 'decimal:2',
         'voucher_particulars' => 'array',
+        'office_lat' => 'decimal:7',
+        'office_lng' => 'decimal:7',
+        'office_radius_m' => 'integer',
+        'attendance_grace_minutes' => 'integer',
+        'weekly_off_days' => 'array',
     ];
 
     /**

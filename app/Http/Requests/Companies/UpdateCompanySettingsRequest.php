@@ -81,6 +81,18 @@ class UpdateCompanySettingsRequest extends FormRequest
             'voucher_particulars' => ['sometimes', 'nullable', 'array', 'max:100'],
             'voucher_particulars.*.label' => ['required_with:voucher_particulars', 'string', 'max:255'],
             'voucher_particulars.*.amount' => ['nullable', 'numeric', 'min:0'],
+            // Where the office is, when it opens, and how late is late. Left
+            // null the whole scheme is off: nothing is geofenced and nobody is
+            // late, which is how a company that has not filled these in keeps
+            // working exactly as before.
+            'office_lat' => ['sometimes', 'nullable', 'numeric', 'between:-90,90'],
+            'office_lng' => ['sometimes', 'nullable', 'numeric', 'between:-180,180'],
+            'office_radius_m' => ['sometimes', 'nullable', 'integer', 'between:20,20000'],
+            'attendance_grace_minutes' => ['sometimes', 'nullable', 'integer', 'between:0,240'],
+            'default_check_in_time' => ['sometimes', 'nullable', 'date_format:H:i'],
+            'default_check_out_time' => ['sometimes', 'nullable', 'date_format:H:i'],
+            'weekly_off_days' => ['sometimes', 'nullable', 'array', 'max:7'],
+            'weekly_off_days.*' => ['integer', 'between:1,7'],
             'voucher_particulars.*.category_id' => [
                 'nullable',
                 'string',

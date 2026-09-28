@@ -50,6 +50,9 @@ interface Staff {
   phone: string;
   email?: string;
   position: string;
+  requires_office_checkin?: boolean;
+  check_in_time?: string | null;
+  check_out_time?: string | null;
   designation?: string;
   salary: number;
   join_date?: string;
@@ -81,6 +84,9 @@ const emptyForm = {
   notes: '',
   can_login: false,
   password: '',
+  requires_office_checkin: false,
+  check_in_time: '',
+  check_out_time: '',
 };
 
 export default function StaffPage() {
@@ -159,6 +165,9 @@ export default function StaffPage() {
       phone: s.phone,
       email: s.email || '',
       position: s.position || 'Rider',
+      requires_office_checkin: Boolean((s as any).requires_office_checkin),
+      check_in_time: ((s as any).check_in_time ?? '').slice(0, 5),
+      check_out_time: ((s as any).check_out_time ?? '').slice(0, 5),
       designation: s.designation || '',
       salary: String(s.salary),
       join_date: s.join_date ? String(s.join_date).split('T')[0] : '',
@@ -191,6 +200,9 @@ export default function StaffPage() {
         address: form.address || null,
         notes: form.notes || null,
         can_login: form.can_login,
+        requires_office_checkin: form.requires_office_checkin,
+        check_in_time: form.check_in_time || null,
+        check_out_time: form.check_out_time || null,
       };
       if (form.password) payload.password = form.password;
       if (form.join_date) payload.join_date = form.join_date;
@@ -562,6 +574,54 @@ export default function StaffPage() {
                   </SelectContent>
                 </Select>
               </div>
+            </div>
+
+            {/* Shift rules. Riders are exempt by default — they work wherever
+                the parcels are — and this is the switch that says so per person
+                rather than guessing from the role above. */}
+            <div className="rounded-md border p-3 space-y-3">
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={form.requires_office_checkin}
+                  onChange={(e) =>
+                    setForm({ ...form, requires_office_checkin: e.target.checked })
+                  }
+                />
+                <span className="text-sm">
+                  <span className="font-medium">Must check in at the office</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Check-in is refused away from the office pin, and arriving late or leaving
+                    early marks the day a half day. Leave off for riders.
+                  </span>
+                </span>
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Starts at</Label>
+                  <Input
+                    type="time"
+                    value={form.check_in_time}
+                    disabled={!form.requires_office_checkin}
+                    onChange={(e) => setForm({ ...form, check_in_time: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Finishes at</Label>
+                  <Input
+                    type="time"
+                    value={form.check_out_time}
+                    disabled={!form.requires_office_checkin}
+                    onChange={(e) => setForm({ ...form, check_out_time: e.target.value })}
+                  />
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Blank uses the company hours from Settings → Payroll &amp; Cash. With neither set,
+                nobody is ever late.
+              </p>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">

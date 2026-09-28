@@ -223,9 +223,21 @@ export async function checkIn(callbacks: Callbacks = {}): Promise<TrackingSummar
   return summary;
 }
 
-/** End the shift: stop streaming, then stamp check-out server-side. */
+/**
+ * End the shift: stop streaming, then stamp check-out server-side.
+ *
+ * The fix is taken before the post for the same reason check-in takes one —
+ * where somebody was when they closed the day is the only record of it, and
+ * once tracking has stopped there are no further fixes to infer it from. A
+ * refused or unavailable location does not block checking out: nobody should be
+ * stuck on the clock because their phone could not see a satellite.
+ */
 export async function checkOut(): Promise<TrackingSummary | null> {
+  const fix = await getCurrentFix();
   await stopTracking();
-  const res = await api.post('/rider/attendance/check-out', {});
+  const res = await api.post('/rider/attendance/check-out', {
+    lat: fix?.lat ?? null,
+    lng: fix?.lng ?? null,
+  });
   return res.data as TrackingSummary;
 }

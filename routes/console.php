@@ -98,3 +98,11 @@ Schedule::command('vendor-shop:deliver-webhooks')
 Schedule::command('vendor-shop:pull')
     ->hourly()
     ->withoutOverlapping();
+
+// Close off yesterday's attendance: office staff who never checked in are
+// marked absent. After 02:00 so a late-evening check-out still lands on the day
+// it belongs to, and withoutOverlapping because a slow run must not stack.
+// The command only ever adds rows — anything already marked is left alone.
+Schedule::command('attendance:mark-missing')
+    ->dailyAt('02:00')
+    ->withoutOverlapping();
