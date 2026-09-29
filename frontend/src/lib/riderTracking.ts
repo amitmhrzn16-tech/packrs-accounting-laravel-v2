@@ -92,16 +92,101 @@ export function isTracking(): boolean {
   return nativeWatcherId !== null || webWatchId !== null;
 }
 
-/** Single foreground fix for check-in / check-out. Resolves null if unavailable. */
-export function getCurrentFix(): Promise<{ lat: number; lng: number; accuracy?: number } | null> {
+/**
+ * Why a location fix could not be taken. Kept as a code rather than a sentence
+ * so the caller can decide how loudly to say it — a refused permission needs
+ * instructions, a slow satellite just needs another go.
+ */
+export type FixFailure = 'unsupported' | 'insecure' | 'denied' | 'unavailable' | 'timeout';
+
+export interface LocateResult {
+  fix: { lat: number; lng: number; accuracy?: number } | null;
+  failure: FixFailure | null;
+}
+
+/** What to tell somebody standing there holding the phone. */
+export function fixFailureMessage(failure: FixFailure): string {
+  switch (failure) {
+    case 'insecure':
+      return 'This page is not on a secure (https) address, so the browser will not share your '
+        + 'location. Open the site with https:// and try again.';
+    case 'denied':
+      return 'Location is blocked for this site. In Chrome, tap the icon to the left of the web '
+        + 'address, then Permissions → Location → Allow, and reload the page. Check your phone\'s '
+        + 'own location setting is on too.';
+    case 'unsupported':
+      return 'This browser cannot provide a location.';
+    case 'timeout':
+    case 'unavailable':
+    default:
+      return 'Your phone could not get a position. Step near a window or outside and try again — '
+        + 'indoors it sometimes takes a few tries.';
+  }
+}
+
+function attempt(options: PositionOptions): Promise<LocateResult> {
   return new Promise((resolve) => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return resolve(null);
     navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }),
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 5_000 },
+      (p) => resolve({
+        fix: { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy },
+        failure: null,
+      }),
+      (err) => resolve({
+        fix: null,
+        failure: err.code === err.PERMISSION_DENIED
+          ? 'denied'
+          : err.code === err.TIMEOUT
+            ? 'timeout'
+            : 'unavailable',
+      }),
+      options,
     );
   });
+}
+
+/**
+ * A fix, and if there isn't one, why.
+ *
+ * Two attempts, because one was not enough. An office check-in happens indoors,
+ * and asking Chrome on Android for a high-accuracy fix indoors frequently means
+ * waiting on a GPS lock that never arrives — the old single 15-second attempt
+ * timed out, returned null, and the server refused the check-in for having no
+ * location. The second attempt drops the accuracy requirement and accepts a
+ * recent cached position, which the phone can usually answer from wifi and cell
+ * towers without seeing the sky at all.
+ *
+ * A refused permission is not retried: the browser will not ask twice, so a
+ * second attempt only costs the person another twenty seconds of staring at a
+ * spinner before the same refusal.
+ *
+ * The coarse fix is deliberately allowed to be vague. It carries its own
+ * accuracy, and the server widens the geofence by it rather than trusting it
+ * flat — see OfficeAttendanceRules::isAtOffice.
+ */
+export async function locate(): Promise<LocateResult> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return { fix: null, failure: 'unsupported' };
+  }
+  // Chrome removed geolocation from insecure origins entirely, and reports it
+  // as an ordinary permission failure — which sends somebody off to re-allow a
+  // permission that was never the problem.
+  if (typeof window !== 'undefined' && window.isSecureContext === false) {
+    return { fix: null, failure: 'insecure' };
+  }
+
+  const precise = await attempt({ enableHighAccuracy: true, timeout: 12_000, maximumAge: 5_000 });
+  if (precise.fix || precise.failure === 'denied') {
+    return precise;
+  }
+
+  const coarse = await attempt({ enableHighAccuracy: false, timeout: 20_000, maximumAge: 120_000 });
+
+  return coarse.fix ? coarse : { fix: null, failure: coarse.failure ?? precise.failure };
+}
+
+/** Single foreground fix for check-in / check-out. Resolves null if unavailable. */
+export async function getCurrentFix(): Promise<{ lat: number; lng: number; accuracy?: number } | null> {
+  return (await locate()).fix;
 }
 
 function startWebWatch() {
@@ -205,7 +290,7 @@ export async function stopTracking(): Promise<void> {
  * begin streaming fixes. Returns the fresh tracking summary.
  */
 export async function checkIn(callbacks: Callbacks = {}): Promise<TrackingSummary | null> {
-  const fix = await getCurrentFix();
+  const { fix, failure } = await locate();
   let summary: TrackingSummary | null = null;
   try {
     const res = await api.post('/rider/attendance/check-in', {
@@ -215,12 +300,30 @@ export async function checkIn(callbacks: Callbacks = {}): Promise<TrackingSummar
     });
     summary = res.data as TrackingSummary;
   } catch (err: unknown) {
+    // An office check-in refused for having no location is really a refusal
+    // by the phone, one step earlier. The server cannot know which — it only
+    // sees the empty coordinates — so the reason is carried out from here and
+    // shown instead of a message telling somebody to switch on a setting that
+    // may already be on.
+    if (failure && isMissingLocationRefusal(err)) {
+      (err as { locationFailure?: FixFailure }).locationFailure = failure;
+    }
     const msg = err instanceof Error ? err.message : 'Check-in failed';
     callbacks.onError?.(msg);
     throw err;
   }
   await startTracking(callbacks);
   return summary;
+}
+
+/** The server's "you must send a location" refusal, as opposed to any other. */
+function isMissingLocationRefusal(err: unknown): boolean {
+  return Boolean(
+    typeof err === 'object'
+      && err !== null
+      && (err as { response?: { data?: { requires_location?: boolean } } })
+        .response?.data?.requires_location,
+  );
 }
 
 /**

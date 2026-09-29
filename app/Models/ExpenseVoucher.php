@@ -31,6 +31,10 @@ class ExpenseVoucher extends Model
         'category_id',
         'payment_method',
         'status',
+        'verification_status',
+        'verified_by',
+        'verified_at',
+        'verification_note',
         'notes',
         'transaction_id',
         'created_by_id',
@@ -47,12 +51,19 @@ class ExpenseVoucher extends Model
         'particulars' => 'array',
         'amount' => 'decimal:2',
         'approved_at' => 'datetime',
+        'verified_at' => 'datetime',
         'rejected_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
 
     protected $appends = ['staff_name', 'category_name'];
+
+    public const VERIFICATION_PENDING = 'pending';
+
+    public const VERIFICATION_VERIFIED = 'verified';
+
+    public const VERIFICATION_FAILED = 'failed';
 
     /**
      * The total a set of particulars lines comes to.
@@ -82,6 +93,32 @@ class ExpenseVoucher extends Model
     public function isPending(): bool
     {
         return $this->status === 'pending';
+    }
+
+    public function isVerified(): bool
+    {
+        return $this->verification_status === self::VERIFICATION_VERIFIED;
+    }
+
+    public function verificationFailed(): bool
+    {
+        return $this->verification_status === self::VERIFICATION_FAILED;
+    }
+
+    /**
+     * Put the check back to square one.
+     *
+     * Called whenever the claim itself changes. A verification is a statement
+     * about particular lines and a particular figure, so it cannot survive them
+     * being edited — otherwise a voucher checked at 500 could be approved at
+     * 50,000 on the strength of a decision nobody made.
+     */
+    public function resetVerification(): void
+    {
+        $this->verification_status = self::VERIFICATION_PENDING;
+        $this->verified_by = null;
+        $this->verified_at = null;
+        $this->verification_note = null;
     }
 
     public function getStaffNameAttribute(): ?string
@@ -122,6 +159,11 @@ class ExpenseVoucher extends Model
     public function approver(): BelongsTo
     {
         return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function verifier(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'verified_by');
     }
 
     public function rejecter(): BelongsTo

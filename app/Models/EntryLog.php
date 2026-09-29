@@ -30,6 +30,8 @@ class EntryLog extends Model
         'action',
         'field_changes',
         'performed_by',
+        'performed_by_staff_id',
+        'performed_by_type',
         'performed_by_name',
         'notes',
         'created_at',

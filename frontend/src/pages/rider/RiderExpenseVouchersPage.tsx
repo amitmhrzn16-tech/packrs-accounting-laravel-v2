@@ -33,6 +33,29 @@ function statusBadge(status: string) {
 }
 
 /**
+ * Where a pending voucher has got to.
+ *
+ * A request now passes a check before anybody can approve it, and a rider
+ * watching an unchanged "pending" for two days has no way to tell a queue from
+ * a problem. A failed check is the one that matters: it is waiting on them.
+ */
+function verificationNote(v: Voucher): { text: string; tone: string } | null {
+  if (v.status !== 'pending') return null;
+  if (v.verification_status === 'failed') {
+    return {
+      text: v.verification_note
+        ? `Sent back: ${v.verification_note}`
+        : 'Sent back — this needs correcting before it can be approved.',
+      tone: 'text-red-700',
+    };
+  }
+  if (v.verification_status === 'verified') {
+    return { text: 'Checked — waiting for approval.', tone: 'text-muted-foreground' };
+  }
+  return { text: 'Waiting to be checked.', tone: 'text-muted-foreground' };
+}
+
+/**
  * A rider asking for money they have spent, or are about to.
  *
  * Nothing here moves any: a voucher is a request until somebody in the office
@@ -183,6 +206,12 @@ export default function RiderExpenseVouchersPage() {
                         {v.status === 'rejected' && v.rejection_reason && (
                           <p className="mt-1 text-xs text-red-700">{v.rejection_reason}</p>
                         )}
+                        {(() => {
+                          const note = verificationNote(v);
+                          return note ? (
+                            <p className={`mt-1 text-xs ${note.tone}`}>{note.text}</p>
+                          ) : null;
+                        })()}
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         <span className="font-semibold tabular-nums">

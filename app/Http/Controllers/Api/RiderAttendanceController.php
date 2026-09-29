@@ -114,6 +114,7 @@ class RiderAttendanceController extends Controller
         $officeBound = $rules->appliesTo($staff);
         $lat = isset($data['lat']) ? (float) $data['lat'] : null;
         $lng = isset($data['lng']) ? (float) $data['lng'] : null;
+        $accuracy = isset($data['accuracy']) ? (float) $data['accuracy'] : null;
 
         // Office staff check in at the office or not at all. Riders are exempt:
         // they start the day wherever the parcels are, and may still check in
@@ -125,7 +126,7 @@ class RiderAttendanceController extends Controller
                     'requires_location' => true,
                 ], 422);
             }
-            if (! $rules->isAtOffice($lat, $lng)) {
+            if (! $rules->isAtOffice($lat, $lng, $accuracy)) {
                 $away = $rules->metresFromOffice($lat, $lng);
 
                 return response()->json([
@@ -137,6 +138,13 @@ class RiderAttendanceController extends Controller
                     ),
                     'metres_from_office' => round($away),
                     'allowed_radius_m' => $rules->officePin()['radius_m'],
+                    // What the phone claimed about its own precision, and how
+                    // much of that was allowed. Without these a refusal at 300m
+                    // with a 900m-wide fix reads as a lie to the person holding
+                    // the phone, and there is no way to tell from the outside
+                    // whether the geofence or the handset was at fault.
+                    'accuracy_m' => $accuracy === null ? null : round($accuracy),
+                    'accuracy_allowance_m' => round($rules->accuracySlack($accuracy)),
                 ], 422);
             }
         }

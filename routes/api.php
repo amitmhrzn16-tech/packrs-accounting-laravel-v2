@@ -650,11 +650,16 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             Route::middleware('throttle:api-read')->group(function () {
                 Route::get('/expense-vouchers', [ExpenseVoucherController::class, 'index'])->middleware('feature:expense_vouchers,view');
                 Route::get('/expense-vouchers/{id}', [ExpenseVoucherController::class, 'show'])->middleware('feature:expense_vouchers,view');
+                Route::get('/expense-vouchers/{id}/log', [ExpenseVoucherController::class, 'log'])->middleware('feature:expense_vouchers,view');
             });
             Route::middleware('throttle:api-write')->group(function () {
                 Route::post('/expense-vouchers', [ExpenseVoucherController::class, 'store'])->middleware('feature:expense_vouchers,add');
                 Route::put('/expense-vouchers/{id}', [ExpenseVoucherController::class, 'update'])->middleware('feature:expense_vouchers,edit');
                 Route::delete('/expense-vouchers/{id}', [ExpenseVoucherController::class, 'destroy'])->middleware('feature:expense_vouchers,delete');
+                // Verification is its own grant, so the person who checks the
+                // claim need not be one who can release money for it.
+                Route::post('/expense-vouchers/{id}/verify', [ExpenseVoucherController::class, 'verify'])->middleware('feature:expense_vouchers,verify');
+                Route::post('/expense-vouchers/{id}/fail-verification', [ExpenseVoucherController::class, 'failVerification'])->middleware('feature:expense_vouchers,verify');
                 Route::post('/expense-vouchers/{id}/approve', [ExpenseVoucherController::class, 'approve'])->middleware('feature:expense_vouchers,approve');
                 Route::post('/expense-vouchers/{id}/reject', [ExpenseVoucherController::class, 'reject'])->middleware('feature:expense_vouchers,approve');
             });

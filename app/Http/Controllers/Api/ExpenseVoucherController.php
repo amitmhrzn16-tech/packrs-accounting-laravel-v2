@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Company;
+use App\Models\EntryLog;
 use App\Models\ExpenseVoucher;
 use App\Models\Transaction;
 use App\Services\PaymentBalanceService;
@@ -32,6 +33,7 @@ class ExpenseVoucherController extends Controller
         'category:id,name',
         'creator:id,name,email',
         'approver:id,name,email',
+        'verifier:id,name,email',
         'rejecter:id,name,email',
         'transaction:id,amount,date,payment_method',
     ];
@@ -108,6 +110,7 @@ class ExpenseVoucherController extends Controller
 
         ExpenseVoucherNumber::assign($voucher);
         $voucher->refresh()->load(self::RELATIONS);
+        $voucher->writeEntryLog('submitted', [], 'Requested from the rider portal.');
 
         app(SlackNotifier::class)->notifyForCompanyId(
             $staff->company_id,
@@ -135,6 +138,7 @@ class ExpenseVoucherController extends Controller
 
         $validated = $request->validate([
             'status' => ['nullable', 'in:pending,approved,rejected'],
+            'verification_status' => ['nullable', 'in:pending,verified,failed'],
             'staff_id' => ['nullable', 'string'],
             'from_date' => ['nullable', 'date_format:Y-m-d'],
             'to_date' => ['nullable', 'date_format:Y-m-d'],
@@ -143,7 +147,7 @@ class ExpenseVoucherController extends Controller
 
         $query = ExpenseVoucher::where('company_id', $companyId)->with(self::RELATIONS);
 
-        foreach (['status', 'staff_id'] as $field) {
+        foreach (['status', 'verification_status', 'staff_id'] as $field) {
             if (! empty($validated[$field])) {
                 $query->where($field, $validated[$field]);
             }
@@ -249,9 +253,135 @@ class ExpenseVoucherController extends Controller
             $data['amount'] = ExpenseVoucher::totalOf($particulars);
         }
 
-        $voucher->update($data);
+        // A verification is a statement about the lines and the figure that
+        // were there when it was made. Changing either retires it, so an
+        // edited voucher goes back for checking rather than riding the old
+        // decision to approval.
+        $wasVerified = $voucher->isVerified() || $voucher->verificationFailed();
+        $claimChanged = array_key_exists('particulars', $data) || array_key_exists('date', $data)
+            || array_key_exists('staff_id', $data);
+
+        $voucher->fill($data);
+        if ($wasVerified && $claimChanged) {
+            $voucher->resetVerification();
+        }
+        $voucher->save();
+
+        if ($wasVerified && $claimChanged) {
+            $voucher->writeEntryLog('verification_reset', [], 'Edited after being checked — it needs verifying again.');
+        }
 
         return response()->json($voucher->fresh(self::RELATIONS));
+    }
+
+    /**
+     * Admin — check that the claim is genuine.
+     *
+     * Deliberately asks for nothing but a decision. The category it books to
+     * and the drawer that pays it are the approver's business and are not
+     * knowable by the person who can say whether a rider really did buy the
+     * fuel — so demanding them here would put an accounting question in front
+     * of somebody checking a receipt.
+     */
+    public function verify(Request $request, string $companyId, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $voucher = ExpenseVoucher::where('company_id', $companyId)->findOrFail($id);
+        if (! $voucher->isPending()) {
+            return response()->json(['message' => 'This voucher has already been decided.'], 422);
+        }
+        if ($voucher->isVerified()) {
+            return response()->json(['message' => 'This voucher has already been verified.'], 422);
+        }
+
+        $data = $request->validate([
+            'note' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $user = $request->user();
+
+        $voucher->update([
+            'verification_status' => ExpenseVoucher::VERIFICATION_VERIFIED,
+            'verified_by' => $user->id,
+            'verified_at' => now(),
+            'verification_note' => $data['note'] ?? null,
+        ]);
+
+        $voucher->writeEntryLog('verified', [], $data['note'] ?? null);
+
+        return response()->json($voucher->fresh(self::RELATIONS));
+    }
+
+    /**
+     * Admin — the check did not pass.
+     *
+     * Not a rejection: the voucher stays an open request, so whoever raised it
+     * can correct it and have it checked again. What it cannot do is reach
+     * approval, which is the whole point — a failed check that could be
+     * approved anyway is a note, not a control.
+     *
+     * A reason is required. "Failed" with no reason leaves the person who
+     * raised it nothing to act on, and the next step is always theirs.
+     */
+    public function failVerification(Request $request, string $companyId, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $voucher = ExpenseVoucher::where('company_id', $companyId)->findOrFail($id);
+        if (! $voucher->isPending()) {
+            return response()->json(['message' => 'This voucher has already been decided.'], 422);
+        }
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'max:1000'],
+        ]);
+
+        $user = $request->user();
+
+        $voucher->update([
+            'verification_status' => ExpenseVoucher::VERIFICATION_FAILED,
+            'verified_by' => $user->id,
+            'verified_at' => now(),
+            'verification_note' => $data['reason'],
+        ]);
+
+        $voucher->writeEntryLog('verification_failed', [], $data['reason']);
+
+        return response()->json($voucher->fresh(self::RELATIONS));
+    }
+
+    /**
+     * The voucher's own history: who did what to it, and when.
+     *
+     * Read from the entry log rather than a table of its own, because the log
+     * already records an actor and a moment for every write and is immutable by
+     * construction. Rider actions land here too — the log stores the actor's
+     * name beside the id, so a staff member who is not a `users` row still
+     * reads as themselves rather than as a blank.
+     */
+    public function log(Request $request, string $companyId, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $voucher = ExpenseVoucher::where('company_id', $companyId)->findOrFail($id);
+
+        $rows = EntryLog::where('company_id', $companyId)
+            ->where('module', 'expense_vouchers')
+            ->where('entry_id', (string) $voucher->id)
+            ->orderBy('created_at')
+            ->get([
+                'id', 'action', 'performed_by', 'performed_by_staff_id', 'performed_by_type',
+                'performed_by_name', 'notes', 'created_at', 'field_changes',
+            ]);
+
+        return response()->json(['data' => $rows]);
     }
 
     /**
@@ -271,6 +401,30 @@ class ExpenseVoucherController extends Controller
         $voucher = ExpenseVoucher::where('company_id', $companyId)->findOrFail($id);
         if (! $voucher->isPending()) {
             return response()->json(['message' => 'This voucher has already been decided.'], 422);
+        }
+
+        // The chain, enforced here rather than by hiding a button: the screen
+        // can be out of date, and this is the step that moves money.
+        if ($voucher->verificationFailed()) {
+            return response()->json([
+                'message' => 'This voucher failed verification and cannot be approved. '
+                    .'Correct it and have it checked again.',
+                'verification_status' => $voucher->verification_status,
+                'verification_note' => $voucher->verification_note,
+            ], 422);
+        }
+        if (! $voucher->isVerified()) {
+            return response()->json([
+                'message' => 'This voucher has to be verified before it can be approved.',
+                'verification_status' => $voucher->verification_status,
+            ], 422);
+        }
+        // Two people, or the chain is one person clicking twice.
+        if ((string) $voucher->verified_by === (string) $request->user()->id) {
+            return response()->json([
+                'message' => 'You verified this voucher, so somebody else has to approve it.',
+                'verification_status' => $voucher->verification_status,
+            ], 422);
         }
 
         $data = $request->validate([
@@ -321,6 +475,10 @@ class ExpenseVoucherController extends Controller
         });
 
         $voucher->refresh()->load(self::RELATIONS);
+        $voucher->writeEntryLog('approved', [], sprintf(
+            'Verified by %s. Posted as an expense.',
+            optional($voucher->verifier)->name ?: 'somebody no longer on the system',
+        ));
 
         app(SlackNotifier::class)->notifyForCompanyId(
             $companyId,
@@ -333,6 +491,7 @@ class ExpenseVoucherController extends Controller
                 'Category' => optional($voucher->category)->name,
                 'Payment method' => $voucher->payment_method,
                 'Particulars' => $voucher->particularsLine(),
+                'Verified by' => optional($voucher->verifier)->name,
                 'Approved by' => $user->name ?? $user->email,
             ],
             '#22c55e',
@@ -363,6 +522,8 @@ class ExpenseVoucherController extends Controller
             'rejected_at' => now(),
             'rejection_reason' => $data['reason'] ?? null,
         ]);
+
+        $voucher->writeEntryLog('rejected', [], $data['reason'] ?? null);
 
         return response()->json($voucher->fresh(self::RELATIONS));
     }

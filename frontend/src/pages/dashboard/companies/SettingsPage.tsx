@@ -95,7 +95,10 @@ interface VoucherPresetRow {
   category_id: string;
 }
 
-type ModuleAction = 'view' | 'add' | 'edit' | 'delete' | 'approve' | 'comments';
+// Mirrors CompanyFeature::ACTIONS plus MODULE_EXTRA_ACTIONS. `verify` exists
+// on Expense Vouchers alone — see the ModulePicker table below, which renders
+// it as a column that is blank on every other module.
+type ModuleAction = 'view' | 'add' | 'edit' | 'delete' | 'approve' | 'comments' | 'verify';
 
 interface RoleDetail {
   key: string;
@@ -119,6 +122,8 @@ interface PermissionsData {
   available_modules: string[];
   core_modules: string[];
   available_actions: ModuleAction[];
+  /** Actions that exist on one module only, keyed by module. */
+  module_extra_actions?: Record<string, ModuleAction[]>;
   role_actions?: Record<string, ModuleAction[]>;
 }
 
@@ -129,6 +134,7 @@ const ACTION_LABELS: Record<ModuleAction, string> = {
   delete: 'Delete',
   approve: 'Approve',
   comments: 'Comments',
+  verify: 'Verify',
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -1412,6 +1418,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
     'comments',
   ]);
   const [roleActions, setRoleActions] = useState<Record<string, ModuleAction[]>>({});
+  const [moduleExtraActions, setModuleExtraActions] = useState<Record<string, ModuleAction[]>>({});
   const [addOpen, setAddOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<CompanyUserRow | null>(null);
 
@@ -1436,6 +1443,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
         setAvailableActions(res.data.available_actions);
       }
       setRoleActions(res.data.role_actions ?? {});
+      setModuleExtraActions(res.data.module_extra_actions ?? {});
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to load permissions');
     } finally {
@@ -1660,6 +1668,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
         availableModules={availableModules}
         coreModules={coreModules}
         availableActions={availableActions}
+        moduleExtraActions={moduleExtraActions}
         roleActions={roleActions}
         onSaved={load}
       />
@@ -1673,6 +1682,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
         availableModules={availableModules}
         coreModules={coreModules}
         availableActions={availableActions}
+        moduleExtraActions={moduleExtraActions}
         roleActions={roleActions}
         onSaved={load}
       />
@@ -1862,6 +1872,7 @@ function AddUserDialog({
   availableModules,
   coreModules,
   availableActions,
+  moduleExtraActions,
   roleActions,
   onSaved,
 }: {
@@ -1873,6 +1884,7 @@ function AddUserDialog({
   availableModules: string[];
   coreModules: string[];
   availableActions: ModuleAction[];
+  moduleExtraActions: Record<string, ModuleAction[]>;
   roleActions: Record<string, ModuleAction[]>;
   onSaved: () => void;
 }) {
@@ -1973,6 +1985,7 @@ function AddUserDialog({
             availableModules={availableModules}
             coreModules={coreModules}
             availableActions={availableActions}
+            moduleExtraActions={moduleExtraActions}
             roleActions={roleActions}
             role={role}
             grants={grants}
@@ -2001,6 +2014,7 @@ function EditUserDialog({
   availableModules,
   coreModules,
   availableActions,
+  moduleExtraActions,
   roleActions,
   onSaved,
 }: {
@@ -2012,6 +2026,7 @@ function EditUserDialog({
   availableModules: string[];
   coreModules: string[];
   availableActions: ModuleAction[];
+  moduleExtraActions: Record<string, ModuleAction[]>;
   roleActions: Record<string, ModuleAction[]>;
   onSaved: () => void;
 }) {
@@ -2078,6 +2093,7 @@ function EditUserDialog({
             availableModules={availableModules}
             coreModules={coreModules}
             availableActions={availableActions}
+            moduleExtraActions={moduleExtraActions}
             roleActions={roleActions}
             role={role}
             grants={grants}
@@ -2101,6 +2117,7 @@ function ModulePicker({
   availableModules,
   coreModules,
   availableActions,
+  moduleExtraActions,
   roleActions,
   role,
   grants,
@@ -2109,6 +2126,7 @@ function ModulePicker({
   availableModules: string[];
   coreModules: string[];
   availableActions: ModuleAction[];
+  moduleExtraActions: Record<string, ModuleAction[]>;
   roleActions: Record<string, ModuleAction[]>;
   role: string;
   grants: Record<string, ModuleAction[]>;
@@ -2117,6 +2135,22 @@ function ModulePicker({
   // Allowed actions for the currently-selected role. Custom (non-system) roles
   // have no entry in roleActions and fall back to the full available set.
   const allowedActions: ModuleAction[] = roleActions[role] ?? availableActions;
+
+  /**
+   * Actions that live on a single module get a column of their own, blank and
+   * disabled on every other row. Verify means something on Expense Vouchers
+   * and nowhere else, and a column that is empty for twenty-seven modules is
+   * still clearer than hiding the only place it can be granted.
+   */
+  const extraColumns: ModuleAction[] = Array.from(
+    new Set(Object.values(moduleExtraActions).flat()),
+  ).filter((a) => !availableActions.includes(a));
+
+  const columns: ModuleAction[] = [...availableActions, ...extraColumns];
+
+  /** Does this action exist on this module at all? */
+  const appliesTo = (module: string, action: ModuleAction) =>
+    availableActions.includes(action) || (moduleExtraActions[module] ?? []).includes(action);
 
   // Drop any grants that exceed the role's allowed actions when the role
   // changes — keeps the UI honest with what the backend will persist.
@@ -2142,7 +2176,7 @@ function ModulePicker({
   }
 
   function toggleAction(module: string, action: ModuleAction) {
-    if (!allowedActions.includes(action)) return;
+    if (!allowedActions.includes(action) || !appliesTo(module, action)) return;
     const current = grants[module] ?? [];
     if (current.includes(action)) {
       setActions(module, current.filter((a) => a !== action));
@@ -2152,7 +2186,10 @@ function ModulePicker({
   }
 
   function toggleAll(module: string, allOn: boolean) {
-    setActions(module, allOn ? [] : [...allowedActions]);
+    setActions(
+      module,
+      allOn ? [] : allowedActions.filter((a) => appliesTo(module, a)),
+    );
   }
 
   const restricted = allowedActions.length < availableActions.length;
@@ -2171,7 +2208,7 @@ function ModulePicker({
           <thead>
             <tr className="border-b bg-muted/60 text-left">
               <th className="py-2 px-3 font-semibold">Module</th>
-              {availableActions.map((a) => (
+              {columns.map((a) => (
                 <th
                   key={a}
                   className={`px-2 py-2 text-center font-semibold capitalize ${
@@ -2192,9 +2229,9 @@ function ModulePicker({
               // ones. Otherwise viewer (allowed: ['view']) would light up the
               // All checkbox the moment View was ticked, which reads as the
               // UI auto-selecting everything.
+              const applicable = columns.filter((a) => appliesTo(key, a));
               const allOn =
-                availableActions.length > 0 &&
-                availableActions.every((a) => current.includes(a));
+                applicable.length > 0 && applicable.every((a) => current.includes(a));
               return (
                 <tr key={key} className="border-b last:border-0 hover:bg-muted/30">
                   <td className="py-2 px-3">
@@ -2207,17 +2244,24 @@ function ModulePicker({
                       )}
                     </div>
                   </td>
-                  {availableActions.map((a) => {
-                    const allowed = allowedActions.includes(a);
+                  {columns.map((a) => {
+                    const here = appliesTo(key, a);
+                    const allowed = here && allowedActions.includes(a);
                     return (
                       <td key={a} className="px-2 py-2 text-center">
-                        <input
-                          type="checkbox"
-                          checked={allowed && current.includes(a)}
-                          disabled={!allowed}
-                          onChange={() => toggleAction(key, a)}
-                          className="h-4 w-4 rounded border-input disabled:opacity-40"
-                        />
+                        {here ? (
+                          <input
+                            type="checkbox"
+                            checked={allowed && current.includes(a)}
+                            disabled={!allowed}
+                            onChange={() => toggleAction(key, a)}
+                            className="h-4 w-4 rounded border-input disabled:opacity-40"
+                          />
+                        ) : (
+                          // Not a permission this module has, so there is
+                          // nothing to tick rather than something switched off.
+                          <span className="text-muted-foreground/30">—</span>
+                        )}
                       </td>
                     );
                   })}
@@ -2234,7 +2278,7 @@ function ModulePicker({
                       disabled={allowedActions.length === 0}
                       title={
                         restricted
-                          ? `Selects all actions allowed for this role (${allowedActions.length} of ${availableActions.length})`
+                          ? `Selects every action this module has that the role allows`
                           : 'Toggle every action'
                       }
                       onChange={() => toggleAll(key, allOn)}

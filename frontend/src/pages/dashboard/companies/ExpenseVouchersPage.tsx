@@ -10,6 +10,8 @@ import {
   Clock,
   CircleCheck,
   CircleX,
+  History,
+  ShieldCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
@@ -50,6 +52,50 @@ interface Voucher extends PrintableVoucher {
   staff_id?: string | null;
   category_id?: string | null;
   transaction_id?: string | null;
+  verified_by?: string | null;
+}
+
+/** One line of the voucher's history, as the entry log records it. */
+interface LogRow {
+  id: string;
+  action: string;
+  performed_by_name?: string | null;
+  performed_by_type?: string | null;
+  notes?: string | null;
+  created_at: string;
+}
+
+const VERIFICATION_STYLES: Record<string, string> = {
+  pending: 'bg-slate-100 text-slate-700 border-slate-200',
+  verified: 'bg-sky-100 text-sky-800 border-sky-200',
+  failed: 'bg-red-100 text-red-800 border-red-200',
+};
+
+const VERIFICATION_LABELS: Record<string, string> = {
+  pending: 'Not checked',
+  verified: 'Verified',
+  failed: 'Check failed',
+};
+
+/** What each log action is called where somebody has to read it. */
+const LOG_LABELS: Record<string, string> = {
+  created: 'Raised',
+  submitted: 'Requested from the rider portal',
+  updated: 'Edited',
+  verified: 'Verified',
+  verification_failed: 'Verification failed',
+  verification_reset: 'Sent back for checking',
+  approved: 'Approved — expense posted',
+  rejected: 'Rejected',
+  deleted: 'Deleted',
+};
+
+function logStamp(value: string) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  });
 }
 
 interface Staff {
@@ -85,6 +131,7 @@ export default function ExpenseVouchersPage() {
   const canAdd = can('expense_vouchers', 'add');
   const canDelete = can('expense_vouchers', 'delete');
   const canApprove = can('expense_vouchers', 'approve');
+  const canVerify = can('expense_vouchers', 'verify');
 
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
   const [staffList, setStaffList] = useState<Staff[]>([]);
@@ -94,6 +141,10 @@ export default function ExpenseVouchersPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
+  const [verifyFor, setVerifyFor] = useState<Voucher | null>(null);
+  const [verifyNote, setVerifyNote] = useState('');
+  const [logFor, setLogFor] = useState<Voucher | null>(null);
+  const [logRows, setLogRows] = useState<LogRow[] | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [lines, setLines] = useState<ParticularLine[]>([{ label: '', amount: '' }]);
@@ -186,6 +237,53 @@ export default function ExpenseVouchersPage() {
       reason: '',
     });
     setDecideFor(voucher);
+  }
+
+  async function verify(voucher: Voucher, note: string) {
+    try {
+      setSaving(true);
+      await api.post(`/companies/${companyId}/expense-vouchers/${voucher.id}/verify`, {
+        note: note || null,
+      });
+      toast.success('Verified — it can now be approved by someone else');
+      setVerifyFor(null);
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to verify');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function failVerification(voucher: Voucher, reason: string) {
+    if (!reason.trim()) {
+      toast.error('Say why the check failed — whoever raised it has to act on this');
+      return;
+    }
+    try {
+      setSaving(true);
+      await api.post(`/companies/${companyId}/expense-vouchers/${voucher.id}/fail-verification`, {
+        reason,
+      });
+      toast.success('Marked as failed — it cannot be approved until it is put right');
+      setVerifyFor(null);
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to record that');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function openLog(voucher: Voucher) {
+    setLogFor(voucher);
+    setLogRows(null);
+    try {
+      const res = await api.get(`/companies/${companyId}/expense-vouchers/${voucher.id}/log`);
+      setLogRows(res.data?.data ?? []);
+    } catch {
+      setLogRows([]);
+    }
   }
 
   async function approve() {
@@ -369,9 +467,23 @@ export default function ExpenseVouchersPage() {
                           {formatCurrency(Number(v.amount))}
                         </td>
                         <td className="px-2 py-2">
-                          <Badge variant="outline" className={STATUS_STYLES[v.status] ?? ''}>
-                            {v.status}
-                          </Badge>
+                          <div className="flex flex-col items-start gap-1">
+                            <Badge variant="outline" className={STATUS_STYLES[v.status] ?? ''}>
+                              {v.status}
+                            </Badge>
+                            {/* Only meaningful while it is still a request: once
+                                approved, the chain is history and the slip and
+                                the log carry it. */}
+                            {v.status === 'pending' && (
+                              <Badge
+                                variant="outline"
+                                className={VERIFICATION_STYLES[v.verification_status ?? 'pending'] ?? ''}
+                                title={v.verification_note ?? undefined}
+                              >
+                                {VERIFICATION_LABELS[v.verification_status ?? 'pending']}
+                              </Badge>
+                            )}
+                          </div>
                         </td>
                         <td className="px-2 py-2">
                           <div className="flex items-center justify-end gap-1">
@@ -384,8 +496,40 @@ export default function ExpenseVouchersPage() {
                             >
                               <Printer className="h-4 w-4" />
                             </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              title="History"
+                              onClick={() => openLog(v)}
+                            >
+                              <History className="h-4 w-4" />
+                            </Button>
+                            {canVerify && v.status === 'pending' && v.verification_status !== 'verified' && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  setVerifyNote('');
+                                  setVerifyFor(v);
+                                }}
+                              >
+                                Check
+                              </Button>
+                            )}
                             {canApprove && v.status === 'pending' && (
-                              <Button variant="ghost" size="sm" onClick={() => openDecision(v)}>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={v.verification_status !== 'verified'}
+                                title={
+                                  v.verification_status === 'failed'
+                                    ? `Failed verification: ${v.verification_note ?? 'no reason given'}`
+                                    : v.verification_status !== 'verified'
+                                      ? 'This has to be verified by someone else first'
+                                      : undefined
+                                }
+                                onClick={() => openDecision(v)}
+                              >
                                 Decide
                               </Button>
                             )}
@@ -598,6 +742,105 @@ export default function ExpenseVouchersPage() {
               </Button>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* The check. Deliberately asks for a decision and nothing else — the
+          category and the drawer belong to the approver, and putting them here
+          would be an accounting question in front of somebody reading a
+          receipt. */}
+      <Dialog open={!!verifyFor} onOpenChange={(open) => !open && setVerifyFor(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Check {verifyFor?.voucher_no}</DialogTitle>
+            <DialogDescription>
+              Is this claim genuine? Verifying moves no money — it lets somebody else approve it.
+              You cannot approve a voucher you verified.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="rounded-md border bg-muted/40 p-3 text-sm">
+              <div className="font-medium">{verifyFor?.staff_name ?? verifyFor?.staff?.name}</div>
+              <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                {(verifyFor?.particulars ?? []).map((l, i) => (
+                  <li key={i} className="flex justify-between gap-4">
+                    <span>{l.label}</span>
+                    <span className="tabular-nums">{formatCurrency(Number(l.amount))}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-2 flex justify-between border-t pt-1 text-sm font-medium">
+                <span>Total</span>
+                <span className="tabular-nums">{formatCurrency(Number(verifyFor?.amount ?? 0))}</span>
+              </div>
+              {verifyFor?.notes && <p className="mt-2 text-xs italic">{verifyFor.notes}</p>}
+            </div>
+
+            {verifyFor && (
+              <AttachmentManager entityType="expense_vouchers" entityId={verifyFor.id} />
+            )}
+
+            <div className="space-y-2">
+              <Label>Note</Label>
+              <Input
+                value={verifyNote}
+                onChange={(e) => setVerifyNote(e.target.value)}
+                placeholder="What you checked, or why it fails"
+              />
+              <p className="text-xs text-muted-foreground">
+                Required if the check fails — whoever raised it has to know what to put right.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t pt-3">
+              <Button variant="outline" onClick={() => setVerifyFor(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="outline"
+                disabled={saving}
+                onClick={() => verifyFor && failVerification(verifyFor, verifyNote)}
+              >
+                <CircleX className="mr-1 h-4 w-4" /> Check failed
+              </Button>
+              <Button disabled={saving} onClick={() => verifyFor && verify(verifyFor, verifyNote)}>
+                <ShieldCheck className="mr-1 h-4 w-4" /> Verify
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Who did what, and when. */}
+      <Dialog open={!!logFor} onOpenChange={(open) => !open && setLogFor(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>History of {logFor?.voucher_no}</DialogTitle>
+            <DialogDescription>
+              Every step, in order, with the minute it happened. This log cannot be edited or
+              deleted.
+            </DialogDescription>
+          </DialogHeader>
+
+          {logRows === null ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
+          ) : logRows.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">Nothing recorded yet.</p>
+          ) : (
+            <ol className="space-y-3">
+              {logRows.map((row) => (
+                <li key={row.id} className="border-l-2 pl-3">
+                  <div className="text-sm font-medium">{LOG_LABELS[row.action] ?? row.action}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {row.performed_by_name || 'System'}
+                    {row.performed_by_type === 'staff' && ' (staff)'} · {logStamp(row.created_at)}
+                  </div>
+                  {row.notes && <p className="mt-0.5 text-xs italic">{row.notes}</p>}
+                </li>
+              ))}
+            </ol>
+          )}
         </DialogContent>
       </Dialog>
 

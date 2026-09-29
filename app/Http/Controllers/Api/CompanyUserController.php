@@ -70,6 +70,9 @@ class CompanyUserController extends Controller
             'core_modules' => CompanyFeature::ALWAYS_ON,
             'module_labels' => CompanyFeature::LABELS,
             'available_actions' => CompanyFeature::ACTIONS,
+            // Actions that exist on one module only, so the screen can offer
+            // Verify against Expense Vouchers and nowhere else.
+            'module_extra_actions' => CompanyFeature::MODULE_EXTRA_ACTIONS,
             'role_actions' => CompanyFeature::ROLE_ACTIONS,
         ]);
     }
@@ -84,10 +87,10 @@ class CompanyUserController extends Controller
         if ($user->role === 'super_admin') {
             $all = [];
             foreach (CompanyFeature::all() as $m) {
-                $all[$m] = CompanyFeature::ACTIONS;
+                $all[$m] = CompanyFeature::actionsFor($m);
             }
             foreach (CompanyModule::ADMIN_MODULES as $m) {
-                $all[$m] = CompanyFeature::ACTIONS;
+                $all[$m] = CompanyFeature::actionsFor($m);
             }
 
             return response()->json([
@@ -110,8 +113,8 @@ class CompanyUserController extends Controller
             ->where('user_id', $user->id)
             ->first();
         if ($cu) {
-            $allowed = CompanyFeature::actionsForRole($cu->role);
             foreach ($modules as $key => $actions) {
+                $allowed = CompanyFeature::actionsForRoleOnModule($cu->role, $key);
                 $modules[$key] = array_values(array_intersect($actions, $allowed));
                 if (empty($modules[$key])) {
                     unset($modules[$key]);
@@ -127,7 +130,7 @@ class CompanyUserController extends Controller
         // toggle below can still take them away.
         if ($cu && $cu->role === 'company_admin') {
             foreach (CompanyModule::ADMIN_MODULES as $m) {
-                $modules[$m] = CompanyFeature::ACTIONS;
+                $modules[$m] = CompanyFeature::actionsFor($m);
             }
         }
 
@@ -374,10 +377,15 @@ class CompanyUserController extends Controller
                 continue;
             }
 
+            // Checked against this module's own action list, so `verify` is
+            // accepted on expense vouchers and silently dropped everywhere else
+            // rather than becoming a grant row nothing ever reads.
+            $allowedHere = CompanyFeature::actionsFor($module);
+
             $clean = array_values(array_unique(array_filter(
                 $actions,
                 fn ($a) => is_string($a)
-                    && in_array($a, CompanyFeature::ACTIONS, true)
+                    && in_array($a, $allowedHere, true)
                     && in_array($a, $allowedForRole, true)
             )));
 
