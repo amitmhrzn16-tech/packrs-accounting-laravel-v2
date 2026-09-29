@@ -40,6 +40,8 @@ class ExpenseVoucherTest extends TestCase
 
     private User $clerk;
 
+    private User $verifier;
+
     private Staff $rider;
 
     private Category $fuel;
@@ -76,6 +78,27 @@ class ExpenseVoucherTest extends TestCase
             'user_id' => $this->admin->id,
             'role' => 'company_admin',
         ]);
+
+        // The middle link. An accountant may check a claim and may not approve
+        // it, which is the separation the chain exists to create.
+        $this->verifier = User::create([
+            'name' => 'Verifier', 'email' => 'ev-verifier@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'user', 'password_changed_at' => now(),
+        ]);
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $this->verifier->id,
+            'role' => 'accountant',
+        ]);
+        foreach (['view', 'verify'] as $action) {
+            CompanyUserModule::create([
+                'company_id' => $this->company->id,
+                'user_id' => $this->verifier->id,
+                'module_key' => 'expense_vouchers',
+                'action' => $action,
+            ]);
+        }
 
         $this->clerk = User::create([
             'name' => 'Clerk', 'email' => 'ev-clerk@example.test',
@@ -148,6 +171,23 @@ class ExpenseVoucherTest extends TestCase
         return $this;
     }
 
+    private function asVerifier(): self
+    {
+        Sanctum::actingAs($this->verifier, ['*']);
+
+        return $this;
+    }
+
+    /** Walk a voucher through the check, which every approval now needs. */
+    private function verified(array $voucher)
+    {
+        $this->asVerifier()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/verify")
+            ->assertOk();
+
+        return $voucher;
+    }
+
     private function riderRequests(array $particulars, array $extra = [])
     {
         Sanctum::actingAs($this->rider, ['*'], 'staff');
@@ -194,7 +234,7 @@ class ExpenseVoucherTest extends TestCase
 
     public function test_approval_posts_the_expense_against_the_chosen_method(): void
     {
-        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json();
+        $voucher = $this->verified($this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json());
 
         $res = $this->asAdmin()
             ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", [
@@ -221,7 +261,7 @@ class ExpenseVoucherTest extends TestCase
     /** Nothing is posted until both halves of the booking are settled. */
     public function test_approval_needs_a_category_and_a_payment_method(): void
     {
-        $unclassified = $this->riderRequests([['label' => 'Rope', 'amount' => 300]])->json();
+        $unclassified = $this->verified($this->riderRequests([['label' => 'Rope', 'amount' => 300]])->json());
 
         $this->asAdmin()
             ->postJson("{$this->base}/expense-vouchers/{$unclassified['id']}/approve", ['payment_method' => 'cash'])
@@ -238,7 +278,7 @@ class ExpenseVoucherTest extends TestCase
     /** The drawer is checked for funds, exactly as any other expense is. */
     public function test_a_voucher_beyond_the_methods_balance_is_refused(): void
     {
-        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 80_000]])->json();
+        $voucher = $this->verified($this->riderRequests([['label' => 'Fuel', 'amount' => 80_000]])->json());
 
         $this->asAdmin()
             ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", ['payment_method' => 'cash'])
@@ -251,7 +291,7 @@ class ExpenseVoucherTest extends TestCase
     /** Approving twice would pay twice. */
     public function test_a_decided_voucher_cannot_be_decided_again(): void
     {
-        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json();
+        $voucher = $this->verified($this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json());
         $approve = fn () => $this->asAdmin()
             ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", ['payment_method' => 'cash']);
 
@@ -325,7 +365,7 @@ class ExpenseVoucherTest extends TestCase
     /** A voucher that has paid out is not paperwork you can quietly bin. */
     public function test_an_approved_voucher_cannot_be_deleted(): void
     {
-        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json();
+        $voucher = $this->verified($this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json());
         $this->asAdmin()
             ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", ['payment_method' => 'cash'])
             ->assertOk();
@@ -360,6 +400,187 @@ class ExpenseVoucherTest extends TestCase
     }
 
     /** Presets are the admin's to set, and they must be this company's categories. */
+    // ===================== The chain: request, check, release =====================
+
+    /** The order is the control. Unchecked money does not move. */
+    public function test_an_unverified_voucher_cannot_be_approved(): void
+    {
+        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json();
+
+        $res = $this->asAdmin()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", ['payment_method' => 'cash'])
+            ->assertStatus(422);
+
+        $this->assertSame('pending', $res->json('verification_status'));
+        $this->assertSame(0, Transaction::where('company_id', $this->company->id)->count());
+    }
+
+    /** Verification asks for a decision and nothing else. */
+    public function test_verifying_records_who_and_when_and_moves_no_money(): void
+    {
+        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json();
+
+        $res = $this->asVerifier()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/verify", ['note' => 'Receipt seen.'])
+            ->assertOk();
+
+        $this->assertSame('verified', $res->json('verification_status'));
+        $this->assertSame($this->verifier->id, $res->json('verified_by'));
+        $this->assertNotNull($res->json('verified_at'));
+        $this->assertSame('Receipt seen.', $res->json('verification_note'));
+        // Still a request: the check is not the payment.
+        $this->assertSame('pending', $res->json('status'));
+        $this->assertSame(0, Transaction::where('company_id', $this->company->id)->count());
+    }
+
+    /** A failed check blocks approval outright, and says why. */
+    public function test_a_failed_verification_cannot_be_approved(): void
+    {
+        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json();
+
+        $this->asVerifier()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/fail-verification", [
+                'reason' => 'No receipt, and the rider was off that day.',
+            ])->assertOk();
+
+        $res = $this->asAdmin()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", ['payment_method' => 'cash'])
+            ->assertStatus(422);
+
+        $this->assertSame('failed', $res->json('verification_status'));
+        $this->assertSame('No receipt, and the rider was off that day.', $res->json('verification_note'));
+        $this->assertSame(0, Transaction::where('company_id', $this->company->id)->count());
+    }
+
+    /** Failing is not rejecting: it stays open so it can be put right. */
+    public function test_a_failed_voucher_is_still_a_request_and_can_be_checked_again(): void
+    {
+        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json();
+
+        $this->asVerifier()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/fail-verification", ['reason' => 'No receipt.'])
+            ->assertOk();
+
+        $this->assertSame('pending', ExpenseVoucher::find($voucher['id'])->status);
+
+        $this->asVerifier()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/verify", ['reason' => 'Receipt produced.'])
+            ->assertOk();
+
+        $this->asAdmin()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", ['payment_method' => 'cash'])
+            ->assertOk();
+    }
+
+    /** A reason is required, because the next move belongs to somebody else. */
+    public function test_failing_a_check_needs_a_reason(): void
+    {
+        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json();
+
+        $this->asVerifier()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/fail-verification", [])
+            ->assertStatus(422);
+    }
+
+    /**
+     * Two people, or the chain is one person clicking twice. The admin here is
+     * a super admin and holds every grant, which is exactly the account this
+     * rule has to hold against.
+     */
+    public function test_the_person_who_verified_cannot_also_approve(): void
+    {
+        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json();
+
+        $this->asAdmin()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/verify")
+            ->assertOk();
+
+        $this->asAdmin()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", ['payment_method' => 'cash'])
+            ->assertStatus(422);
+
+        $this->assertSame(0, Transaction::where('company_id', $this->company->id)->count());
+    }
+
+    /** Verifying is its own grant — approving does not carry it. */
+    public function test_verifying_needs_the_verify_grant(): void
+    {
+        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json();
+
+        // The clerk holds view/add/edit and no verify.
+        $this->asClerk()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/verify")
+            ->assertStatus(403);
+    }
+
+    /** And the verifier, who may check, may not release the money. */
+    public function test_the_verifier_cannot_approve_at_all(): void
+    {
+        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json();
+
+        $this->asVerifier()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/verify")
+            ->assertOk();
+
+        $this->asVerifier()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", ['payment_method' => 'cash'])
+            ->assertStatus(403);
+    }
+
+    /**
+     * A check is a statement about a figure. Change the figure and the
+     * statement no longer applies — otherwise a voucher checked at 500 could
+     * be approved at 50,000 on a decision nobody made.
+     */
+    public function test_editing_a_checked_voucher_sends_it_back_for_checking(): void
+    {
+        $voucher = $this->verified($this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json());
+
+        $this->asAdmin()->putJson("{$this->base}/expense-vouchers/{$voucher['id']}", [
+            'particulars' => [['label' => 'Fuel', 'amount' => 50_000]],
+        ])->assertOk();
+
+        $fresh = ExpenseVoucher::find($voucher['id']);
+        $this->assertSame('pending', $fresh->verification_status);
+        $this->assertNull($fresh->verified_by);
+
+        $this->asAdmin()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", ['payment_method' => 'cash'])
+            ->assertStatus(422);
+    }
+
+    /** The whole history, in order, each step stamped with who and when. */
+    public function test_the_log_shows_every_step_with_its_moment(): void
+    {
+        $voucher = $this->verified($this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json());
+
+        $this->asAdmin()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", ['payment_method' => 'cash'])
+            ->assertOk();
+
+        $rows = $this->asAdmin()
+            ->getJson("{$this->base}/expense-vouchers/{$voucher['id']}/log")
+            ->assertOk()
+            ->json('data');
+
+        $actions = array_column($rows, 'action');
+        $this->assertContains('created', $actions);
+        $this->assertContains('verified', $actions);
+        $this->assertContains('approved', $actions);
+
+        foreach ($rows as $row) {
+            $this->assertNotNull($row['created_at'], "{$row['action']} has no timestamp");
+        }
+
+        // The rider who raised it is named on their own row, though they are a
+        // staff member and not a user.
+        $created = collect($rows)->firstWhere('action', 'created');
+        $this->assertSame($this->rider->name, $created['performed_by_name']);
+
+        $verified = collect($rows)->firstWhere('action', 'verified');
+        $this->assertSame($this->verifier->name, $verified['performed_by_name']);
+    }
+
     public function test_presets_are_saved_from_settings_and_scoped_to_the_company(): void
     {
         $this->asAdmin()->putJson($this->base, [

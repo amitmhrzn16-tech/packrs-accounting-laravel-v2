@@ -3,6 +3,7 @@
 namespace App\Models\Concerns;
 
 use App\Models\EntryLog;
+use App\Models\Staff;
 use Illuminate\Support\Str;
 
 /**
@@ -47,7 +48,8 @@ trait LogsChangesToEntryLog
     public function writeEntryLog(string $action, array $changes = [], ?string $reason = null): void
     {
         try {
-            $user = auth()->user();
+            $actor = self::entryLogActor();
+
             EntryLog::create([
                 'company_id' => $this->company_id ?? null,
                 'module' => $this->entryLogModule
@@ -55,13 +57,49 @@ trait LogsChangesToEntryLog
                 'entry_id' => (string) $this->getKey(),
                 'action' => $action,
                 'field_changes' => empty($changes) ? null : $changes,
-                'performed_by' => $user?->id,
-                'performed_by_name' => $user?->name,
+                'performed_by' => $actor['user_id'],
+                'performed_by_staff_id' => $actor['staff_id'],
+                'performed_by_type' => $actor['type'],
+                'performed_by_name' => $actor['name'],
                 'notes' => $reason,
                 'created_at' => now(),
             ]);
         } catch (\Throwable) {
             // Never break the request over logging.
         }
+    }
+
+    /**
+     * Who is doing this, across the two guards.
+     *
+     * `performed_by` is a foreign key to `users`, so a rider's id must never go
+     * in it — that constraint violation is what silently threw away every log
+     * row the rider portal ever tried to write. The staff guard is asked first
+     * because on a rider route it is the one that is resolved; on an admin
+     * route it holds nobody and the default guard answers.
+     *
+     * @return array{user_id: ?string, staff_id: ?string, type: ?string, name: ?string}
+     */
+    private static function entryLogActor(): array
+    {
+        $actor = auth()->user() ?? auth('staff')->user();
+
+        if (! $actor) {
+            return ['user_id' => null, 'staff_id' => null, 'type' => null, 'name' => null];
+        }
+
+        // Decided by what the actor *is*, not by which guard answered. Sanctum
+        // tokens are polymorphic, so the default guard can hand back a Staff on
+        // a rider route — and putting that id in `performed_by`, which is a
+        // foreign key to `users`, is the violation that silently threw away
+        // every rider's log row.
+        $isStaff = $actor instanceof Staff;
+
+        return [
+            'user_id' => $isStaff ? null : $actor->getKey(),
+            'staff_id' => $isStaff ? (string) $actor->getKey() : null,
+            'type' => $isStaff ? 'staff' : 'user',
+            'name' => $actor->name ?? null,
+        ];
     }
 }

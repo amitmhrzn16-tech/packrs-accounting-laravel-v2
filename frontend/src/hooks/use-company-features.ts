@@ -8,7 +8,19 @@ interface MyFeaturesResponse {
   company_role?: string | null;
 }
 
-export type ModuleAction = 'view' | 'add' | 'edit' | 'delete' | 'approve' | 'comments';
+/**
+ * The six universal actions, plus the ones that exist on a single module.
+ * `verify` is the middle link of the expense-voucher chain and is deliberately
+ * not universal — see CompanyFeature::MODULE_EXTRA_ACTIONS.
+ */
+export type ModuleAction =
+  | 'view'
+  | 'add'
+  | 'edit'
+  | 'delete'
+  | 'approve'
+  | 'comments'
+  | 'verify';
 
 export function useCompanyFeatures(companyId: string | undefined) {
   const [modules, setModules] = useState<Record<string, string[]> | null>(null);

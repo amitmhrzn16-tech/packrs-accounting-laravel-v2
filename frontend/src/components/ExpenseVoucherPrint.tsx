@@ -21,6 +21,10 @@ export interface PrintableVoucher {
   staff?: { name?: string; phone?: string | null } | null;
   creator?: { name?: string; email?: string } | null;
   approver?: { name?: string; email?: string } | null;
+  verifier?: { name?: string; email?: string } | null;
+  verification_status?: string | null;
+  verified_at?: string | null;
+  verification_note?: string | null;
   rejecter?: { name?: string; email?: string } | null;
   created_at?: string | null;
   approved_at?: string | null;
@@ -224,14 +228,28 @@ export function ExpenseVoucherPrint({
             </p>
           )}
 
-          {/* The signature block, except nobody signs it. */}
-          <div className="mt-5 grid grid-cols-2 gap-4 text-[9pt]">
+          {/* The signature block, except nobody signs it. Three columns for the
+              three people the chain requires — the one who asked, the one who
+              checked the claim, and the one who released the money. A slip
+              showing only the last of them is evidence of a payment, not of the
+              control that allowed it. */}
+          <div className="mt-5 grid grid-cols-3 gap-3 text-[9pt]">
             <div className="border-t border-black pt-1">
               <div className="font-semibold uppercase tracking-wide">Requested by</div>
               <div>{staffName || voucher.creator?.name || '—'}</div>
               <div className="text-[8pt]">{stamp(voucher.created_at)}</div>
               {voucher.creator?.name && staffName && (
                 <div className="text-[8pt]">Entered by {voucher.creator.name}</div>
+              )}
+            </div>
+            <div className="border-t border-black pt-1">
+              <div className="font-semibold uppercase tracking-wide">
+                {voucher.verification_status === 'failed' ? 'Check failed' : 'Verified by'}
+              </div>
+              <div>{voucher.verifier?.name || '—'}</div>
+              <div className="text-[8pt]">{stamp(voucher.verified_at)}</div>
+              {voucher.verification_note && (
+                <div className="text-[8pt] italic">{voucher.verification_note}</div>
               )}
             </div>
             <div className="border-t border-black pt-1">
@@ -253,8 +271,12 @@ export function ExpenseVoucherPrint({
 
           <p className="mt-4 border-t border-dashed border-black pt-1 text-center text-[8pt]">
             {decided
-              ? 'Approved digitally in the Packrs accounting system — no signature required.'
-              : 'Awaiting approval. This voucher authorises no payment until it is approved.'}
+              ? 'Verified and approved digitally in the Packrs accounting system — no signature required.'
+              : voucher.verification_status === 'failed'
+                ? 'This voucher failed verification. It authorises no payment.'
+                : voucher.verification_status === 'verified'
+                  ? 'Verified, awaiting approval. This voucher authorises no payment until it is approved.'
+                  : 'Awaiting verification. This voucher authorises no payment until it is checked and approved.'}
           </p>
         </div>
       </div>

@@ -83,6 +83,35 @@ class CompanyFeature
     public const ACTIONS = ['view', 'add', 'edit', 'delete', 'approve', 'comments'];
 
     /**
+     * Actions that exist on one module only.
+     *
+     * `verify` is the middle link of the expense-voucher chain: somebody checks
+     * the claim is real before anybody releases money for it. It is deliberately
+     * not in ACTIONS — a universal action would put a Verify checkbox against
+     * all twenty-eight modules, twenty-seven of which have nothing to verify,
+     * and a permission screen that offers meaningless choices teaches people to
+     * stop reading it.
+     */
+    public const MODULE_EXTRA_ACTIONS = [
+        'expense_vouchers' => ['verify'],
+    ];
+
+    /** Every action that means something on a given module. */
+    public static function actionsFor(string $module): array
+    {
+        return array_merge(self::ACTIONS, self::MODULE_EXTRA_ACTIONS[$module] ?? []);
+    }
+
+    /** What a role may hold on a given module — the two caps, intersected. */
+    public static function actionsForRoleOnModule(string $role, string $module): array
+    {
+        return array_values(array_intersect(
+            self::actionsFor($module),
+            self::actionsForRole($role),
+        ));
+    }
+
+    /**
      * Modules whose screens need staff NAMES — a filter, a column, the picker
      * on a form — without needing the Staff module itself.
      *
@@ -122,9 +151,11 @@ class CompanyFeature
      * super admins, so we don't gate them here.
      */
     public const ROLE_ACTIONS = [
-        'company_admin' => ['view', 'add', 'edit', 'delete', 'approve', 'comments'],
-        'accountant' => ['view', 'add', 'edit', 'comments'],
-        'hr_manager' => ['view', 'add', 'edit', 'approve', 'comments'],
+        'company_admin' => ['view', 'add', 'edit', 'delete', 'approve', 'comments', 'verify'],
+        // An accountant checks the claim and cannot release the money for it,
+        // which is the separation the chain exists to create.
+        'accountant' => ['view', 'add', 'edit', 'comments', 'verify'],
+        'hr_manager' => ['view', 'add', 'edit', 'approve', 'comments', 'verify'],
         'viewer' => ['view'],
     ];
 
