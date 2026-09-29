@@ -166,12 +166,32 @@ class OfficeAttendanceRules
     }
 
     /**
+     * A fix this vague proves nothing, so no more slack is given past it. Set
+     * where it is because a phone answering from wifi and cell towers alone is
+     * commonly accurate to a few hundred metres and occasionally to a
+     * kilometre; beyond that the circle covers half the city and would let
+     * somebody check in from home.
+     */
+    public const MAX_ACCURACY_SLACK_M = 1000;
+
+    /**
      * Close enough to count as "at the office".
      *
      * True when no pin is configured — see the class note: an unset pin means
      * the rule is off, not that everybody fails it.
+     *
+     * A phone does not report a point, it reports a circle, and inside an
+     * office building that circle is often wider than the geofence itself. So
+     * the fix is treated as "at the office" when its circle reaches the
+     * allowed radius, not only when its centre does. Measuring the centre
+     * alone turned people standing at their own desk away, which is the
+     * expensive kind of wrong: it stops somebody working, and the half day it
+     * costs them is earned by their building's walls.
+     *
+     * Slack is capped, so this stays a tolerance and does not become an
+     * exemption.
      */
-    public function isAtOffice(?float $lat, ?float $lng): bool
+    public function isAtOffice(?float $lat, ?float $lng, ?float $accuracyM = null): bool
     {
         $pin = $this->officePin();
         if (! $pin) {
@@ -181,7 +201,19 @@ class OfficeAttendanceRules
             return false;
         }
 
-        return GeoDistance::haversineKm($lat, $lng, $pin['lat'], $pin['lng']) * 1000 <= $pin['radius_m'];
+        $metres = GeoDistance::haversineKm($lat, $lng, $pin['lat'], $pin['lng']) * 1000;
+
+        return $metres <= $pin['radius_m'] + $this->accuracySlack($accuracyM);
+    }
+
+    /** How far a fix's own uncertainty is allowed to widen the geofence. */
+    public function accuracySlack(?float $accuracyM): float
+    {
+        if ($accuracyM === null || $accuracyM <= 0) {
+            return 0.0;
+        }
+
+        return min($accuracyM, (float) self::MAX_ACCURACY_SLACK_M);
     }
 
     /** ISO-8601 weekdays (1 Mon … 7 Sun) the office is shut. */

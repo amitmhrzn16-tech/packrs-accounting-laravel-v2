@@ -3,7 +3,12 @@ import { CalendarCheck, CheckCircle2, XCircle, Clock, Navigation, LogIn, LogOut 
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatDate } from '@/lib/utils';
-import { checkIn as trackCheckIn, checkOut as trackCheckOut } from '@/lib/riderTracking';
+import {
+  checkIn as trackCheckIn,
+  checkOut as trackCheckOut,
+  fixFailureMessage,
+  type FixFailure,
+} from '@/lib/riderTracking';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -83,7 +88,15 @@ export default function RiderAttendancePage() {
       toast.success('Checked in — location tracking started');
       await refreshToday();
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Check-in failed');
+      // When the office geofence turned somebody away for sending no location,
+      // the useful half of the message is why their phone gave none. Held on
+      // screen rather than flashed past, because it ends in an instruction.
+      const failure: FixFailure | undefined = err?.locationFailure;
+      if (failure) {
+        toast.error(fixFailureMessage(failure), { duration: 12_000 });
+      } else {
+        toast.error(err?.response?.data?.message || 'Check-in failed');
+      }
     } finally {
       setBusy(false);
     }

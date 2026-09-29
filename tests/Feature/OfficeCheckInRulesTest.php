@@ -39,6 +39,14 @@ class OfficeCheckInRulesTest extends TestCase
 
     private const NEARBY_LNG = 85.3240;
 
+    /**
+     * ~400m north: outside the 200m radius on its own, but well inside the
+     * circle a wifi-and-cell fix draws around itself.
+     */
+    private const DOWN_THE_ROAD_LAT = 27.7208;
+
+    private const DOWN_THE_ROAD_LNG = 85.3240;
+
     /** Roughly 5km away: unambiguously not the office. */
     private const ACROSS_TOWN_LAT = 27.7600;
 
@@ -103,13 +111,13 @@ class OfficeCheckInRulesTest extends TestCase
     /** Office-local wall clock — Kathmandu is UTC+05:45, so this matters. */
     private const TZ = 'Asia/Kathmandu';
 
-    private function checkIn(Staff $staff, string $at, ?float $lat, ?float $lng)
+    private function checkIn(Staff $staff, string $at, ?float $lat, ?float $lng, ?float $accuracy = null)
     {
         Carbon::setTestNow(Carbon::parse($at, self::TZ));
         Sanctum::actingAs($staff, ['*'], 'staff');
 
         return $this->postJson('/api/rider/attendance/check-in', array_filter([
-            'lat' => $lat, 'lng' => $lng,
+            'lat' => $lat, 'lng' => $lng, 'accuracy' => $accuracy,
         ], fn ($v) => $v !== null));
     }
 
@@ -158,6 +166,51 @@ class OfficeCheckInRulesTest extends TestCase
             ->assertStatus(422)
             ->assertJson(['requires_location' => true]);
 
+        $this->assertSame(0, Attendance::where('staff_id', $this->clerk->id)->count());
+    }
+
+    /**
+     * A phone reports a circle, not a point, and indoors that circle is often
+     * wider than the geofence. Somebody at their own desk whose handset can
+     * only place them within 400m is at the office, and turning them away
+     * costs them a day's work over their building's walls.
+     */
+    public function test_a_vague_fix_is_accepted_when_its_circle_reaches_the_office(): void
+    {
+        $this->checkIn(
+            $this->clerk, '2026-09-29 09:50',
+            self::DOWN_THE_ROAD_LAT, self::DOWN_THE_ROAD_LNG, 400,
+        )->assertOk();
+
+        $this->assertSame('present', Attendance::where('staff_id', $this->clerk->id)->sole()->status);
+    }
+
+    /** The same fix, with nothing said about its precision, is still refused. */
+    public function test_the_same_spot_without_an_accuracy_is_still_too_far(): void
+    {
+        $this->checkIn(
+            $this->clerk, '2026-09-29 09:50',
+            self::DOWN_THE_ROAD_LAT, self::DOWN_THE_ROAD_LNG,
+        )->assertStatus(422);
+
+        $this->assertSame(0, Attendance::where('staff_id', $this->clerk->id)->count());
+    }
+
+    /**
+     * Tolerance, not exemption. A fix claiming to be accurate to 5km covers
+     * half the city, and checking in from home must not become a matter of
+     * having a bad signal.
+     */
+    public function test_a_useless_fix_does_not_buy_its_way_across_town(): void
+    {
+        $res = $this->checkIn(
+            $this->clerk, '2026-09-29 09:50',
+            self::ACROSS_TOWN_LAT, self::ACROSS_TOWN_LNG, 5000,
+        )->assertStatus(422);
+
+        // Capped, so the refusal stands and says how much was allowed.
+        $this->assertSame(1000, $res->json('accuracy_allowance_m'));
+        $this->assertSame(5000, $res->json('accuracy_m'));
         $this->assertSame(0, Attendance::where('staff_id', $this->clerk->id)->count());
     }
 
