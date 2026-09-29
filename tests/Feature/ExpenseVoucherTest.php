@@ -581,6 +581,140 @@ class ExpenseVoucherTest extends TestCase
         $this->assertSame($this->verifier->name, $verified['performed_by_name']);
     }
 
+    // ===================== Filtering the list =====================
+
+    /** A date range narrows to the vouchers dated inside it, ends included. */
+    public function test_the_list_filters_by_date_range(): void
+    {
+        foreach (['2026-09-10', '2026-09-20', '2026-09-30'] as $date) {
+            $this->riderRequests([['label' => 'Fuel', 'amount' => 100]], ['date' => $date])
+                ->assertCreated();
+        }
+
+        $rows = $this->asAdmin()
+            ->getJson("{$this->base}/expense-vouchers?from_date=2026-09-20&to_date=2026-09-30")
+            ->assertOk()
+            ->json('data');
+
+        $dates = array_map(fn ($r) => substr((string) $r['date'], 0, 10), $rows);
+        sort($dates);
+        $this->assertSame(['2026-09-20', '2026-09-30'], $dates);
+    }
+
+    /** Both ends are inclusive — a single day is from and to the same date. */
+    public function test_a_single_day_range_returns_that_day(): void
+    {
+        $this->riderRequests([['label' => 'Fuel', 'amount' => 100]], ['date' => '2026-09-20']);
+        $this->riderRequests([['label' => 'Fuel', 'amount' => 100]], ['date' => '2026-09-21']);
+
+        $rows = $this->asAdmin()
+            ->getJson("{$this->base}/expense-vouchers?from_date=2026-09-20&to_date=2026-09-20")
+            ->assertOk()
+            ->json('data');
+
+        $this->assertCount(1, $rows);
+        $this->assertSame('2026-09-20', substr((string) $rows[0]['date'], 0, 10));
+    }
+
+    /**
+     * The user filter is about a person, not a column: it finds the vouchers
+     * somebody raised, checked or released.
+     */
+    public function test_the_list_filters_by_the_person_who_handled_it(): void
+    {
+        $checked = $this->riderRequests([['label' => 'Fuel', 'amount' => 100]])->json();
+        $this->asVerifier()
+            ->postJson("{$this->base}/expense-vouchers/{$checked['id']}/verify")
+            ->assertOk();
+
+        // A second voucher the verifier never touched.
+        $this->riderRequests([['label' => 'Parking', 'amount' => 50]])->assertCreated();
+
+        $rows = $this->asAdmin()
+            ->getJson("{$this->base}/expense-vouchers?user_id={$this->verifier->id}")
+            ->assertOk()
+            ->json('data');
+
+        $this->assertCount(1, $rows);
+        $this->assertSame($checked['id'], $rows[0]['id']);
+    }
+
+    /** Approving counts as handling it, the same as checking does. */
+    public function test_the_user_filter_finds_what_somebody_approved(): void
+    {
+        $voucher = $this->verified($this->riderRequests([['label' => 'Fuel', 'amount' => 500]])->json());
+        $this->asAdmin()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/approve", ['payment_method' => 'cash'])
+            ->assertOk();
+
+        $this->riderRequests([['label' => 'Parking', 'amount' => 50]])->assertCreated();
+
+        $rows = $this->asAdmin()
+            ->getJson("{$this->base}/expense-vouchers?user_id={$this->admin->id}")
+            ->assertOk()
+            ->json('data');
+
+        $this->assertCount(1, $rows);
+        $this->assertSame($voucher['id'], $rows[0]['id']);
+    }
+
+    /** Filters combine rather than replace each other. */
+    public function test_the_user_and_date_filters_narrow_together(): void
+    {
+        $old = $this->riderRequests([['label' => 'Fuel', 'amount' => 100]], ['date' => '2026-09-01'])->json();
+        $recent = $this->riderRequests([['label' => 'Fuel', 'amount' => 100]], ['date' => '2026-09-25'])->json();
+
+        foreach ([$old, $recent] as $v) {
+            $this->asVerifier()
+                ->postJson("{$this->base}/expense-vouchers/{$v['id']}/verify")
+                ->assertOk();
+        }
+
+        $rows = $this->asAdmin()
+            ->getJson("{$this->base}/expense-vouchers?user_id={$this->verifier->id}&from_date=2026-09-20")
+            ->assertOk()
+            ->json('data');
+
+        $this->assertCount(1, $rows);
+        $this->assertSame($recent['id'], $rows[0]['id']);
+    }
+
+    /**
+     * The filter offers the people who actually appear on vouchers. Built from
+     * the vouchers rather than the company's member list, which is a
+     * super-admin endpoint this page must never call.
+     */
+    public function test_the_people_endpoint_lists_only_who_touched_a_voucher(): void
+    {
+        $voucher = $this->riderRequests([['label' => 'Fuel', 'amount' => 100]])->json();
+        $this->asVerifier()
+            ->postJson("{$this->base}/expense-vouchers/{$voucher['id']}/verify")
+            ->assertOk();
+
+        $rows = $this->asAdmin()
+            ->getJson("{$this->base}/expense-vouchers/people")
+            ->assertOk()
+            ->json('data');
+
+        $ids = array_column($rows, 'id');
+        $this->assertContains($this->verifier->id, $ids);
+        // The clerk exists in this company and has touched nothing.
+        $this->assertNotContains($this->clerk->id, $ids);
+    }
+
+    /** A rider's request names no user, so nobody is invented for it. */
+    public function test_a_rider_request_alone_puts_nobody_in_the_people_list(): void
+    {
+        $this->riderRequests([['label' => 'Fuel', 'amount' => 100]])->assertCreated();
+
+        $rows = $this->asAdmin()
+            ->getJson("{$this->base}/expense-vouchers/people")
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame([], $rows);
+    }
+
     public function test_presets_are_saved_from_settings_and_scoped_to_the_company(): void
     {
         $this->asAdmin()->putJson($this->base, [

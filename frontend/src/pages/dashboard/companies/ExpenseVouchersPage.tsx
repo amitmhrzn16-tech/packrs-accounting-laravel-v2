@@ -109,6 +109,13 @@ interface Category {
   name: string;
 }
 
+/** Somebody who has raised, checked or approved a voucher here. */
+interface Person {
+  id: string;
+  name: string;
+  email?: string;
+}
+
 const today = () => new Date().toISOString().split('T')[0];
 
 const emptyForm = {
@@ -155,29 +162,50 @@ export default function ExpenseVouchersPage() {
 
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterStaff, setFilterStaff] = useState('all');
+  const [filterUser, setFilterUser] = useState('all');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [people, setPeople] = useState<Person[]>([]);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
 
+  // The date range is applied by the server, so changing it changes what is
+  // fetched rather than what is hidden — the point of a date filter on a list
+  // that grows forever.
   useEffect(() => {
     loadData();
-  }, [companyId]);
+  }, [companyId, filterUser, fromDate, toDate]);
 
   useEffect(() => {
     setPage(1);
-  }, [filterStatus, filterStaff, perPage]);
+  }, [filterStatus, filterStaff, filterUser, fromDate, toDate, perPage]);
 
   async function loadData() {
     try {
       setIsLoading(true);
-      const [voucherRows, staffRows, categoryRows, companyRes] = await Promise.all([
-        fetchAllPages<Voucher>(`/companies/${companyId}/expense-vouchers`),
+      const voucherParams: Record<string, string> = {};
+      if (filterUser !== 'all') voucherParams.user_id = filterUser;
+      if (fromDate) voucherParams.from_date = fromDate;
+      if (toDate) voucherParams.to_date = toDate;
+
+      const [voucherRows, staffRows, categoryRows, peopleRes, companyRes] = await Promise.all([
+        fetchAllPages<Voucher>(`/companies/${companyId}/expense-vouchers`, voucherParams),
         fetchAllPages<Staff>(`/companies/${companyId}/staff/options`),
         fetchAllPages<Category>(`/companies/${companyId}/categories`, { type: 'expense' }),
+        // Its own call, and never the company's member list: that is a
+        // super-admin endpoint, and a 403 from it would take this page down
+        // for an ordinary admin.
+        //
+        // Caught here rather than allowed to reject: this fills a filter, and
+        // a filter that cannot be populated is a missing convenience, not a
+        // reason to show somebody an empty page instead of their vouchers.
+        api.get(`/companies/${companyId}/expense-vouchers/people`).catch(() => null),
         api.get(`/companies/${companyId}`),
       ]);
       setVouchers(voucherRows);
       setStaffList(staffRows);
       setCategories(categoryRows);
+      setPeople(peopleRes?.data?.data ?? []);
       const company = companyRes.data?.data ?? companyRes.data ?? {};
       setCompanyName(company.name ?? null);
       setPresets(Array.isArray(company.voucher_particulars) ? company.voucher_particulars : []);
@@ -421,6 +449,57 @@ export default function ExpenseVouchersPage() {
                 ))}
               </SelectContent>
             </Select>
+            {/* The staff filter above is who the money is for; this is who
+                handled the paperwork — raised, checked or released it. */}
+            <Select value={filterUser} onValueChange={setFilterUser}>
+              <SelectTrigger className="w-[190px]" title="Raised, verified or approved by">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Anyone who handled it</SelectItem>
+                {people.map((p) => (
+                  <SelectItem key={p.id} value={String(p.id)}>
+                    {p.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <div className="flex items-center gap-1">
+              <Input
+                type="date"
+                value={fromDate}
+                max={toDate || undefined}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="w-[150px]"
+                aria-label="From date"
+              />
+              <span className="text-xs text-muted-foreground">to</span>
+              <Input
+                type="date"
+                value={toDate}
+                min={fromDate || undefined}
+                onChange={(e) => setToDate(e.target.value)}
+                className="w-[150px]"
+                aria-label="To date"
+              />
+              {(fromDate || toDate || filterUser !== 'all' || filterStatus !== 'all'
+                || filterStaff !== 'all') && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  title="Clear filters"
+                  onClick={() => {
+                    setFilterStatus('all');
+                    setFilterStaff('all');
+                    setFilterUser('all');
+                    setFromDate('');
+                    setToDate('');
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
           </div>
         </CardHeader>
         <CardContent>
@@ -432,7 +511,10 @@ export default function ExpenseVouchersPage() {
             </div>
           ) : filtered.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
-              No vouchers yet. Riders raise these from their portal.
+              {filterStatus !== 'all' || filterStaff !== 'all' || filterUser !== 'all'
+                || fromDate || toDate
+                ? 'No vouchers match these filters.'
+                : 'No vouchers yet. Riders raise these from their portal.'}
             </p>
           ) : (
             <>

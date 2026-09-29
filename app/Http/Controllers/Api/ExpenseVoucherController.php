@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\EntryLog;
 use App\Models\ExpenseVoucher;
 use App\Models\Transaction;
+use App\Models\User;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use App\Support\ExpenseVoucherNumber;
@@ -140,6 +141,7 @@ class ExpenseVoucherController extends Controller
             'status' => ['nullable', 'in:pending,approved,rejected'],
             'verification_status' => ['nullable', 'in:pending,verified,failed'],
             'staff_id' => ['nullable', 'string'],
+            'user_id' => ['nullable', 'string'],
             'from_date' => ['nullable', 'date_format:Y-m-d'],
             'to_date' => ['nullable', 'date_format:Y-m-d'],
             'per_page' => ['nullable', 'integer', 'between:1,100'],
@@ -151,6 +153,21 @@ class ExpenseVoucherController extends Controller
             if (! empty($validated[$field])) {
                 $query->where($field, $validated[$field]);
             }
+        }
+
+        // "Everything this person had a hand in" — raised, checked or released.
+        // One filter rather than three, because the question somebody actually
+        // asks is about a person and not about a column, and a voucher a rider
+        // raised carries no creator at all (the rider portal records the staff
+        // member, not a user), so a raised-by filter alone would answer it
+        // wrongly and look like it worked.
+        if (! empty($validated['user_id'])) {
+            $userId = $validated['user_id'];
+            $query->where(function ($q) use ($userId) {
+                $q->where('created_by_id', $userId)
+                    ->orWhere('verified_by', $userId)
+                    ->orWhere('approved_by', $userId);
+            });
         }
         if (! empty($validated['from_date'])) {
             $query->whereDate('date', '>=', $validated['from_date']);
@@ -164,6 +181,38 @@ class ExpenseVoucherController extends Controller
                 ->orderByDesc('created_at')
                 ->paginate($validated['per_page'] ?? 20)
         );
+    }
+
+    /**
+     * The people who appear on this company's vouchers, for the filter.
+     *
+     * Derived from the vouchers rather than from the company's member list,
+     * for two reasons: the member list is a super-admin endpoint and fetching
+     * it here would 403 an ordinary admin and take the page down with it, and
+     * a filter offering fifty names that match nothing is worse than one
+     * offering the four that do.
+     */
+    public function people(Request $request, string $companyId): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $ids = collect();
+        foreach (['created_by_id', 'verified_by', 'approved_by'] as $column) {
+            $ids = $ids->merge(
+                ExpenseVoucher::where('company_id', $companyId)
+                    ->whereNotNull($column)
+                    ->distinct()
+                    ->pluck($column)
+            );
+        }
+
+        $users = User::whereIn('id', $ids->unique()->values())
+            ->orderBy('name')
+            ->get(['id', 'name', 'email']);
+
+        return response()->json(['data' => $users]);
     }
 
     public function show(Request $request, string $companyId, string $id): JsonResponse
