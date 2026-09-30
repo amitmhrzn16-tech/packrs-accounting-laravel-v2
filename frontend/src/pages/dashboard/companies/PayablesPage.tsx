@@ -79,7 +79,7 @@ const SCHEDULED_OPEN_STATUSES = new Set(['active', 'paused']);
 
 export default function PayablesPage() {
   const { companyId } = useParams<{ companyId: string }>();
-  const { can } = useCompanyFeatures(companyId);
+  const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
   const canViewBills = can('expenses', 'view') || can('transactions', 'view');
   const canViewCod = can('cod_cashout', 'view');
   const canViewSalary = can('salary', 'view');
@@ -173,11 +173,31 @@ export default function PayablesPage() {
     }
   }
 
+  /**
+   * Wait for the grants before fetching, and fetch again if they change.
+   *
+   * Four of the seven sources are asked for only when `can(...)` says so, and
+   * `can` answers false until the features payload lands. Loading on mount
+   * alone therefore raced it: the permission check ran before the permissions
+   * arrived, those four were skipped, and nothing brought them back because
+   * the flags were not dependencies. It failed as a quietly short list rather
+   * than as an error, which is why a whole source could go missing without
+   * anybody seeing a broken page.
+   */
   useEffect(() => {
-    if (!companyId) return;
+    if (!companyId || featuresLoading) return;
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId, startDate, endDate]);
+  }, [
+    companyId,
+    startDate,
+    endDate,
+    featuresLoading,
+    canViewBills,
+    canViewAdvances,
+    canViewSalary,
+    canViewCod,
+  ]);
 
   useEffect(() => {
     setPage(1);
