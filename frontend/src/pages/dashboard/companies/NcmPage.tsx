@@ -10,11 +10,17 @@ import {
   Clock,
   CheckCircle2,
   AlertTriangle,
+  FileSpreadsheet,
+  Printer,
+  Receipt,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import NcmCodTransferPrint, {
+  type PrintableTransfer,
+} from '@/components/NcmCodTransferPrint';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -116,6 +122,16 @@ interface NcmOrder {
   released_at?: string | null;
 }
 
+/** One COD settlement NCM has paid out. */
+interface CodTransfer {
+  id: string;
+  cod_id: string;
+  transfer_date: string | null;
+  orders_count: number;
+  amount: number | string;
+  details_synced_at: string | null;
+}
+
 interface ReconciliationRow {
   date: string;
   ncm_orders: number;
@@ -183,11 +199,65 @@ export default function NcmPage() {
   const [testing, setTesting] = useState(false);
   const [range, setRange] = useState({ from: daysAgo(30), to: today() });
   const [bucket, setBucket] = useState('all');
+  const [transfers, setTransfers] = useState<CodTransfer[]>([]);
+  const [transferTotals, setTransferTotals] = useState({ transfers: 0, amount: 0, orders: 0 });
+  const [printing, setPrinting] = useState<PrintableTransfer | null>(null);
+  const [printTotals, setPrintTotals] =
+    useState<{ cod: number; charge: number; net: number; count: number } | null>(null);
+  const [openingStatement, setOpeningStatement] = useState<string | null>(null);
+  const [printCompany, setPrintCompany] = useState<string | null>(null);
 
   useEffect(() => {
     if (!modules) return;
     load();
   }, [companyId, modules, range.from, range.to, bucket]);
+
+  /**
+   * Fetch one settlement's statement and open it for printing.
+   *
+   * Loaded on demand rather than with the list: a company has hundreds of
+   * settlements and each carries dozens of order lines, so pulling every line
+   * to render a table of totals would be most of a megabyte nobody reads.
+   */
+  async function openStatement(transfer: CodTransfer) {
+    try {
+      setOpeningStatement(transfer.id);
+      const res = await api.get(`/companies/${companyId}/ncm/cod-transfers/${transfer.id}`);
+      setPrintTotals(res.data?.line_totals ?? null);
+      setPrintCompany(res.data?.company_name ?? null);
+      setPrinting(res.data?.data ?? null);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not open that statement');
+    } finally {
+      setOpeningStatement(null);
+    }
+  }
+
+  /**
+   * Download through the API client rather than a bare link, so the request
+   * carries the session the rest of the page uses. A plain href would arrive
+   * unauthenticated and hand somebody a login page saved as .xlsx.
+   */
+  async function downloadExcel(transferId?: string) {
+    try {
+      const res = await api.get(`/companies/${companyId}/ncm/cod-transfers/export`, {
+        params: transferId
+          ? { transfer: transferId }
+          : { from: range.from, to: range.to },
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(new Blob([res.data]));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = transferId ? `NCM-settlement-${transferId}.xlsx` : 'NCM-cod-settlements.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error('Could not download the spreadsheet');
+    }
+  }
 
   async function load() {
     try {
@@ -195,12 +265,15 @@ export default function NcmPage() {
       const params: Record<string, string> = { from: range.from, to: range.to };
       const orderParams = bucket === 'all' ? params : { ...params, bucket };
 
-      const [cfgRes, summaryRes, ordersRes, reconRes, logsRes] = await Promise.all([
+      const [cfgRes, summaryRes, ordersRes, reconRes, logsRes, transfersRes] = await Promise.all([
         api.get(`/companies/${companyId}/ncm/config`),
         api.get(`/companies/${companyId}/ncm/summary`, { params }),
         api.get(`/companies/${companyId}/ncm/orders`, { params: orderParams }),
         api.get(`/companies/${companyId}/ncm/reconciliation`, { params }),
         api.get(`/companies/${companyId}/ncm/logs`),
+        api.get(`/companies/${companyId}/ncm/cod-transfers`, {
+          params: { ...params, per_page: 200 },
+        }),
       ]);
 
       const cfg = cfgRes.data?.data ?? cfgRes.data;
@@ -209,6 +282,10 @@ export default function NcmPage() {
       setOrders(ordersRes.data?.data ?? []);
       setReconciliation(reconRes.data?.data ?? []);
       setLogs(logsRes.data?.data ?? []);
+      setTransfers(transfersRes.data?.data ?? []);
+      setTransferTotals(
+        transfersRes.data?.totals ?? { transfers: 0, amount: 0, orders: 0 },
+      );
     } catch {
       toast.error('Failed to load NCM data');
     } finally {
@@ -516,6 +593,104 @@ export default function NcmPage() {
               </Select>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      {/* What NCM has actually paid, batch by batch — read from the portal's
+          COD Transfers report. The reconciliation card below compares these
+          against our own cashouts; this one is the raw record. */}
+      <Card>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Receipt className="h-4 w-4" /> COD settlements from NCM
+            </CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {transferTotals.transfers} settlement{transferTotals.transfers === 1 ? '' : 's'} ·{' '}
+              {formatCurrency(transferTotals.amount)} over {transferTotals.orders} order
+              {transferTotals.orders === 1 ? '' : 's'} in this range
+            </p>
+          </div>
+          {transfers.length > 0 && (
+            <Button variant="outline" size="sm" onClick={() => downloadExcel()}>
+              <FileSpreadsheet className="mr-1 h-4 w-4" /> Excel
+            </Button>
+          )}
+        </CardHeader>
+        <CardContent>
+          {transfers.length === 0 ? (
+            <div className="space-y-1 py-8 text-center">
+              <p className="text-sm text-muted-foreground">
+                No COD settlements pulled for this range.
+              </p>
+              <p className="text-xs text-muted-foreground">
+                These come from the portal&rsquo;s COD Transfers report, so the NCM portal email and
+                password must be saved above. Press Run Sync to fetch them now; the hourly sync
+                keeps them current.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                    <th className="px-2 py-2">COD ID</th>
+                    <th className="px-2 py-2">Transfer date</th>
+                    <th className="px-2 py-2 text-right">Orders</th>
+                    <th className="px-2 py-2 text-right">Amount</th>
+                    <th className="px-2 py-2">Statement</th>
+                    <th className="px-2 py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {transfers.map((t) => (
+                    <tr key={t.id} className="border-b last:border-0 hover:bg-muted/30">
+                      <td className="px-2 py-2 font-mono text-xs">{t.cod_id}</td>
+                      <td className="px-2 py-2 whitespace-nowrap">
+                        {t.transfer_date ? formatDate(t.transfer_date) : '—'}
+                      </td>
+                      <td className="px-2 py-2 text-right tabular-nums">{t.orders_count}</td>
+                      <td className="px-2 py-2 text-right font-medium tabular-nums">
+                        {formatCurrency(Number(t.amount))}
+                      </td>
+                      <td className="px-2 py-2">
+                        {t.details_synced_at ? (
+                          <Badge variant="outline" className="border-emerald-200 bg-emerald-100 text-emerald-800">
+                            pulled
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" title="Arrives with a later sync — they are fetched a batch at a time">
+                            pending
+                          </Badge>
+                        )}
+                      </td>
+                      <td className="px-2 py-2">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            title="View / print the statement as PDF"
+                            disabled={openingStatement === t.id}
+                            onClick={() => openStatement(t)}
+                          >
+                            <Printer className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            title="Download this statement as Excel"
+                            onClick={() => downloadExcel(t.id)}
+                          >
+                            <FileSpreadsheet className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -937,6 +1112,17 @@ export default function NcmPage() {
           )}
         </CardContent>
       </Card>
+      {printing && (
+        <NcmCodTransferPrint
+          transfer={printing}
+          companyName={printCompany}
+          lineTotals={printTotals}
+          onClose={() => {
+            setPrinting(null);
+            setPrintTotals(null);
+          }}
+        />
+      )}
     </div>
   );
 }

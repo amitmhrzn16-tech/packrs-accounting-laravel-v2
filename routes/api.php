@@ -53,6 +53,7 @@ use App\Http\Controllers\Api\LiveLocationController;
 use App\Http\Controllers\Api\LogisticsReportController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
 use App\Http\Controllers\Api\MarketingVendorController;
+use App\Http\Controllers\Api\NcmCodTransferController;
 use App\Http\Controllers\Api\NcmController;
 use App\Http\Controllers\Api\NcmWebhookController;
 use App\Http\Controllers\Api\NotificationController;
@@ -403,6 +404,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/ncm/orders', [NcmController::class, 'orders'])->middleware('feature:ncm,view');
                 Route::get('/ncm/summary', [NcmController::class, 'summary'])->middleware('feature:ncm,view');
                 Route::get('/ncm/reconciliation', [NcmController::class, 'reconciliation'])->middleware('feature:ncm,view');
+                // NCM's own settlements, and the statement behind each one.
+                // `export` before `{id}` so it is not read as a transfer id.
+                Route::get('/ncm/cod-transfers', [NcmCodTransferController::class, 'index'])->middleware('feature:ncm,view');
+                Route::get('/ncm/cod-transfers/export', [NcmCodTransferController::class, 'export'])->middleware('feature:ncm,view');
+                Route::get('/ncm/cod-transfers/{id}', [NcmCodTransferController::class, 'show'])->middleware('feature:ncm,view');
                 // Connections to outside systems. Read side here; writes and
                 // manual pulls sit in the api-write group below.
                 // What the vendor shops told us. Read-only by construction:
