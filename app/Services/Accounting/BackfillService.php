@@ -223,8 +223,15 @@ class BackfillService
         $errors = [];
 
         // Recoveries outside the salary-deduction path (e.g. direct cash repayments).
+        //
+        // The relation is `advancePayment`; there has never been an `advance`
+        // one. Naming it wrongly here threw a BadMethodCallException out of
+        // run(), which takes the whole backfill with it — including the daily
+        // cash and COD settlements that come after — so nothing has ever
+        // reached the books by this route at all. It surfaced as empty books
+        // rather than as an error, because nothing had a screen to show them on.
         AdvanceRecovery::query()
-            ->whereHas('advance', fn ($q) => $q->withoutGlobalScope('company')->where('company_id', $company->id))
+            ->whereHas('advancePayment', fn ($q) => $q->withoutGlobalScope('company')->where('company_id', $company->id))
             ->chunkById(200, function ($rows) use ($company, $by, &$migrated, &$skipped, &$errors) {
                 foreach ($rows as $rec) {
                     if ($this->alreadyPosted('AdvanceRecovery', $rec->id)) {

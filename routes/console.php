@@ -106,3 +106,19 @@ Schedule::command('vendor-shop:pull')
 Schedule::command('attendance:mark-missing')
     ->dailyAt('02:00')
     ->withoutOverlapping();
+
+// Keep the double-entry books in step with the company's own records.
+//
+// The two sides were built separately: a transaction, a salary payment, an
+// advance, a day's cash and a COD settlement are all saved without posting a
+// journal entry, so the trial balance only knows what has been converted. This
+// is that conversion, nightly, and it is why the books are no longer frozen at
+// whenever somebody last ran the command by hand.
+//
+// Safe to run every night: BackfillService skips any row already linked to an
+// entry by source_type/source_id, so a run with nothing new posts nothing.
+// After 03:00 so it follows the attendance sweep rather than competing with it,
+// and withoutOverlapping because a large first run must not stack.
+Schedule::command('accounting:backfill')
+    ->dailyAt('03:00')
+    ->withoutOverlapping(60);

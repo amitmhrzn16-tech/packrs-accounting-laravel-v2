@@ -30,6 +30,9 @@ import LogisticsReportsPage from '@/pages/dashboard/companies/LogisticsReportsPa
 import AttachmentsLibraryPage from '@/pages/dashboard/companies/AttachmentsLibraryPage';
 import SettingsPage from '@/pages/dashboard/companies/SettingsPage';
 import ExpenseVouchersPage from '@/pages/dashboard/companies/ExpenseVouchersPage';
+import JournalEntriesPage from '@/pages/dashboard/companies/JournalEntriesPage';
+import TrialBalancePage from '@/pages/dashboard/companies/TrialBalancePage';
+import LedgerPage from '@/pages/dashboard/companies/LedgerPage';
 import UsersPage from '@/pages/dashboard/UsersPage';
 import AccountPage from '@/pages/dashboard/AccountPage';
 import ComingSoonPage from '@/pages/dashboard/companies/ComingSoonPage';
@@ -117,6 +120,9 @@ export default function App() {
           <Route path="companies/:companyId/logistics-reports" element={<LogisticsReportsPage />} />
           <Route path="companies/:companyId/attachments" element={<AttachmentsLibraryPage />} />
           <Route path="companies/:companyId/expense-vouchers" element={<ExpenseVouchersPage />} />
+          <Route path="companies/:companyId/journal-entries" element={<JournalEntriesPage />} />
+          <Route path="companies/:companyId/trial-balance" element={<TrialBalancePage />} />
+          <Route path="companies/:companyId/ledger" element={<LedgerPage />} />
           <Route path="companies/:companyId/settings" element={<SettingsPage />} />
 
           <Route path="companies/:companyId/income" element={<TypedTransactionsPage type="income" />} />

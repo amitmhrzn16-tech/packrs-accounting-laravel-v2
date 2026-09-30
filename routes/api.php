@@ -46,6 +46,7 @@ use App\Http\Controllers\Api\IntercompanyController;
 use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\JournalEntryController;
+use App\Http\Controllers\Api\LedgerRebuildController;
 use App\Http\Controllers\Api\LeaveRequestController;
 use App\Http\Controllers\Api\LiabilityController;
 use App\Http\Controllers\Api\LiveLocationController;
@@ -327,20 +328,20 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // "log" is never swallowed as an entry id.
                 Route::get('/exchange-orders/log', [ExchangeOrderController::class, 'decisionLog'])
                     ->middleware('feature:exchange_orders,view');
-                Route::get('/accounts', [AccountController::class, 'index']);
-                Route::get('/accounts/tree', [AccountController::class, 'tree']);
+                Route::get('/accounts', [AccountController::class, 'index'])->middleware('feature:general_ledger,view');
+                Route::get('/accounts/tree', [AccountController::class, 'tree'])->middleware('feature:general_ledger,view');
                 Route::get('/accounts/{accountId}', [AccountController::class, 'show']);
                 Route::get('/fiscal-years', [FiscalPeriodController::class, 'years']);
-                Route::get('/journal-entries', [JournalEntryController::class, 'index']);
-                Route::get('/journal-entries/{entryId}', [JournalEntryController::class, 'show']);
-                Route::get('/reports/trial-balance', [GlReportController::class, 'trialBalance']);
+                Route::get('/journal-entries', [JournalEntryController::class, 'index'])->middleware('feature:general_ledger,view');
+                Route::get('/journal-entries/{entryId}', [JournalEntryController::class, 'show'])->middleware('feature:general_ledger,view');
+                Route::get('/reports/trial-balance', [GlReportController::class, 'trialBalance'])->middleware('feature:general_ledger,view');
                 Route::get('/reports/income-statement', [GlReportController::class, 'incomeStatement']);
                 Route::get('/reports/balance-sheet', [GlReportController::class, 'balanceSheet']);
                 Route::get('/reports/cash-flow', [GlReportController::class, 'cashFlow']);
                 Route::get('/reports/vat-return', [GlReportController::class, 'vatReturn']);
                 Route::get('/reports/sales-book', [GlReportController::class, 'salesBook']);
                 Route::get('/reports/purchase-book', [GlReportController::class, 'purchaseBook']);
-                Route::get('/reports/ledger/{accountId}', [GlReportController::class, 'ledger']);
+                Route::get('/reports/ledger/{accountId}', [GlReportController::class, 'ledger'])->middleware('feature:general_ledger,view');
             });
             Route::middleware('throttle:api-write')->group(function () {
                 Route::post('/accounts', [AccountController::class, 'store']);
@@ -349,9 +350,13 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::post('/fiscal-years', [FiscalPeriodController::class, 'storeYear']);
                 Route::post('/fiscal-periods/{periodId}/lock', [FiscalPeriodController::class, 'lock']);
                 Route::post('/fiscal-periods/{periodId}/unlock', [FiscalPeriodController::class, 'unlock']);
-                Route::post('/journal-entries', [JournalEntryController::class, 'store']);
-                Route::post('/journal-entries/{entryId}/post', [JournalEntryController::class, 'post']);
-                Route::post('/journal-entries/{entryId}/reverse', [JournalEntryController::class, 'reverse']);
+                Route::post('/journal-entries', [JournalEntryController::class, 'store'])->middleware('feature:general_ledger,add');
+                Route::post('/journal-entries/{entryId}/post', [JournalEntryController::class, 'post'])->middleware('feature:general_ledger,approve');
+                Route::post('/journal-entries/{entryId}/reverse', [JournalEntryController::class, 'reverse'])->middleware('feature:general_ledger,approve');
+                // Converts the company's own records into journal entries.
+                // Posts to the books, so it sits behind approve and checks
+                // gl.journal.post inside as well.
+                Route::post('/accounting/rebuild-ledger', LedgerRebuildController::class)->middleware('feature:general_ledger,approve');
             });
 
             // === Module subscription management ===
