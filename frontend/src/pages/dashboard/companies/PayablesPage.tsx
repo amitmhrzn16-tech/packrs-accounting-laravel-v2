@@ -29,7 +29,8 @@ type PayableSource =
   | 'scheduled_payment'
   | 'advance_payment'
   | 'salary_payment'
-  | 'liability';
+  | 'liability'
+  | 'cod_cashout';
 
 interface PayableRow {
   id: string;
@@ -57,6 +58,7 @@ const SOURCE_LABELS: Record<PayableSource, string> = {
   advance_payment: 'Advance',
   salary_payment: 'Salary',
   liability: 'Loan / Payable',
+  cod_cashout: 'COD cashout',
 };
 
 const SOURCE_TONES: Record<PayableSource, string> = {
@@ -66,6 +68,7 @@ const SOURCE_TONES: Record<PayableSource, string> = {
   advance_payment: 'bg-pink-100 text-pink-900 border-pink-200',
   salary_payment: 'bg-emerald-100 text-emerald-900 border-emerald-200',
   liability: 'bg-rose-100 text-rose-900 border-rose-200',
+  cod_cashout: 'bg-cyan-100 text-cyan-900 border-cyan-200',
 };
 
 // Bills + scheduled payments don't use the pending/approved/rejected
@@ -78,6 +81,7 @@ export default function PayablesPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can } = useCompanyFeatures(companyId);
   const canViewBills = can('expenses', 'view') || can('transactions', 'view');
+  const canViewCod = can('cod_cashout', 'view');
   const canViewSalary = can('salary', 'view');
   const canViewAdvances = can('advances', 'view');
 
@@ -187,7 +191,7 @@ export default function PayablesPage() {
       if (startDate) dateParams.start_date = startDate;
       if (endDate) dateParams.end_date = endDate;
 
-      const [txns, bills, scheduled, advances, salaries, liabilities] = await Promise.all([
+      const [txns, bills, scheduled, advances, salaries, liabilities, codCashouts] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, {
           ...dateParams,
           type: 'expense',
@@ -213,6 +217,17 @@ export default function PayablesPage() {
           ...dateParams,
           status: 'outstanding',
         }).catch(() => [] as any[]),
+        // COD collected for a vendor and not yet paid out to them. Asked for
+        // by status rather than filtered here, so approving a cashout — which
+        // moves it to `completed` — takes it out of payables by itself. There
+        // is nothing to sync and nothing that can drift: the cashout is the
+        // only record, and this reads it.
+        canViewCod
+          ? fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, {
+              ...dateParams,
+              status: 'pending',
+            }).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
       ]);
 
       const merged: PayableRow[] = [];
@@ -232,6 +247,26 @@ export default function PayablesPage() {
           status: li.due_date ? `due ${formatDate(li.due_date)}` : 'outstanding',
           createdBy: li.created_by_user?.name ?? '',
           module: 'payables',
+        });
+      }
+
+      for (const c of codCashouts) {
+        merged.push({
+          id: `cod:${c.id}`,
+          source: 'cod_cashout',
+          sourceLabel: 'COD cashout',
+          date: c.date,
+          // The net payout, not the COD collected: the courier keeps its
+          // commission and charges, so what it owes the vendor is what is left
+          // after them — the same figure the cashout screen calls the payout.
+          description: c.description || `COD settlement ${c.invoice_no ?? ''}`.trim(),
+          vendor: c.vendor_name || '—',
+          category: 'COD payable',
+          paymentMethod: c.payment_method || '—',
+          amount: Number(c.cashout_amount ?? 0),
+          status: 'awaiting payout',
+          createdBy: c.created_by_user?.name ?? '',
+          module: 'cod_cashout',
         });
       }
 
