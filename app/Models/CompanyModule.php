@@ -61,6 +61,10 @@ class CompanyModule extends Model
         'dms_sync',
         'exchange_orders',
         'expense_vouchers',
+        // The double-entry books: journal, trial balance and per-account
+        // ledger. Toggleable like the rest, so a company that keeps no formal
+        // books is not shown three screens it will never open.
+        'general_ledger',
         'ncm',
         'integrations',
     ];

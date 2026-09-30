@@ -39,6 +39,9 @@ class CompanyFeature
         'inventory',
         'exchange_orders',
         'expense_vouchers',
+        // The double-entry books. Built long ago and never given a front door:
+        // every endpoint existed and no screen called one.
+        'general_ledger',
         // Previously role-only. They stay auto-granted to company_admin in
         // /my-features, so making them grantable adds a way to give them to
         // somebody else without taking them from anyone.
@@ -74,6 +77,7 @@ class CompanyFeature
         'inventory' => 'Inventory',
         'exchange_orders' => 'Exchange Orders',
         'expense_vouchers' => 'Expense Vouchers',
+        'general_ledger' => 'General Ledger',
         'complaints' => 'Complaints',
         'audit_log' => 'Audit Log',
         'deleted_entries' => 'Deleted Entries',

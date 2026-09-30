@@ -46,6 +46,9 @@ import {
   ChevronDown,
   ChevronRight,
   type LucideIcon,
+  BookMarked,
+  Scale,
+  BookOpen,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -185,6 +188,17 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
           ],
         },
         { kind: 'link', to: `/dashboard/companies/${companyId}/expense-vouchers`, label: 'Expense Vouchers', icon: ReceiptText, feature: 'expense_vouchers' },
+        {
+          kind: 'group',
+          key: 'books',
+          label: 'Books',
+          icon: BookMarked,
+          children: [
+            { to: `/dashboard/companies/${companyId}/journal-entries`, label: 'Journal Entries', icon: BookMarked, feature: 'general_ledger' },
+            { to: `/dashboard/companies/${companyId}/trial-balance`, label: 'Trial Balance', icon: Scale, feature: 'general_ledger' },
+            { to: `/dashboard/companies/${companyId}/ledger`, label: 'Ledger', icon: BookOpen, feature: 'general_ledger' },
+          ],
+        },
         { kind: 'link', to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/ncm`, label: 'NCM', icon: Truck, feature: 'ncm' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/integrations`, label: 'Integrations', icon: Plug, feature: 'integrations' },
