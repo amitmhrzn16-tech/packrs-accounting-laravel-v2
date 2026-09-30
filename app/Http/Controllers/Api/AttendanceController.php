@@ -317,11 +317,28 @@ class AttendanceController extends Controller
         $rows = $query->get();
         $byStaff = $rows->groupBy('staff_id');
 
+        /*
+         * Everybody still here, plus anybody who has left but worked in this
+         * period.
+         *
+         * Active-only was dropping history on the floor: the rows above were
+         * already fetched, and somebody who left in March simply vanished from
+         * March — a month they were paid for. A person leaving cannot change
+         * what they did while they were here, and an attendance summary that
+         * quietly rewrites a past month is worse than one that shows a name
+         * nobody recognises.
+         *
+         * They stay off the marking sheet, which is a different list; this is
+         * the record, and the record keeps them.
+         */
+        $workedHere = $rows->pluck('staff_id')->unique()->filter()->all();
+
         $staffMap = Staff::where('company_id', $companyId)
             ->when(! empty($validated['staff_id']), fn ($q) => $q->where('id', $validated['staff_id']))
-            ->where('is_active', true)
+            ->where(fn ($q) => $q->where('is_active', true)
+                ->orWhereIn('id', $workedHere))
             ->orderBy('name')
-            ->get(['id', 'name', 'position', 'salary'])
+            ->get(['id', 'name', 'position', 'salary', 'is_active'])
             ->keyBy('id');
 
         $result = [];
@@ -344,6 +361,9 @@ class AttendanceController extends Controller
                 'staff_id' => $staff->id,
                 'staff_name' => $staff->name,
                 'position' => $staff->position,
+                // So the screen can say why somebody with a full month of
+                // attendance is no longer on the marking sheet.
+                'has_left' => ! $staff->is_active,
                 'base_salary' => (float) $staff->salary,
                 'working_days' => $workingDays,
                 'per_day_rate' => $perDayRate,
