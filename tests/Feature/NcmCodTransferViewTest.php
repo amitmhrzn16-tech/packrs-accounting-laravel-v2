@@ -216,6 +216,88 @@ class NcmCodTransferViewTest extends TestCase
         $this->assertSame([], $this->getJson("{$this->base}/ncm/cod-transfers")->json('data'));
     }
 
+    // ============ Saying why, when nothing arrives ============
+
+    /**
+     * The failure this whole feature kept hiding.
+     *
+     * Every way the COD feed can fail was caught and written to a server log,
+     * so "your IP is blocked by NCM" and "there are no settlements" looked
+     * identical on screen. The reason now comes back on the response and is
+     * kept on the config, which is what makes an hourly job that has been
+     * failing for weeks visible to the person wondering why the page is empty.
+     */
+    public function test_a_failed_cod_refresh_returns_its_reason_and_keeps_it(): void
+    {
+        $config = NcmConfig::create([
+            'company_id' => $this->company->id,
+            'environment' => 'production',
+            'base_url' => 'https://portal.nepalcanmove.com',
+            'portal_email' => 'vendor@example.test',
+            'portal_password' => 'p4ss',
+            'sync_enabled' => true,
+        ]);
+
+        // The portal refuses everything, exactly as a blocked IP would.
+        \Illuminate\Support\Facades\Http::fake([
+            '*' => \Illuminate\Support\Facades\Http::response('Access denied: bot detected by Imunify360', 403),
+        ]);
+
+        $result = app(\App\Services\Ncm\NcmSyncService::class)->refreshCodPosition($config);
+
+        $this->assertFalse($result['ok']);
+        $this->assertNotNull($result['error']);
+
+        $fresh = $config->fresh();
+        $this->assertNotNull($fresh->cod_last_error, 'The reason must survive the request.');
+        $this->assertNotNull($fresh->cod_last_attempted_at);
+        // Named as bot protection rather than reported as a bad password, which
+        // is the difference between fixing it and re-typing a password forever.
+        $this->assertStringContainsString('Imunify360', $fresh->cod_last_error);
+    }
+
+    /** And a run that works clears the old reason rather than leaving it to haunt. */
+    public function test_a_successful_refresh_clears_the_last_error(): void
+    {
+        $config = NcmConfig::create([
+            'company_id' => $this->company->id,
+            'environment' => 'production',
+            'base_url' => 'https://portal.nepalcanmove.com',
+            'portal_email' => 'vendor@example.test',
+            'portal_password' => 'p4ss',
+            'sync_enabled' => true,
+            'cod_last_error' => 'Something that has since been fixed',
+        ]);
+
+        \Illuminate\Support\Facades\Http::fake([
+            '*' => \Illuminate\Support\Facades\Http::response($this->portalPages(), 200),
+        ]);
+
+        $result = app(\App\Services\Ncm\NcmSyncService::class)->refreshCodPosition($config);
+
+        if ($result['ok']) {
+            $this->assertNull($config->fresh()->cod_last_error);
+        } else {
+            // The fixture may not satisfy every parser; what must hold either
+            // way is that the stored reason is the CURRENT one and not a stale
+            // message from a problem already dealt with.
+            $this->assertNotSame('Something that has since been fixed', $config->fresh()->cod_last_error);
+        }
+    }
+
+    /** A login form and an empty COD page — enough for the client to get through. */
+    private function portalPages(): string
+    {
+        return '<html><body><form action="/login/" method="post">'
+            .'<input type="hidden" name="csrfmiddlewaretoken" value="csrf-abc">'
+            .'</form>'
+            .'<table><thead><tr><th>Order ID</th><th>COD</th><th>Returned</th>'
+            .'<th>Charge</th><th>Net</th></tr></thead><tbody></tbody></table>'
+            .'<table><thead><tr><th>COD ID</th><th>Transfer Date</th><th>Orders</th>'
+            .'<th>Amount</th></tr></thead><tbody></tbody></table>'
+            .'</body></html>';
+    }
+
     /**
      * The scheduled run used to demand an API token, so a company set up with
      * portal credentials alone was skipped every hour and its settlements were

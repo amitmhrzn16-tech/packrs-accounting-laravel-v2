@@ -389,6 +389,45 @@ class NcmSyncService
     }
 
     /**
+     * The whole COD refresh, with the outcome recorded where it can be read.
+     *
+     * Both callers — the Run Sync button and the hourly command — used to wrap
+     * these two calls in a try/catch that logged to file and carried on. That
+     * is why "no settlements" and "your IP is blocked by NCM's bot protection"
+     * looked exactly the same from the screen, and why an hourly job could fail
+     * every hour for weeks without anybody being told.
+     *
+     * The failure is still not allowed to fail the run: the orders are worth
+     * having even when the COD feed is refused. It is just no longer silent.
+     *
+     * @return array{ok:bool, error:?string, pending?:array, transfers_seen?:int, transfers_new?:int, details?:array}
+     */
+    public function refreshCodPosition(NcmConfig $config): array
+    {
+        $config->forceFill(['cod_last_attempted_at' => now()])->save();
+
+        try {
+            $position = $this->syncCodPosition($config);
+            $position['details'] = $this->syncTransferDetails($config);
+
+            $config->forceFill(['cod_last_error' => null])->save();
+
+            return ['ok' => true, 'error' => null] + $position;
+        } catch (\Throwable $e) {
+            $message = $e->getMessage();
+
+            $config->forceFill(['cod_last_error' => $message])->save();
+
+            Log::warning('NCM COD position refresh failed', [
+                'company_id' => $config->company_id,
+                'error' => $message,
+            ]);
+
+            return ['ok' => false, 'error' => $message];
+        }
+    }
+
+    /**
      * Pull NCM's own pending figure and its settlement batches.
      *
      * This is the feed the reconciliation was missing. Until it runs, "pending"
