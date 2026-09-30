@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * One COD settlement batch paid out by NCM, read from the vendor portal's COD
@@ -32,5 +33,11 @@ class NcmCodTransfer extends Model
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
+    }
+
+    /** The orders this settlement paid for — the statement behind the total. */
+    public function lines(): HasMany
+    {
+        return $this->hasMany(NcmCodTransferLine::class, 'ncm_cod_transfer_id');
     }
 }

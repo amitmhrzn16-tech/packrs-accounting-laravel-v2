@@ -4,6 +4,7 @@ namespace App\Services\Ncm;
 
 use App\Models\CodCashout;
 use App\Models\NcmCodTransfer;
+use App\Models\NcmCodTransferLine;
 use App\Models\NcmConfig;
 use App\Models\NcmOrder;
 use App\Models\NcmSyncLog;
@@ -490,6 +491,26 @@ class NcmSyncService
             $matched = 0;
 
             foreach ($rows as $row) {
+                // The statement line, kept whether or not we hold the order.
+                // A settlement may pay for an order older than any history we
+                // ever pulled, and dropping the line because the order is
+                // missing would understate the invoice by exactly the amount
+                // we are least likely to notice.
+                NcmCodTransferLine::updateOrCreate(
+                    [
+                        'ncm_cod_transfer_id' => $transfer->id,
+                        'ncm_order_id' => $row['order_id'],
+                    ],
+                    [
+                        'company_id' => $config->company_id,
+                        'reference' => $row['reference'] ?? null,
+                        'customer_name' => $row['customer_name'] ?? null,
+                        'cod' => $row['cod'] ?? 0,
+                        'charge' => $row['charge'] ?? 0,
+                        'net' => $row['net'] ?? 0,
+                    ],
+                );
+
                 $order = NcmOrder::where('company_id', $config->company_id)
                     ->where('ncm_order_id', $row['order_id'])
                     ->first();

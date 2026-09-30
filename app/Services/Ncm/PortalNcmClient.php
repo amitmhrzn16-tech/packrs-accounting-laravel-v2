@@ -296,7 +296,7 @@ class PortalNcmClient implements NcmClient
      * Header: SN, Order ID, Customer Name, Weight, Description, Reference ID,
      * COD, Charge, Net. Order IDs arrive prefixed with '#'.
      *
-     * @return array<int, array{order_id:string, reference:?string, cod:float, charge:float, net:float}>
+     * @return array<int, array{order_id:string, reference:?string, customer_name:?string, cod:float, charge:float, net:float}>
      */
     public function fetchTransferOrders(NcmConfig $config, string $codId): array
     {
@@ -343,6 +343,7 @@ class PortalNcmClient implements NcmClient
 
         $iOrder = $col('order id');
         $iRef = $col('reference');
+        $iName = $col('customer');
         $iCod = $col('cod');
         $iCharge = $col('charge');
         $iNet = $col('net');
@@ -369,6 +370,7 @@ class PortalNcmClient implements NcmClient
             $rows[] = [
                 'order_id' => $orderId,
                 'reference' => $iRef !== null ? ($this->clean($cells[$iRef] ?? '')) : null,
+                'customer_name' => $iName !== null ? ($this->clean($cells[$iName] ?? '')) : null,
                 'cod' => $iCod !== null ? ($this->number($cells[$iCod] ?? '') ?? 0.0) : 0.0,
                 'charge' => $iCharge !== null ? ($this->number($cells[$iCharge] ?? '') ?? 0.0) : 0.0,
                 'net' => $this->number($cells[$iNet] ?? '') ?? 0.0,

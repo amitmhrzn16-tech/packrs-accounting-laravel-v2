@@ -45,9 +45,19 @@ class SyncNcmOrders extends Command
             ->where('sync_enabled', true)
             ->when($this->option('company'), fn ($q, $id) => $q->where('company_id', $id))
             ->get()
-            // A company can have sync_enabled with no token saved yet;
-            // attempting it would just log a failure every hour.
-            ->filter(fn (NcmConfig $c) => filled($c->getRawOriginal('api_token')));
+            // Enough to work with: either an API token, or the portal login.
+            //
+            // This used to demand a token, which is the wrong question for the
+            // client this app actually runs. NCM_CLIENT defaults to `portal`,
+            // and the portal feeds — order history, the COD position and the
+            // settlement statements — need the portal email and password and
+            // nothing else. A company set up with portal credentials and no
+            // token was therefore skipped by every scheduled run, so its COD
+            // transfers were never fetched at all while the manual Run Sync
+            // button, which has no such check, worked perfectly. That gap is
+            // what made the settlements look like a feature that did not work.
+            ->filter(fn (NcmConfig $c) => filled($c->getRawOriginal('api_token'))
+                || (filled($c->getRawOriginal('portal_password')) && filled($c->portal_email)));
 
         if ($configs->isEmpty()) {
             $this->info('No companies have NCM sync enabled and configured.');
