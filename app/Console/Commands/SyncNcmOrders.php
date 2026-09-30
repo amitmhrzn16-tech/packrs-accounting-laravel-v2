@@ -104,10 +104,9 @@ class SyncNcmOrders extends Command
                 // ever delivered and never record a release — automating the
                 // least useful half. Failure here doesn't fail the run: the
                 // orders are still worth having.
-                try {
-                    $position = $sync->syncCodPosition($config);
-                    $details = $sync->syncTransferDetails($config);
+                $position = $sync->refreshCodPosition($config);
 
+                if ($position['ok']) {
                     $this->info(sprintf(
                         '[%s] COD: pending %s over %d order(s); %d transfer(s) seen, %d new; %d settlement(s) detailed, %d order(s) released',
                         $config->company_id,
@@ -115,15 +114,14 @@ class SyncNcmOrders extends Command
                         $position['pending']['orders'],
                         $position['transfers_seen'],
                         $position['transfers_new'],
-                        $details['transfers'],
-                        $details['orders_released'],
+                        $position['details']['transfers'],
+                        $position['details']['orders_released'],
                     ));
-                } catch (\Throwable $e) {
-                    Log::warning('NCM COD position refresh failed', [
-                        'company_id' => $config->company_id,
-                        'error' => $e->getMessage(),
-                    ]);
-                    $this->warn("[{$config->company_id}] COD position not refreshed: {$e->getMessage()}");
+                } else {
+                    // Kept on the config as well as said here, because nobody
+                    // reads an hourly cron's output and the screen is where
+                    // somebody will be wondering why there are no settlements.
+                    $this->warn("[{$config->company_id}] COD position not refreshed: {$position['error']}");
                 }
             } catch (\Throwable $e) {
                 // sync() records its own failures; this catches anything that

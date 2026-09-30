@@ -57,6 +57,9 @@ interface NcmConfig {
   portal_email?: string;
   portal_password?: string;
   has_portal_password?: boolean;
+  /** Why the last COD settlement fetch failed; null once one succeeds. */
+  cod_last_error?: string | null;
+  cod_last_attempted_at?: string | null;
   cod_release_threshold?: number | string;
   cod_release_auto_ticket?: boolean;
   /**
@@ -366,6 +369,14 @@ export default function NcmPage() {
           `Sync complete — ${log.fetched_count ?? 0} order(s) pulled, ${log.created_count ?? 0} new`,
         );
       }
+      // The COD feed is a separate request to the portal and can fail on its
+      // own — a blocked IP, a rejected login, a changed page. It used to fail
+      // into a server log, so the orders reported success and the settlements
+      // silently never arrived. Held on screen, because it ends in something
+      // to do.
+      if (log.cod_error) {
+        toast.error(`COD settlements not fetched: ${log.cod_error}`, { duration: 15_000 });
+      }
       await load();
     } catch (err: any) {
       const data = err?.response?.data;
@@ -618,16 +629,40 @@ export default function NcmPage() {
           )}
         </CardHeader>
         <CardContent>
+          {/* Why the last attempt failed, if it did. Kept on the config rather
+              than only in a toast, so an hourly run that has been failing for
+              weeks is visible on the screen where somebody is wondering why
+              there is nothing here. */}
+          {config?.cod_last_error && (
+            <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm">
+              <p className="font-medium text-red-900">
+                The last attempt to fetch COD settlements failed
+              </p>
+              <p className="mt-1 text-xs text-red-800">{config.cod_last_error}</p>
+              {config.cod_last_attempted_at && (
+                <p className="mt-1 text-[11px] text-red-700">
+                  Last tried {formatDate(config.cod_last_attempted_at)}
+                </p>
+              )}
+            </div>
+          )}
+
           {transfers.length === 0 ? (
             <div className="space-y-1 py-8 text-center">
               <p className="text-sm text-muted-foreground">
                 No COD settlements pulled for this range.
               </p>
-              <p className="text-xs text-muted-foreground">
-                These come from the portal&rsquo;s COD Transfers report, so the NCM portal email and
-                password must be saved above. Press Run Sync to fetch them now; the hourly sync
-                keeps them current.
-              </p>
+              {config?.has_portal_password === false ? (
+                <p className="text-xs text-amber-700">
+                  No NCM portal password is saved, so there is no way to read the COD Transfers
+                  report. Add the portal email and password above, then press Run Sync.
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  These come from the portal&rsquo;s COD Transfers report. Press Run Sync to fetch
+                  them now; the hourly sync keeps them current.
+                </p>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">

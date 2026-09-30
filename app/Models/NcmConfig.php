@@ -79,6 +79,8 @@ class NcmConfig extends Model
         'pending_cod_amount',
         'pending_cod_orders',
         'pending_cod_fetched_at',
+        'cod_last_attempted_at',
+        'cod_last_error',
         'vendor_email',
         'status_map',
         'sync_enabled',
