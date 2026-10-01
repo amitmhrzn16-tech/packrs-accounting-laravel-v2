@@ -204,6 +204,20 @@ export default function NcmPage() {
   const [bucket, setBucket] = useState('all');
   const [transfers, setTransfers] = useState<CodTransfer[]>([]);
   const [transferTotals, setTransferTotals] = useState({ transfers: 0, amount: 0, orders: 0 });
+  /*
+   * The settlements have their own date range, and it starts empty — meaning
+   * all of them.
+   *
+   * They used to borrow the order range above, which opens on the last thirty
+   * days. But the sync stores every settlement NCM has ever paid, with no date
+   * bound at all, so a payout from six weeks ago was in the database and
+   * invisible on the screen — and looked exactly like nothing having been
+   * fetched. Settlements are counted in hundreds where orders run to tens of
+   * thousands, so there is no reason to window them by default.
+   */
+  const [transferRange, setTransferRange] = useState({ from: '', to: '' });
+  /** How many exist in total, so an empty filter result cannot read as empty data. */
+  const [transfersEverCount, setTransfersEverCount] = useState<number | null>(null);
   const [printing, setPrinting] = useState<PrintableTransfer | null>(null);
   const [printTotals, setPrintTotals] =
     useState<{ cod: number; charge: number; net: number; count: number } | null>(null);
@@ -213,7 +227,7 @@ export default function NcmPage() {
   useEffect(() => {
     if (!modules) return;
     load();
-  }, [companyId, modules, range.from, range.to, bucket]);
+  }, [companyId, modules, range.from, range.to, bucket, transferRange.from, transferRange.to]);
 
   /**
    * Fetch one settlement's statement and open it for printing.
@@ -268,15 +282,24 @@ export default function NcmPage() {
       const params: Record<string, string> = { from: range.from, to: range.to };
       const orderParams = bucket === 'all' ? params : { ...params, bucket };
 
-      const [cfgRes, summaryRes, ordersRes, reconRes, logsRes, transfersRes] = await Promise.all([
+      const [cfgRes, summaryRes, ordersRes, reconRes, logsRes, transfersRes, everRes] = await Promise.all([
         api.get(`/companies/${companyId}/ncm/config`),
         api.get(`/companies/${companyId}/ncm/summary`, { params }),
         api.get(`/companies/${companyId}/ncm/orders`, { params: orderParams }),
         api.get(`/companies/${companyId}/ncm/reconciliation`, { params }),
         api.get(`/companies/${companyId}/ncm/logs`),
         api.get(`/companies/${companyId}/ncm/cod-transfers`, {
-          params: { ...params, per_page: 200 },
+          params: {
+            ...(transferRange.from ? { from: transferRange.from } : {}),
+            ...(transferRange.to ? { to: transferRange.to } : {}),
+            per_page: 200,
+          },
         }),
+        // One row, read only for its total: the count of every settlement held,
+        // whatever its date. This is what lets the empty state tell the truth
+        // about which kind of empty it is.
+        api.get(`/companies/${companyId}/ncm/cod-transfers`, { params: { per_page: 1 } })
+          .catch(() => null),
       ]);
 
       const cfg = cfgRes.data?.data ?? cfgRes.data;
@@ -289,6 +312,7 @@ export default function NcmPage() {
       setTransferTotals(
         transfersRes.data?.totals ?? { transfers: 0, amount: 0, orders: 0 },
       );
+      setTransfersEverCount(everRes?.data?.totals?.transfers ?? null);
     } catch {
       toast.error('Failed to load NCM data');
     } finally {
@@ -622,11 +646,42 @@ export default function NcmPage() {
               {transferTotals.orders === 1 ? '' : 's'} in this range
             </p>
           </div>
-          {transfers.length > 0 && (
-            <Button variant="outline" size="sm" onClick={() => downloadExcel()}>
-              <FileSpreadsheet className="mr-1 h-4 w-4" /> Excel
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Its own range, separate from the order range above, and empty by
+                default so every settlement held is shown. */}
+            <Input
+              type="date"
+              value={transferRange.from}
+              max={transferRange.to || undefined}
+              onChange={(e) => setTransferRange({ ...transferRange, from: e.target.value })}
+              className="w-[150px]"
+              aria-label="Settlements from"
+            />
+            <span className="text-xs text-muted-foreground">to</span>
+            <Input
+              type="date"
+              value={transferRange.to}
+              min={transferRange.from || undefined}
+              onChange={(e) => setTransferRange({ ...transferRange, to: e.target.value })}
+              className="w-[150px]"
+              aria-label="Settlements to"
+            />
+            {(transferRange.from || transferRange.to) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                title="Show every settlement"
+                onClick={() => setTransferRange({ from: '', to: '' })}
+              >
+                Clear
+              </Button>
+            )}
+            {transfers.length > 0 && (
+              <Button variant="outline" size="sm" onClick={() => downloadExcel()}>
+                <FileSpreadsheet className="mr-1 h-4 w-4" /> Excel
+              </Button>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
           {/* Why the last attempt failed, if it did. Kept on the config rather
@@ -649,8 +704,27 @@ export default function NcmPage() {
 
           {transfers.length === 0 ? (
             <div className="space-y-1 py-8 text-center">
+              {/* Two different emptinesses, and conflating them is what made a
+                  working sync look like a broken one. */}
+              {transfersEverCount && transfersEverCount > 0 ? (
+                <>
+                  <p className="text-sm text-muted-foreground">
+                    No settlements in the dates above — but {transfersEverCount}{' '}
+                    {transfersEverCount === 1 ? 'is' : 'are'} held in total.
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-2"
+                    onClick={() => setTransferRange({ from: '', to: '' })}
+                  >
+                    Show all {transfersEverCount}
+                  </Button>
+                </>
+              ) : (
+              <>
               <p className="text-sm text-muted-foreground">
-                No COD settlements pulled for this range.
+                No COD settlements have been pulled yet.
               </p>
               {config?.has_portal_password === false ? (
                 <p className="text-xs text-amber-700">
@@ -662,6 +736,8 @@ export default function NcmPage() {
                   These come from the portal&rsquo;s COD Transfers report. Press Run Sync to fetch
                   them now; the hourly sync keeps them current.
                 </p>
+              )}
+              </>
               )}
             </div>
           ) : (
