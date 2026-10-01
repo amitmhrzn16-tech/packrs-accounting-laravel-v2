@@ -508,6 +508,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::delete('/daily-cash/{id}', [DailyCashController::class, 'destroy'])->middleware('feature:daily_cash,delete');
                     Route::post('/daily-cash/{id}/approve', [DailyCashController::class, 'approve'])->middleware('feature:daily_cash,approve');
                     Route::post('/daily-cash/{id}/reject', [DailyCashController::class, 'reject'])->middleware('feature:daily_cash,approve');
+                    // Before the {id} routes, so a batch is never read as an id.
+                    Route::post('/salary-payments/batch-approve', [SalaryPaymentController::class, 'batchApprove'])->middleware('feature:salary,approve');
                     Route::post('/salary-payments/{id}/approve', [SalaryPaymentController::class, 'approve'])->middleware('feature:salary,approve');
                     Route::post('/salary-payments/{id}/reject', [SalaryPaymentController::class, 'reject'])->middleware('feature:salary,approve');
                     Route::post('/advance-payments/{id}/approve', [AdvancePaymentController::class, 'approve'])->middleware('feature:advances,approve');

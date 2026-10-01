@@ -368,7 +368,13 @@ class SalaryPaymentController extends Controller
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
         $entry = SalaryPayment::where('company_id', $companyId)->with('staff')->findOrFail($id);
-        $entry->updateQuietly(['status' => 'paid']);
+        $entry->updateQuietly([
+            'status' => 'paid',
+            // Payroll on the dashboard is summed by paid_date, so a paid entry
+            // with no date was absent from the figure it belongs to. Entries
+            // raised in bulk carry no date at all. A date already chosen stands.
+            'paid_date' => $entry->paid_date ?: now()->toDateString(),
+        ]);
         $entry->writeEntryLog('approved');
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_SALARIES, 'Salary approved', [
             'Staff' => optional($entry->staff)->name,
@@ -378,6 +384,88 @@ class SalaryPaymentController extends Controller
         ], '#22c55e');
 
         return response()->json($entry->fresh());
+    }
+
+    /**
+     * Pay every salary entry in one request.
+     *
+     * One request rather than one POST per entry: a courier with sixty riders
+     * approving a month's payroll one row at a time is sixty writes against a
+     * 60/min limit, and the ones that come back 429 leave the month
+     * half-paid — the state nobody chose.
+     */
+    public function batchApprove(Request $request, $companyId)
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (! $request->user()->canApprove($companyId)) {
+            return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
+        }
+
+        $validated = $request->validate([
+            'ids' => 'required|array|min:1|max:500',
+            'ids.*' => 'required|string',
+            'paid_date' => 'nullable|date_format:Y-m-d',
+        ]);
+
+        $entries = SalaryPayment::where('company_id', $companyId)
+            // Only what is still pending. Approving an entry that is already
+            // paid would log a second payment that never happened, and one
+            // that was cancelled was cancelled on purpose.
+            ->where('status', 'pending')
+            ->whereIn('id', $validated['ids'])
+            ->with('staff')
+            ->get();
+
+        if ($entries->isEmpty()) {
+            return response()->json([
+                'approved' => 0,
+                'skipped' => count($validated['ids']),
+                'message' => 'Nothing pending to pay — these entries are already paid or cancelled.',
+            ]);
+        }
+
+        $netTotal = (float) $entries->sum(fn ($e) => (float) $e->net_amount);
+        $paidDate = $validated['paid_date'] ?? now()->toDateString();
+
+        DB::transaction(function () use ($entries, $paidDate) {
+            foreach ($entries as $entry) {
+                $entry->updateQuietly([
+                    'status' => 'paid',
+                    // A payment needs a date. Entries raised in bulk carry no
+                    // paid_date, and payroll on the dashboard is summed by
+                    // paid_date — so marking status alone produced salaries
+                    // that were paid and missing from the payroll figure. An
+                    // existing date is kept: it is the one somebody chose.
+                    'paid_date' => $entry->paid_date ?: $paidDate,
+                ]);
+                $entry->writeEntryLog('approved');
+            }
+        });
+
+        // One Slack message for the batch. One per entry would post sixty.
+        app(SlackNotifier::class)->notifyForCompanyId(
+            $companyId,
+            SlackNotifier::MODULE_SALARIES,
+            $entries->count().' salary '.($entries->count() === 1 ? 'entry' : 'entries').' paid',
+            [
+                'Month' => $entries->first()->month,
+                'Staff' => $entries->count(),
+                'Net total' => number_format($netTotal, 2),
+                'Paid on' => $paidDate,
+                'Approved by' => $request->user()->name ?? $request->user()->email,
+            ],
+            '#22c55e',
+        );
+
+        return response()->json([
+            'approved' => $entries->count(),
+            'skipped' => count($validated['ids']) - $entries->count(),
+            'net_total' => round($netTotal, 2),
+            'paid_date' => $paidDate,
+            'ids' => $entries->pluck('id'),
+        ]);
     }
 
     public function reject(Request $request, $companyId, $id)
