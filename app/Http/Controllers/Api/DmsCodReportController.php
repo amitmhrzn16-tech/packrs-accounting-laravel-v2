@@ -52,11 +52,21 @@ class DmsCodReportController extends Controller
          | Summed in the database, not by loading every row, which is the
          | mistake the other money screens made.
          */
+        /*
+         | line_count, not `lines`.
+         |
+         | LINES is a reserved word in MySQL and MariaDB — it belongs to LOAD
+         | DATA — so `COUNT(*) as lines` is a syntax error on the real database.
+         | SQLite does not reserve it, so the whole test suite passed and
+         | production answered 1064 on the first page load. Aliases are now
+         | named rather than quoted: a backtick would work and would leave the
+         | next person to find this out the same way.
+         */
         $totals = (clone $query)
-            ->selectRaw('COUNT(*) as lines')
-            ->selectRaw('SUM(cod_amount) as cod_amount')
-            ->selectRaw('SUM(charge) as charge')
-            ->selectRaw('SUM(net_amount) as net_amount')
+            ->selectRaw('COUNT(*) as line_count')
+            ->selectRaw('SUM(cod_amount) as cod_total')
+            ->selectRaw('SUM(charge) as charge_total')
+            ->selectRaw('SUM(net_amount) as net_total')
             ->first();
 
         $rows = $query
@@ -72,11 +82,12 @@ class DmsCodReportController extends Controller
             'last_page' => $rows->lastPage(),
             'per_page' => $rows->perPage(),
             'total' => $rows->total(),
+            // The response keys are unchanged; only the SQL aliases moved.
             'totals' => [
-                'lines' => (int) ($totals->lines ?? 0),
-                'cod_amount' => round((float) ($totals->cod_amount ?? 0), 2),
-                'charge' => round((float) ($totals->charge ?? 0), 2),
-                'net_amount' => round((float) ($totals->net_amount ?? 0), 2),
+                'lines' => (int) ($totals->line_count ?? 0),
+                'cod_amount' => round((float) ($totals->cod_total ?? 0), 2),
+                'charge' => round((float) ($totals->charge_total ?? 0), 2),
+                'net_amount' => round((float) ($totals->net_total ?? 0), 2),
             ],
             // How many are held at all, so an empty range can say "nothing in
             // these dates, but N are stored" rather than "nothing was fetched".

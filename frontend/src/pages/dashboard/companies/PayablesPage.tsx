@@ -283,7 +283,12 @@ export default function PayablesPage() {
           vendor: c.vendor_name || '—',
           category: 'COD payable',
           paymentMethod: c.payment_method || '—',
-          amount: Number(c.cashout_amount ?? 0),
+          // net_payable, not cashout_amount. A settlement drafted by the DMS
+          // sync never has cashout_amount — that path writes the collection and
+          // commission and leaves it at 0 — so reading the column directly
+          // showed every drafted COD payable as nothing owed. The server
+          // derives it now, so this and the COD screen cannot disagree.
+          amount: Number(c.net_payable ?? c.cashout_amount ?? 0),
           status: 'awaiting payout',
           createdBy: c.created_by_user?.name ?? '',
           module: 'cod_cashout',

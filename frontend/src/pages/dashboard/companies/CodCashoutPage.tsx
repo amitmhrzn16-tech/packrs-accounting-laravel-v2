@@ -49,6 +49,9 @@ interface CodCashout {
   additional_charges: number;
   additional_charges_label?: string;
   cashout_amount: number;
+  /** Derived by the server: cashout_amount, or collection less charges when
+      a DMS-drafted settlement has no cashout_amount yet. */
+  net_payable?: number;
   payment_method?: string;
   payment_lines?: { payment_method: string; amount: number }[] | null;
   reference_no?: string;
@@ -684,7 +687,7 @@ export default function CodCashoutPage() {
   const totals = cashouts.reduce(
     (acc, c) => ({
       cod: acc.cod + Number(c.total_cod_payment ?? 0),
-      cashout: acc.cashout + Number(c.cashout_amount ?? 0),
+      cashout: acc.cashout + Number(c.net_payable ?? c.cashout_amount ?? 0),
     }),
     { cod: 0, cashout: 0 }
   );
@@ -694,11 +697,11 @@ export default function CodCashoutPage() {
   // they're summed separately and shown as a "pending" note, not folded into
   // the cashed-out total.
   const cashoutCompleted = cashouts.reduce(
-    (s, c) => (c.status === 'completed' ? s + Number(c.cashout_amount ?? 0) : s),
+    (s, c) => (c.status === 'completed' ? s + Number(c.net_payable ?? c.cashout_amount ?? 0) : s),
     0
   );
   const cashoutPending = cashouts.reduce(
-    (s, c) => (c.status === 'pending' || c.status == null ? s + Number(c.cashout_amount ?? 0) : s),
+    (s, c) => (c.status === 'pending' || c.status == null ? s + Number(c.net_payable ?? c.cashout_amount ?? 0) : s),
     0
   );
 
@@ -1247,7 +1250,7 @@ export default function CodCashoutPage() {
                         <td className="py-3 px-3 text-right">{formatCurrency(Number(c.total_cod_payment))}</td>
                         <td className="py-3 px-3 text-right text-orange-600">{formatCurrency(charges)}</td>
                         <td className="py-3 px-3 text-right font-semibold">
-                          {formatCurrency(Number(c.cashout_amount))}
+                          {formatCurrency(Number(c.net_payable ?? c.cashout_amount))}
                         </td>
                         <td className="py-3 px-3">
                           <Badge variant="outline" className="capitalize">
@@ -1274,7 +1277,7 @@ export default function CodCashoutPage() {
                                 { label: 'Date', value: formatDate(c.date) },
                                 { label: 'COD Payment', value: formatCurrency(Number(c.total_cod_payment)) },
                                 { label: 'Charges', value: formatCurrency(charges) },
-                                { label: 'Net Cashout', value: formatCurrency(Number(c.cashout_amount)) },
+                                { label: 'Net Cashout', value: formatCurrency(Number(c.net_payable ?? c.cashout_amount)) },
                                 { label: 'Method', value: pmLabel(c.payment_method) },
                                 { label: 'Reference', value: c.reference_no || '—' },
                                 { label: 'Description', value: c.description || '—' },
@@ -1285,7 +1288,7 @@ export default function CodCashoutPage() {
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
-                              onClick={() => confirmDelete({ id: c.id, label: `${c.vendor_name} — ${formatCurrency(Number(c.cashout_amount ?? 0))}` })}
+                              onClick={() => confirmDelete({ id: c.id, label: `${c.vendor_name} — ${formatCurrency(Number(c.net_payable ?? c.cashout_amount ?? 0))}` })}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </Button>
@@ -1353,7 +1356,7 @@ export default function CodCashoutPage() {
                         </p>
                       </div>
                       <p className="shrink-0 text-right font-semibold tabular-nums">
-                        {formatCurrency(Number(c.cashout_amount))}
+                        {formatCurrency(Number(c.net_payable ?? c.cashout_amount))}
                       </p>
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -1383,7 +1386,7 @@ export default function CodCashoutPage() {
                           { label: 'Date', value: formatDate(c.date) },
                           { label: 'COD Payment', value: formatCurrency(Number(c.total_cod_payment)) },
                           { label: 'Charges', value: formatCurrency(charges) },
-                          { label: 'Net Cashout', value: formatCurrency(Number(c.cashout_amount)) },
+                          { label: 'Net Cashout', value: formatCurrency(Number(c.net_payable ?? c.cashout_amount)) },
                           { label: 'Method', value: pmLabel(c.payment_method) },
                           { label: 'Reference', value: c.reference_no || '—' },
                           { label: 'Description', value: c.description || '—' },
@@ -1394,7 +1397,7 @@ export default function CodCashoutPage() {
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
-                          onClick={() => confirmDelete({ id: c.id, label: `${c.vendor_name} — ${formatCurrency(Number(c.cashout_amount ?? 0))}` })}
+                          onClick={() => confirmDelete({ id: c.id, label: `${c.vendor_name} — ${formatCurrency(Number(c.net_payable ?? c.cashout_amount ?? 0))}` })}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
