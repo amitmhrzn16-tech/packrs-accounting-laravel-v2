@@ -149,7 +149,7 @@ class HrReportController extends Controller
         $active = $headcount;
         $riders = (clone $staff)->where('position', 'rider')->count();
 
-        $todayAttendance = Attendance::where('company_id', $companyId)->whereDate('date', $today)->get();
+        $todayAttendance = Attendance::where('company_id', $companyId)->whereDateOn('date', $today)->get();
         $presentToday = $todayAttendance->where('status', 'present')->count();
         $halfDayToday = $todayAttendance->where('status', 'half_day')->count();
         $onLeaveToday = $todayAttendance->whereIn('status', ['leave', 'half_day'])->count();

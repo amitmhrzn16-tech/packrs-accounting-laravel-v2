@@ -530,8 +530,8 @@ class VendorController extends Controller
         $lines = Transaction::where('company_id', $companyId)
             ->where('type', 'expense')
             ->where('vendor_id', $vendor->id)
-            ->when($start, fn ($q) => $q->whereDate('date', '>=', $start))
-            ->when($end, fn ($q) => $q->whereDate('date', '<=', $end))
+            ->when($start, fn ($q) => $q->whereDateFrom('date', $start))
+            ->when($end, fn ($q) => $q->whereDateUpTo('date', $end))
             ->with('category:id,name')
             ->orderBy('date')
             ->get()
@@ -551,8 +551,8 @@ class VendorController extends Controller
         // paid expenses do not answer.
         $bills = Bill::where('company_id', $companyId)
             ->where('vendor_id', $vendor->id)
-            ->when($start, fn ($q) => $q->whereDate('bill_date', '>=', $start))
-            ->when($end, fn ($q) => $q->whereDate('bill_date', '<=', $end))
+            ->when($start, fn ($q) => $q->whereDateFrom('bill_date', $start))
+            ->when($end, fn ($q) => $q->whereDateUpTo('bill_date', $end))
             ->selectRaw('COUNT(*) as bills, COALESCE(SUM(total), 0) as billed,
                 COALESCE(SUM(paid_total), 0) as paid, COALESCE(SUM(balance), 0) as balance')
             ->first();
@@ -614,8 +614,8 @@ class VendorController extends Controller
         $lines = CodCashout::where('company_id', $companyId)
             ->where('vendor_name', $vendor->name)
             ->whereNotIn('status', ['cancelled', 'rejected'])
-            ->when($start, fn ($q) => $q->whereDate('date', '>=', $start))
-            ->when($end, fn ($q) => $q->whereDate('date', '<=', $end))
+            ->when($start, fn ($q) => $q->whereDateFrom('date', $start))
+            ->when($end, fn ($q) => $q->whereDateUpTo('date', $end))
             ->with('staff:id,name')
             ->orderBy('date')
             ->orderBy('created_at')
@@ -650,8 +650,8 @@ class VendorController extends Controller
         // Payables context: open bills for this vendor (when AP is in use).
         $billsSummary = Bill::where('company_id', $companyId)
             ->where('vendor_id', $vendor->id)
-            ->when($start, fn ($q) => $q->whereDate('bill_date', '>=', $start))
-            ->when($end, fn ($q) => $q->whereDate('bill_date', '<=', $end))
+            ->when($start, fn ($q) => $q->whereDateFrom('bill_date', $start))
+            ->when($end, fn ($q) => $q->whereDateUpTo('bill_date', $end))
             ->selectRaw('COUNT(*) as bills, COALESCE(SUM(total), 0) as billed,
                 COALESCE(SUM(paid_total), 0) as paid, COALESCE(SUM(balance), 0) as balance')
             ->first();

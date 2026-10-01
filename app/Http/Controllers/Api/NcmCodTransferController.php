@@ -148,8 +148,8 @@ class NcmCodTransferController extends Controller
     private function scoped(string $companyId, array $filters)
     {
         return NcmCodTransfer::where('company_id', $companyId)
-            ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('transfer_date', '>=', $v))
-            ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('transfer_date', '<=', $v))
+            ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDateFrom('transfer_date', $v))
+            ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDateUpTo('transfer_date', $v))
             ->when($filters['search'] ?? null, fn ($q, $v) => $q->where('cod_id', 'like', "%{$v}%"));
     }
 

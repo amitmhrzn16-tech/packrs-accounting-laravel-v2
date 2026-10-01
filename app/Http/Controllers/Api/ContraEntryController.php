@@ -45,10 +45,10 @@ class ContraEntryController extends Controller
             ->with('fromAccount', 'toAccount');
 
         if (! empty($validated['start_date'])) {
-            $query->whereDate('date', '>=', $validated['start_date']);
+            $query->whereDateFrom('date', $validated['start_date']);
         }
         if (! empty($validated['end_date'])) {
-            $query->whereDate('date', '<=', $validated['end_date']);
+            $query->whereDateUpTo('date', $validated['end_date']);
         }
         if (! empty($validated['from_method'])) {
             $query->where('from_method', $validated['from_method']);

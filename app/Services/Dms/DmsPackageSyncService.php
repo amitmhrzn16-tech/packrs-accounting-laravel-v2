@@ -330,7 +330,7 @@ class DmsPackageSyncService
         // longer supports. Cashouts and manual adjustments are left alone —
         // they are not ours to rewrite.
         DmsVendorLedgerEntry::where('company_id', $config->company_id)
-            ->whereDate('date', $date)
+            ->whereDateOn('date', $date)
             ->where('source', 'dms_sync')
             ->delete();
 
@@ -455,7 +455,7 @@ class DmsPackageSyncService
         Transaction::where('company_id', $config->company_id)
             ->where('source', 'dms_sync')
             ->where('status', 'pending')
-            ->whereDate('date', $date)
+            ->whereDateOn('date', $date)
             ->when(
                 $this->postedReferences !== [],
                 fn ($q) => $q->whereNotIn('reference_no', $this->postedReferences),

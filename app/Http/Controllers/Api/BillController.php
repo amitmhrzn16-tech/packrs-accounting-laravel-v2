@@ -30,8 +30,8 @@ class BillController extends Controller
             ->with('vendor:id,name', 'currency:id,code,symbol')
             ->when($request->query('status'), fn ($q, $v) => $q->where('status', $v))
             ->when($request->query('vendor_id'), fn ($q, $v) => $q->where('vendor_id', $v))
-            ->when($request->query('from'), fn ($q, $v) => $q->whereDate('bill_date', '>=', $v))
-            ->when($request->query('to'), fn ($q, $v) => $q->whereDate('bill_date', '<=', $v))
+            ->when($request->query('from'), fn ($q, $v) => $q->whereDateFrom('bill_date', $v))
+            ->when($request->query('to'), fn ($q, $v) => $q->whereDateUpTo('bill_date', $v))
             ->orderByDesc('bill_date')
             ->paginate((int) $request->query('per_page', 50));
 

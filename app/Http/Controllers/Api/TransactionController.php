@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Transaction;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
-use App\Support\DayBoundary;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -81,11 +80,11 @@ class TransactionController extends Controller
              * indexes went in: the index was there and the query could not
              * reach it.
              */
-            $query->where('date', '>=', $validated['start_date']);
+            $query->whereDateFrom('date', $validated['start_date']);
         }
 
         if (! empty($validated['end_date'])) {
-            $query->where('date', '<', DayBoundary::after($validated['end_date']));
+            $query->whereDateUpTo('date', $validated['end_date']);
         }
 
         // Search in particulars and reference_no

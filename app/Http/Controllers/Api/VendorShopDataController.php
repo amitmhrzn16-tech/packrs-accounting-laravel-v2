@@ -119,8 +119,8 @@ class VendorShopDataController extends Controller
         // is what is true now, and a date filter on it would return nothing and
         // read as "no stock".
         if (in_array($source['order'], ['order_date', 'date'], true)) {
-            $query->when($request->query('from_date'), fn (Builder $q, $d) => $q->whereDate($source['order'], '>=', $d))
-                ->when($request->query('to_date'), fn (Builder $q, $d) => $q->whereDate($source['order'], '<=', $d));
+            $query->when($request->query('from_date'), fn (Builder $q, $d) => $q->whereDateFrom($source['order'], $d))
+                ->when($request->query('to_date'), fn (Builder $q, $d) => $q->whereDateUpTo($source['order'], $d));
 
             $query->orderByDesc($source['order']);
         } else {

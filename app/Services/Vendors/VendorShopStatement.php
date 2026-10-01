@@ -37,7 +37,7 @@ class VendorShopStatement
         $lines = DmsPackage::where('company_id', $companyId)
             ->delivered()
             ->whereRaw('LOWER(vendor_name) = ?', [mb_strtolower(trim((string) $cashout->vendor_name))])
-            ->when($date, fn ($q) => $q->whereDate('delivery_date', $date))
+            ->when($date, fn ($q) => $q->whereDateOn('delivery_date', $date))
             ->orderBy('package_number')
             ->get();
 

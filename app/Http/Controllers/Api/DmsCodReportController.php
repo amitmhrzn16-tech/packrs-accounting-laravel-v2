@@ -8,7 +8,6 @@ use App\Models\DmsSyncConfig;
 use App\Services\Dms\DmsClientFactory;
 use App\Services\Dms\DmsCodReportService;
 use App\Services\Dms\DmsVendorClient;
-use App\Support\DayBoundary;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -225,12 +224,12 @@ class DmsCodReportController extends Controller
         return DmsCodReportRow::where('company_id', $companyId)
             ->when(
                 ! empty($filters['from']),
-                fn ($q) => $q->where('date', '>=', $filters['from']),
+                fn ($q) => $q->whereDateFrom('date', $filters['from']),
             )
             ->when(
                 ! empty($filters['to']),
-                // Exclusive at the next midnight: see App\Support\DayBoundary.
-                fn ($q) => $q->where('date', '<', DayBoundary::after($filters['to'])),
+                // Inclusive of the day named: see App\Support\SargableDateFilters.
+                fn ($q) => $q->whereDateUpTo('date', $filters['to']),
             )
             ->when(
                 ! empty($filters['vendor']),

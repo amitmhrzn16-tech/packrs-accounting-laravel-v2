@@ -35,8 +35,8 @@ class InvoiceController extends Controller
             ->with('customer:id,name,code', 'currency:id,code,symbol')
             ->when($status, fn ($q, $v) => $q->where('status', $v))
             ->when($customerId, fn ($q, $v) => $q->where('customer_id', $v))
-            ->when($from, fn ($q, $v) => $q->whereDate('issue_date', '>=', $v))
-            ->when($to, fn ($q, $v) => $q->whereDate('issue_date', '<=', $v))
+            ->when($from, fn ($q, $v) => $q->whereDateFrom('issue_date', $v))
+            ->when($to, fn ($q, $v) => $q->whereDateUpTo('issue_date', $v))
             ->orderByDesc('issue_date')
             ->paginate((int) $request->query('per_page', 50));
 

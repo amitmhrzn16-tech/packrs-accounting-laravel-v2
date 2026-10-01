@@ -53,10 +53,10 @@ class LiabilityController extends Controller
             $query->where('status', $validated['status']);
         }
         if (! empty($validated['start_date'])) {
-            $query->whereDate('date', '>=', $validated['start_date']);
+            $query->whereDateFrom('date', $validated['start_date']);
         }
         if (! empty($validated['end_date'])) {
-            $query->whereDate('date', '<=', $validated['end_date']);
+            $query->whereDateUpTo('date', $validated['end_date']);
         }
 
         return response()->json(

@@ -463,7 +463,7 @@ class DashboardSnapshotController extends Controller
 
         $todayDate = Carbon::today();
         $att = Attendance::query()
-            ->whereDate('date', $todayDate)
+            ->whereDateOn('date', $todayDate)
             ->select('status', DB::raw('COUNT(*) as c'))
             ->groupBy('status')
             ->pluck('c', 'status');

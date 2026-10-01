@@ -29,7 +29,7 @@ class ArAgingService
             ->whereNotIn('invoices.status', ['void', 'draft'])
             ->where('invoices.balance', '>', 0)
             ->whereNull('invoices.deleted_at')
-            ->whereDate('invoices.issue_date', '<=', $asOfDate)
+            ->whereDateUpTo('invoices.issue_date', $asOfDate)
             ->orderBy('customers.name')
             ->orderBy('invoices.due_date')
             ->selectRaw('customers.id as customer_id, customers.name as customer_name, invoices.id as invoice_id, invoices.invoice_no, invoices.issue_date, invoices.due_date, invoices.balance, invoices.total')

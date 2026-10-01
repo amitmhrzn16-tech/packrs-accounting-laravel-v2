@@ -112,7 +112,7 @@ class BalanceSheetService
                 $join->on('je.id', '=', 'jl.journal_entry_id')
                     ->where('je.is_posted', true)
                     ->where('je.is_reversed', false)
-                    ->whereDate('je.entry_date', '<=', $asOf->toDateString());
+                    ->whereDateUpTo('je.entry_date', $asOf->toDateString());
             })
             ->where('a.company_id', $company->id)
             ->whereIn('a.type', ['asset', 'liability', 'equity'])
@@ -126,8 +126,8 @@ class BalanceSheetService
     {
         $year = FiscalYear::withoutGlobalScope('company')
             ->where('company_id', $company->id)
-            ->whereDate('start_date', '<=', $asOf->toDateString())
-            ->whereDate('end_date', '>=', $asOf->toDateString())
+            ->whereDateUpTo('start_date', $asOf->toDateString())
+            ->whereDateFrom('end_date', $asOf->toDateString())
             ->first();
 
         if ($year) {

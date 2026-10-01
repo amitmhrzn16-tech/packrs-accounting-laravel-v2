@@ -11,10 +11,12 @@ use App\Models\NcmCodTransferLine;
 use App\Models\NcmConfig;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
+use App\Services\Ncm\NcmSyncService;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -239,11 +241,11 @@ class NcmCodTransferViewTest extends TestCase
         ]);
 
         // The portal refuses everything, exactly as a blocked IP would.
-        \Illuminate\Support\Facades\Http::fake([
-            '*' => \Illuminate\Support\Facades\Http::response('Access denied: bot detected by Imunify360', 403),
+        Http::fake([
+            '*' => Http::response('Access denied: bot detected by Imunify360', 403),
         ]);
 
-        $result = app(\App\Services\Ncm\NcmSyncService::class)->refreshCodPosition($config);
+        $result = app(NcmSyncService::class)->refreshCodPosition($config);
 
         $this->assertFalse($result['ok']);
         $this->assertNotNull($result['error']);
@@ -269,11 +271,11 @@ class NcmCodTransferViewTest extends TestCase
             'cod_last_error' => 'Something that has since been fixed',
         ]);
 
-        \Illuminate\Support\Facades\Http::fake([
-            '*' => \Illuminate\Support\Facades\Http::response($this->portalPages(), 200),
+        Http::fake([
+            '*' => Http::response($this->portalPages(), 200),
         ]);
 
-        $result = app(\App\Services\Ncm\NcmSyncService::class)->refreshCodPosition($config);
+        $result = app(NcmSyncService::class)->refreshCodPosition($config);
 
         if ($result['ok']) {
             $this->assertNull($config->fresh()->cod_last_error);

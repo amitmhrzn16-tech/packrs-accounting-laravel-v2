@@ -266,7 +266,7 @@ class CompanyController extends Controller
             ->where('company_id', $id)
             ->where('category', 'rider_collection')
             ->where('status', 'approved')
-            ->whereDate('date', '>=', $weekAgo)
+            ->whereDateFrom('date', $weekAgo)
             ->sum('amount');
 
         $pendingCashouts = (float) DB::table('cod_cashouts')
@@ -312,7 +312,7 @@ class CompanyController extends Controller
             : "DATE_FORMAT(date, '%Y-%m')";
 
         $rows = Transaction::where('company_id', $id)
-            ->whereDate('date', '>=', now()->subMonths(6)->startOfMonth())
+            ->whereDateFrom('date', now()->subMonths(6)->startOfMonth())
             ->selectRaw("$monthExpr as month, type, SUM(amount) as total")
             ->groupBy('month', 'type')
             ->orderBy('month')

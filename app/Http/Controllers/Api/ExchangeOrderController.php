@@ -126,8 +126,8 @@ class ExchangeOrderController extends Controller
         $orders = ExchangeOrder::where('company_id', $companyId)
             ->with('staff:id,name', 'verifier:id,name', 'vendor:id,name,phone,contact_person')
             ->when($validated['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
-            ->when($validated['from'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
-            ->when($validated['to'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '<=', $v))
+            ->when($validated['from'] ?? null, fn ($q, $v) => $q->whereDateFrom('created_at', $v))
+            ->when($validated['to'] ?? null, fn ($q, $v) => $q->whereDateUpTo('created_at', $v))
             ->when($validated['staff_id'] ?? null, fn ($q, $v) => $q->where('staff_id', $v))
             ->when($validated['vendor'] ?? null, fn ($q, $v) => $q->where('vendor_name', $v))
             ->when($validated['search'] ?? null, fn ($q, $v) => $q->where(fn ($w) => $w
@@ -220,8 +220,8 @@ class ExchangeOrderController extends Controller
             ->when($validated['verified_by'] ?? null, fn ($q, $v) => $q->where('verified_by', $v))
             // Dated by when the decision was taken, not when the rider logged
             // the entry — this view is about the office's actions.
-            ->when($validated['from'] ?? null, fn ($q, $v) => $q->whereDate('verified_at', '>=', $v))
-            ->when($validated['to'] ?? null, fn ($q, $v) => $q->whereDate('verified_at', '<=', $v))
+            ->when($validated['from'] ?? null, fn ($q, $v) => $q->whereDateFrom('verified_at', $v))
+            ->when($validated['to'] ?? null, fn ($q, $v) => $q->whereDateUpTo('verified_at', $v))
             ->when($validated['search'] ?? null, fn ($q, $v) => $q->where(fn ($w) => $w
                 ->where('code', 'like', "%{$v}%")
                 ->orWhere('customer_name', 'like', "%{$v}%")

@@ -66,7 +66,7 @@ class MarkMissingAttendanceCommand extends Command
             // One query for the whole company rather than one per person: this
             // runs nightly over every company at once.
             $already = Attendance::where('company_id', $company->id)
-                ->whereDate('date', $date->toDateString())
+                ->whereDateOn('date', $date->toDateString())
                 ->whereIn('staff_id', $staff->pluck('id'))
                 ->pluck('staff_id')
                 ->all();

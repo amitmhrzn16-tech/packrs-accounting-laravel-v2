@@ -227,8 +227,8 @@ class NcmController extends Controller
         $query = NcmOrder::where('company_id', $companyId)
             ->when($validated['bucket'] ?? null, fn ($q, $b) => $q->where('payment_bucket', $b))
             ->when($validated['match_status'] ?? null, fn ($q, $m) => $q->where('match_status', $m))
-            ->when($validated['from'] ?? null, fn ($q, $d) => $q->whereDate('order_date', '>=', $d))
-            ->when($validated['to'] ?? null, fn ($q, $d) => $q->whereDate('order_date', '<=', $d))
+            ->when($validated['from'] ?? null, fn ($q, $d) => $q->whereDateFrom('order_date', $d))
+            ->when($validated['to'] ?? null, fn ($q, $d) => $q->whereDateUpTo('order_date', $d))
             ->when($validated['search'] ?? null, function ($q, $search) {
                 $q->where(function ($inner) use ($search) {
                     $inner->where('ncm_order_id', 'like', "%{$search}%")

@@ -45,10 +45,10 @@ class EntryLogController extends Controller
             $query->where('performed_by', $validated['performed_by']);
         }
         if (! empty($validated['start_date'])) {
-            $query->whereDate('created_at', '>=', $validated['start_date']);
+            $query->whereDateFrom('created_at', $validated['start_date']);
         }
         if (! empty($validated['end_date'])) {
-            $query->whereDate('created_at', '<=', $validated['end_date']);
+            $query->whereDateUpTo('created_at', $validated['end_date']);
         }
 
         $logs = $query->orderBy('created_at', 'desc')

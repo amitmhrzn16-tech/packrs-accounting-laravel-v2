@@ -35,10 +35,10 @@ class CreditorController extends Controller
             $query->where('vendor_id', $validated['vendor_id']);
         }
         if (! empty($validated['start_date'])) {
-            $query->whereDate('date', '>=', $validated['start_date']);
+            $query->whereDateFrom('date', $validated['start_date']);
         }
         if (! empty($validated['end_date'])) {
-            $query->whereDate('date', '<=', $validated['end_date']);
+            $query->whereDateUpTo('date', $validated['end_date']);
         }
 
         $rows = $query->orderBy('date', 'desc')
