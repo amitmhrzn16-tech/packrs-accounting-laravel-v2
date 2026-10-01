@@ -5,6 +5,7 @@ import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
+import { pendingNetParams } from '@/lib/pendingNet';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
@@ -367,6 +368,23 @@ export default function CodCashoutPage() {
       if (statusFilter !== 'all') params.status = statusFilter;
       if (paymentMethodFilter !== 'all') params.payment_method = paymentMethodFilter;
 
+      /*
+       * The pending safety net below carries every filter except the dates.
+       *
+       * It used to carry none of them, which defeated the whole filter bar:
+       * a vendor filter narrowed the windowed list and then every pending
+       * cashout of every other vendor was merged straight back in. The vendor
+       * filter looked the most broken because vendor is the one people filter
+       * by, but staff, payment method and status were all going the same way.
+       *
+       * Only the date window is bypassed, and only because that window is a
+       * default this page chose rather than something somebody asked for —
+       * which is the entire reason for fetching pending separately. A filter
+       * somebody set by hand is a question, and answering a different one is
+       * not a safety net.
+       */
+      const pendingParams = pendingNetParams(params);
+
       // Vendor list still loads unfiltered for the form dropdown + filter dropdown.
       const [allVendors, allStaff, allCashouts, pendingAnyDate] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/vendors`).catch(() => [] as any[]),
@@ -390,7 +408,7 @@ export default function CodCashoutPage() {
         // pending since last year is exactly that. Cheap — pending is a small
         // slice — and skipped when the filters already ask for one status.
         statusFilter === 'all'
-          ? fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, { status: 'pending' })
+          ? fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, pendingParams)
               .catch(() => [] as any[])
           : Promise.resolve([] as any[]),
       ]);

@@ -6,6 +6,7 @@ import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
+import { pendingNetParams } from '@/lib/pendingNet';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatCurrency, formatDate, formatDateBS } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
@@ -244,6 +245,12 @@ export default function TypedTransactionsPage({ type }: Props) {
       if (categoryFilter !== 'all') params.category_id = categoryFilter;
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
+
+      // Every filter except the dates. Passing only { type, status } merged
+      // pending rows back in past the search, staff and category filters, so
+      // narrowing the list did not narrow it. The date window is a default
+      // this page chose; the rest are questions somebody asked.
+      const pendingParams = pendingNetParams(params);
       const [txRows, catRows, staffRows, assetRows, vendorRows, pendingAnyDate] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, params),
         fetchAllPages<any>(`/companies/${companyId}/categories`, { type }),
@@ -268,7 +275,7 @@ export default function TypedTransactionsPage({ type }: Props) {
         // Anything of this type still awaiting approval, whatever its date —
         // what makes the window safe. Skipped when a status filter is already
         // asking a narrower question.
-        fetchAllPages<any>(`/companies/${companyId}/transactions`, { type, status: 'pending' })
+        fetchAllPages<any>(`/companies/${companyId}/transactions`, pendingParams)
           .catch(() => [] as any[]),
       ]);
       // Merge on id so a pending row already inside the window is not doubled.
