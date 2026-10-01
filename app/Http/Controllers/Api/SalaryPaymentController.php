@@ -30,13 +30,25 @@ class SalaryPaymentController extends Controller
             'status' => 'nullable|in:pending,paid,cancelled',
             'search' => 'nullable|string|max:255',
             'include_inactive' => 'nullable|boolean',
+            'current_staff_only' => 'nullable|boolean',
             'per_page' => 'nullable|integer|between:1,100',
         ]);
 
         $query = SalaryPayment::where('company_id', $companyId)
             ->with('staff', 'createdByUser');
 
-        if (empty($validated['include_inactive'])) {
+        /*
+         * A payment already made is a fact about money that left the company,
+         * and somebody leaving does not undo it.
+         *
+         * This used to hide every payment belonging to a staff member who had
+         * gone, unless the caller thought to ask for them — so a month's salary
+         * run stopped adding up the moment anybody resigned, and the figure
+         * that went missing was one that had genuinely been paid. The filter is
+         * now opt-in the other way round: ask to see only current staff if that
+         * is what you want.
+         */
+        if (! empty($validated['current_staff_only'])) {
             $query->whereHas('staff', function ($q) {
                 $q->where('is_active', true);
             });
@@ -103,6 +115,22 @@ class SalaryPaymentController extends Controller
             'deduction_lines.*.label' => 'required_with:deduction_lines|string|max:100',
             'deduction_lines.*.amount' => 'required_with:deduction_lines|numeric|min:0',
         ]);
+
+        // Nobody who has left is paid again.
+        //
+        // Refused here and not merely left out of the staff picker, because the
+        // picker is a convenience and this is the step that moves money: a
+        // stale page or a direct call would otherwise write a payment for
+        // somebody who no longer works here.
+        $staff = Staff::where('company_id', $companyId)->find($validated['staff_id']);
+        if ($staff && ! $staff->is_active) {
+            return response()->json([
+                'message' => "{$staff->name} is no longer active, so no new salary payment can be "
+                    .'raised for them. Their existing payments are still on the list. Reactivate '
+                    .'them first if this is wrong.',
+                'staff_inactive' => true,
+            ], 422);
+        }
 
         // Normalise period + month so we have all three even if the caller only
         // sent one of them. Range overrides month if both arrive.

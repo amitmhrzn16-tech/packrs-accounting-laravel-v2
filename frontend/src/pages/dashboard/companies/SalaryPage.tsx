@@ -78,6 +78,8 @@ interface Staff {
   salary: number;
   /** Anchors the payout cycle: joined the 10th, paid the 10th. */
   join_date?: string | null;
+  /** False once they have left. Only the filter list ever contains these. */
+  is_active?: boolean;
 }
 
 interface OutstandingAdvance {
@@ -249,6 +251,8 @@ export default function SalaryPage() {
   // fetched separately rather than inferred from the filtered rows.
   const [salaryHistory, setSalaryHistory] = useState<Salary[]>([]);
   const [staffList, setStaffList] = useState<Staff[]>([]);
+  /** Including people who have left — for the filter, never for paying. */
+  const [allStaff, setAllStaff] = useState<Staff[]>([]);
   const [outstandingAdvances, setOutstandingAdvances] = useState<OutstandingAdvance[]>([]);
   const [advanceRecoveryPlan, setAdvanceRecoveryPlan] = useState<Record<string, number>>({});
   const [companyDefaults, setCompanyDefaults] = useState<{
@@ -425,7 +429,17 @@ export default function SalaryPage() {
       ]);
       setSalaries(salaryRows);
       setSalaryHistory(historyRows);
+      // Current staff only. This list drives every form that pays somebody, so
+      // a person who has left must not be in it — the server refuses them
+      // anyway, and offering a name it will reject is just a slower no.
       setStaffList(staffRows);
+      // Everyone who has ever been on the payroll, for the filter alone. Their
+      // payments still appear in the list; without this there is no way to
+      // narrow to them, which is the difference between a record being kept and
+      // a record being findable.
+      fetchAllPages<any>(`/companies/${companyId}/staff/options`, { include_inactive: 1 })
+        .then((all) => setAllStaff(all))
+        .catch(() => setAllStaff(staffRows));
       setOutstandingAdvances(
         advanceRows.filter((a) => Number(a.remaining ?? 0) > 0 && a.status !== 'cancelled')
       );
@@ -884,9 +898,12 @@ export default function SalaryPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All staff</SelectItem>
-                  {staffList.map((s) => (
+                  {/* Past staff included here and nowhere else: their payments
+                      are on the list and this is how you find them. */}
+                  {(allStaff.length ? allStaff : staffList).map((s) => (
                     <SelectItem key={s.id} value={String(s.id)}>
                       {s.name}
+                      {s.is_active === false ? ' (left)' : ''}
                     </SelectItem>
                   ))}
                 </SelectContent>

@@ -15,6 +15,8 @@ interface AttendanceRow {
   staff_id: string;
   staff_name: string;
   position?: string;
+  /** They no longer work here. Their record of the time they did still counts. */
+  has_left?: boolean;
   base_salary: number;
   working_days: number;
   per_day_rate: number;
@@ -504,6 +506,16 @@ export default function HrReportsPage() {
                                 <p className="flex items-center gap-1.5 font-medium text-gray-900">
                                   {r.staff_name}
                                   {isRider && <Bike className="h-3.5 w-3.5 text-orange-500" />}
+                                  {/* Says why somebody with a full month here is
+                                      not on the marking sheet any more. */}
+                                  {r.has_left && (
+                                    <span
+                                      className="rounded border border-gray-300 bg-gray-100 px-1.5 py-0.5 text-[10px] font-normal text-gray-600"
+                                      title="No longer works here — shown because they worked during this period"
+                                    >
+                                      left
+                                    </span>
+                                  )}
                                 </p>
                                 <p className="text-xs text-gray-500">
                                   {formatCurrency(r.base_salary)} · {r.paid_days} paid days
@@ -573,6 +585,14 @@ export default function HrReportsPage() {
                             <p className="flex items-center gap-1.5 break-words font-medium text-gray-900">
                               {r.staff_name}
                               {isRider && <Bike className="h-3.5 w-3.5 text-orange-500" />}
+                              {r.has_left && (
+                                <span
+                                  className="rounded border border-gray-300 bg-gray-100 px-1.5 py-0.5 text-[10px] font-normal text-gray-600"
+                                  title="No longer works here — shown because they worked during this period"
+                                >
+                                  left
+                                </span>
+                              )}
                             </p>
                             <p className="text-xs text-gray-500">
                               {formatCurrency(r.base_salary)} · {r.paid_days} paid days
