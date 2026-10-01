@@ -86,6 +86,15 @@ const emptyForm = {
   lines: [emptyLine()] as CashLine[],
 };
 
+/** How far back this screen opens on. Widen with the date filter. */
+const DEFAULT_WINDOW_DAYS = 90;
+
+function daysAgo(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return d.toISOString().split('T')[0];
+}
+
 export default function DailyCashPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { methods: paymentMethods } = usePaymentMethods(companyId);
@@ -101,14 +110,20 @@ export default function DailyCashPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  /*
+   * Opens on a window rather than every collection ever recorded — see the note
+   * in loadData. Range mode by default because that is what a window is, and
+   * because a single day would hide yesterday's unapproved cash, which is the
+   * thing this screen exists to catch.
+   */
   const [filters, setFilters] = useState({
     date: '',
-    start_date: '',
+    start_date: daysAgo(DEFAULT_WINDOW_DAYS),
     end_date: '',
     staff_id: 'all',
     status: 'all',
   });
-  const [rangeMode, setRangeMode] = useState(false);
+  const [rangeMode, setRangeMode] = useState(true);
   // Category is filtered client-side (entries can carry per-line categories, so
   // there's no single server column to filter on) — kept out of `filters` so it
   // doesn't trigger a refetch.
@@ -195,11 +210,26 @@ export default function DailyCashPage() {
       if (rangeMode && filters.end_date) params.end_date = filters.end_date;
       if (filters.staff_id !== 'all') params.staff_id = filters.staff_id;
       if (filters.status !== 'all') params.status = filters.status;
-      const [cashRows, staffRows] = await Promise.all([
+      const [cashRows, staffRows, pendingAnyDate] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/daily-cash`, params),
         fetchAllPages<any>(`/companies/${companyId}/staff/options`),
+        // Collections still awaiting approval, whatever their date.
+        //
+        // The window above is what makes this page open quickly; this is what
+        // makes the window safe. Narrowing the view must never hide money
+        // somebody still has to approve, and cash sitting unapproved from three
+        // months ago is precisely what a date filter would bury.
+        filters.status === 'all'
+          ? fetchAllPages<any>(`/companies/${companyId}/daily-cash`, { status: 'pending' })
+              .catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
       ]);
-      setEntries(cashRows);
+
+      const seen = new Set(cashRows.map((r: any) => String(r.id)));
+      setEntries([
+        ...cashRows,
+        ...pendingAnyDate.filter((r: any) => !seen.has(String(r.id))),
+      ]);
       setStaffList(staffRows);
     } catch {
       toast.error('Failed to load daily cash entries');

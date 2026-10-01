@@ -84,6 +84,15 @@ interface Props {
 
 const today = () => new Date().toISOString().split('T')[0];
 
+/** How far back these ledgers open on. Widen with the date filter. */
+const DEFAULT_WINDOW_DAYS = 90;
+
+function daysAgo(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return d.toISOString().split('T')[0];
+}
+
 export default function TypedTransactionsPage({ type }: Props) {
   const { companyId } = useParams<{ companyId: string }>();
   const moduleKey = type === 'income' ? 'income' : 'expenses';
@@ -111,7 +120,15 @@ export default function TypedTransactionsPage({ type }: Props) {
   // refetch/reset pagination after the user pauses typing (avoids a full
   // refetch + page reset on every keystroke, and the request races it caused).
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [startDate, setStartDate] = useState('');
+  /*
+   * Opens on a window, not the whole ledger. Without one this asked for every
+   * transaction of its type the company has ever recorded, a hundred rows per
+   * request in sequence, and repeated it after every save.
+   *
+   * Anything still pending approval is fetched regardless of date (see
+   * loadData), so narrowing the view cannot hide something awaiting a decision.
+   */
+  const [startDate, setStartDate] = useState(daysAgo(DEFAULT_WINDOW_DAYS));
   const [endDate, setEndDate] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [page, setPage] = useState(1);
@@ -227,7 +244,7 @@ export default function TypedTransactionsPage({ type }: Props) {
       if (categoryFilter !== 'all') params.category_id = categoryFilter;
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
-      const [txRows, catRows, staffRows, assetRows, vendorRows] = await Promise.all([
+      const [txRows, catRows, staffRows, assetRows, vendorRows, pendingAnyDate] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, params),
         fetchAllPages<any>(`/companies/${companyId}/categories`, { type }),
         // Staff sits behind the payroll module; requesting it for a company
@@ -248,8 +265,18 @@ export default function TypedTransactionsPage({ type }: Props) {
         type === 'expense' && can('vendors', 'view')
           ? fetchAllPages<any>(`/companies/${companyId}/vendors`).catch(() => [] as any[])
           : Promise.resolve([] as any[]),
+        // Anything of this type still awaiting approval, whatever its date —
+        // what makes the window safe. Skipped when a status filter is already
+        // asking a narrower question.
+        fetchAllPages<any>(`/companies/${companyId}/transactions`, { type, status: 'pending' })
+          .catch(() => [] as any[]),
       ]);
-      setTransactions(txRows);
+      // Merge on id so a pending row already inside the window is not doubled.
+      const seen = new Set(txRows.map((t: any) => String(t.id)));
+      setTransactions([
+        ...txRows,
+        ...pendingAnyDate.filter((t: any) => !seen.has(String(t.id))),
+      ]);
       setCategories(catRows);
       setStaffList(staffRows.map((s: any) => ({ id: s.id, name: s.name })));
       setVehicleList(
