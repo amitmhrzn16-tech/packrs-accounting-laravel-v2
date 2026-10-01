@@ -125,22 +125,97 @@ api.interceptors.response.use(
  * `data` array. Backends here paginate at 15 by default and cap at 100, so
  * pages that only fire a single request silently truncate large datasets.
  */
+/**
+ * How many page requests are in flight at once.
+ *
+ * Five rather than all of them: a list running to thousands of rows would
+ * otherwise open thirty-odd sockets at once, and several of these run in
+ * parallel on a single screen already — Expenses fires six. Five per call
+ * keeps a loaded page well inside the 300/min read limit while still turning
+ * a queue into a handful of waves.
+ */
+const PAGE_CONCURRENCY = 5;
+
+/** The old safety stop, kept: never walk more than this many pages. */
+const PAGE_CAP = 200;
+
+/**
+ * Every row behind a paginated endpoint.
+ *
+ * Page one is fetched on its own, because its `last_page` is what says how
+ * many there are. The rest then go together.
+ *
+ * They used to go one at a time, each request waiting for the one before it to
+ * come back — so a company with three thousand expenses spent thirty
+ * round trips in series before anything rendered, and did it again after every
+ * approval. The page count was already known after the first response; the
+ * waiting was for nothing. This is the whole reason these screens stayed slow
+ * after the date windows and the indexes went in: the windows cut how many
+ * rows, and nothing had cut the queueing.
+ *
+ * Order is preserved — rows are placed by page number, not appended as they
+ * land — because these lists are sorted by the server and the screens trust it.
+ */
 export async function fetchAllPages<T = any>(
   url: string,
   params: Record<string, any> = {},
   perPage: number = 100,
 ): Promise<T[]> {
-  const out: T[] = [];
-  let page = 1;
-  for (let safety = 0; safety < 200; safety++) {
+  const fetchPage = async (page: number) => {
     const res = await api.get(url, { params: { ...params, per_page: perPage, page } });
     const body = res.data ?? {};
+    // An endpoint that answers with a bare array is not paginated: that is all
+    // of it, and there is no last_page to ask about.
     const rows: T[] = Array.isArray(body) ? body : (body.data ?? []);
-    out.push(...rows);
-    const lastPage = Number(body?.last_page ?? 1);
-    if (!Number.isFinite(lastPage) || page >= lastPage || rows.length === 0) break;
-    page += 1;
+    const lastPage = Array.isArray(body) ? 1 : Number(body?.last_page ?? 1);
+
+    return { rows, lastPage: Number.isFinite(lastPage) ? lastPage : 1 };
+  };
+
+  const first = await fetchPage(1);
+  if (first.lastPage <= 1 || first.rows.length === 0) {
+    return first.rows;
   }
+
+  const pages: T[][] = [first.rows];
+  // Mutable: a write landing mid-read can push last_page up, and the old
+  // sequential loop would have followed it. Workers re-read it from every
+  // response and extend the queue, so a row added while we read is not lost.
+  const queue: number[] = [];
+  let known = Math.min(first.lastPage, PAGE_CAP);
+  for (let p = 2; p <= known; p++) {
+    queue.push(p);
+  }
+
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < queue.length) {
+      const page = queue[cursor++];
+      const { rows, lastPage } = await fetchPage(page);
+      pages[page - 1] = rows;
+      const grown = Math.min(lastPage, PAGE_CAP);
+      for (let p = known + 1; p <= grown; p++) {
+        queue.push(p);
+      }
+      if (grown > known) {
+        known = grown;
+      }
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(PAGE_CONCURRENCY, queue.length) }, () => worker()),
+  );
+
+  // A page that came back empty leaves a hole; flatMap over a sparse array
+  // would skip it anyway, but being explicit costs nothing.
+  const out: T[] = [];
+  for (let i = 0; i < pages.length; i++) {
+    if (pages[i]) {
+      out.push(...pages[i]);
+    }
+  }
+
   return out;
 }
 

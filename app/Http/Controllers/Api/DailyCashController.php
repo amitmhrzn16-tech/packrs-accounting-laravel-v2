@@ -4,10 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\DailyCashPayment as DailyCash;
+use App\Models\Transaction;
 // approve action defined below
 
-use App\Models\Transaction;
 use App\Services\SlackNotifier;
+use App\Support\DayBoundary;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -33,7 +34,8 @@ class DailyCashController extends Controller
             ->with('staff', 'createdByUser');
 
         if (! empty($validated['date'])) {
-            $query->whereDate('date', $validated['date']);
+            $query->where('date', '>=', $validated['date'])
+                ->where('date', '<', DayBoundary::after($validated['date']));
         }
 
         if (! empty($validated['staff_id'])) {

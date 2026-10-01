@@ -5,6 +5,7 @@ import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
+import { pendingNetParams } from '@/lib/pendingNet';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
@@ -210,6 +211,11 @@ export default function DailyCashPage() {
       if (rangeMode && filters.end_date) params.end_date = filters.end_date;
       if (filters.staff_id !== 'all') params.staff_id = filters.staff_id;
       if (filters.status !== 'all') params.status = filters.status;
+
+      // Every filter except the dates, for the pending net below. Passing only
+      // { status } merged pending rows back in past the staff filter, so
+      // filtering to one rider still showed everybody else's unapproved cash.
+      const pendingParams = pendingNetParams(params);
       const [cashRows, staffRows, pendingAnyDate] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/daily-cash`, params),
         fetchAllPages<any>(`/companies/${companyId}/staff/options`),
@@ -220,7 +226,7 @@ export default function DailyCashPage() {
         // somebody still has to approve, and cash sitting unapproved from three
         // months ago is precisely what a date filter would bury.
         filters.status === 'all'
-          ? fetchAllPages<any>(`/companies/${companyId}/daily-cash`, { status: 'pending' })
+          ? fetchAllPages<any>(`/companies/${companyId}/daily-cash`, pendingParams)
               .catch(() => [] as any[])
           : Promise.resolve([] as any[]),
       ]);

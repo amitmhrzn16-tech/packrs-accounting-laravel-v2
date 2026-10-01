@@ -10,6 +10,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
+use App\Support\DayBoundary;
 use App\Support\ExpenseVoucherNumber;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -170,10 +171,10 @@ class ExpenseVoucherController extends Controller
             });
         }
         if (! empty($validated['from_date'])) {
-            $query->whereDate('date', '>=', $validated['from_date']);
+            $query->where('date', '>=', $validated['from_date']);
         }
         if (! empty($validated['to_date'])) {
-            $query->whereDate('date', '<=', $validated['to_date']);
+            $query->where('date', '<', DayBoundary::after($validated['to_date']));
         }
 
         return response()->json(

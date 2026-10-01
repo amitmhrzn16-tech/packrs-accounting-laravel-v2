@@ -262,6 +262,7 @@ export default function SalaryPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkApproving, setBulkApproving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
 
@@ -477,6 +478,54 @@ export default function SalaryPage() {
   const unpaidStaffCount = Math.max(0, staffList.length - paidStaffCount);
 
   /**
+   * Every entry belonging to the filtered month, whoever it is for.
+   *
+   * Deliberately not `salaries`: that list narrows to one person when the staff
+   * filter is set, and "who already has an entry this month" is then wrong for
+   * everybody else — it offered to raise forty entries the server would refuse
+   * one at a time. `salaryHistory` is fetched unfiltered for the charts, so it
+   * is the honest answer to the question.
+   */
+  const monthEntries = useMemo(() => {
+    const source = salaryHistory.length ? salaryHistory : salaries;
+    return source.filter((s) => String(s.month) === filters.month);
+  }, [salaryHistory, salaries, filters.month]);
+
+  /**
+   * Whoever is in view. Both bulk actions act on this and not on the whole
+   * payroll: a screen narrowed to one rider must not have a button that pays
+   * forty, least of all the one that moves the money.
+   */
+  const scopedStaff = useMemo(
+    () =>
+      filters.staff_id === 'all'
+        ? staffList
+        : staffList.filter((s) => String(s.id) === filters.staff_id),
+    [staffList, filters.staff_id]
+  );
+
+  /** Staff in view with no entry at all for the filtered month. */
+  const pendingStaff = useMemo(() => {
+    // Coverage is read from the whole month, not from the scope: cancelled
+    // entries count as covered because the server's overlap check counts them
+    // too, and an entry belonging to somebody filtered out still exists.
+    const covered = new Set(monthEntries.map((s) => String(s.staff_id)));
+    return scopedStaff.filter((s) => !covered.has(String(s.id)));
+  }, [monthEntries, scopedStaff]);
+
+  /** Entries in view, raised for the month and not yet paid — what Pay All pays. */
+  const payableEntries = useMemo(() => {
+    const inScope = new Set(scopedStaff.map((s) => String(s.id)));
+    return monthEntries.filter(
+      (s) => s.status === 'pending' && (filters.staff_id === 'all' || inScope.has(String(s.staff_id)))
+    );
+  }, [monthEntries, scopedStaff, filters.staff_id]);
+  const payableTotal = useMemo(
+    () => payableEntries.reduce((sum, s) => sum + netAmount(s), 0),
+    [payableEntries]
+  );
+
+  /**
    * Net payroll per month, oldest to newest, last 12 months.
    *
    * Only `paid` rows count: pending and rejected ones aren't money that left
@@ -678,21 +727,27 @@ export default function SalaryPage() {
     }
   }
 
-  async function handleBulkPay() {
-    const existing = new Set(salaries.map((s) => String(s.staff_id)));
-    const pending = staffList.filter((s) => !existing.has(String(s.id)));
-    if (pending.length === 0) {
+  /**
+   * Raise a pending entry for everybody who has none for the month.
+   *
+   * This drafts the payroll; it does not pay it. Paying is handleBulkApprove
+   * below, behind the approve grant, because raising a salary and releasing it
+   * are two different permissions and always were.
+   */
+  async function handleBulkGenerate() {
+    if (pendingStaff.length === 0) {
       toast.info('Every staff member already has a salary entry for this month.');
       return;
     }
-    if (!confirm(`Create salary entries (status: pending) for ${pending.length} staff member(s) for ${filters.month}?`)) {
+    if (!confirm(`Raise pending salary entries for ${pendingStaff.length} staff member(s) for ${filters.month}?`)) {
       return;
     }
     try {
       setBulkSaving(true);
       let ok = 0;
-      let skipped = 0;
-      for (const s of pending) {
+      const skipped: string[] = [];
+      const failed: string[] = [];
+      for (const s of pendingStaff) {
         try {
           await api.post(`/companies/${companyId}/salary-payments`, {
             staff_id: String(s.id),
@@ -707,17 +762,76 @@ export default function SalaryPage() {
           });
           ok += 1;
         } catch (err: any) {
-          // Already-paid duplicates aren't a hard failure for a bulk run.
-          if (err?.response?.data?.error_code === 'SALARY_PERIOD_OVERLAP') {
-            skipped += 1;
+          // Every failure is now accounted for. Previously only an overlap was
+          // counted and everything else — a leaver refused, a rate limit, a
+          // validation error — vanished, so the toast said "12/40 created" and
+          // nothing at all about the other 28.
+          const data = err?.response?.data;
+          if (data?.error_code === 'SALARY_PERIOD_OVERLAP') {
+            skipped.push(s.name);
+          } else {
+            failed.push(`${s.name}: ${data?.message ?? 'failed'}`);
           }
         }
       }
-      const skippedMsg = skipped > 0 ? ` (${skipped} skipped — already paid for that period)` : '';
-      toast.success(`${ok}/${pending.length} salary entries created${skippedMsg}.`);
+      if (ok > 0) {
+        toast.success(`${ok} salary ${ok === 1 ? 'entry' : 'entries'} raised as pending.`);
+      }
+      if (skipped.length > 0) {
+        toast.info(`${skipped.length} already had an entry for that period: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? '…' : ''}`);
+      }
+      if (failed.length > 0) {
+        toast.error(`${failed.length} could not be raised — ${failed.slice(0, 3).join('; ')}${failed.length > 3 ? '; …' : ''}`);
+      }
       await loadData();
     } finally {
       setBulkSaving(false);
+    }
+  }
+
+  /** Pay every pending entry for the month in one request. */
+  async function handleBulkApprove() {
+    if (payableEntries.length === 0) {
+      toast.info('No pending salary entries to pay for this month. Raise them first.');
+      return;
+    }
+    const n = payableEntries.length;
+    if (
+      !confirm(
+        `Pay all ${n} pending salary ${n === 1 ? 'entry' : 'entries'} for ${filters.month}` +
+          `${filters.staff_id === 'all' ? '' : ' (filtered to the selected staff member)'}?\n\n` +
+          `Net total: ${formatCurrency(payableTotal)}\n\nThis marks them paid and dated today.`
+      )
+    ) {
+      return;
+    }
+    try {
+      setBulkApproving(true);
+      // One request, not one POST per entry: sixty riders against a 60/min
+      // write limit leaves the month half-paid, which is the one state nobody
+      // chose. The server pays all of them or none.
+      const res = await api.post(`/companies/${companyId}/salary-payments/batch-approve`, {
+        ids: payableEntries.map((s) => String(s.id)),
+      });
+      const approved = res.data?.approved ?? 0;
+      const skipped = res.data?.skipped ?? 0;
+      if (approved > 0) {
+        toast.success(
+          `${approved} salary ${approved === 1 ? 'payment' : 'payments'} paid` +
+            (res.data?.net_total != null ? ` — ${formatCurrency(Number(res.data.net_total))}` : '')
+        );
+      } else {
+        toast.info(res.data?.message ?? 'Nothing was pending to pay.');
+      }
+      if (skipped > 0 && approved > 0) {
+        toast.info(`${skipped} skipped — already paid or cancelled.`);
+      }
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Payment failed — nothing was changed');
+      await loadData();
+    } finally {
+      setBulkApproving(false);
     }
   }
 
@@ -736,10 +850,26 @@ export default function SalaryPage() {
           <p className="text-sm text-muted-foreground">Track monthly staff compensation</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={handleBulkPay} disabled={bulkSaving || staffList.length === 0}>
-            <Zap className="mr-2 h-4 w-4" />
-            {bulkSaving ? 'Creating...' : 'Bulk Pay All'}
-          </Button>
+          {/* Named for what it does. It was "Bulk Pay All" and it paid nobody —
+              it raised pending entries somebody then had to approve one at a
+              time, which is a bad thing to be unsure about on a payroll screen. */}
+          {canAdd && (
+            <Button variant="outline" onClick={handleBulkGenerate} disabled={bulkSaving || pendingStaff.length === 0}>
+              <Zap className="mr-2 h-4 w-4" />
+              {bulkSaving ? 'Raising...' : `Generate Payroll${pendingStaff.length > 0 ? ` (${pendingStaff.length})` : ''}`}
+            </Button>
+          )}
+          {canApprove && (
+            <Button
+              variant="outline"
+              onClick={handleBulkApprove}
+              disabled={bulkApproving || payableEntries.length === 0}
+              className="border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+            >
+              <Banknote className="mr-2 h-4 w-4" />
+              {bulkApproving ? 'Paying...' : `Pay All${payableEntries.length > 0 ? ` (${payableEntries.length})` : ''}`}
+            </Button>
+          )}
           {canAdd && (
             <Button onClick={openCreate}>
               <Plus className="mr-2 h-4 w-4" /> Pay Salary
@@ -914,8 +1044,7 @@ export default function SalaryPage() {
       </Card>
 
       {(() => {
-        const paidIds = new Set(salaries.map((s) => String(s.staff_id)));
-        const pending = staffList.filter((s) => !paidIds.has(String(s.id)));
+        const pending = pendingStaff;
         if (pending.length === 0) return null;
         return (
           <Card className="border-amber-300 bg-amber-50/40">

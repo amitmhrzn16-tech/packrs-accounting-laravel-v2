@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Transaction;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
+use App\Support\DayBoundary;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -71,11 +72,20 @@ class TransactionController extends Controller
 
         // Filter by date range
         if (! empty($validated['start_date'])) {
-            $query->whereDate('date', '>=', $validated['start_date']);
+            /*
+             * where(), not whereDate(). `date` is a plain DATE column, so the
+             * two are identical in meaning — but whereDate() compiles to
+             * date(`date`) >= ?, and wrapping the column in a function means
+             * MySQL cannot use the (company_id, date) index for the range and
+             * scans instead. That is why these screens stayed slow after the
+             * indexes went in: the index was there and the query could not
+             * reach it.
+             */
+            $query->where('date', '>=', $validated['start_date']);
         }
 
         if (! empty($validated['end_date'])) {
-            $query->whereDate('date', '<=', $validated['end_date']);
+            $query->where('date', '<', DayBoundary::after($validated['end_date']));
         }
 
         // Search in particulars and reference_no
