@@ -158,6 +158,15 @@ function StatusBadge({ status }: { status?: string }) {
   );
 }
 
+/** How far back these screens open on. Widen with the date filter. */
+const DEFAULT_WINDOW_DAYS = 90;
+
+function daysAgo(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return d.toISOString().split('T')[0];
+}
+
 export default function CodCashoutPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { labelFor: pmLabel } = usePaymentMethods(companyId);
@@ -224,7 +233,19 @@ export default function CodCashoutPage() {
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [vendorFilter, setVendorFilter] = useState<string>('all');
   const [staffFilter, setStaffFilter] = useState<string>('all');
-  const [startDate, setStartDate] = useState<string>('');
+  /*
+   * Opens on a window instead of the whole history.
+   *
+   * With no dates set, the page asked for every cashout this company has ever
+   * made, a hundred rows per request, one request after another — and did it
+   * again after every approval. On a few thousand settlements that is most of a
+   * minute of sequential round trips before anything appears.
+   *
+   * Nothing is lost by it: anything still awaiting approval is fetched
+   * separately with no date bound (see loadData), so a cashout left pending
+   * since last year still shows up on the screen whose job is to approve it.
+   */
+  const [startDate, setStartDate] = useState<string>(daysAgo(DEFAULT_WINDOW_DAYS));
   const [endDate, setEndDate] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
@@ -347,7 +368,7 @@ export default function CodCashoutPage() {
       if (paymentMethodFilter !== 'all') params.payment_method = paymentMethodFilter;
 
       // Vendor list still loads unfiltered for the form dropdown + filter dropdown.
-      const [allVendors, allStaff, allCashouts] = await Promise.all([
+      const [allVendors, allStaff, allCashouts, pendingAnyDate] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/vendors`).catch(() => [] as any[]),
         // Riders are the courier's. A vendor portal has the module switched
         // off, so asking for them is a guaranteed 404 in their console every
@@ -363,8 +384,23 @@ export default function CodCashoutPage() {
         // session, the server being down — arrived looking identical to "no
         // cashouts match", and a date range was the likeliest thing to blame.
         fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, params),
+        // Everything still awaiting approval, whatever its date. This is what
+        // makes the window above safe: narrowing the view must never be able to
+        // hide something somebody still has to act on, and a settlement left
+        // pending since last year is exactly that. Cheap — pending is a small
+        // slice — and skipped when the filters already ask for one status.
+        statusFilter === 'all'
+          ? fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, { status: 'pending' })
+              .catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
       ]);
-      setCashouts(allCashouts);
+
+      // Merge on id so a pending row inside the window is not listed twice.
+      const seen = new Set(allCashouts.map((c: any) => String(c.id)));
+      setCashouts([
+        ...allCashouts,
+        ...pendingAnyDate.filter((c: any) => !seen.has(String(c.id))),
+      ]);
       setVendors(
         allVendors.map((v: any) => ({ id: String(v.id), name: v.name })),
       );
