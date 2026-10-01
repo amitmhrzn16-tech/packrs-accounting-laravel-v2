@@ -56,6 +56,7 @@ class DmsSyncConfig extends Model
         'dms_login_path',
         'dms_fetch_path',
         'dms_packages_path',
+        'dms_cod_report_path',
         'dms_vendors_path',
         'dms_username',
         'dms_password',

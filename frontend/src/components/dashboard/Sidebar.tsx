@@ -199,7 +199,19 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
             { to: `/dashboard/companies/${companyId}/ledger`, label: 'Ledger', icon: BookOpen, feature: 'general_ledger' },
           ],
         },
-        { kind: 'link', to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
+        {
+          kind: 'group',
+          key: 'dms',
+          label: 'DMS',
+          icon: Database,
+          // The group shows when any child's feature is on, which for these two
+          // is the same module — so it behaves exactly as the single DMS Sync
+          // link did before the COD report joined it.
+          children: [
+            { to: `/dashboard/companies/${companyId}/dms-sync`, label: 'DMS Sync', icon: Database, feature: 'dms_sync' },
+            { to: `/dashboard/companies/${companyId}/dms-cod-report`, label: 'COD Report', icon: Truck, feature: 'dms_sync' },
+          ],
+        },
         { kind: 'link', to: `/dashboard/companies/${companyId}/ncm`, label: 'NCM', icon: Truck, feature: 'ncm' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/integrations`, label: 'Integrations', icon: Plug, feature: 'integrations' },
         {

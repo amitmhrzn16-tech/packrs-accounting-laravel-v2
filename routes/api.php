@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\DailyCashPenaltyController;
 use App\Http\Controllers\Api\DailyCollectionController;
 use App\Http\Controllers\Api\DashboardSnapshotController;
 use App\Http\Controllers\Api\DeletedEntriesController;
+use App\Http\Controllers\Api\DmsCodReportController;
 use App\Http\Controllers\Api\DmsSyncController;
 use App\Http\Controllers\Api\DmsVendorController;
 use App\Http\Controllers\Api\EntryLogController;
@@ -46,8 +47,8 @@ use App\Http\Controllers\Api\IntercompanyController;
 use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\JournalEntryController;
-use App\Http\Controllers\Api\LedgerRebuildController;
 use App\Http\Controllers\Api\LeaveRequestController;
+use App\Http\Controllers\Api\LedgerRebuildController;
 use App\Http\Controllers\Api\LiabilityController;
 use App\Http\Controllers\Api\LiveLocationController;
 use App\Http\Controllers\Api\LogisticsReportController;
@@ -396,6 +397,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/dms-sync/cod-position', [DmsVendorController::class, 'codPosition'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/packages', [DmsVendorController::class, 'packages'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/packages/{packageNumber}', [DmsVendorController::class, 'package'])->middleware('feature:dms_sync,view');
+                // Export before the generic read routes so it is never read
+                // as something else, the lesson from /codExport.
+                Route::get('/dms-sync/cod-report/export', [DmsCodReportController::class, 'export'])->middleware('feature:dms_sync,view');
+                Route::get('/dms-sync/cod-report', [DmsCodReportController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/vendors', [DmsVendorController::class, 'vendors'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/vendors/{vendorAccountId}/statement', [DmsVendorController::class, 'statement'])->middleware('feature:dms_sync,view');
                 // Nepal Can Move vendor API — read-only pull + COD reconciliation.
@@ -467,6 +472,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/test-connection', [DmsVendorController::class, 'testConnection'])->middleware('feature:dms_sync,edit');
+                Route::post('/dms-sync/cod-report/refresh', [DmsCodReportController::class, 'refresh'])->middleware('feature:dms_sync,edit');
+                // Reads the panel's header row and stores nothing: how the
+                // column mapping gets checked against the real page.
+                Route::post('/dms-sync/cod-report/probe', [DmsCodReportController::class, 'probe'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/vendors/discover', [DmsVendorController::class, 'discoverVendors'])->middleware('feature:dms_sync,edit');
                 Route::put('/dms-sync/vendors/{vendorAccountId}', [DmsVendorController::class, 'updateVendor'])->middleware('feature:dms_sync,edit');
                 Route::put('/ncm/config', [NcmController::class, 'updateConfig'])->middleware('feature:ncm,edit');
