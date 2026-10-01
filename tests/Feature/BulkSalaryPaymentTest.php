@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Company;
 use App\Models\CompanyModule;
 use App\Models\CompanyUser;
+use App\Models\CompanyUserModule;
 use App\Models\Currency;
 use App\Models\PaymentMethod;
 use App\Models\SalaryPayment;
@@ -260,8 +261,19 @@ class BulkSalaryPaymentTest extends TestCase
             'company_id' => $this->company->id,
             'user_id' => $clerk->id,
             'role' => 'staff',
-            'feature_grants' => ['salary' => ['view', 'add']],
         ]);
+        // One row per granted action, in its own table. Passing these as a
+        // 'feature_grants' column granted nothing at all, which would have let
+        // this test pass on a user holding no rights whatever — proving only
+        // that a stranger cannot bulk pay, not that add is not approve.
+        foreach (['view', 'add'] as $action) {
+            CompanyUserModule::create([
+                'company_id' => $this->company->id,
+                'user_id' => $clerk->id,
+                'module_key' => 'salary',
+                'action' => $action,
+            ]);
+        }
         $a = $this->entry($this->one);
 
         $this->actingAs($clerk)

@@ -151,6 +151,40 @@ class ScrapingDmsClient implements DmsVendorClient
         'status' => 'status',
     ];
 
+    /**
+     * The COD report's columns, matched on header text only.
+     *
+     * Several spellings per field because the panel is inconsistent about them
+     * across reports — Package Number here, Package ID there — and a hint that
+     * does not match simply does not fire. Deliberately no positional fallback
+     * to go with these: see fetchCodReport.
+     */
+    private const COD_REPORT_HINTS = [
+        'package number' => 'package_no',
+        'package id' => 'package_no',
+        'package no' => 'package_no',
+        'tracking' => 'package_no',
+        'vendor' => 'vendor',
+        'merchant' => 'vendor',
+        'shop' => 'vendor',
+        'branch' => 'branch',
+        'customer' => 'customer',
+        'cod amount' => 'cod_amount',
+        'cod' => 'cod_amount',
+        'collected' => 'cod_amount',
+        'delivery charge' => 'charge',
+        'charge' => 'charge',
+        'commission' => 'charge',
+        'net amount' => 'net_amount',
+        'payable' => 'net_amount',
+        'net' => 'net_amount',
+        'delivery date' => 'date',
+        'date' => 'date',
+        'status' => 'status',
+    ];
+
+    private const DEFAULT_COD_REPORT_PATH = '/dmsadmin/reports/cod-report';
+
     /** Fallback positions, used when a header can't be matched. */
     private const COLUMN_FALLBACK = [
         'branch' => 2, 'package_no' => 3, 'vendor' => 4, 'customer' => 5,
@@ -1557,5 +1591,336 @@ class ScrapingDmsClient implements DmsVendorClient
         $p = trim((string) $configured);
 
         return '/'.ltrim($p !== '' ? $p : $default, '/');
+    }
+
+    // ── COD report ──────────────────────────────────────────────────────────
+
+    /**
+     * The panel's COD report, every page of it.
+     *
+     *   GET {base}/dmsadmin/reports/cod-report
+     *         ?from_date=&to_date=&vendor=&limit=&page=
+     *
+     * Columns are resolved from the header row and there is no positional
+     * fallback, unlike the packages parser above. That difference is deliberate:
+     * those positions were read off the live page, and these have not been. A
+     * guess at this report's layout is how 83 of a shop's parcels once came back
+     * with their vendor reading `dhapakhel` — the position belonged to a column
+     * the header never claimed. So a report whose headers this does not
+     * recognise fails loudly, listing what it saw, rather than returning rows
+     * built from the wrong cells.
+     *
+     * Each row also keeps the whole header-to-cell map, so a column the hints
+     * miss is still fetched rather than lost, and anybody can see what the
+     * report actually said.
+     *
+     * @return array{rows: DmsCodReportRow[], headers: array<int, string>, pages: int, rowsSeen: int}
+     */
+    public function fetchCodReport(
+        DmsSyncConfig $config,
+        string $fromDate,
+        string $toDate,
+        ?string $vendorRef = null,
+    ): array {
+        $base = rtrim((string) $config->dms_base_url, '/');
+        $client = $this->login($config, $base);
+        $path = $base.$this->path($config->dms_cod_report_path ?? null, self::DEFAULT_COD_REPORT_PATH);
+
+        $query = [
+            'from_date' => $fromDate,
+            'to_date' => $toDate,
+            // The panel's own report form submits this; without it some views
+            // answer with an unfiltered page, which would silently widen the
+            // range somebody asked for.
+            'action' => 'search',
+        ];
+        if ($vendorRef !== null && $vendorRef !== '') {
+            $query['vendor'] = $vendorRef;
+        }
+
+        $rows = [];
+        $headers = [];
+        $rowsSeen = 0;
+        $page = 1;
+
+        for (; $page <= self::MAX_PAGES; $page++) {
+            $res = $client->get($path, $query + ['page' => $page, 'limit' => self::PAGE_SIZE]);
+
+            if (! $res->successful()) {
+                throw new RuntimeException(
+                    "DMS COD report request failed: HTTP {$res->status()} from {$path}. "
+                        .'Check the COD report path on the connection.'
+                );
+            }
+
+            $html = $res->body();
+
+            // Being handed the login form back means the session did not take.
+            // Reported as such rather than as an empty report, which is the
+            // same mistake the packages sync made for months.
+            if (str_contains($html, 'name="password"') && ! str_contains($html, '<table')) {
+                throw new RuntimeException('DMS session was rejected — check the credentials.');
+            }
+
+            $parsed = $this->parseCodReport($html);
+
+            if ($parsed === null) {
+                throw new RuntimeException(
+                    'Could not find the COD report table in the DMS response — the page layout may '
+                        .'have changed, or this login may not be allowed to open that report.'
+                );
+            }
+
+            $headers = $parsed['headers'] !== [] ? $parsed['headers'] : $headers;
+            $rowsSeen += $parsed['rowCount'];
+
+            /*
+             | Rows read and not understood are not a quiet day.
+             |
+             | Every way this parse can fail otherwise ends in zero rows and no
+             | exception, which reads as "no COD in this range" and is a
+             | different fact entirely. Saying which columns were found is what
+             | makes the next step obvious instead of a guess.
+             */
+            if ($parsed['rowCount'] > 0 && $parsed['rows'] === []) {
+                $seen = array_values(array_filter($parsed['headers']));
+
+                throw new RuntimeException(
+                    'Read '.$parsed['rowCount'].' row(s) from the COD report but could not read a '
+                        .'package out of any of them. The columns found were: '
+                        .($seen === [] ? '(the table has no header row)' : implode(' | ', $seen))
+                        .'. The report\'s layout has probably changed.'
+                );
+            }
+
+            foreach ($parsed['rows'] as $row) {
+                $rows[] = $row;
+            }
+
+            // Last page: the panel returned fewer rows than it was asked for.
+            if ($parsed['rowCount'] < self::PAGE_SIZE) {
+                break;
+            }
+        }
+
+        return [
+            'rows' => $rows,
+            'headers' => $headers,
+            'pages' => min($page, self::MAX_PAGES),
+            'rowsSeen' => $rowsSeen,
+        ];
+    }
+
+    /**
+     * What the COD report's header row says, without reading any data.
+     *
+     * The point of this is to not guess twice. The column mapping below was
+     * written without ever seeing this page; this returns the headers the panel
+     * actually serves, so the mapping is corrected against the real thing.
+     *
+     * @return array{headers: array<int, string>, mapped: array<string, int>, unmapped: list<string>, rowCount: int, sample: array<string, string>}
+     */
+    public function probeCodReport(
+        DmsSyncConfig $config,
+        string $fromDate,
+        string $toDate,
+        ?string $vendorRef = null,
+    ): array {
+        $base = rtrim((string) $config->dms_base_url, '/');
+        $client = $this->login($config, $base);
+        $path = $base.$this->path($config->dms_cod_report_path ?? null, self::DEFAULT_COD_REPORT_PATH);
+
+        $query = ['from_date' => $fromDate, 'to_date' => $toDate, 'action' => 'search', 'page' => 1, 'limit' => 5];
+        if ($vendorRef !== null && $vendorRef !== '') {
+            $query['vendor'] = $vendorRef;
+        }
+
+        $res = $client->get($path, $query);
+
+        if (! $res->successful()) {
+            throw new RuntimeException("DMS COD report request failed: HTTP {$res->status()} from {$path}.");
+        }
+
+        $parsed = $this->parseCodReport($res->body());
+
+        if ($parsed === null) {
+            throw new RuntimeException(
+                'Could not find a COD report table at '.$path.'. Either the path is wrong or this '
+                    .'login cannot open that report.'
+            );
+        }
+
+        $headers = array_values(array_filter($parsed['headers']));
+        $mapped = $parsed['cols'];
+        $mappedPositions = array_values($mapped);
+
+        return [
+            'headers' => $parsed['headers'],
+            'mapped' => $mapped,
+            // The columns the report has and this mapping ignores. Each one is
+            // either worth a hint or genuinely not wanted, and that is a
+            // judgement to make from the real list rather than in advance.
+            'unmapped' => array_values(array_filter(
+                $parsed['headers'],
+                fn ($text, $i) => $text !== '' && ! in_array($i, $mappedPositions, true),
+                ARRAY_FILTER_USE_BOTH,
+            )),
+            'rowCount' => $parsed['rowCount'],
+            'sample' => $parsed['rows'][0]->raw ?? [],
+        ];
+    }
+
+    /**
+     * @return array{rows: DmsCodReportRow[], rowCount: int, headers: array<int, string>, cols: array<string, int>}|null
+     */
+    private function parseCodReport(string $html): ?array
+    {
+        $prev = libxml_use_internal_errors(true);
+        $doc = new \DOMDocument;
+        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+
+        if (! $loaded) {
+            return null;
+        }
+
+        $xpath = new \DOMXPath($doc);
+        $table = $this->bestTableFor($xpath, array_keys(self::COD_REPORT_HINTS));
+
+        if (! $table instanceof \DOMElement) {
+            return null;
+        }
+
+        $headers = $this->headerTexts($xpath, $table);
+        $cols = [];
+
+        foreach (self::COD_REPORT_HINTS as $needle => $field) {
+            if (isset($cols[$field])) {
+                continue;
+            }
+            foreach ($headers as $i => $text) {
+                if ($text !== '' && str_contains($text, $needle)) {
+                    $cols[$field] = $i;
+                    break;
+                }
+            }
+        }
+
+        $rows = [];
+        $rowCount = 0;
+
+        foreach ($xpath->query('./tbody/tr[td] | ./tr[td]', $table) as $tr) {
+            $cells = [];
+            foreach ($xpath->query('./td', $tr) as $td) {
+                $cells[] = trim(preg_replace('/\s+/u', ' ', $td->textContent));
+            }
+
+            // A "no records found" placeholder is one wide cell, not a row.
+            if (count($cells) < 3) {
+                continue;
+            }
+            $rowCount++;
+
+            if ($row = $this->toCodReportRow($cells, $cols, $headers)) {
+                $rows[] = $row;
+            }
+        }
+
+        return ['rows' => $rows, 'rowCount' => $rowCount, 'headers' => $headers, 'cols' => $cols];
+    }
+
+    /**
+     * @param  array<int, string>  $cells
+     * @param  array<string, int>  $cols
+     * @param  array<int, string>  $headers
+     */
+    private function toCodReportRow(array $cells, array $cols, array $headers): ?DmsCodReportRow
+    {
+        $cell = fn (string $field) => $cells[$cols[$field] ?? -1] ?? '';
+
+        $packageNo = $this->clean($cell('package_no'));
+
+        // Without a package number the line cannot be upserted, traced, or
+        // reconciled against a parcel, so it is not a line.
+        if ($packageNo === null) {
+            return null;
+        }
+
+        $raw = [];
+        foreach ($cells as $i => $value) {
+            $key = $headers[$i] ?? ('column '.($i + 1));
+            $raw[$key] = $value;
+        }
+
+        return new DmsCodReportRow(
+            packageNo: $packageNo,
+            vendorName: $this->clean($cell('vendor')),
+            date: $this->date($cell('date')),
+            status: $this->clean($cell('status')),
+            codAmount: $this->money($cell('cod_amount')),
+            charge: $this->money($cell('charge')),
+            netAmount: $this->money($cell('net_amount')),
+            customer: $this->clean($cell('customer')),
+            branch: $this->clean($cell('branch')),
+            raw: $raw,
+        );
+    }
+
+    /**
+     * A money cell, or null when the report does not state one.
+     *
+     * Null rather than 0.0 for a blank: a line with no COD figure and a line
+     * whose COD is genuinely nil are different facts, and summing the first as
+     * the second understates nothing visibly while being wrong.
+     */
+    private function money(string $value): ?float
+    {
+        $clean = preg_replace('/[^0-9.\-]/', '', $value);
+
+        if ($clean === '' || $clean === null || ! is_numeric($clean)) {
+            return null;
+        }
+
+        return round((float) $clean, 2);
+    }
+
+    /**
+     * The table whose headers carry the most of the given column names.
+     *
+     * An admin page is full of tables — filters, summaries, layout — and taking
+     * the first one yields a parse that finds no rows and reports an empty
+     * report. Chosen on evidence, as deliveriesTable already does for its own
+     * report; the difference here is that no table matching anything at all
+     * returns null rather than falling back to the first, because a wrong table
+     * for this report would be read as COD figures.
+     *
+     * @param  list<string>  $needles
+     */
+    private function bestTableFor(\DOMXPath $xpath, array $needles): ?\DOMElement
+    {
+        $best = null;
+        $bestScore = 0;
+
+        foreach ($xpath->query('//table') as $table) {
+            if (! $table instanceof \DOMElement) {
+                continue;
+            }
+
+            $joined = implode(' ', $this->headerTexts($xpath, $table));
+            $score = 0;
+            foreach ($needles as $needle) {
+                if (str_contains($joined, $needle)) {
+                    $score++;
+                }
+            }
+
+            if ($score > $bestScore) {
+                $best = $table;
+                $bestScore = $score;
+            }
+        }
+
+        return $bestScore > 0 ? $best : null;
     }
 }
