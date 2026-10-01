@@ -98,8 +98,8 @@ class DailyCashPenaltyService
         }
 
         $submitted = DailyCollection::where('company_id', $company->id)
-            ->whereDate('date', '>=', $monthStart->toDateString())
-            ->whereDate('date', '<=', $windowEnd->toDateString())
+            ->whereDateFrom('date', $monthStart->toDateString())
+            ->whereDateUpTo('date', $windowEnd->toDateString())
             ->whereIn('status', ['pending', 'approved'])
             ->get(['staff_id', 'date'])
             ->groupBy('staff_id')
@@ -109,8 +109,8 @@ class DailyCashPenaltyService
 
         $leaves = LeaveRequest::where('company_id', $company->id)
             ->where('status', 'approved')
-            ->whereDate('end_date', '>=', $monthStart->toDateString())
-            ->whereDate('start_date', '<=', $windowEnd->toDateString())
+            ->whereDateFrom('end_date', $monthStart->toDateString())
+            ->whereDateUpTo('start_date', $windowEnd->toDateString())
             ->get(['staff_id', 'start_date', 'end_date'])
             ->groupBy('staff_id');
 

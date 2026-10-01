@@ -43,8 +43,8 @@ class LogisticsReportController extends Controller
 
         $cashoutBase = fn () => CodCashout::where('company_id', $companyId)
             ->whereNotIn('status', ['cancelled', 'rejected'])
-            ->when($start, fn ($q) => $q->whereDate('date', '>=', $start))
-            ->when($end, fn ($q) => $q->whereDate('date', '<=', $end));
+            ->when($start, fn ($q) => $q->whereDateFrom('date', $start))
+            ->when($end, fn ($q) => $q->whereDateUpTo('date', $end));
 
         // Per-vendor settlement summary.
         $byVendor = $cashoutBase()
@@ -80,8 +80,8 @@ class LogisticsReportController extends Controller
             ->where('daily_cash_payments.company_id', $companyId)
             ->where('daily_cash_payments.category', 'rider_collection')
             ->where('daily_cash_payments.status', 'approved')
-            ->when($start, fn ($q) => $q->whereDate('daily_cash_payments.date', '>=', $start))
-            ->when($end, fn ($q) => $q->whereDate('daily_cash_payments.date', '<=', $end))
+            ->when($start, fn ($q) => $q->whereDateFrom('daily_cash_payments.date', $start))
+            ->when($end, fn ($q) => $q->whereDateUpTo('daily_cash_payments.date', $end))
             ->selectRaw('daily_cash_payments.staff_id, staff.name as staff_name,
                 COUNT(*) as collection_entries, COALESCE(SUM(daily_cash_payments.amount), 0) as collected')
             ->groupBy('daily_cash_payments.staff_id', 'staff.name')
@@ -89,8 +89,8 @@ class LogisticsReportController extends Controller
 
         $cashoutByStaff = CodCashout::where('cod_cashouts.company_id', $companyId)
             ->whereNotIn('cod_cashouts.status', ['cancelled', 'rejected'])
-            ->when($start, fn ($q) => $q->whereDate('cod_cashouts.date', '>=', $start))
-            ->when($end, fn ($q) => $q->whereDate('cod_cashouts.date', '<=', $end))
+            ->when($start, fn ($q) => $q->whereDateFrom('cod_cashouts.date', $start))
+            ->when($end, fn ($q) => $q->whereDateUpTo('cod_cashouts.date', $end))
             ->whereNotNull('cod_cashouts.staff_id')
             ->leftJoin('staff', 'staff.id', '=', 'cod_cashouts.staff_id')
             ->selectRaw('cod_cashouts.staff_id, staff.name as staff_name,
@@ -307,8 +307,8 @@ class LogisticsReportController extends Controller
         $rows = Transaction::where('transactions.company_id', $companyId)
             ->where('transactions.type', 'expense')
             ->whereNotNull('transactions.vehicle_id')
-            ->when($start, fn ($q) => $q->whereDate('transactions.date', '>=', $start))
-            ->when($end, fn ($q) => $q->whereDate('transactions.date', '<=', $end))
+            ->when($start, fn ($q) => $q->whereDateFrom('transactions.date', $start))
+            ->when($end, fn ($q) => $q->whereDateUpTo('transactions.date', $end))
             ->join('fixed_assets', 'fixed_assets.id', '=', 'transactions.vehicle_id')
             ->leftJoin('categories', 'categories.id', '=', 'transactions.category_id')
             ->selectRaw('transactions.vehicle_id, fixed_assets.name as vehicle_name, fixed_assets.code as vehicle_code,

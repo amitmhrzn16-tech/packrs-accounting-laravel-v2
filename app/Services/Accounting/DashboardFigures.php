@@ -223,8 +223,8 @@ class DashboardFigures
             // whereDate, not whereBetween: the column carries a time component
             // on some drivers, and a plain string comparison then excludes the
             // final day entirely.
-            ->whereDate('transactions.date', '>=', $from->toDateString())
-            ->whereDate('transactions.date', '<=', $to->toDateString())
+            ->whereDateFrom('transactions.date', $from->toDateString())
+            ->whereDateUpTo('transactions.date', $to->toDateString())
             ->leftJoin('categories', 'categories.id', '=', 'transactions.category_id')
             ->selectRaw("COALESCE(categories.name, 'Uncategorised') as label, SUM(transactions.amount) as amount")
             ->groupBy('label')
@@ -274,8 +274,8 @@ class DashboardFigures
             // whereDate for the same reason as the transactions queries: a
             // range compared as raw strings loses the last day when the column
             // carries a time.
-            ->whereDate('journal_entries.entry_date', '>=', $from->toDateString())
-            ->whereDate('journal_entries.entry_date', '<=', $to->toDateString());
+            ->whereDateFrom('journal_entries.entry_date', $from->toDateString())
+            ->whereDateUpTo('journal_entries.entry_date', $to->toDateString());
     }
 
     private function profitAndLossFromTransactions(string $companyId, CarbonImmutable $from, CarbonImmutable $to): array
@@ -283,8 +283,8 @@ class DashboardFigures
         $rows = Transaction::where('company_id', $companyId)
             // See expenseBreakdown: whereDate survives a column that stores a
             // time alongside the date.
-            ->whereDate('date', '>=', $from->toDateString())
-            ->whereDate('date', '<=', $to->toDateString())
+            ->whereDateFrom('date', $from->toDateString())
+            ->whereDateUpTo('date', $to->toDateString())
             ->selectRaw('type, SUM(amount) as total')
             ->groupBy('type')
             ->pluck('total', 'type');

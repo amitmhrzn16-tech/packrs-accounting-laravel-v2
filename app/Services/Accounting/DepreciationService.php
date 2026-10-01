@@ -103,7 +103,7 @@ class DepreciationService
 
         $schedules = DepreciationSchedule::where('asset_id', $asset->id)
             ->where('is_posted', false)
-            ->whereDate('scheduled_date', '<=', $asOf->toDateString())
+            ->whereDateUpTo('scheduled_date', $asOf->toDateString())
             ->orderBy('scheduled_date')
             ->get();
 

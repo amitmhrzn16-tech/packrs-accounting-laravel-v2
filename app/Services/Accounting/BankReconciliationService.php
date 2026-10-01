@@ -58,7 +58,7 @@ class BankReconciliationService
             ->where('je.is_posted', true)
             ->where('je.is_reversed', false)
             ->where('jl.account_id', $accountId)
-            ->whereDate('je.entry_date', '<=', $asOf->toDateString())
+            ->whereDateUpTo('je.entry_date', $asOf->toDateString())
             ->selectRaw('COALESCE(SUM(jl.debit_base), 0) as d, COALESCE(SUM(jl.credit_base), 0) as c')
             ->first();
 

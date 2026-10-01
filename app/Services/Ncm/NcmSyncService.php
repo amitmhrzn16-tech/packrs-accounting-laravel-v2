@@ -266,7 +266,7 @@ class NcmSyncService
             )), 2);
 
             $cashouts = CodCashout::where('company_id', $companyId)
-                ->whereDate('date', $date)
+                ->whereDateOn('date', $date)
                 ->where('status', '!=', 'cancelled')
                 ->get();
 
@@ -333,8 +333,8 @@ class NcmSyncService
     public function summary(string $companyId, ?string $from = null, ?string $to = null): array
     {
         $scoped = fn () => NcmOrder::where('company_id', $companyId)
-            ->when($from, fn ($q) => $q->whereDate('order_date', '>=', $from))
-            ->when($to, fn ($q) => $q->whereDate('order_date', '<=', $to));
+            ->when($from, fn ($q) => $q->whereDateFrom('order_date', $from))
+            ->when($to, fn ($q) => $q->whereDateUpTo('order_date', $to));
 
         $byBucket = $scoped()
             ->selectRaw('payment_bucket, COUNT(*) as orders, SUM(cod_amount) as cod, SUM(payable_amount) as payable')
@@ -682,7 +682,7 @@ class NcmSyncService
             )), 2);
 
             $cashouts = CodCashout::where('company_id', $companyId)
-                ->whereDate('date', $date)
+                ->whereDateOn('date', $date)
                 ->where('status', '!=', 'cancelled')
                 ->get();
 

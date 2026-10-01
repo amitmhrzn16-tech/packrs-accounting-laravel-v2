@@ -35,7 +35,7 @@ class LiveLocationController extends Controller
 
         $rows = Attendance::with(['staff:id,name,position,phone'])
             ->where('company_id', $companyId)
-            ->whereDate('date', $today)
+            ->whereDateOn('date', $today)
             ->whereNotNull('last_lat')
             ->whereNotNull('last_lng')
             ->get();
@@ -89,7 +89,7 @@ class LiveLocationController extends Controller
         $att = Attendance::with(['staff:id,name,position,phone'])
             ->where('company_id', $companyId)
             ->where('staff_id', $staffId)
-            ->whereDate('date', $today)
+            ->whereDateOn('date', $today)
             ->first();
 
         if (! $att) {

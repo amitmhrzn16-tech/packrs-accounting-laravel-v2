@@ -22,8 +22,8 @@ class FiscalPeriodService
 
         $period = FiscalPeriod::withoutGlobalScope('company')
             ->where('company_id', $company->id)
-            ->whereDate('start_date', '<=', $dateStr)
-            ->whereDate('end_date', '>=', $dateStr)
+            ->whereDateUpTo('start_date', $dateStr)
+            ->whereDateFrom('end_date', $dateStr)
             ->with('fiscalYear')
             ->first();
 
@@ -63,7 +63,7 @@ class FiscalPeriodService
 
         $existing = FiscalYear::withoutGlobalScope('company')
             ->where('company_id', $company->id)
-            ->whereDate('start_date', $yearStart->toDateString())
+            ->whereDateOn('start_date', $yearStart->toDateString())
             ->first();
 
         if ($existing) {

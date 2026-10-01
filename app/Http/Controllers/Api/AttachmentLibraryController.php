@@ -68,8 +68,8 @@ class AttachmentLibraryController extends Controller
         ]);
 
         $attachments = Attachment::where('company_id', $companyId)
-            ->when(! empty($validated['start_date']), fn ($q) => $q->whereDate('created_at', '>=', $validated['start_date']))
-            ->when(! empty($validated['end_date']), fn ($q) => $q->whereDate('created_at', '<=', $validated['end_date']))
+            ->when(! empty($validated['start_date']), fn ($q) => $q->whereDateFrom('created_at', $validated['start_date']))
+            ->when(! empty($validated['end_date']), fn ($q) => $q->whereDateUpTo('created_at', $validated['end_date']))
             ->orderByDesc('created_at')
             ->get();
 

@@ -21,8 +21,8 @@ class LedgerReportService
             ->where('je.is_posted', true)
             ->where('je.is_reversed', false)
             ->where('jl.account_id', $account->id)
-            ->whereDate('je.entry_date', '>=', $from->toDateString())
-            ->whereDate('je.entry_date', '<=', $to->toDateString())
+            ->whereDateFrom('je.entry_date', $from->toDateString())
+            ->whereDateUpTo('je.entry_date', $to->toDateString())
             ->orderBy('je.entry_date')
             ->orderBy('je.id')
             ->orderBy('jl.line_no')
@@ -72,7 +72,7 @@ class LedgerReportService
             ->where('je.is_posted', true)
             ->where('je.is_reversed', false)
             ->where('jl.account_id', $account->id)
-            ->whereDate('je.entry_date', '<', $from->toDateString())
+            ->whereDateBefore('je.entry_date', $from->toDateString())
             ->selectRaw('COALESCE(SUM(jl.debit_base), 0) as d, COALESCE(SUM(jl.credit_base), 0) as c')
             ->first();
 

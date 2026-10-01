@@ -69,11 +69,11 @@ class DeletedEntriesController extends Controller
         }
 
         if (! empty($validated['start_date'])) {
-            $query->whereDate('created_at', '>=', $validated['start_date']);
+            $query->whereDateFrom('created_at', $validated['start_date']);
         }
 
         if (! empty($validated['end_date'])) {
-            $query->whereDate('created_at', '<=', $validated['end_date']);
+            $query->whereDateUpTo('created_at', $validated['end_date']);
         }
 
         if (! empty($validated['search'])) {

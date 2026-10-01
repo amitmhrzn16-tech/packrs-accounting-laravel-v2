@@ -7,7 +7,6 @@ use App\Models\DailyCashPayment;
 use App\Models\DailyCollection;
 use App\Models\PaymentMethod;
 use App\Models\Transaction;
-use App\Support\DayBoundary;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -92,10 +91,10 @@ class DailyCollectionController extends Controller
             $query->where('staff_id', $validated['staff_id']);
         }
         if (! empty($validated['start_date'])) {
-            $query->where('date', '>=', $validated['start_date']);
+            $query->whereDateFrom('date', $validated['start_date']);
         }
         if (! empty($validated['end_date'])) {
-            $query->where('date', '<', DayBoundary::after($validated['end_date']));
+            $query->whereDateUpTo('date', $validated['end_date']);
         }
 
         $rows = $query->orderBy('date', 'desc')

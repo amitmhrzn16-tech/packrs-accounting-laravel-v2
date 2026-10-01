@@ -29,8 +29,23 @@ final class DayBoundary
      * The midnight after $day, as a Y-m-d string, for use as an exclusive
      * upper bound: where('date', '<', DayBoundary::after($end)).
      */
-    public static function after(string $day): string
+    public static function after(string|\DateTimeInterface $day): string
     {
         return CarbonImmutable::parse($day)->addDay()->toDateString();
+    }
+
+    /**
+     * $day reduced to a Y-m-d string, for use as an inclusive lower bound:
+     * where('date', '>=', DayBoundary::day($from)).
+     *
+     * Anything carrying a time is cut back to its midnight, so a caller that
+     * passes a Carbon, a full timestamp or an already-plain date all mean the
+     * same day — and the bound stays a date, which is what keeps it comparable
+     * against a DATE column on MySQL and against Eloquent's stored
+     * 'Y-m-d H:i:s' on SQLite.
+     */
+    public static function day(string|\DateTimeInterface $day): string
+    {
+        return CarbonImmutable::parse($day)->toDateString();
     }
 }

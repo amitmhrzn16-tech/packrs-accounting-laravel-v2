@@ -106,7 +106,7 @@ class DmsVendorController extends Controller
 
         $settled = round((float) CodCashout::where('company_id', $companyId)
             ->where('status', 'completed')
-            ->when($since, fn ($q) => $q->whereDate('date', '>=', $since))
+            ->when($since, fn ($q) => $q->whereDateFrom('date', $since))
             ->sum('collection_amount'), 2);
 
         $inTransitCod = round((float) (clone $inTransit)->sum('cod_amount'), 2);
@@ -158,8 +158,8 @@ class DmsVendorController extends Controller
         ]);
 
         $query = DmsPackage::forCompany($companyId)
-            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDate('delivery_date', '>=', $from))
-            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDate('delivery_date', '<=', $to))
+            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDateFrom('delivery_date', $from))
+            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDateUpTo('delivery_date', $to))
             ->when($filters['vendor'] ?? null, fn ($q, $v) => $q->where('vendor_name', $v))
             ->when($filters['rider'] ?? null, fn ($q, $r) => $q->where('rider_name', $r))
             ->when($filters['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
@@ -216,8 +216,8 @@ class DmsVendorController extends Controller
 
         $totals = DmsPackage::forCompany($companyId)
             ->delivered()
-            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDate('delivery_date', '>=', $from))
-            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDate('delivery_date', '<=', $to))
+            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDateFrom('delivery_date', $from))
+            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDateUpTo('delivery_date', $to))
             ->selectRaw('vendor_name, COUNT(*) as package_count, SUM(cod_amount) as cod_total')
             ->groupBy('vendor_name')
             ->get()
@@ -293,12 +293,12 @@ class DmsVendorController extends Controller
             ->forVendor($account->vendor_name);
 
         $opening = $filters['from'] ?? null
-            ? (float) (clone $base)->whereDate('date', '<', $filters['from'])->sum('amount')
+            ? (float) (clone $base)->whereDateBefore('date', $filters['from'])->sum('amount')
             : 0.0;
 
         $entries = (clone $base)
-            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDate('date', '>=', $from))
-            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDate('date', '<=', $to))
+            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDateFrom('date', $from))
+            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDateUpTo('date', $to))
             ->orderBy('date')
             ->orderBy('created_at')
             ->get();

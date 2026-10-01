@@ -198,8 +198,8 @@ class VendorShopApiController extends Controller
         $cashouts = CodCashout::where('company_id', $connection->company_id)
             ->where('status', 'completed')
             ->whereRaw('LOWER(vendor_name) = ?', [mb_strtolower(trim($vendor->name))])
-            ->whereDate('date', '>=', $from->toDateString())
-            ->whereDate('date', '<=', $to->toDateString())
+            ->whereDateFrom('date', $from->toDateString())
+            ->whereDateUpTo('date', $to->toDateString())
             ->orderBy('date')
             ->get();
 
@@ -368,8 +368,8 @@ class VendorShopApiController extends Controller
 
         $orders = VendorShopOrder::where('company_id', $connection->company_id)
             ->forVendor($vendor->id)
-            ->whereDate('order_date', '>=', $from->toDateString())
-            ->whereDate('order_date', '<=', $to->toDateString())
+            ->whereDateFrom('order_date', $from->toDateString())
+            ->whereDateUpTo('order_date', $to->toDateString())
             ->orderBy('order_date')
             ->get();
 
@@ -485,8 +485,8 @@ class VendorShopApiController extends Controller
                 'staff',
                 fn ($s) => $s->whereRaw('LOWER(name) = ?', [mb_strtolower(trim($r))]),
             ))
-            ->whereDate('created_at', '>=', $from->toDateString())
-            ->whereDate('created_at', '<=', $to->toDateString())
+            ->whereDateFrom('created_at', $from->toDateString())
+            ->whereDateUpTo('created_at', $to->toDateString())
             ->with(['staff:id,name,phone', 'verifier:id,name'])
             ->orderByDesc('created_at')
             ->get();
@@ -550,8 +550,8 @@ class VendorShopApiController extends Controller
         $cashouts = CodCashout::where('company_id', $connection->company_id)
             ->whereRaw('LOWER(vendor_name) = ?', [mb_strtolower(trim($vendor->name))])
             ->when($filters['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
-            ->whereDate('date', '>=', $from->toDateString())
-            ->whereDate('date', '<=', $to->toDateString())
+            ->whereDateFrom('date', $from->toDateString())
+            ->whereDateUpTo('date', $to->toDateString())
             ->orderByDesc('date')
             ->get();
 
@@ -600,8 +600,8 @@ class VendorShopApiController extends Controller
         // we hand over", which is a different question from what was delivered.
         $booked = DmsPackage::where('company_id', $connection->company_id)
             ->whereRaw('LOWER(vendor_name) = ?', [$name])
-            ->whereDate('created_date', '>=', $from->toDateString())
-            ->whereDate('created_date', '<=', $to->toDateString())
+            ->whereDateFrom('created_date', $from->toDateString())
+            ->whereDateUpTo('created_date', $to->toDateString())
             ->selectRaw('created_date as d, COUNT(*) as packages, SUM(cod_amount) as cod_value')
             ->groupBy('created_date')
             ->get()
@@ -612,8 +612,8 @@ class VendorShopApiController extends Controller
         $delivered = DmsPackage::where('company_id', $connection->company_id)
             ->whereRaw('LOWER(vendor_name) = ?', [$name])
             ->delivered()
-            ->whereDate('delivery_date', '>=', $from->toDateString())
-            ->whereDate('delivery_date', '<=', $to->toDateString())
+            ->whereDateFrom('delivery_date', $from->toDateString())
+            ->whereDateUpTo('delivery_date', $to->toDateString())
             ->selectRaw('delivery_date as d, COUNT(*) as packages, SUM(cod_amount) as cod_total, SUM(delivery_charge) as charges')
             ->groupBy('delivery_date')
             ->get()
@@ -622,8 +622,8 @@ class VendorShopApiController extends Controller
         $settlements = CodCashout::where('company_id', $connection->company_id)
             ->where('status', 'completed')
             ->whereRaw('LOWER(vendor_name) = ?', [$name])
-            ->whereDate('date', '>=', $from->toDateString())
-            ->whereDate('date', '<=', $to->toDateString())
+            ->whereDateFrom('date', $from->toDateString())
+            ->whereDateUpTo('date', $to->toDateString())
             ->get()
             ->groupBy(fn (CodCashout $c) => $c->date?->toDateString());
 

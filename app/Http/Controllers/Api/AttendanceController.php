@@ -40,10 +40,10 @@ class AttendanceController extends Controller
             ->where('company_id', $companyId);
 
         if (! empty($validated['from'])) {
-            $query->whereDate('date', '>=', $validated['from']);
+            $query->whereDateFrom('date', $validated['from']);
         }
         if (! empty($validated['to'])) {
-            $query->whereDate('date', '<=', $validated['to']);
+            $query->whereDateUpTo('date', $validated['to']);
         }
         if (! empty($validated['staff_id'])) {
             $query->where('staff_id', $validated['staff_id']);
@@ -402,10 +402,10 @@ class AttendanceController extends Controller
 
         $query = Attendance::where('staff_id', $staff->id);
         if (! empty($validated['from'])) {
-            $query->whereDate('date', '>=', $validated['from']);
+            $query->whereDateFrom('date', $validated['from']);
         }
         if (! empty($validated['to'])) {
-            $query->whereDate('date', '<=', $validated['to']);
+            $query->whereDateUpTo('date', $validated['to']);
         }
 
         return response()->json($query->orderBy('date', 'desc')

@@ -87,7 +87,7 @@ class RiderAttendanceController extends Controller
         }
 
         $today = OfficeAttendanceRules::for($staff->company)->now()->toDateString();
-        $att = Attendance::where('staff_id', $staff->id)->whereDate('date', $today)->first();
+        $att = Attendance::where('staff_id', $staff->id)->whereDateOn('date', $today)->first();
 
         return response()->json($this->summary($att));
     }
@@ -203,7 +203,7 @@ class RiderAttendanceController extends Controller
         }
 
         $today = OfficeAttendanceRules::for($staff->company)->now()->toDateString();
-        $att = Attendance::where('staff_id', $staff->id)->whereDate('date', $today)->first();
+        $att = Attendance::where('staff_id', $staff->id)->whereDateOn('date', $today)->first();
         if (! $att) {
             return response()->json(['message' => 'You have not checked in today.'], 422);
         }
@@ -271,7 +271,7 @@ class RiderAttendanceController extends Controller
     private function ensureTodayAttendance(mixed $staff): Attendance
     {
         $today = OfficeAttendanceRules::for($staff->company)->now()->toDateString();
-        $att = Attendance::where('staff_id', $staff->id)->whereDate('date', $today)->first();
+        $att = Attendance::where('staff_id', $staff->id)->whereDateOn('date', $today)->first();
 
         if (! $att) {
             $att = new Attendance(['staff_id' => $staff->id, 'date' => $today]);

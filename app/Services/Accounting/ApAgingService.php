@@ -29,7 +29,7 @@ class ApAgingService
             ->whereNotIn('bills.status', ['void', 'draft'])
             ->where('bills.balance', '>', 0)
             ->whereNull('bills.deleted_at')
-            ->whereDate('bills.bill_date', '<=', $asOfDate)
+            ->whereDateUpTo('bills.bill_date', $asOfDate)
             ->orderBy('vendors.name')
             ->orderBy('bills.due_date')
             ->selectRaw('vendors.id as vendor_id, vendors.name as vendor_name, bills.id as bill_id, bills.bill_no, bills.bill_date, bills.due_date, bills.balance, bills.total')

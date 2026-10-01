@@ -64,7 +64,7 @@ class DmsSyncService
             DB::transaction(function () use ($config, $date, $records, $log, $packageResult) {
                 // Re-running a date is idempotent: drop the prior rows for it.
                 DmsSyncedTransaction::where('company_id', $config->company_id)
-                    ->whereDate('dms_date', $date)
+                    ->whereDateOn('dms_date', $date)
                     ->delete();
 
                 // Riders belong to the courier. On a vendor-side company there
@@ -154,7 +154,7 @@ class DmsSyncService
 
             $collection = DailyCollection::where('company_id', $companyId)
                 ->where('staff_id', $staff->id)
-                ->whereDate('date', $date)
+                ->whereDateOn('date', $date)
                 ->first();
 
             if (! $collection) {

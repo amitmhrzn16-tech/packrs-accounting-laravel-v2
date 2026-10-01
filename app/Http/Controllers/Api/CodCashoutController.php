@@ -13,7 +13,6 @@ use App\Services\MarketingCodSync;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use App\Services\Vendors\CashoutMirror;
-use App\Support\DayBoundary;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -59,7 +58,7 @@ class CodCashoutController extends Controller
         ]);
 
         $range = fn ($q, string $column = 'date') => $q
-            ->when($validated['start_date'] ?? null, fn ($q, $d) => $q->where($column, '>=', $d))
+            ->when($validated['start_date'] ?? null, fn ($q, $d) => $q->whereDateFrom($column, $d))
             ->when($validated['end_date'] ?? null, fn ($q, $d) => $q->where($column, '<=', $d));
 
         $cashouts = $range(CodCashout::where('company_id', $companyId))->get();
@@ -276,8 +275,8 @@ class CodCashoutController extends Controller
         // Whether the payment already went out. Without it the list reads as a
         // to-do that never shrinks, and somebody pays a vendor twice.
         $paid = CodCashout::where('company_id', $companyId)
-            ->where('date', '>=', $date->toDateString())
-            ->where('date', '<', DayBoundary::after($date->toDateString()))
+            ->whereDateFrom('date', $date->toDateString())
+            ->whereDateUpTo('date', $date->toDateString())
             ->get(['vendor_name', 'status', 'total_cod_payment', 'cashout_amount']);
 
         foreach ($due as $id => $row) {
@@ -326,8 +325,8 @@ class CodCashoutController extends Controller
             ->where('company_id', $companyId)
             ->where('category', 'rider_collection')
             ->where('status', 'approved')
-            ->when($start, fn ($q) => $q->where('date', '>=', $start))
-            ->when($end, fn ($q) => $q->where('date', '<', DayBoundary::after($end)))
+            ->when($start, fn ($q) => $q->whereDateFrom('date', $start))
+            ->when($end, fn ($q) => $q->whereDateUpTo('date', $end))
             ->select('payment_method', DB::raw('SUM(amount) as total'))
             ->groupBy('payment_method')
             ->get();
@@ -339,8 +338,8 @@ class CodCashoutController extends Controller
             ->where('category', 'rider_collection')
             ->where('status', 'approved')
             ->whereNotNull('lines')
-            ->when($start, fn ($q) => $q->where('date', '>=', $start))
-            ->when($end, fn ($q) => $q->where('date', '<', DayBoundary::after($end)))
+            ->when($start, fn ($q) => $q->whereDateFrom('date', $start))
+            ->when($end, fn ($q) => $q->whereDateUpTo('date', $end))
             ->select('lines', 'payment_method', 'amount')
             ->get();
 
@@ -374,8 +373,8 @@ class CodCashoutController extends Controller
         $cashoutRows = DB::table('cod_cashouts')
             ->where('company_id', $companyId)
             ->whereIn('status', ['pending', 'completed'])
-            ->when($start, fn ($q) => $q->where('date', '>=', $start))
-            ->when($end, fn ($q) => $q->where('date', '<', DayBoundary::after($end)))
+            ->when($start, fn ($q) => $q->whereDateFrom('date', $start))
+            ->when($end, fn ($q) => $q->whereDateUpTo('date', $end))
             ->select('payment_method', 'payment_lines', 'status', 'cashout_amount')
             ->get();
 
@@ -466,11 +465,11 @@ class CodCashoutController extends Controller
             ->with(['createdByUser', 'staff:id,name']);
 
         if (! empty($validated['start_date'])) {
-            $query->where('date', '>=', $validated['start_date']);
+            $query->whereDateFrom('date', $validated['start_date']);
         }
 
         if (! empty($validated['end_date'])) {
-            $query->where('date', '<', DayBoundary::after($validated['end_date']));
+            $query->whereDateUpTo('date', $validated['end_date']);
         }
 
         if (! empty($validated['status'])) {

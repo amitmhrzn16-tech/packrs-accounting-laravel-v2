@@ -46,11 +46,11 @@ class BankReconciliationController extends Controller
         }
 
         if (! empty($validated['start_date'])) {
-            $query->whereDate('date', '>=', $validated['start_date']);
+            $query->whereDateFrom('date', $validated['start_date']);
         }
 
         if (! empty($validated['end_date'])) {
-            $query->whereDate('date', '<=', $validated['end_date']);
+            $query->whereDateUpTo('date', $validated['end_date']);
         }
 
         $perPage = $validated['per_page'] ?? 20;

@@ -20,6 +20,7 @@ use App\Services\Ncm\HttpNcmClient;
 use App\Services\Ncm\NcmClient;
 use App\Services\Ncm\PortalNcmClient;
 use App\Support\IntegrationModules;
+use App\Support\SargableDateFilters;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -29,6 +30,14 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // Date filters a date index can serve, in register() rather than boot()
+        // so they exist before any provider can build a query — they need
+        // nothing from the container, and a macro missing at the one call site
+        // that runs first would be a hard error at a random moment. See the
+        // class for why the rewrite is equivalent to the whereDate() it
+        // replaces, for DATE and DATETIME columns alike.
+        SargableDateFilters::register();
+
         // DMS sync talks to the external DMS through this contract; tests bind a fake.
         //
         // Both drivers now answer at vendor and package granularity

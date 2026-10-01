@@ -103,7 +103,7 @@ class DmsPackage extends Model
 
     public function scopeForDate(Builder $query, string $date): Builder
     {
-        return $query->whereDate('delivery_date', $date);
+        return $query->whereDateOn('delivery_date', $date);
     }
 
     public function scopeForCompany(Builder $query, string $companyId): Builder

@@ -30,8 +30,8 @@ class StockController extends Controller
             ->with('item:id,code,name,unit_of_measure', 'warehouse:id,code,name')
             ->when($request->query('item_id'), fn ($q, $v) => $q->where('item_id', $v))
             ->when($request->query('warehouse_id'), fn ($q, $v) => $q->where('warehouse_id', $v))
-            ->when($request->query('from'), fn ($q, $v) => $q->whereDate('movement_date', '>=', $v))
-            ->when($request->query('to'), fn ($q, $v) => $q->whereDate('movement_date', '<=', $v))
+            ->when($request->query('from'), fn ($q, $v) => $q->whereDateFrom('movement_date', $v))
+            ->when($request->query('to'), fn ($q, $v) => $q->whereDateUpTo('movement_date', $v))
             ->orderByDesc('movement_date')
             ->orderByDesc('id')
             ->paginate((int) $request->query('per_page', 50));

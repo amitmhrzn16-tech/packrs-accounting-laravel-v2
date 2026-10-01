@@ -8,7 +8,6 @@ use App\Models\Transaction;
 // approve action defined below
 
 use App\Services\SlackNotifier;
-use App\Support\DayBoundary;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -34,8 +33,8 @@ class DailyCashController extends Controller
             ->with('staff', 'createdByUser');
 
         if (! empty($validated['date'])) {
-            $query->where('date', '>=', $validated['date'])
-                ->where('date', '<', DayBoundary::after($validated['date']));
+            $query->whereDateFrom('date', $validated['date'])
+                ->whereDateUpTo('date', $validated['date']);
         }
 
         if (! empty($validated['staff_id'])) {

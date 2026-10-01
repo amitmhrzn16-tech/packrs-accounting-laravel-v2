@@ -43,8 +43,8 @@ class CashFlowService
             ->where('je.company_id', $company->id)
             ->where('je.is_posted', true)
             ->where('je.is_reversed', false)
-            ->whereDate('je.entry_date', '>=', $from->toDateString())
-            ->whereDate('je.entry_date', '<=', $to->toDateString())
+            ->whereDateFrom('je.entry_date', $from->toDateString())
+            ->whereDateUpTo('je.entry_date', $to->toDateString())
             ->whereIn('jl.account_id', $cashAccountIds)
             ->select('je.id as entry_id', 'jl.debit_base', 'jl.credit_base')
             ->get();
@@ -114,7 +114,7 @@ class CashFlowService
             ->where('je.is_posted', true)
             ->where('je.is_reversed', false)
             ->whereIn('jl.account_id', $cashAccountIds)
-            ->whereDate('je.entry_date', '<=', $asOf->toDateString())
+            ->whereDateUpTo('je.entry_date', $asOf->toDateString())
             ->selectRaw('COALESCE(SUM(jl.debit_base), 0) as d, COALESCE(SUM(jl.credit_base), 0) as c')
             ->first();
 
