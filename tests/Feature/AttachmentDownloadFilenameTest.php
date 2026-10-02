@@ -12,6 +12,7 @@ use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -23,7 +24,7 @@ class AttachmentDownloadFilenameTest extends TestCase
 {
     use RefreshDatabase;
 
-    /** @dataProvider filenames */
+    #[DataProvider('filenames')]
     public function test_download_serves_file_regardless_of_stored_name(string $fileName): void
     {
         $this->seed([CurrencySeeder::class, PermissionSeeder::class]);

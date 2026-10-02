@@ -25,6 +25,15 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      @php
+        $ssoEnabled = filled(config('sso.dms_base_url')) && filled(config('sso.client_id'));
+      @endphp
+      window.__PACKRS_SSO__ = {
+        dmsBaseUrl: @json($ssoEnabled ? (string) config('sso.dms_base_url') : ''),
+        loginLabel: @json((string) config('sso.dms_login_label')),
+      };
+    </script>
     @if($entry)
       <script type="module" src="/build/{{ $entry['file'] }}"></script>
     @endif

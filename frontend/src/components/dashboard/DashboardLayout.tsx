@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { useParams, useLocation, Outlet } from 'react-router-dom';
+import { useParams, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import { Menu } from 'lucide-react';
+import { toast } from 'sonner';
 import api from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { Sidebar } from './Sidebar';
@@ -11,7 +12,8 @@ import ChatWidget from '@/components/ChatWidget';
 
 export default function DashboardLayout() {
   const { companyId } = useParams();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const [companyName, setCompanyName] = useState<string | undefined>(undefined);
   const [vendorLabel, setVendorLabel] = useState<string | undefined>(undefined);
@@ -22,6 +24,16 @@ export default function DashboardLayout() {
   useEffect(() => {
     setMobileOpen(false);
   }, [pathname]);
+
+  // SSO web login finishes on /sso/login and redirects here with ?sso=ok.
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    if (params.get('sso') !== 'ok') return;
+    toast.success('Logged in successfully');
+    params.delete('sso');
+    const next = params.toString();
+    navigate({ pathname, search: next ? `?${next}` : '' }, { replace: true });
+  }, [search, pathname, navigate]);
 
   useEffect(() => {
     if (!companyId) {

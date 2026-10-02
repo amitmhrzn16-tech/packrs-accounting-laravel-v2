@@ -1,21 +1,46 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { loadSsoConfig, ssoLoginWithDmsUrl } from '@/lib/sso';
 import AuthLayout from './AuthLayout';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { login } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [dmsConfigured, setDmsConfigured] = useState(false);
+  const [dmsLabel, setDmsLabel] = useState('Login via DMS');
+
+  useEffect(() => {
+    let cancelled = false;
+    loadSsoConfig().then((cfg) => {
+      if (cancelled) return;
+      setDmsConfigured(cfg.enabled);
+      setDmsLabel(cfg.loginLabel);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const sso = searchParams.get('sso');
+    if (sso === 'failed') {
+      toast.error('DMS sign-in failed. Please try again or use email and password.');
+    } else if (sso === 'denied') {
+      toast.error('DMS sign-in is not available right now.');
+    }
+  }, [searchParams]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -120,6 +145,30 @@ export default function LoginPage() {
           {isLoading ? 'Signing in...' : 'Sign in'}
         </Button>
       </form>
+
+      {dmsConfigured && (
+        <>
+          <div className="relative py-1">
+            <div className="absolute inset-0 flex items-center">
+              <span className="w-full border-t" />
+            </div>
+            <div className="relative flex justify-center text-xs uppercase">
+              <span className="bg-slate-50 px-2 text-muted-foreground">Or</span>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11 w-full text-base sm:h-10 sm:text-sm"
+            disabled={isLoading}
+            onClick={() => {
+              window.location.href = ssoLoginWithDmsUrl();
+            }}
+          >
+            {dmsLabel}
+          </Button>
+        </>
+      )}
 
       <p className="text-center text-sm text-muted-foreground">
         Don&apos;t have an account?{' '}

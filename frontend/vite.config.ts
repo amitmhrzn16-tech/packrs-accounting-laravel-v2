@@ -56,6 +56,11 @@ export default defineConfig(({ mode }) => {
           target: apiProxyTarget,
           changeOrigin: true,
         },
+        // SSO browser routes hit Laravel (login-with-dms, login, config).
+        '/sso': {
+          target: apiProxyTarget,
+          changeOrigin: true,
+        },
       },
     },
   };
