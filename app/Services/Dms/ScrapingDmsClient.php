@@ -1034,7 +1034,14 @@ class ScrapingDmsClient implements DmsVendorClient
      * before it will render one is a question about the response, and the
      * response is right here.
      */
-    private function describePage(string $html, string $path, ?string $landed = null): string
+    /**
+     * @param  string  $report  which report was asked for, named in the advice.
+     *                          It said "deliveries" unconditionally, which on a
+     *                          COD report failure sent somebody to check the
+     *                          deliveries path — a setting that had nothing to
+     *                          do with it.
+     */
+    private function describePage(string $html, string $path, ?string $landed = null, string $report = 'deliveries'): string
     {
         $prev = libxml_use_internal_errors(true);
         $doc = new \DOMDocument;
@@ -1063,7 +1070,7 @@ class ScrapingDmsClient implements DmsVendorClient
 
         if ($tables->length === 0) {
             return 'The report came back with no tables on it at all'.$where
-                .' This is very likely not the deliveries report — check the deliveries path.';
+                .' This is very likely not the '.$report.' report — check the '.$report.' path.';
         }
 
         $table = $this->deliveriesTable($xpath);
@@ -1084,16 +1091,16 @@ class ScrapingDmsClient implements DmsVendorClient
 
         if ($recognised === 0) {
             return 'Asked for the whole report with no date range and got '.$tables->length
-                .' table(s) carrying '.$rows.' row(s), none of which look like the deliveries '
-                .'report — the best match has '.$found.'.'.$where
-                .' The deliveries path is probably pointing at the wrong page.';
+                .' table(s) carrying '.$rows.' row(s), none of which look like the '
+                .$report.' report — the best match has '.$found.'.'.$where
+                .' The '.$report.' path is probably pointing at the wrong page.';
         }
 
         return 'Asked for the whole report with no date range and it is empty too: '
             .$tables->length.' table(s), '.$rows.' row(s), and the one being read is the right '
             .'report ('.$found.'). So the date filter is not the problem — this login sees no '
-            .'deliveries at all. Either the report needs its search submitted before it lists '
-            .'anything, or this account cannot see these deliveries.'.$where;
+            .$report.' rows at all. Either the report needs its search submitted before it '
+            .'lists anything, or this account cannot see them.'.$where;
     }
 
     // ── Login ───────────────────────────────────────────────────────────────
@@ -1647,9 +1654,12 @@ class ScrapingDmsClient implements DmsVendorClient
             $res = $client->get($path, $query + ['page' => $page, 'limit' => self::PAGE_SIZE]);
 
             if (! $res->successful()) {
+                $landed = $this->landedAt($res);
+
                 throw new RuntimeException(
-                    "DMS COD report request failed: HTTP {$res->status()} from {$path}. "
-                        .'Check the COD report path on the connection.'
+                    "DMS COD report request failed: HTTP {$res->status()} from {$path}."
+                        .($landed ? " It ended up at {$landed}." : '')
+                        .' Check the COD report path on the connection.'
                 );
             }
 
@@ -1665,9 +1675,22 @@ class ScrapingDmsClient implements DmsVendorClient
             $parsed = $this->parseCodReport($html);
 
             if ($parsed === null) {
+                /*
+                 | Where the request ended up, and what the page actually was.
+                 |
+                 | "The layout may have changed, or you may not be allowed to
+                 | open it" named two causes and distinguished neither, which
+                 | leaves somebody with nothing to do about it. A panel that
+                 | will not let this account open a report answers with a
+                 | redirect to the dashboard — so the landing URL separates
+                 | those two causes outright, and describePage says what was
+                 | served when it is neither.
+                 */
+                $landed = $this->landedAt($res);
+
                 throw new RuntimeException(
-                    'Could not find the COD report table in the DMS response — the page layout may '
-                        .'have changed, or this login may not be allowed to open that report.'
+                    'Could not find the COD report table at '.$path.'. '
+                        .$this->describePage($html, $path, $landed, 'COD report')
                 );
             }
 
@@ -1738,16 +1761,40 @@ class ScrapingDmsClient implements DmsVendorClient
         $res = $client->get($path, $query);
 
         if (! $res->successful()) {
-            throw new RuntimeException("DMS COD report request failed: HTTP {$res->status()} from {$path}.");
+            $landed = $this->landedAt($res);
+
+            throw new RuntimeException(
+                "DMS COD report request failed: HTTP {$res->status()} from {$path}."
+                    .($landed ? " It ended up at {$landed}." : '')
+            );
         }
 
         $parsed = $this->parseCodReport($res->body());
 
+        /*
+         | A page this cannot parse is the case the probe exists for.
+         |
+         | It used to throw here, which meant the one tool for finding out what
+         | the panel serves failed precisely when the panel served something
+         | unexpected — the only situation anybody would press it in. So it now
+         | reports every table it found, with the headings of each, and where
+         | the request landed. That is enough to say whether this is a login
+         | page, a dashboard, bot protection, or a report whose columns are
+         | simply named differently than guessed.
+         */
         if ($parsed === null) {
-            throw new RuntimeException(
-                'Could not find a COD report table at '.$path.'. Either the path is wrong or this '
-                    .'login cannot open that report.'
-            );
+            return [
+                'found' => false,
+                'url' => $path,
+                'landed' => $this->landedAt($res),
+                'description' => $this->describePage($res->body(), $path, $this->landedAt($res), 'COD report'),
+                'tables' => $this->tableHeadings($res->body()),
+                'headers' => [],
+                'mapped' => [],
+                'unmapped' => [],
+                'rowCount' => 0,
+                'sample' => [],
+            ];
         }
 
         $headers = array_values(array_filter($parsed['headers']));
@@ -1755,6 +1802,9 @@ class ScrapingDmsClient implements DmsVendorClient
         $mappedPositions = array_values($mapped);
 
         return [
+            'found' => true,
+            'url' => $path,
+            'landed' => $this->landedAt($res),
             'headers' => $parsed['headers'],
             'mapped' => $mapped,
             // The columns the report has and this mapping ignores. Each one is
@@ -1768,6 +1818,45 @@ class ScrapingDmsClient implements DmsVendorClient
             'rowCount' => $parsed['rowCount'],
             'sample' => $parsed['rows'][0]->raw ?? [],
         ];
+    }
+
+    /**
+     * Every table on a page, with its headings and row count.
+     *
+     * For the probe, when nothing on the page could be read as the report: the
+     * question then is what the panel actually served, and the headings of
+     * whatever tables are there answer it — a login form, a dashboard, or a
+     * report whose columns are named differently than guessed all look
+     * different in this list.
+     *
+     * @return list<array{headers: list<string>, rows: int}>
+     */
+    private function tableHeadings(string $html): array
+    {
+        $prev = libxml_use_internal_errors(true);
+        $doc = new \DOMDocument;
+        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+
+        if (! $loaded) {
+            return [];
+        }
+
+        $xpath = new \DOMXPath($doc);
+        $out = [];
+
+        foreach ($xpath->query('//table') as $table) {
+            if (! $table instanceof \DOMElement) {
+                continue;
+            }
+            $out[] = [
+                'headers' => array_values(array_filter($this->headerTexts($xpath, $table))),
+                'rows' => $xpath->query('./tbody/tr[td] | ./tr[td]', $table)->length,
+            ];
+        }
+
+        return $out;
     }
 
     /**

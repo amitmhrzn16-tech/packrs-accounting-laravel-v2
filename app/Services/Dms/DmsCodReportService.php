@@ -46,7 +46,7 @@ class DmsCodReportService
 
         try {
             $result = $this->client->fetchCodReport($config, $fromDate, $toDate, $vendorRef);
-        } catch (RuntimeException $e) {
+        } catch (\Throwable $e) {
             /*
              | Recorded where the screen can read it, not only in a log file.
              |
@@ -55,15 +55,33 @@ class DmsCodReportService
              | so from the screen a refused login, a blocked IP and a genuinely
              | empty report were one indistinguishable blank. The messages were
              | always good; they were being thrown away.
+             |
+             | Throwable, not RuntimeException. Catching the one type the client
+             | throws deliberately left every other way this can fail — a
+             | connection timing out, TLS being refused, a parse hitting
+             | something unexpected — to escape as a 500 with no reason stored
+             | and nothing on the screen. Which is the exact failure this block
+             | exists to prevent, reintroduced by being too specific about it.
+             |
+             | An unexpected type is named, because "what kind of failure" is
+             | the thing a message alone does not say: a ConnectionException
+             | means the server could not reach the panel at all, and that is a
+             | different problem from the panel answering with something we
+             | could not read.
              */
+            $message = $e instanceof RuntimeException
+                ? $e->getMessage()
+                : class_basename($e).': '.$e->getMessage();
+
             $config->forceFill([
-                'cod_report_last_error' => $e->getMessage(),
+                'cod_report_last_error' => $message,
                 'cod_report_last_attempted_at' => now(),
             ])->save();
 
             Log::warning('DMS COD report fetch failed', [
                 'company_id' => $config->company_id,
                 'range' => "{$fromDate}..{$toDate}",
+                'exception' => $e::class,
                 'error' => $e->getMessage(),
             ]);
 
@@ -73,7 +91,7 @@ class DmsCodReportService
                 'stored' => 0,
                 'rows_seen' => 0,
                 'headers' => [],
-                'error' => $e->getMessage(),
+                'error' => $message,
             ];
         }
 
