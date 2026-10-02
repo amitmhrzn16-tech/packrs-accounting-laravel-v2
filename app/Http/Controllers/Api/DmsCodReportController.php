@@ -120,12 +120,23 @@ class DmsCodReportController extends Controller
             ], 422);
         }
 
-        $result = $this->service($config)->refresh(
-            $config,
-            $validated['from'],
-            $validated['to'],
-            $validated['vendor'] ?? null,
-        );
+        try {
+            // service() itself can refuse — a connection whose driver cannot
+            // read panel reports — and it was being called outside this block,
+            // so that refusal arrived as a 500 instead of as the reason it is.
+            $result = $this->service($config)->refresh(
+                $config,
+                $validated['from'],
+                $validated['to'],
+                $validated['vendor'] ?? null,
+            );
+        } catch (\Throwable $e) {
+            return response()->json([
+                'ok' => false,
+                'error' => class_basename($e).': '.$e->getMessage(),
+                'message' => $e->getMessage(),
+            ], 422);
+        }
 
         // Not an error status: a failed fetch is a reported outcome, and the
         // screen needs the reason more than it needs a 500.
@@ -163,8 +174,12 @@ class DmsCodReportController extends Controller
                 $validated['to'],
                 $validated['vendor'] ?? null,
             ));
-        } catch (RuntimeException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            // Throwable: a probe that 500s tells somebody nothing, and the
+            // whole point of it is to say what the panel served.
+            return response()->json([
+                'message' => class_basename($e).': '.$e->getMessage(),
+            ], 422);
         }
     }
 

@@ -76,7 +76,15 @@ export default function DmsCodReportPage() {
   const [probing, setProbing] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [printing, setPrinting] = useState(false);
-  const [probe, setProbe] = useState<{ headers: string[]; unmapped: string[] } | null>(null);
+  const [probe, setProbe] = useState<{
+    found: boolean;
+    url?: string;
+    landed?: string | null;
+    description?: string;
+    tables?: Array<{ headers: string[]; rows: number }>;
+    headers: string[];
+    unmapped: string[];
+  } | null>(null);
 
   const [from, setFrom] = useState(daysAgo(30));
   const [to, setTo] = useState(today());
@@ -165,10 +173,19 @@ export default function DmsCodReportPage() {
       });
       const d = res.data ?? {};
       setProbe({
+        found: d.found !== false,
+        url: d.url,
+        landed: d.landed,
+        description: d.description,
+        tables: d.tables ?? [],
         headers: (d.headers ?? []).filter(Boolean),
         unmapped: d.unmapped ?? [],
       });
-      toast.success('Read the report’s column headings.');
+      toast.success(
+        d.found === false
+          ? 'The panel answered, but nothing on the page reads as the COD report.'
+          : 'Read the report’s column headings.'
+      );
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Could not read the report’s columns', {
         duration: 12_000,
@@ -273,15 +290,61 @@ export default function DmsCodReportPage() {
       )}
 
       {probe && (
-        <Card className="border-sky-300 bg-sky-50/50">
+        <Card className={probe.found ? 'border-sky-300 bg-sky-50/50' : 'border-amber-400 bg-amber-50/60'}>
           <CardHeader className="pb-2">
-            <CardTitle className="text-base text-sky-900">What the panel’s report actually has</CardTitle>
+            <CardTitle className={`text-base ${probe.found ? 'text-sky-900' : 'text-amber-900'}`}>
+              {probe.found
+                ? 'What the panel’s report actually has'
+                : 'The panel answered, but this is not the COD report'}
+            </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2 text-sm text-sky-900">
+          <CardContent
+            className={`space-y-2 text-sm ${probe.found ? 'text-sky-900' : 'text-amber-900'}`}
+          >
+            {/* The unreadable case, which is the one this button exists for.
+                Every table the page had, with its headings — enough to tell a
+                login page from a dashboard from a report whose columns are
+                simply named differently than guessed. */}
+            {!probe.found && (
+              <>
+                {probe.url && (
+                  <div>
+                    <span className="font-semibold">Asked:</span>{' '}
+                    <code className="text-xs">{probe.url}</code>
+                  </div>
+                )}
+                {probe.landed && (
+                  <div>
+                    <span className="font-semibold">Ended up at:</span>{' '}
+                    <code className="text-xs">{probe.landed}</code>
+                  </div>
+                )}
+                {probe.description && <p>{probe.description}</p>}
+                {(probe.tables?.length ?? 0) > 0 && (
+                  <div>
+                    <span className="font-semibold">Tables on that page:</span>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
+                      {probe.tables!.map((t, i) => (
+                        <li key={i}>
+                          {t.rows} row(s) —{' '}
+                          {t.headers.length ? t.headers.join(' | ') : '(no header row)'}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <p className="text-xs">
+                  Send this to whoever maintains the integration: it says which page was
+                  requested, where it ended up, and what was on it.
+                </p>
+              </>
+            )}
+            {probe.found && (
             <div>
               <span className="font-semibold">Columns found:</span>{' '}
               {probe.headers.length ? probe.headers.join(' | ') : '(no header row)'}
             </div>
+            )}
             {probe.unmapped.length > 0 && (
               <div>
                 <span className="font-semibold">Not being read:</span> {probe.unmapped.join(' | ')}

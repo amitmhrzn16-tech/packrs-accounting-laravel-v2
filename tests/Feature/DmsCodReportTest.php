@@ -16,6 +16,7 @@ use App\Services\Dms\ScrapingDmsClient;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -296,7 +297,18 @@ class DmsCodReportTest extends TestCase
 
         $this->assertFalse($result['ok']);
         $this->assertSame(0, StoredRow::where('company_id', $this->company->id)->count());
-        $this->assertStringContainsString('layout', strtolower((string) $result['error']));
+
+        $error = strtolower((string) $result['error']);
+        // The path asked for, so the configured path is checkable, and the
+        // headings actually served, so the mapping is correctable from the
+        // message alone rather than needing another round trip.
+        $this->assertStringContainsString('/dmsadmin/reports/cod-report', $error);
+        $this->assertStringContainsString('alpha | beta | gamma', $error);
+        // And it names the COD report, not the deliveries one — describePage
+        // said "deliveries" unconditionally, which sent somebody to check a
+        // path that had nothing to do with the failure.
+        $this->assertStringContainsString('cod report', $error);
+        $this->assertStringNotContainsString('deliveries', $error);
     }
 
     /** Rows read and not understood are not a quiet day, and say what was seen. */
@@ -352,6 +364,92 @@ class DmsCodReportTest extends TestCase
         $this->assertNull($this->config->fresh()->cod_report_last_error);
     }
 
+    /**
+     * A connection that cannot be made is reported, not a 500.
+     *
+     * This is the hole: the service caught RuntimeException, which is what the
+     * client throws deliberately, and left every other way this fails to
+     * escape — so a panel the server cannot reach arrived as a 500 with no
+     * reason stored and nothing on the screen. The exact failure the reason
+     * recording exists to prevent, reintroduced by being too specific about the
+     * type.
+     */
+    public function test_a_connection_failure_is_reported_rather_than_thrown(): void
+    {
+        Http::fake([
+            '*/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            '*/dmsadmin/account/userLogin' => Http::response('<html>dashboard</html>', 200),
+            '*/dmsadmin/reports/cod-report*' => fn () => throw new ConnectionException('cURL error 28: Operation timed out'),
+            '*' => Http::response('<html>dashboard</html>', 200),
+        ]);
+
+        $result = $this->service()->refresh($this->config, '2026-09-02', '2026-10-02');
+
+        $this->assertFalse($result['ok']);
+        // Named, because "could not reach the panel" is a different problem
+        // from "the panel answered with something we could not read".
+        $this->assertStringContainsString('ConnectionException', (string) $result['error']);
+        $this->assertStringContainsString('timed out', (string) $result['error']);
+        $this->assertNotNull($this->config->fresh()->cod_report_last_error);
+    }
+
+    /** And it reaches the screen as a reason, not as a 500. */
+    public function test_the_endpoint_answers_a_connection_failure_with_the_reason(): void
+    {
+        Http::fake([
+            '*/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            '*/dmsadmin/account/userLogin' => Http::response('<html>dashboard</html>', 200),
+            '*/dmsadmin/reports/cod-report*' => fn () => throw new ConnectionException('cURL error 7: Failed to connect'),
+            '*' => Http::response('<html>dashboard</html>', 200),
+        ]);
+
+        $res = $this->actingAs($this->admin)
+            ->postJson("{$this->base}/dms-sync/cod-report/refresh", [
+                'from' => '2026-09-02', 'to' => '2026-10-02',
+            ])
+            ->assertStatus(422);
+
+        $this->assertStringContainsString('Failed to connect', (string) $res->json('error'));
+    }
+
+    /**
+     * A refused report says where the request ended up.
+     *
+     * A panel that will not let this account open a report answers with a
+     * redirect to the dashboard. "The layout may have changed, or you may not
+     * be allowed to open it" named two causes and distinguished neither, which
+     * leaves somebody with nothing to do; the landing URL separates them.
+     */
+    public function test_a_report_that_cannot_be_found_describes_what_was_served(): void
+    {
+        $this->fakePanel('<html><body><h1>Dashboard</h1><p>Welcome back</p></body></html>');
+
+        $result = $this->service()->refresh($this->config, '2026-09-02', '2026-10-02');
+
+        $this->assertFalse($result['ok']);
+        // The path asked for, so the configured path is checkable.
+        $this->assertStringContainsString('/dmsadmin/reports/cod-report', (string) $result['error']);
+    }
+
+    /** The probe reports a failure as a reason too, whatever its type. */
+    public function test_the_probe_answers_a_failure_with_a_reason(): void
+    {
+        Http::fake([
+            '*/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            '*/dmsadmin/account/userLogin' => Http::response('<html>dashboard</html>', 200),
+            '*/dmsadmin/reports/cod-report*' => fn () => throw new ConnectionException('cURL error 28: timed out'),
+            '*' => Http::response('<html>dashboard</html>', 200),
+        ]);
+
+        $res = $this->actingAs($this->admin)
+            ->postJson("{$this->base}/dms-sync/cod-report/probe", [
+                'from' => '2026-09-02', 'to' => '2026-10-02',
+            ])
+            ->assertStatus(422);
+
+        $this->assertStringContainsString('timed out', (string) $res->json('message'));
+    }
+
     // ===================== The probe =====================
 
     /**
@@ -374,6 +472,63 @@ class DmsCodReportTest extends TestCase
         $this->assertArrayHasKey('package_no', $probe['mapped']);
         // The column this mapping has no hint for, named so it can be added.
         $this->assertContains('remit reference', $probe['unmapped']);
+    }
+
+    /**
+     * The probe's whole job, in the case it exists for.
+     *
+     * It used to throw when the page could not be parsed — so the one tool for
+     * finding out what the panel serves failed exactly when the panel served
+     * something unexpected, which is the only situation anybody presses it in.
+     */
+    public function test_the_probe_reports_a_page_it_cannot_parse_instead_of_failing(): void
+    {
+        $this->fakePanel(
+            '<html><body><h1>Dashboard</h1>'
+            .'<table><thead><tr><th>Notices</th></tr></thead><tbody><tr><td>None</td></tr></tbody></table>'
+            .'<table><thead><tr><th>Shipments today</th><th>Pending</th></tr></thead>'
+            .'<tbody><tr><td>12</td><td>3</td></tr><tr><td>9</td><td>1</td></tr></tbody></table>'
+            .'</body></html>'
+        );
+
+        $probe = $this->service()->probe($this->config, '2026-09-02', '2026-10-02');
+
+        $this->assertFalse($probe['found']);
+        $this->assertStringContainsString('/dmsadmin/reports/cod-report', (string) $probe['url']);
+        // Every table the page had, so a dashboard is distinguishable from a
+        // login form and from a report whose columns are merely named oddly.
+        $this->assertCount(2, $probe['tables']);
+        $this->assertSame(['notices'], $probe['tables'][0]['headers']);
+        $this->assertSame(['shipments today', 'pending'], $probe['tables'][1]['headers']);
+        $this->assertSame(2, $probe['tables'][1]['rows']);
+    }
+
+    /** And the endpoint serves that rather than a 422. */
+    public function test_the_endpoint_serves_the_unreadable_page_report(): void
+    {
+        $this->fakePanel('<html><body><h1>Dashboard</h1></body></html>');
+
+        $res = $this->actingAs($this->admin)
+            ->postJson("{$this->base}/dms-sync/cod-report/probe", [
+                'from' => '2026-09-02', 'to' => '2026-10-02',
+            ])
+            ->assertOk();
+
+        $this->assertFalse($res->json('found'));
+        $this->assertNotEmpty($res->json('description'));
+    }
+
+    /** A readable report still says so, so the two cases are told apart. */
+    public function test_a_readable_report_is_marked_found(): void
+    {
+        $this->fakePanel($this->reportPage([
+            ['PKG-1001', 'Acme', '2026-09-10', '2500', '100', '2400'],
+        ]));
+
+        $probe = $this->service()->probe($this->config, '2026-09-02', '2026-10-02');
+
+        $this->assertTrue($probe['found']);
+        $this->assertContains('package number', $probe['headers']);
     }
 
     // ===================== The screen =====================
