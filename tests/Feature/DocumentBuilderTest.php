@@ -477,8 +477,58 @@ class DocumentBuilderTest extends TestCase
         $this->assertSame('Jarankhu, Kathmandu', $res->json('values.current_address'));
         // The post picks the duties preset without a second choice.
         $this->assertSame('Delivery Rider', $res->json('suggested_presets.duties'));
-        // Not invented.
+    }
+
+    /**
+     * The citizenship number and permanent address now come from the record.
+     *
+     * The agreement names the citizenship number twice — the parties clause and
+     * again above the signature — and tells a current address from a permanent
+     * one. The payroll held neither, so they were typed in afresh for every
+     * contract and looked up on paper each time.
+     */
+    public function test_prefill_carries_the_citizenship_number_and_both_addresses(): void
+    {
+        $staff = Staff::create([
+            'company_id' => $this->company->id,
+            'name' => 'Aashra Dangol',
+            'position' => 'Accountant',
+            'citizenship_no' => '27-01-77-00986',
+            'address' => 'Handigaun, Kathmandu',
+            'permanent_address' => 'Naxal, Kathmandu',
+            'is_active' => true,
+            'created_by' => $this->admin->id,
+        ]);
+
+        $res = $this->actingAs($this->admin)
+            ->getJson("{$this->base}/documents/prefill/{$staff->id}")
+            ->assertOk();
+
+        $this->assertSame('27-01-77-00986', $res->json('values.citizenship_no'));
+        $this->assertSame('Handigaun, Kathmandu', $res->json('values.current_address'));
+        $this->assertSame('Naxal, Kathmandu', $res->json('values.permanent_address'));
+        // The Ncell letter names a holder rather than an employee.
+        $this->assertSame('Aashra Dangol', $res->json('values.holder_name'));
+        $this->assertSame('27-01-77-00986', $res->json('values.holder_citizenship'));
+    }
+
+    /** A record with neither still leaves them blank rather than guessing. */
+    public function test_prefill_leaves_unknown_details_blank(): void
+    {
+        $staff = Staff::create([
+            'company_id' => $this->company->id,
+            'name' => 'No Details',
+            'position' => 'Accountant',
+            'is_active' => true,
+            'created_by' => $this->admin->id,
+        ]);
+
+        $res = $this->actingAs($this->admin)
+            ->getJson("{$this->base}/documents/prefill/{$staff->id}")
+            ->assertOk();
+
         $this->assertNull($res->json('values.citizenship_no'));
+        $this->assertNull($res->json('values.permanent_address'));
     }
 
     // ===================== Access =====================

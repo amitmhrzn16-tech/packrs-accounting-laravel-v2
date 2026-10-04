@@ -20,7 +20,7 @@ class Staff extends Authenticatable
         'requires_office_checkin', 'check_in_time', 'check_out_time',
         'salary', 'join_date', 'is_active', 'created_by',
         'designation', 'emergency_contact', 'bank_name',
-        'bank_account', 'address', 'notes',
+        'bank_account', 'address', 'permanent_address', 'citizenship_no', 'notes',
         'password', 'can_login', 'last_login_at',
     ];
 

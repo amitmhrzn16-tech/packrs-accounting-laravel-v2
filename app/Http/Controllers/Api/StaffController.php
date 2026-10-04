@@ -202,6 +202,8 @@ class StaffController extends Controller
             'bank_name' => 'nullable|string|max:255',
             'bank_account' => 'nullable|string|max:255',
             'address' => 'nullable|string|max:1000',
+            'permanent_address' => 'nullable|string|max:1000',
+            'citizenship_no' => 'nullable|string|max:100',
             'notes' => 'nullable|string|max:2000',
             'can_login' => 'nullable|boolean',
             'password' => 'nullable|string|min:6',
@@ -285,6 +287,8 @@ class StaffController extends Controller
             'bank_name' => 'sometimes|nullable|string|max:255',
             'bank_account' => 'sometimes|nullable|string|max:255',
             'address' => 'sometimes|nullable|string|max:1000',
+            'permanent_address' => 'sometimes|nullable|string|max:1000',
+            'citizenship_no' => 'sometimes|nullable|string|max:100',
             'notes' => 'sometimes|nullable|string|max:2000',
             'can_login' => 'sometimes|boolean',
             'password' => 'sometimes|nullable|string|min:6',
@@ -355,7 +359,7 @@ class StaffController extends Controller
             abort(403, 'Unauthorized');
         }
 
-        $headers = ['name', 'phone', 'email', 'position', 'designation', 'salary', 'join_date', 'emergency_contact', 'bank_name', 'bank_account', 'address', 'notes'];
+        $headers = ['name', 'phone', 'email', 'position', 'designation', 'salary', 'join_date', 'emergency_contact', 'bank_name', 'bank_account', 'address', 'permanent_address', 'citizenship_no', 'notes'];
         $example = ['Jane Rider', '9812345678', 'jane@example.com', 'rider', 'Senior Rider', '25000.00', '2026-01-15', '9876543210', 'Nabil Bank', '0123456789012', 'Lalitpur', 'Assigned route A'];
 
         return response()->streamDownload(function () use ($headers, $example) {
@@ -448,6 +452,8 @@ class StaffController extends Controller
                 'bank_name' => $row['bank_name'] ?? null,
                 'bank_account' => $row['bank_account'] ?? null,
                 'address' => $row['address'] ?? null,
+                'permanent_address' => $row['permanent_address'] ?? null,
+                'citizenship_no' => $row['citizenship_no'] ?? null,
                 'notes' => $row['notes'] ?? null,
             ];
 
@@ -463,6 +469,8 @@ class StaffController extends Controller
                 'bank_name' => 'nullable|string|max:100',
                 'bank_account' => 'nullable|string|max:100',
                 'address' => 'nullable|string|max:500',
+                'permanent_address' => 'nullable|string|max:500',
+                'citizenship_no' => 'nullable|string|max:100',
                 'notes' => 'nullable|string|max:1000',
             ]);
 
