@@ -118,12 +118,52 @@ interface DmsTestResult {
   } | null;
 }
 
+/**
+ * A sync log row, in the fields the table actually has.
+ *
+ * The page was reading `message`, `records_processed` and `created_at`, and
+ * dms_sync_logs has none of them — it has error_message, a set of per-phase
+ * counts, started_at and completed_at, and no timestamps() at all. So every
+ * row rendered a broken date, a dash for the message and zero for the count,
+ * including the failed ones whose reason was in error_message the whole time.
+ * A sync could fail every hour and the log would say nothing about why.
+ */
 interface DmsLog {
-  id: number;
+  id: string;
   status: string;
-  message?: string;
-  records_processed?: number;
-  created_at: string;
+  sync_type?: string;
+  sync_date?: string;
+  error_message?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  package_count?: number;
+  vendor_count?: number;
+  posted_count?: number;
+  matched_count?: number;
+  new_count?: number;
+}
+
+function logTime(l: DmsLog): string {
+  const at = l.completed_at || l.started_at;
+  if (!at) return '—';
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return String(at);
+  return d.toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  });
+}
+
+/** What a run achieved, for the rows that did not fail. */
+function logResult(l: DmsLog): string {
+  if (l.status === 'running') return 'Running…';
+  const parts: string[] = [];
+  if (l.package_count) parts.push(`${l.package_count} package(s)`);
+  if (l.vendor_count) parts.push(`${l.vendor_count} vendor(s)`);
+  if (l.posted_count) parts.push(`${l.posted_count} posted`);
+  if (l.matched_count) parts.push(`${l.matched_count} matched`);
+  // A completed run that found nothing is a real outcome and worth saying so
+  // rather than leaving a dash that reads like a missing value.
+  return parts.length > 0 ? parts.join(' · ') : 'Nothing to bring in for that date';
 }
 
 export default function DmsSyncPage() {
@@ -285,7 +325,10 @@ export default function DmsSyncPage() {
       const res = await api.post(`/companies/${companyId}/dms-sync/run`);
       const log = res.data ?? {};
       if (log.status === 'failed') {
-        toast.error(log.error_message || 'Sync failed');
+        // Twelve seconds, and the banner below keeps it after that. These
+        // messages name an IP to allow or a path to correct; four seconds is
+        // not long enough to read one, let alone copy it.
+        toast.error(log.error_message || 'Sync failed', { duration: 12_000 });
       } else {
         const pulled = log.dms_synced_transactions?.length ?? 0;
         toast.success(
@@ -302,8 +345,50 @@ export default function DmsSyncPage() {
     }
   }
 
+  /** 'completed' is what a successful run writes, not 'success'. */
+  function statusBadge(status: string) {
+    const variant =
+      status === 'completed' || status === 'success'
+        ? 'default'
+        : status === 'failed' || status === 'error'
+          ? 'destructive'
+          : 'secondary';
+
+    return <Badge variant={variant}>{status}</Badge>;
+  }
+  /*
+   | The most recent failure, kept on the page.
+   |
+   | The reason was only ever a toast, which is gone by the time somebody
+   | wonders why the sync is not working — and the log table was reading a
+   | column that does not exist, so it showed a dash. Between them, a sync
+   | could fail every hour and the page would never say why.
+   */
+  const lastFailure = logs.find((l) => l.status === 'failed' && l.error_message) ?? null;
+  const lastSuccessAt = logs.find((l) => l.status === 'completed')?.completed_at ?? null;
+  const failureIsCurrent =
+    !!lastFailure &&
+    (!lastSuccessAt ||
+      new Date(lastFailure.completed_at ?? lastFailure.started_at ?? 0) > new Date(lastSuccessAt));
+
+
   return (
     <div className="max-w-4xl space-y-6">
+      {/* Until a run succeeds. A sync that has been failing since Tuesday is
+          visible to whoever is wondering why, rather than only to whoever
+          happened to be watching when the toast appeared. */}
+      {failureIsCurrent && lastFailure && (
+        <Card className="border-red-300 bg-red-50/60">
+          <CardContent className="space-y-1 py-3 text-sm text-red-900">
+            <p className="font-semibold">The last DMS sync failed.</p>
+            <p className="whitespace-pre-wrap break-words">{lastFailure.error_message}</p>
+            <p className="text-xs">
+              {logTime(lastFailure)}
+              {lastSuccessAt ? ` · last succeeded ${logTime({ id: '', status: 'completed', completed_at: lastSuccessAt })}` : ' · no successful run recorded'}
+            </p>
+          </CardContent>
+        </Card>
+      )}
       <div className="flex items-start justify-between">
         <div>
           <h1 className="text-2xl font-bold">DMS Sync</h1>
@@ -945,29 +1030,27 @@ export default function DmsSyncPage() {
                   <tr className="border-b">
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Time</th>
                     <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Status</th>
-                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Message</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Records</th>
+                    <th className="py-2 px-3 text-left font-semibold text-muted-foreground">Reason / result</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Packages</th>
                   </tr>
                 </thead>
                 <tbody>
                   {logs.map((l) => (
                     <tr key={l.id} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-3 px-3 text-muted-foreground">{formatDate(l.created_at)}</td>
-                      <td className="py-3 px-3">
-                        <Badge
-                          variant={
-                            l.status === 'success'
-                              ? 'default'
-                              : l.status === 'failed' || l.status === 'error'
-                              ? 'destructive'
-                              : 'secondary'
-                          }
-                        >
-                          {l.status}
-                        </Badge>
+                      <td className="py-3 px-3 whitespace-nowrap text-muted-foreground">{logTime(l)}</td>
+                      <td className="py-3 px-3">{statusBadge(l.status)}</td>
+                      {/* error_message, not `message`. This column read a
+                          field the table does not have, so every row showed a
+                          dash — including the failed ones, whose reason was
+                          sitting in error_message the whole time. */}
+                      <td className="py-3 px-3 text-muted-foreground">
+                        {l.error_message ? (
+                          <span className="whitespace-pre-wrap break-words text-red-700">{l.error_message}</span>
+                        ) : (
+                          logResult(l)
+                        )}
                       </td>
-                      <td className="py-3 px-3 text-muted-foreground">{l.message || '—'}</td>
-                      <td className="py-3 px-3 text-right">{l.records_processed ?? 0}</td>
+                      <td className="py-3 px-3 text-right tabular-nums">{l.package_count ?? 0}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -978,27 +1061,20 @@ export default function DmsSyncPage() {
                 <div key={l.id} className="rounded-lg border bg-card p-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="break-words font-medium">{l.message || '—'}</p>
-                      <p className="text-xs text-muted-foreground">{formatDate(l.created_at)}</p>
+                      <p className="break-words font-medium">
+                        {l.error_message ? (
+                          <span className="text-red-700">{l.error_message}</span>
+                        ) : (
+                          logResult(l)
+                        )}
+                      </p>
+                      <p className="text-xs text-muted-foreground">{logTime(l)}</p>
                     </div>
-                    <p className="shrink-0 text-right font-semibold tabular-nums">{l.records_processed ?? 0}</p>
+                    <p className="shrink-0 text-right font-semibold tabular-nums">{l.package_count ?? 0}</p>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                    <span className="flex items-center gap-1">
-                      Status:
-                      <Badge
-                        variant={
-                          l.status === 'success'
-                            ? 'default'
-                            : l.status === 'failed' || l.status === 'error'
-                            ? 'destructive'
-                            : 'secondary'
-                        }
-                      >
-                        {l.status}
-                      </Badge>
-                    </span>
-                    <span>Records: {l.records_processed ?? 0}</span>
+                    <span className="flex items-center gap-1">Status: {statusBadge(l.status)}</span>
+                    <span>Packages: {l.package_count ?? 0}</span>
                   </div>
                 </div>
               ))}
