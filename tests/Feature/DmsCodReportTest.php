@@ -9,6 +9,7 @@ use App\Models\CompanyUserModule;
 use App\Models\Currency;
 use App\Models\DmsCodReportRow as StoredRow;
 use App\Models\DmsSyncConfig;
+use App\Models\DmsVendorAccount;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Dms\DmsCodReportService;
@@ -169,6 +170,30 @@ class DmsCodReportTest extends TestCase
         ]);
     }
 
+    private function vendorAccount(string $ref, string $name = 'Acme Traders'): DmsVendorAccount
+    {
+        return DmsVendorAccount::create([
+            'company_id' => $this->company->id,
+            'config_id' => $this->config->id,
+            'dms_vendor_ref' => $ref,
+            'vendor_name' => $name,
+            'is_active' => true,
+        ]);
+    }
+
+    /** The query string the COD report request actually carried. */
+    private function codReportQuery(): array
+    {
+        $sent = [];
+        foreach (Http::recorded() as [$request]) {
+            if (str_contains($request->url(), '/dmsadmin/reports/cod-report')) {
+                $sent = $request->data();
+            }
+        }
+
+        return $sent;
+    }
+
     private function service(): DmsCodReportService
     {
         return new DmsCodReportService(app(ScrapingDmsClient::class));
@@ -279,6 +304,115 @@ class DmsCodReportTest extends TestCase
 
         $this->assertSame(1, StoredRow::where('company_id', $this->company->id)->count());
         $this->assertSame(2500.0, (float) StoredRow::where('package_no', 'PKG-1001')->value('net_amount'));
+    }
+
+    // ===================== The request itself =====================
+
+    /**
+     * The request carries exactly what the report's own URL carries.
+     *
+     * I had added action=search, carried over from the packages search where it
+     * is needed. The URL that works in a browser does not have it, and a
+     * CodeIgniter controller branching on an unexpected parameter is an
+     * ordinary way for a page to come back as something other than the report.
+     * The known-good URL is the specification; inventing a parameter and then
+     * wondering why the page was unreadable is the mistake.
+     */
+    public function test_the_request_matches_the_reports_own_url(): void
+    {
+        $this->vendorAccount('160');
+        $this->fakePanel($this->reportPage([
+            ['PKG-1001', 'Acme', '2026-09-10', '2500', '100', '2400'],
+        ]));
+
+        $this->service()->refresh($this->config, '2026-09-02', '2026-10-02');
+
+        $sent = $this->codReportQuery();
+        $this->assertSame('2026-09-02', $sent['from_date']);
+        $this->assertSame('2026-10-02', $sent['to_date']);
+        $this->assertArrayHasKey('page', $sent);
+        $this->assertArrayHasKey('limit', $sent);
+        // The invented one.
+        $this->assertArrayNotHasKey('action', $sent);
+    }
+
+    /**
+     * No vendor given falls back to the connection's own, as the packages
+     * search already does.
+     *
+     * Every working example of this URL carries a vendor id, and this is a
+     * report of what is owed to a vendor — so a request without one asks a
+     * question the page may not answer. Pressing Pull with the box empty should
+     * still ask the right question.
+     */
+    public function test_the_vendor_falls_back_to_the_connections_own_account(): void
+    {
+        $this->vendorAccount('160');
+        $this->fakePanel($this->reportPage([
+            ['PKG-1001', 'Acme', '2026-09-10', '2500', '100', '2400'],
+        ]));
+
+        $this->service()->refresh($this->config, '2026-09-02', '2026-10-02');
+
+        $this->assertSame('160', $this->codReportQuery()['vendor']);
+    }
+
+    /** A numeric id typed into the box is used as given. */
+    public function test_a_numeric_vendor_id_is_passed_through(): void
+    {
+        $this->vendorAccount('160');
+        $this->fakePanel($this->reportPage([
+            ['PKG-1001', 'Acme', '2026-09-10', '2500', '100', '2400'],
+        ]));
+
+        $this->service()->refresh($this->config, '2026-09-02', '2026-10-02', '204');
+
+        $this->assertSame('204', $this->codReportQuery()['vendor']);
+    }
+
+    /**
+     * A name is resolved to its id, because the panel's vendor filter is a
+     * select of ids and a name posted into it matches nothing.
+     */
+    public function test_a_vendor_name_is_resolved_to_its_id(): void
+    {
+        $this->vendorAccount('160', 'Acme Traders');
+        $this->fakePanel($this->reportPage([
+            ['PKG-1001', 'Acme', '2026-09-10', '2500', '100', '2400'],
+        ]));
+
+        $this->service()->refresh($this->config, '2026-09-02', '2026-10-02', 'Acme Traders');
+
+        $this->assertSame('160', $this->codReportQuery()['vendor']);
+    }
+
+    /**
+     * A name that resolves to nothing is refused rather than dropped.
+     *
+     * Asking the whole report when somebody asked for one vendor answers a
+     * different question, and quietly.
+     */
+    public function test_an_unresolvable_vendor_name_is_refused(): void
+    {
+        $this->vendorAccount('160', 'Acme Traders');
+        $this->fakePanel($this->reportPage([]));
+
+        $result = $this->service()->refresh($this->config, '2026-09-02', '2026-10-02', 'Nobody Ltd');
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('Nobody Ltd', (string) $result['error']);
+    }
+
+    /** With no vendor to be had, the failure says that is what is missing. */
+    public function test_a_failure_with_no_vendor_says_the_report_wants_one(): void
+    {
+        // No vendor account at all, so nothing to fall back to.
+        $this->fakePanel('<html><body><h1>Dashboard</h1></body></html>');
+
+        $result = $this->service()->refresh($this->config, '2026-09-02', '2026-10-02');
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('No vendor id was sent', (string) $result['error']);
     }
 
     // ===================== Failing honestly =====================
