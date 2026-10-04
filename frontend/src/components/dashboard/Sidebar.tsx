@@ -188,6 +188,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
           ],
         },
         { kind: 'link', to: `/dashboard/companies/${companyId}/expense-vouchers`, label: 'Expense Vouchers', icon: ReceiptText, feature: 'expense_vouchers' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/documents`, label: 'Documents', icon: FileText, feature: 'documents' },
         {
           kind: 'group',
           key: 'books',

@@ -30,6 +30,7 @@ use App\Http\Controllers\Api\DailyCollectionController;
 use App\Http\Controllers\Api\DashboardSnapshotController;
 use App\Http\Controllers\Api\DeletedEntriesController;
 use App\Http\Controllers\Api\DmsCodReportController;
+use App\Http\Controllers\Api\DocumentController;
 use App\Http\Controllers\Api\DmsSyncController;
 use App\Http\Controllers\Api\DmsVendorController;
 use App\Http\Controllers\Api\EntryLogController;
@@ -496,6 +497,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::middleware('throttle:api-read')->group(function () {
                     Route::get('/staff/import/template', [StaffController::class, 'importTemplate'])->middleware('feature:staff,view');
                     Route::get('/staff', [StaffController::class, 'index'])->middleware('feature:staff,view');
+                    Route::get('/documents/templates', [DocumentController::class, 'templates'])->middleware('feature:documents,view');
+                    Route::get('/documents/prefill/{staffId}', [DocumentController::class, 'prefill'])->middleware('feature:documents,view');
+                    Route::get('/documents/{id}', [DocumentController::class, 'show'])->middleware('feature:documents,view');
+                    Route::get('/documents', [DocumentController::class, 'index'])->middleware('feature:documents,view');
                     Route::get('/salary-payments', [SalaryPaymentController::class, 'index'])->middleware('feature:salary,view');
                     Route::get('/payroll-summary', [SalaryPaymentController::class, 'payrollSummary'])->middleware('feature:salary,view');
                     Route::get('/advance-payments', [AdvancePaymentController::class, 'index'])->middleware('feature:advances,view');
@@ -506,6 +511,12 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::post('/staff', [StaffController::class, 'store'])->middleware('feature:staff,add');
                     Route::put('/staff/{id}', [StaffController::class, 'update'])->middleware('feature:staff,edit');
                     Route::delete('/staff/{id}', [StaffController::class, 'destroy'])->middleware('feature:staff,delete');
+                    // preview before the generic writes: it stores nothing and
+                    // is the same render path as the save, so what is seen is
+                    // what gets signed.
+                    Route::post('/documents/preview', [DocumentController::class, 'preview'])->middleware('feature:documents,view');
+                    Route::post('/documents', [DocumentController::class, 'store'])->middleware('feature:documents,add');
+                    Route::delete('/documents/{id}', [DocumentController::class, 'destroy'])->middleware('feature:documents,delete');
                     Route::post('/salary-payments', [SalaryPaymentController::class, 'store'])->middleware('feature:salary,add');
                     Route::put('/salary-payments/{id}', [SalaryPaymentController::class, 'update'])->middleware('feature:salary,edit');
                     Route::post('/advance-payments', [AdvancePaymentController::class, 'store'])->middleware('feature:advances,add');

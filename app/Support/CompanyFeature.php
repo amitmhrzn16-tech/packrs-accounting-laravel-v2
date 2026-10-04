@@ -39,6 +39,7 @@ class CompanyFeature
         'inventory',
         'exchange_orders',
         'expense_vouchers',
+        'documents',
         // The double-entry books. Built long ago and never given a front door:
         // every endpoint existed and no screen called one.
         'general_ledger',
@@ -77,6 +78,7 @@ class CompanyFeature
         'inventory' => 'Inventory',
         'exchange_orders' => 'Exchange Orders',
         'expense_vouchers' => 'Expense Vouchers',
+        'documents' => 'Documents',
         'general_ledger' => 'General Ledger',
         'complaints' => 'Complaints',
         'audit_log' => 'Audit Log',
