@@ -1849,6 +1849,59 @@ class ScrapingDmsClient implements DmsVendorClient
     }
 
     /**
+     * The COD report's headings, from wherever the panel put them.
+     *
+     * headerTexts() reads <th> only, which is right for the deliveries table
+     * and was quietly fatal here. A hand-written CodeIgniter template rendering
+     * its header row as <td> is perfectly ordinary, and with no <th> on the
+     * page every table scored nothing, so the report was refused outright —
+     * reported as "could not find the COD report table" about a table that was
+     * there and readable. The deliveries parser survives this by falling back
+     * to fixed column positions; this one deliberately has no such fallback, so
+     * the cost of only looking in one place was total.
+     *
+     * Still header-driven, which is the point: the first row is accepted as
+     * headings only when at least one of its cells names a column this mapping
+     * knows. A first row of numbers and names is data, and taking it for a
+     * header row would eat a row and mislabel every other one.
+     *
+     * @return array{headers: array<int, string>, fromFirstRow: bool}
+     */
+    private function codHeadings(\DOMXPath $xpath, \DOMElement $table): array
+    {
+        $headers = $this->headerTexts($xpath, $table);
+
+        if (array_filter($headers) !== []) {
+            return ['headers' => $headers, 'fromFirstRow' => false];
+        }
+
+        $firstRow = $xpath->query('./tbody/tr[td] | ./tr[td]', $table)->item(0);
+
+        if (! $firstRow instanceof \DOMElement) {
+            return ['headers' => [], 'fromFirstRow' => false];
+        }
+
+        $cells = [];
+        foreach ($xpath->query('./td', $firstRow) as $i => $td) {
+            $cells[$i] = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $td->textContent)));
+        }
+
+        $looksLikeHeadings = false;
+        foreach (self::COD_REPORT_HINTS as $needle => $field) {
+            foreach ($cells as $text) {
+                if ($text !== '' && str_contains($text, $needle)) {
+                    $looksLikeHeadings = true;
+                    break 2;
+                }
+            }
+        }
+
+        return $looksLikeHeadings
+            ? ['headers' => $cells, 'fromFirstRow' => true]
+            : ['headers' => [], 'fromFirstRow' => false];
+    }
+
+    /**
      * The vendor id to ask the COD report for.
      *
      * What the caller gave, when it is a numeric id — the panel's vendor filter
@@ -1924,8 +1977,30 @@ class ScrapingDmsClient implements DmsVendorClient
             if (! $table instanceof \DOMElement) {
                 continue;
             }
+            $th = array_values(array_filter($this->headerTexts($xpath, $table)));
+
+            /*
+             | When a table has no <th>, list its first row instead.
+             |
+             | Otherwise every table on a panel that renders headings as <td>
+             | comes back as "no header row" and the probe says nothing about
+             | what was on the page — which is the one thing it is for. The
+             | first row is what a person would read as the headings anyway.
+             */
+            if ($th === []) {
+                $firstRow = $xpath->query('./tbody/tr[td] | ./tr[td]', $table)->item(0);
+                if ($firstRow instanceof \DOMElement) {
+                    foreach ($xpath->query('./td', $firstRow) as $td) {
+                        $text = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $td->textContent)));
+                        if ($text !== '') {
+                            $th[] = $text;
+                        }
+                    }
+                }
+            }
+
             $out[] = [
-                'headers' => array_values(array_filter($this->headerTexts($xpath, $table))),
+                'headers' => $th,
                 'rows' => $xpath->query('./tbody/tr[td] | ./tr[td]', $table)->length,
             ];
         }
@@ -1955,7 +2030,7 @@ class ScrapingDmsClient implements DmsVendorClient
             return null;
         }
 
-        $headers = $this->headerTexts($xpath, $table);
+        ['headers' => $headers, 'fromFirstRow' => $headerIsFirstRow] = $this->codHeadings($xpath, $table);
         $cols = [];
 
         foreach (self::COD_REPORT_HINTS as $needle => $field) {
@@ -1972,8 +2047,18 @@ class ScrapingDmsClient implements DmsVendorClient
 
         $rows = [];
         $rowCount = 0;
+        $index = -1;
 
         foreach ($xpath->query('./tbody/tr[td] | ./tr[td]', $table) as $tr) {
+            $index++;
+
+            // When the headings came out of the first row, that row is not a
+            // parcel. Counting it as one would report a row that could not be
+            // read and claim the layout had changed, about the header row.
+            if ($headerIsFirstRow && $index === 0) {
+                continue;
+            }
+
             $cells = [];
             foreach ($xpath->query('./td', $tr) as $td) {
                 $cells[] = trim(preg_replace('/\s+/u', ' ', $td->textContent));
@@ -2070,7 +2155,10 @@ class ScrapingDmsClient implements DmsVendorClient
                 continue;
             }
 
-            $joined = implode(' ', $this->headerTexts($xpath, $table));
+            // The same reader the parse uses, or selection and parsing
+            // disagree — a table whose headings are in <td> would score
+            // nothing here and then be readable there, or the reverse.
+            $joined = implode(' ', $this->codHeadings($xpath, $table)['headers']);
             $score = 0;
             foreach ($needles as $needle) {
                 if (str_contains($joined, $needle)) {

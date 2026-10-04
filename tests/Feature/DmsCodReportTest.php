@@ -306,6 +306,116 @@ class DmsCodReportTest extends TestCase
         $this->assertSame(2500.0, (float) StoredRow::where('package_no', 'PKG-1001')->value('net_amount'));
     }
 
+    // ===================== Headings in <td> =====================
+
+    /**
+     * A header row rendered as <td> instead of <th>.
+     *
+     * This is the failure I believe was live: headerTexts() reads <th> only,
+     * which is right for the deliveries table and was quietly fatal here. A
+     * hand-written CodeIgniter template rendering its header row as <td> is
+     * perfectly ordinary, and with no <th> anywhere every table scored nothing,
+     * so the report was refused outright — "could not find the COD report
+     * table" about a table that was there and entirely readable.
+     *
+     * The deliveries parser survives this by falling back to fixed column
+     * positions. This one deliberately has no such fallback, which made the
+     * cost of looking in only one place total rather than partial.
+     */
+    private function reportPageWithTdHeadings(array $rows): string
+    {
+        $head = '<tr>'
+            .'<td>S.N.</td><td>Package Number</td><td>Vendor Name</td><td>Customer Name</td>'
+            .'<td>Delivery Date</td><td>COD Amount</td><td>Delivery Charge</td>'
+            .'<td>Net Amount</td><td>Status</td></tr>';
+
+        $body = '';
+        foreach ($rows as $i => $r) {
+            [$pkg, $vendor, $date, $cod, $charge, $net] = $r;
+            $body .= '<tr><td>'.($i + 1)."</td><td>{$pkg}</td><td>{$vendor}</td><td>Cust</td>"
+                ."<td>{$date}</td><td>{$cod}</td><td>{$charge}</td><td>{$net}</td><td>Delivered</td></tr>";
+        }
+
+        return '<html><body><table><tbody>'.$head.$body.'</tbody></table></body></html>';
+    }
+
+    public function test_a_header_row_in_td_is_still_read(): void
+    {
+        $this->vendorAccount('160');
+        $this->fakePanel($this->reportPageWithTdHeadings([
+            ['PKG-1001', 'Acme Traders', '2026-09-10', '2,500.00', '100.00', '2,400.00'],
+            ['PKG-1002', 'Acme Traders', '2026-09-11', '1,200.50', '80.00', '1,120.50'],
+        ]));
+
+        $result = $this->service()->refresh($this->config, '2026-09-02', '2026-10-02');
+
+        $this->assertTrue($result['ok'], (string) ($result['error'] ?? ''));
+        $this->assertSame(2, $result['fetched']);
+
+        $row = StoredRow::where('package_no', 'PKG-1001')->firstOrFail();
+        $this->assertSame('Acme Traders', $row->vendor_name);
+        $this->assertSame(2500.0, (float) $row->cod_amount);
+        $this->assertSame(2400.0, (float) $row->net_amount);
+    }
+
+    /** And the heading row itself is not stored as a parcel. */
+    public function test_the_td_heading_row_is_not_counted_as_a_parcel(): void
+    {
+        $this->vendorAccount('160');
+        $this->fakePanel($this->reportPageWithTdHeadings([
+            ['PKG-1001', 'Acme', '2026-09-10', '2500', '100', '2400'],
+        ]));
+
+        $this->service()->refresh($this->config, '2026-09-02', '2026-10-02');
+
+        $this->assertSame(1, StoredRow::where('company_id', $this->company->id)->count());
+        $this->assertNull(StoredRow::where('package_no', 'Package Number')->first());
+    }
+
+    /**
+     * A first row of actual data is not mistaken for headings.
+     *
+     * The guard that makes the above safe: the first row is accepted as
+     * headings only when one of its cells names a column this mapping knows. A
+     * row of numbers and names is data, and taking it for a header row would
+     * eat a parcel and mislabel every other one.
+     */
+    public function test_a_first_row_of_data_is_not_taken_for_headings(): void
+    {
+        $this->vendorAccount('160');
+        // No headings at all, just two data rows.
+        $this->fakePanel(
+            '<html><body><table><tbody>'
+            .'<tr><td>1</td><td>PKG-1001</td><td>Acme</td><td>2500</td></tr>'
+            .'<tr><td>2</td><td>PKG-1002</td><td>Acme</td><td>1200</td></tr>'
+            .'</tbody></table></body></html>'
+        );
+
+        $result = $this->service()->refresh($this->config, '2026-09-02', '2026-10-02');
+
+        // Refused, not guessed at. Nothing here names a column, so there is no
+        // evidence for any mapping — and a mapping without evidence is how 83
+        // parcels came back with their vendor reading `dhapakhel`.
+        $this->assertFalse($result['ok']);
+        $this->assertSame(0, StoredRow::where('company_id', $this->company->id)->count());
+    }
+
+    /** The probe lists a td-heading table's first row rather than "no headings". */
+    public function test_the_probe_lists_first_row_cells_when_there_are_no_th(): void
+    {
+        $this->fakePanel(
+            '<html><body><h1>Dashboard</h1><table><tbody>'
+            .'<tr><td>Shipments</td><td>Pending</td></tr>'
+            .'<tr><td>12</td><td>3</td></tr>'
+            .'</tbody></table></body></html>'
+        );
+
+        $probe = $this->service()->probe($this->config, '2026-09-02', '2026-10-02');
+
+        $this->assertFalse($probe['found']);
+        $this->assertSame(['shipments', 'pending'], $probe['tables'][0]['headers']);
+    }
+
     // ===================== The request itself =====================
 
     /**
