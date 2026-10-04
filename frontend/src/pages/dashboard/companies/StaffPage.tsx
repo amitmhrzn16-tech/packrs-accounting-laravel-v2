@@ -62,6 +62,8 @@ interface Staff {
   bank_name?: string;
   bank_account?: string;
   address?: string;
+  permanent_address?: string;
+  citizenship_no?: string;
   notes?: string;
   last_salary_date?: string | null;
   last_salary_month?: string | null;
@@ -81,6 +83,8 @@ const emptyForm = {
   bank_name: '',
   bank_account: '',
   address: '',
+  permanent_address: '',
+  citizenship_no: '',
   notes: '',
   can_login: false,
   password: '',
@@ -175,6 +179,8 @@ export default function StaffPage() {
       bank_name: s.bank_name || '',
       bank_account: s.bank_account || '',
       address: s.address || '',
+      permanent_address: s.permanent_address || '',
+      citizenship_no: s.citizenship_no || '',
       notes: s.notes || '',
       can_login: !!s.can_login,
       password: '',
@@ -198,6 +204,8 @@ export default function StaffPage() {
         bank_name: form.bank_name || null,
         bank_account: form.bank_account || null,
         address: form.address || null,
+        permanent_address: form.permanent_address || null,
+        citizenship_no: form.citizenship_no || null,
         notes: form.notes || null,
         can_login: form.can_login,
         requires_office_checkin: form.requires_office_checkin,
@@ -314,7 +322,7 @@ export default function StaffPage() {
         uploadPath={`/companies/${companyId}/staff/import`}
         templatePath={`/companies/${companyId}/staff/import/template`}
         templateFileName="staff_import_template.csv"
-        expectedColumns={['name', 'phone', 'email', 'position', 'designation', 'salary', 'join_date', 'emergency_contact', 'bank_name', 'bank_account', 'address', 'notes']}
+        expectedColumns={['name', 'phone', 'email', 'position', 'designation', 'salary', 'join_date', 'emergency_contact', 'bank_name', 'bank_account', 'address', 'permanent_address', 'citizenship_no', 'notes']}
       />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -711,11 +719,32 @@ export default function StaffPage() {
                 />
               </div>
             </div>
+            {/* Current and permanent kept apart, and the citizenship number
+                beside them: the employment agreement names all three, twice in
+                the case of the citizenship number, and they were being looked
+                up on paper every time a contract was drawn up. */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label>Current Address</Label>
+                <Input
+                  value={form.address}
+                  onChange={(e) => setForm({ ...form, address: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Permanent Address</Label>
+                <Input
+                  value={form.permanent_address}
+                  onChange={(e) => setForm({ ...form, permanent_address: e.target.value })}
+                />
+              </div>
+            </div>
             <div className="space-y-2">
-              <Label>Address</Label>
+              <Label>Citizenship No.</Label>
               <Input
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
+                value={form.citizenship_no}
+                onChange={(e) => setForm({ ...form, citizenship_no: e.target.value })}
+                placeholder="e.g. 27-01-77-00986"
               />
             </div>
             <div className="space-y-2">

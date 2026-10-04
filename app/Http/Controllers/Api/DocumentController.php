@@ -210,24 +210,28 @@ class DocumentController extends Controller
             /*
              | Only what the payroll actually holds.
              |
-             | Staff carries a name, post, phone, email, address, salary and
-             | join date — and no citizenship number or permanent address, so
-             | those two stay blank on the form rather than being invented from
-             | a column that does not exist. A prefill that silently leaves a
-             | field empty is honest; one that guesses is a wrong citizenship
-             | number on a contract.
+             | A field the record has no answer for stays blank rather than
+             | being guessed at — a wrong citizenship number on a contract is
+             | worse than an empty line somebody fills in. The staff record now
+             | carries the citizenship number and the permanent address, which
+             | the agreement needs and nothing else did, so the whole Employee
+             | block fills itself where they have been entered.
              */
             'values' => array_filter([
                 'employee_name' => $staff->name,
                 'designation' => $staff->position ?: $staff->designation,
                 'mobile' => $staff->phone,
                 'email' => $staff->email,
+                'citizenship_no' => $staff->citizenship_no,
                 'current_address' => $staff->address,
+                'permanent_address' => $staff->permanent_address,
                 'salary_gross' => $staff->salary ? (string) (int) $staff->salary : null,
                 'commencement_date' => optional($staff->join_date)->toDateString(),
-                // The letter templates name the holder rather than an employee.
+                // The letter templates name a holder rather than an employee.
                 'staff_name' => $staff->name,
                 'staff_designation' => $staff->position ?: $staff->designation,
+                'holder_name' => $staff->name,
+                'holder_citizenship' => $staff->citizenship_no,
             ], fn ($v) => $v !== null && $v !== ''),
             // The post, so the duties preset can follow it without a second pick.
             'suggested_presets' => array_filter(['duties' => $staff->position ?: $staff->designation]),
