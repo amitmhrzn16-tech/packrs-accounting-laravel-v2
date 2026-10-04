@@ -59,6 +59,33 @@ class ScrapingDmsClient implements DmsVendorClient
     /** Hard stop so a pagination bug can't loop forever. */
     private const MAX_PAGES = 50;
 
+    /**
+     * Wall-clock budget for one scrape, and why there is one at all.
+     *
+     * MAX_PAGES bounds the number of requests, not the time they take. Three
+     * searches of up to 50 pages each, every page allowed 60 seconds to answer,
+     * is a fetch that may legitimately run for hours — and vendor discovery
+     * looks back thirty days through the same loop. Nothing here was watching
+     * the clock, so the web server watched it instead: the request was killed
+     * mid-page, and because the kill happens outside PHP the `catch` in
+     * DmsSyncService never ran. The log row stayed `running` for ever, with no
+     * reason on it, which is "unable to sync" with nothing to go on.
+     *
+     * So the scrape now ends itself before the server can, and fails the way
+     * every other fault here fails: an exception with a reason, recorded on the
+     * log. 0 means "work it out from PHP's own limit", which is the right
+     * answer in both places this runs — a web request capped at 30 seconds
+     * stops at 20 and says so, while the scheduled sync on the CLI has no cap
+     * and gets the default below.
+     */
+    private const DEFAULT_BUDGET_SECONDS = 240;
+
+    /** Left for the catch, the log write and the response. */
+    private const BUDGET_HEADROOM_SECONDS = 10;
+
+    /** Below this there is no point starting; page one alone may take longer. */
+    private const MIN_BUDGET_SECONDS = 15;
+
     /** How far back fetchVendors looks when deriving the vendor list. */
     private const VENDOR_LOOKBACK_DAYS = 30;
 
@@ -265,6 +292,9 @@ class ScrapingDmsClient implements DmsVendorClient
     /** The vendor ids this session's panel offers; null until looked up. */
     private ?array $knownVendorIds = null;
 
+    /** When the current scrape must stop; null outside one. */
+    private ?float $deadline = null;
+
     public function fetchPackages(
         DmsSyncConfig $config,
         string $from,
@@ -274,6 +304,8 @@ class ScrapingDmsClient implements DmsVendorClient
         if (! $config->dms_base_url) {
             throw new RuntimeException('DMS base URL is not configured.');
         }
+
+        $this->startBudget();
 
         $base = rtrim($config->dms_base_url, '/');
 
@@ -628,6 +660,82 @@ class ScrapingDmsClient implements DmsVendorClient
         };
     }
 
+    // ── The clock ───────────────────────────────────────────────────────────
+
+    /**
+     * Start this scrape's budget. Called once per public fetch, not per page.
+     */
+    private function startBudget(): void
+    {
+        $this->deadline = microtime(true) + $this->budgetSeconds();
+    }
+
+    /**
+     * How long this scrape gets.
+     *
+     * With nothing configured, PHP's own execution limit is the honest basis:
+     * budgeting four minutes inside a request the server will end in thirty
+     * seconds is no budget at all. Headroom comes off it so there is time left
+     * to catch the failure and write it to the log — which is the entire point
+     * of stopping early. A limit of 0 means no limit, which is the CLI where
+     * the scheduled sync runs, and there the default applies.
+     *
+     * It is not a complete defence: PHP-FPM's request_terminate_timeout and the
+     * web server's own read timeout are lower than max_execution_time on some
+     * hosts and invisible from in here. That is what DMS_SCRAPE_BUDGET_SECONDS
+     * is for, and why DmsSyncService still closes out runs that vanish anyway.
+     */
+    private function budgetSeconds(): int
+    {
+        $configured = (int) config('services.dms.scrape_budget_seconds', 0);
+
+        // An explicit figure is taken at its word — the floor below exists only
+        // so a budget *derived* from a very low execution limit cannot come out
+        // uselessly small, and second-guessing an operator who set 5 would also
+        // mean this limit could not be tested in under a quarter of a minute.
+        if ($configured > 0) {
+            return $configured;
+        }
+
+        $limit = (int) ini_get('max_execution_time');
+
+        return $limit > 0
+            ? max(self::MIN_BUDGET_SECONDS, $limit - self::BUDGET_HEADROOM_SECONDS)
+            : self::DEFAULT_BUDGET_SECONDS;
+    }
+
+    /**
+     * Stop if the budget is gone, naming where it ran out.
+     *
+     * Checked between requests rather than during one: a request already in
+     * flight has its own timeout, and interrupting it would leave the session
+     * in a state the next page cannot use. $doing is the message's whole value
+     * — "it timed out" is not actionable, "it timed out on page 7 of the
+     * pending search" says the range is too wide or the panel is too slow.
+     *
+     * No page is exempt, including the first. Letting each of the three
+     * searches through its own first page would hand them three full read
+     * timeouts past the deadline, which on a thirty-second request is the whole
+     * problem back again — and a fetch that got only its delivered rows is not
+     * a partial answer worth having, because the sync would book the pending
+     * bucket as empty. Stopping with a reason beats finishing with a wrong one.
+     */
+    private function checkBudget(string $doing): void
+    {
+        if ($this->deadline === null || microtime(true) < $this->deadline) {
+            return;
+        }
+
+        throw new RuntimeException(
+            'The DMS scrape ran out of time after '.$this->budgetSeconds().'s, '.$doing.'. '
+                .'The panel is answering too slowly for the amount being asked of it. Sync a '
+                .'narrower date range, or raise DMS_SCRAPE_BUDGET_SECONDS in the server .env if '
+                .'the host allows a longer request. This is a time limit this sync set for '
+                .'itself, so that a run the web server kills cannot leave its log stuck on '
+                .'"running" with nothing to explain it.'
+        );
+    }
+
     /**
      * One search, walked to its last page.
      *
@@ -650,6 +758,11 @@ class ScrapingDmsClient implements DmsVendorClient
         $before = $rowsSeen;
 
         for ($page = 1; $page <= self::MAX_PAGES; $page++) {
+            $this->checkBudget(
+                'asking for page '.$page.' of the '.($bucket ?? 'unfiltered').' search'
+                    .' (it had read '.($rowsSeen - $before).' row(s) of it by then)'
+            );
+
             $res = $client->get($path, $query + ['page' => $page, 'limit' => self::PAGE_SIZE]);
 
             if (! $res->successful()) {
@@ -1629,6 +1742,8 @@ class ScrapingDmsClient implements DmsVendorClient
         string $toDate,
         ?string $vendorRef = null,
     ): array {
+        $this->startBudget();
+
         $base = rtrim((string) $config->dms_base_url, '/');
         $client = $this->login($config, $base);
         $path = $base.$this->path($config->dms_cod_report_path ?? null, self::DEFAULT_COD_REPORT_PATH);
@@ -1671,6 +1786,11 @@ class ScrapingDmsClient implements DmsVendorClient
         $page = 1;
 
         for (; $page <= self::MAX_PAGES; $page++) {
+            $this->checkBudget(
+                'asking for page '.$page.' of the COD report (it had read '.$rowsSeen
+                    .' row(s) by then)'
+            );
+
             $res = $client->get($path, $query + ['page' => $page, 'limit' => self::PAGE_SIZE]);
 
             if (! $res->successful()) {

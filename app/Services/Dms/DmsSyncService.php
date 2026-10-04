@@ -31,10 +31,28 @@ class DmsSyncService
     /** COD amounts within this tolerance count as a match. */
     private const TOLERANCE = 0.01;
 
+    /**
+     * After this long, a log still saying `running` is not running.
+     *
+     * Nothing in this class could ever clear that status. It is set before the
+     * fetch and overwritten after it, and both the success path and the `catch`
+     * below are inside the same PHP request — so a request that dies without
+     * running either, which is exactly what a web server does when it hits its
+     * own time limit, leaves the row saying `running` for ever. The page then
+     * shows a run with no result, no counts and no reason, which is what
+     * "unable to sync" looked like from the outside.
+     *
+     * Generously beyond any request a web server will allow, so this can never
+     * mistake a sync that is genuinely still working for an abandoned one.
+     */
+    private const ABANDONED_AFTER_MINUTES = 30;
+
     public function __construct(private readonly DmsClient $client) {}
 
     public function sync(DmsSyncConfig $config, string $date, string $syncType = 'manual'): DmsSyncLog
     {
+        $this->closeAbandonedRuns($config);
+
         $log = DmsSyncLog::create([
             'config_id' => $config->id,
             'sync_type' => $syncType,
@@ -123,6 +141,37 @@ class DmsSyncService
         }
 
         return $log->fresh();
+    }
+
+    /**
+     * Write the ending onto runs that never got one.
+     *
+     * A run killed by the web server mid-fetch cannot record its own failure —
+     * the kill happens outside PHP, so neither the update below nor the `catch`
+     * around it ever executes. The next sync is the first moment anything is in
+     * a position to say what became of it, so it says so, rather than leaving a
+     * row that claims to still be working weeks later.
+     *
+     * The cutoff means this can only ever touch a run that is genuinely over;
+     * a sync still in flight, including one started by the scheduler a minute
+     * ago, is left alone.
+     */
+    private function closeAbandonedRuns(DmsSyncConfig $config): void
+    {
+        DmsSyncLog::where('config_id', $config->id)
+            ->where('status', 'running')
+            ->whereNull('completed_at')
+            ->where('started_at', '<', now()->subMinutes(self::ABANDONED_AFTER_MINUTES))
+            ->update([
+                'status' => 'failed',
+                'error_message' => 'This run never finished. It was still working when the process '
+                    .'ended, which means it was cut off from outside PHP — a web-server or '
+                    .'PHP-FPM time limit, a worker restart, or a deploy — so it could not record '
+                    .'its own failure. The DMS scrape now stops itself before that can happen; a '
+                    .'run that still ends this way is taking longer than the host allows, so sync '
+                    .'a narrower date range or raise the request time limit on the server.',
+                'completed_at' => now(),
+            ]);
     }
 
     /**

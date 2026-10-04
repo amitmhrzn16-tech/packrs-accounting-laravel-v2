@@ -57,6 +57,14 @@ return [
         // knew to set — so the safe driver is the one you get for free.
         'client' => env('DMS_CLIENT', 'scraping'),
 
+        // Wall-clock budget for one scrape, in seconds. 0 derives it from
+        // PHP's own max_execution_time (less headroom to record the failure),
+        // which is the right answer for a web request; the CLI has no limit and
+        // gets the client's own default. Set a number here only to override
+        // both — a scrape that runs past the server's limit is killed outside
+        // PHP, which leaves the sync log stuck on "running" with no reason.
+        'scrape_budget_seconds' => (int) env('DMS_SCRAPE_BUDGET_SECONDS', 0),
+
         // Hourly scheduled sync. Runs only for companies with sync_enabled and
         // a configured credential; set false to leave sync manual-only.
         'schedule_enabled' => env('DMS_SCHEDULE_ENABLED', true),
