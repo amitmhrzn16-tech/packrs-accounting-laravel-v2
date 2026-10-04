@@ -1633,15 +1633,35 @@ class ScrapingDmsClient implements DmsVendorClient
         $client = $this->login($config, $base);
         $path = $base.$this->path($config->dms_cod_report_path ?? null, self::DEFAULT_COD_REPORT_PATH);
 
+        /*
+         | Exactly the parameters the report's own URL carries.
+         |
+         | from_date, to_date, vendor, limit, page — and nothing else. I had
+         | added action=search here, carried over from the packages search where
+         | it is needed. The report URL that works in a browser does not have
+         | it, and a CodeIgniter controller branching on an unexpected parameter
+         | is a perfectly ordinary way for a page to come back as something
+         | other than the report. Inventing a parameter and then wondering why
+         | the page was unreadable is the mistake; the known-good URL is the
+         | specification.
+         */
         $query = [
             'from_date' => $fromDate,
             'to_date' => $toDate,
-            // The panel's own report form submits this; without it some views
-            // answer with an unfiltered page, which would silently widen the
-            // range somebody asked for.
-            'action' => 'search',
         ];
-        if ($vendorRef !== null && $vendorRef !== '') {
+
+        /*
+         | The vendor, resolved rather than merely passed through.
+         |
+         | Every working example of this URL carries a vendor id, and this is a
+         | report of what is owed to a vendor — so a request without one is
+         | asking a question the page may not answer. The packages search does
+         | the same thing: it falls back to the connection's own vendor account
+         | when the caller names none, and it only sends a numeric ref because
+         | the panel's filter is a select of ids.
+         */
+        $vendorRef = $this->codReportVendorRef($config, $vendorRef);
+        if ($vendorRef !== null) {
             $query['vendor'] = $vendorRef;
         }
 
@@ -1689,8 +1709,13 @@ class ScrapingDmsClient implements DmsVendorClient
                 $landed = $this->landedAt($res);
 
                 throw new RuntimeException(
-                    'Could not find the COD report table at '.$path.'. '
-                        .$this->describePage($html, $path, $landed, 'COD report')
+                    'Could not find the COD report table at '.$path.'.'
+                        .(isset($query['vendor'])
+                            ? ' Asked for vendor '.$query['vendor'].'.'
+                            : ' No vendor id was sent, and every working example of this report'
+                                .' carries one — set a numeric DMS vendor ref on a vendor account,'
+                                .' or type the id into the Vendor box.')
+                        .' '.$this->describePage($html, $path, $landed, 'COD report')
                 );
             }
 
@@ -1753,8 +1778,11 @@ class ScrapingDmsClient implements DmsVendorClient
         $client = $this->login($config, $base);
         $path = $base.$this->path($config->dms_cod_report_path ?? null, self::DEFAULT_COD_REPORT_PATH);
 
-        $query = ['from_date' => $fromDate, 'to_date' => $toDate, 'action' => 'search', 'page' => 1, 'limit' => 5];
-        if ($vendorRef !== null && $vendorRef !== '') {
+        // The same parameters the fetch sends, so a probe describes the page the
+        // fetch would actually get rather than a different one.
+        $query = ['from_date' => $fromDate, 'to_date' => $toDate, 'page' => 1, 'limit' => 5];
+        $vendorRef = $this->codReportVendorRef($config, $vendorRef);
+        if ($vendorRef !== null) {
             $query['vendor'] = $vendorRef;
         }
 
@@ -1818,6 +1846,52 @@ class ScrapingDmsClient implements DmsVendorClient
             'rowCount' => $parsed['rowCount'],
             'sample' => $parsed['rows'][0]->raw ?? [],
         ];
+    }
+
+    /**
+     * The vendor id to ask the COD report for.
+     *
+     * What the caller gave, when it is a numeric id — the panel's vendor filter
+     * is a select of ids, and a name posted into it matches nothing. Otherwise
+     * the connection's own vendor account, which is how the packages search
+     * resolves the same thing, so a pull with the Vendor box left empty asks
+     * the question somebody meant rather than no question at all.
+     *
+     * A name is still accepted and looked up, because the screen's field says
+     * "id or name" and refusing it silently would be worse than resolving it.
+     */
+    private function codReportVendorRef(DmsSyncConfig $config, ?string $given): ?string
+    {
+        $given = trim((string) $given);
+
+        if ($given !== '' && ctype_digit($given)) {
+            return $given;
+        }
+
+        $accounts = DmsVendorAccount::where('company_id', $config->company_id)->get();
+
+        if ($given !== '') {
+            $match = $accounts->first(
+                fn (DmsVendorAccount $a) => mb_strtolower((string) $a->vendor_name) === mb_strtolower($given)
+            );
+
+            if ($match && ctype_digit((string) $match->dms_vendor_ref)) {
+                return (string) $match->dms_vendor_ref;
+            }
+
+            // A name we cannot resolve is not quietly dropped: asking the whole
+            // report when somebody asked for one vendor would answer a
+            // different question.
+            throw new RuntimeException(
+                'No DMS vendor account matches "'.$given.'", so there is no vendor id to ask the '
+                    .'report for. Use the numeric vendor id from the panel, or leave it empty to '
+                    .'use this connection\'s own vendor.'
+            );
+        }
+
+        $numeric = $accounts->first(fn (DmsVendorAccount $a) => ctype_digit((string) $a->dms_vendor_ref));
+
+        return $numeric ? (string) $numeric->dms_vendor_ref : null;
     }
 
     /**
