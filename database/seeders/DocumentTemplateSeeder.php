@@ -137,61 +137,78 @@ class DocumentTemplateSeeder extends Seeder
         ];
     }
 
-    /** @return array<string, string> */
+    /**
+     * The duties clause for each post, as the signed agreements word it.
+     *
+     * Each list item is one English duty and its own Nepali translation. That
+     * pairing was wrong once and worth a note: the extraction took the clause's
+     * lead-in sentence ("The Employee shall diligently perform...") as its first
+     * line, which shifted every pair by one — so each bullet carried the
+     * translation of the previous bullet, English sat in the Nepali slot, and
+     * the last Nepali line fell off the end. The lead-in is fixed text in the
+     * body and does not belong here.
+     *
+     * It survived because the tests asserted that phrases were present rather
+     * than that pairs matched. DocumentBuilderTest now renders the whole
+     * document and compares it line for line against the real agreements, which
+     * is the only check that could have caught it.
+     *
+     * @return array<string, string>
+     */
     private static function dutiesByRole(): array
     {
         return [
-            'Accountant' => <<<'BLOCK'
+            "Accountant" => <<<'BLOCK'
             <ul class="doc-duties">
-              <li><span class="en">The Employee shall diligently perform the following duties and any other lawful duties assigned by the Company:</span><br><span class="np">Maintain day-to-day books of account, COD settlements, and bank/Fonepay reconciliations.</span></li>
-              <li><span class="en">दैनिक लेखा, COD भुक्तानी र बैंक/Fonepay हिसाब मिलान गर्ने।</span><br><span class="np">Prepare VAT records and support IRD filings; assist in payroll and SSF contribution processing.</span></li>
-              <li><span class="en">मू.अ.कर (VAT) अभिलेख तयार गरी आन्तरिक राजस्व विभागमा दाखिलामा सहयोग गर्ने; तलब र सामाजिक सुरक्षा कोष योगदान प्रशोधनमा सहयोग गर्ने।</span><br><span class="np">Handle cash responsibly and report discrepancies immediately to management.</span></li>
+              <li><span class="en">Maintain day-to-day books of account, COD settlements, and bank/Fonepay reconciliations.</span><br><span class="np">दैनिक लेखा, COD भुक्तानी र बैंक/Fonepay हिसाब मिलान गर्ने।</span></li>
+              <li><span class="en">Prepare VAT records and support IRD filings; assist in payroll and SSF contribution processing.</span><br><span class="np">मू.अ.कर (VAT) अभिलेख तयार गरी आन्तरिक राजस्व विभागमा दाखिलामा सहयोग गर्ने; तलब र सामाजिक सुरक्षा कोष योगदान प्रशोधनमा सहयोग गर्ने।</span></li>
+              <li><span class="en">Handle cash responsibly and report discrepancies immediately to management.</span><br><span class="np">नगद जिम्मेवारीपूर्वक सम्हाल्ने र फरक देखिए तुरुन्त व्यवस्थापनलाई जानकारी दिने।</span></li>
             </ul>
             BLOCK,
-            'CS Admin' => <<<'BLOCK'
+            "CS Admin" => <<<'BLOCK'
             <ul class="doc-duties">
-              <li><span class="en">The Employee shall diligently perform the following duties and any other lawful duties assigned by the Company:</span><br><span class="np">Handle customer and vendor inquiries via phone, WhatsApp, and other channels; enter and update orders.</span></li>
-              <li><span class="en">फोन, WhatsApp लगायतका माध्यमबाट ग्राहक र भेन्डरका जिज्ञासा सम्बोधन गर्ने; अर्डर प्रविष्टि र अद्यावधिक गर्ने।</span><br><span class="np">Schedule pickups, track deliveries, and provide status updates to customers and vendors.</span></li>
-              <li><span class="en">पिकअप तालिका मिलाउने, डेलिभरी ट्र्याक गर्ने र स्टाटस जानकारी दिने।</span><br><span class="np">Support COD reconciliation and maintain accurate records in company systems.</span></li>
+              <li><span class="en">Handle customer and vendor inquiries via phone, WhatsApp, and other channels; enter and update orders.</span><br><span class="np">फोन, WhatsApp लगायतका माध्यमबाट ग्राहक र भेन्डरका जिज्ञासा सम्बोधन गर्ने; अर्डर प्रविष्टि र अद्यावधिक गर्ने।</span></li>
+              <li><span class="en">Schedule pickups, track deliveries, and provide status updates to customers and vendors.</span><br><span class="np">पिकअप तालिका मिलाउने, डेलिभरी ट्र्याक गर्ने र स्टाटस जानकारी दिने।</span></li>
+              <li><span class="en">Support COD reconciliation and maintain accurate records in company systems.</span><br><span class="np">COD हिसाब मिलानमा सहयोग गर्ने र कम्पनी प्रणालीमा अभिलेख दुरुस्त राख्ने।</span></li>
             </ul>
             BLOCK,
-            'Delivery Rider' => <<<'BLOCK'
+            "Delivery Rider" => <<<'BLOCK'
             <ul class="doc-duties">
-              <li><span class="en">The Employee shall diligently perform the following duties and any other lawful duties assigned by the Company:</span><br><span class="np">Collect and deliver parcels safely and on time within assigned routes; obtain proof of delivery.</span></li>
-              <li><span class="en">तोकिएको रुटभित्र पार्सल सुरक्षित र समयमै संकलन/डेलिभरी गर्ने; डेलिभरीको प्रमाण लिने।</span><br><span class="np">Collect COD amounts accurately and deposit/hand over the full amount to the Company the same day; any shortfall is recoverable from the Employee and the Guarantor.</span></li>
-              <li><span class="en">COD रकम सही रूपमा संकलन गरी सोही दिन पूर्ण रकम कम्पनीलाई बुझाउने; नपुग रकम कर्मचारी र जमानतकर्ताबाट असुलउपर हुनेछ।</span><br><span class="np">Maintain a valid driving licence, vehicle registration (bluebook), vehicle tax, and third-party insurance at all times, and wear a helmet and follow traffic rules.</span></li>
-              <li><span class="en">सधैं मान्य सवारी चालक अनुमतिपत्र, ब्लुबुक, सवारी कर र तेस्रो पक्ष बीमा कायम राख्ने; हेल्मेट लगाई ट्राफिक नियम पालना गर्ने।</span><br><span class="np">Handle parcels with care; loss or damage caused by negligence may be recovered as per Company policy and law.</span></li>
-              <li><span class="en">पार्सल होसियारीपूर्वक सम्हाल्ने; लापरवाहीबाट भएको हानि-नोक्सानी कम्पनी नीति र कानुनबमोजिम असुलउपर हुन सक्नेछ।</span><br><span class="np">Treat customers respectfully and maintain the Company's professional image.</span></li>
+              <li><span class="en">Collect and deliver parcels safely and on time within assigned routes; obtain proof of delivery.</span><br><span class="np">तोकिएको रुटभित्र पार्सल सुरक्षित र समयमै संकलन/डेलिभरी गर्ने; डेलिभरीको प्रमाण लिने।</span></li>
+              <li><span class="en">Collect COD amounts accurately and deposit/hand over the full amount to the Company the same day; any shortfall is recoverable from the Employee and the Guarantor.</span><br><span class="np">COD रकम सही रूपमा संकलन गरी सोही दिन पूर्ण रकम कम्पनीलाई बुझाउने; नपुग रकम कर्मचारी र जमानतकर्ताबाट असुलउपर हुनेछ।</span></li>
+              <li><span class="en">Maintain a valid driving licence, vehicle registration (bluebook), vehicle tax, and third-party insurance at all times, and wear a helmet and follow traffic rules.</span><br><span class="np">सधैं मान्य सवारी चालक अनुमतिपत्र, ब्लुबुक, सवारी कर र तेस्रो पक्ष बीमा कायम राख्ने; हेल्मेट लगाई ट्राफिक नियम पालना गर्ने।</span></li>
+              <li><span class="en">Handle parcels with care; loss or damage caused by negligence may be recovered as per Company policy and law.</span><br><span class="np">पार्सल होसियारीपूर्वक सम्हाल्ने; लापरवाहीबाट भएको हानि-नोक्सानी कम्पनी नीति र कानुनबमोजिम असुलउपर हुन सक्नेछ।</span></li>
+              <li><span class="en">Treat customers respectfully and maintain the Company's professional image.</span><br><span class="np">ग्राहकप्रति सम्मानजनक व्यवहार गरी कम्पनीको व्यावसायिक छवि कायम राख्ने।</span></li>
             </ul>
             BLOCK,
-            'Business Development Manager' => <<<'BLOCK'
+            "Business Development Manager" => <<<'BLOCK'
             <ul class="doc-duties">
-              <li><span class="en">The Employee shall diligently perform the following duties and any other lawful duties assigned by the Company:</span><br><span class="np">Identify, negotiate with, and onboard vendors and corporate clients for courier services.</span></li>
-              <li><span class="en">कुरियर सेवाका लागि भेन्डर तथा कर्पोरेट ग्राहकहरू पहिचान, वार्ता र आबद्ध गर्ने।</span><br><span class="np">Grow parcel volume and revenue; prepare partnership proposals and pricing offers within approved limits.</span></li>
-              <li><span class="en">पार्सल संख्या र आम्दानी वृद्धि गर्ने; स्वीकृत सीमाभित्र साझेदारी प्रस्ताव र मूल्य प्रस्ताव तयार गर्ने।</span><br><span class="np">Represent the Company professionally in meetings and maintain client relationships and reporting.</span></li>
+              <li><span class="en">Identify, negotiate with, and onboard vendors and corporate clients for courier services.</span><br><span class="np">कुरियर सेवाका लागि भेन्डर तथा कर्पोरेट ग्राहकहरू पहिचान, वार्ता र आबद्ध गर्ने।</span></li>
+              <li><span class="en">Grow parcel volume and revenue; prepare partnership proposals and pricing offers within approved limits.</span><br><span class="np">पार्सल संख्या र आम्दानी वृद्धि गर्ने; स्वीकृत सीमाभित्र साझेदारी प्रस्ताव र मूल्य प्रस्ताव तयार गर्ने।</span></li>
+              <li><span class="en">Represent the Company professionally in meetings and maintain client relationships and reporting.</span><br><span class="np">बैठकहरूमा कम्पनीको प्रतिनिधित्व गर्ने र ग्राहक सम्बन्ध तथा प्रतिवेदन कायम राख्ने।</span></li>
             </ul>
             BLOCK,
-            'Pickup Rider' => <<<'BLOCK'
+            "Pickup Rider" => <<<'BLOCK'
             <ul class="doc-duties">
-              <li><span class="en">The Employee shall diligently perform the following duties and any other lawful duties assigned by the Company:</span><br><span class="np">Collect and deliver parcels safely and on time within assigned routes; obtain proof of delivery.</span></li>
-              <li><span class="en">तोकिएको रुटभित्र पार्सल सुरक्षित र समयमै संकलन/डेलिभरी गर्ने; डेलिभरीको प्रमाण लिने।</span><br><span class="np">Collect COD amounts accurately and deposit/hand over the full amount to the Company the same day; any shortfall is recoverable from the Employee and the Guarantor.</span></li>
-              <li><span class="en">COD रकम सही रूपमा संकलन गरी सोही दिन पूर्ण रकम कम्पनीलाई बुझाउने; नपुग रकम कर्मचारी र जमानतकर्ताबाट असुलउपर हुनेछ।</span><br><span class="np">Maintain a valid driving licence, vehicle registration (bluebook), vehicle tax, and third-party insurance at all times, and wear a helmet and follow traffic rules.</span></li>
-              <li><span class="en">सधैं मान्य सवारी चालक अनुमतिपत्र, ब्लुबुक, सवारी कर र तेस्रो पक्ष बीमा कायम राख्ने; हेल्मेट लगाई ट्राफिक नियम पालना गर्ने।</span><br><span class="np">Handle parcels with care; loss or damage caused by negligence may be recovered as per Company policy and law.</span></li>
-              <li><span class="en">पार्सल होसियारीपूर्वक सम्हाल्ने; लापरवाहीबाट भएको हानि-नोक्सानी कम्पनी नीति र कानुनबमोजिम असुलउपर हुन सक्नेछ।</span><br><span class="np">Treat customers respectfully and maintain the Company's professional image.</span></li>
+              <li><span class="en">Collect and deliver parcels safely and on time within assigned routes; obtain proof of delivery.</span><br><span class="np">तोकिएको रुटभित्र पार्सल सुरक्षित र समयमै संकलन/डेलिभरी गर्ने; डेलिभरीको प्रमाण लिने।</span></li>
+              <li><span class="en">Collect COD amounts accurately and deposit/hand over the full amount to the Company the same day; any shortfall is recoverable from the Employee and the Guarantor.</span><br><span class="np">COD रकम सही रूपमा संकलन गरी सोही दिन पूर्ण रकम कम्पनीलाई बुझाउने; नपुग रकम कर्मचारी र जमानतकर्ताबाट असुलउपर हुनेछ।</span></li>
+              <li><span class="en">Maintain a valid driving licence, vehicle registration (bluebook), vehicle tax, and third-party insurance at all times, and wear a helmet and follow traffic rules.</span><br><span class="np">सधैं मान्य सवारी चालक अनुमतिपत्र, ब्लुबुक, सवारी कर र तेस्रो पक्ष बीमा कायम राख्ने; हेल्मेट लगाई ट्राफिक नियम पालना गर्ने।</span></li>
+              <li><span class="en">Handle parcels with care; loss or damage caused by negligence may be recovered as per Company policy and law.</span><br><span class="np">पार्सल होसियारीपूर्वक सम्हाल्ने; लापरवाहीबाट भएको हानि-नोक्सानी कम्पनी नीति र कानुनबमोजिम असुलउपर हुन सक्नेछ।</span></li>
+              <li><span class="en">Treat customers respectfully and maintain the Company's professional image.</span><br><span class="np">ग्राहकप्रति सम्मानजनक व्यवहार गरी कम्पनीको व्यावसायिक छवि कायम राख्ने।</span></li>
             </ul>
             BLOCK,
-            'Marketing Manager' => <<<'BLOCK'
+            "Marketing Manager" => <<<'BLOCK'
             <ul class="doc-duties">
-              <li><span class="en">The Employee shall diligently perform the following duties and any other lawful duties assigned by the Company:</span><br><span class="np">Plan and execute digital and offline marketing campaigns for the Packrs Courier brand.</span></li>
-              <li><span class="en">Packrs Courier ब्रान्डका लागि डिजिटल तथा अफलाइन मार्केटिङ अभियान योजना र कार्यान्वयन गर्ने।</span><br><span class="np">Manage social media content, lead generation, and brand communications.</span></li>
-              <li><span class="en">सामाजिक सञ्जाल सामग्री, लिड उत्पादन र ब्रान्ड सञ्चार व्यवस्थापन गर्ने।</span><br><span class="np">Track campaign performance and report results to management.</span></li>
+              <li><span class="en">Plan and execute digital and offline marketing campaigns for the Packrs Courier brand.</span><br><span class="np">Packrs Courier ब्रान्डका लागि डिजिटल तथा अफलाइन मार्केटिङ अभियान योजना र कार्यान्वयन गर्ने।</span></li>
+              <li><span class="en">Manage social media content, lead generation, and brand communications.</span><br><span class="np">सामाजिक सञ्जाल सामग्री, लिड उत्पादन र ब्रान्ड सञ्चार व्यवस्थापन गर्ने।</span></li>
+              <li><span class="en">Track campaign performance and report results to management.</span><br><span class="np">अभियानको प्रगति अनुगमन गरी व्यवस्थापनलाई प्रतिवेदन गर्ने।</span></li>
             </ul>
             BLOCK,
-            'Customer Support Manager' => <<<'BLOCK'
+            "Customer Support Manager" => <<<'BLOCK'
             <ul class="doc-duties">
-              <li><span class="en">The Employee shall diligently perform the following duties and any other lawful duties assigned by the Company:</span><br><span class="np">Lead and supervise the customer service team; manage rosters and service quality.</span></li>
-              <li><span class="en">ग्राहक सेवा टोलीको नेतृत्व र सुपरिवेक्षण गर्ने; ड्यूटी तालिका र सेवा गुणस्तर व्यवस्थापन गर्ने।</span><br><span class="np">Handle escalated complaints and coordinate between customers, CS admins, and rider dispatch.</span></li>
-              <li><span class="en">जटिल गुनासो समाधान गर्ने र ग्राहक, सीष्स एडमिन र राइडर डिस्प्याचबीच समन्वय गर्ने।</span><br><span class="np">Monitor service KPIs and report performance to management.</span></li>
+              <li><span class="en">Lead and supervise the customer service team; manage rosters and service quality.</span><br><span class="np">ग्राहक सेवा टोलीको नेतृत्व र सुपरिवेक्षण गर्ने; ड्यूटी तालिका र सेवा गुणस्तर व्यवस्थापन गर्ने।</span></li>
+              <li><span class="en">Handle escalated complaints and coordinate between customers, CS admins, and rider dispatch.</span><br><span class="np">जटिल गुनासो समाधान गर्ने र ग्राहक, सीष्स एडमिन र राइडर डिस्प्याचबीच समन्वय गर्ने।</span></li>
+              <li><span class="en">Monitor service KPIs and report performance to management.</span><br><span class="np">सेवा सूचकहरू अनुगमन गरी व्यवस्थापनलाई प्रतिवेदन गर्ने।</span></li>
             </ul>
             BLOCK,
         ];

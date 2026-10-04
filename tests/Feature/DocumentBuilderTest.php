@@ -333,6 +333,145 @@ class DocumentBuilderTest extends TestCase
         $this->assertStringContainsString('made on 10 July 2026 (26 Ashadh 2083)', $html);
     }
 
+    // ===================== Line for line =====================
+
+    /**
+     * The whole rendered document, compared line for line against the signed
+     * original.
+     *
+     * This is the check that was missing, and the reason it matters: the duties
+     * extraction had taken the clause's lead-in sentence as its first line,
+     * which shifted every English/Nepali pair by one — each bullet carried the
+     * translation of the previous bullet, English sat in the Nepali slot, and
+     * the last Nepali line fell off the end.
+     *
+     * Every test here passed anyway, because they all asserted that phrases
+     * were present rather than that the document was right. A document builder
+     * for contracts needs one test that reads the whole thing.
+     *
+     * @return list<string>
+     */
+    private function fixtureLines(string $name): array
+    {
+        $path = dirname(__DIR__).'/Fixtures/agreements/'.$name.'.txt';
+        $this->assertFileExists($path);
+
+        return array_values(array_filter(
+            array_map('trim', explode("\n", file_get_contents($path))),
+            fn ($l) => $l !== '',
+        ));
+    }
+
+    /** The rendered body as paragraphs, the way Word counts them. */
+    private function renderedLines(array $values, array $presets): array
+    {
+        $html = $this->actingAs($this->admin)
+            ->postJson("{$this->base}/documents/preview", [
+                'template_id' => $this->templateId('employment_agreement'),
+                'values' => $values,
+                'presets' => $presets,
+            ])
+            ->assertOk()
+            ->json('body_html');
+
+        $text = preg_replace('#</(p|h1|h2|h3|h4|li)>#', "\n", $html);
+        $text = preg_replace('#<br\s*/?>#', "\n", $text);
+        $text = strip_tags($text);
+
+        return array_values(array_filter(
+            array_map(fn ($l) => trim(html_entity_decode($l, ENT_QUOTES | ENT_HTML5)), explode("\n", $text)),
+            fn ($l) => $l !== '',
+        ));
+    }
+
+    /** The Accountant's, with three duty pairs. */
+    public function test_it_renders_aashras_agreement_line_for_line(): void
+    {
+        $this->assertSame(
+            $this->fixtureLines('aashra_dangol'),
+            $this->renderedLines($this->aashra(), ['duties' => 'Accountant']),
+        );
+    }
+
+    /**
+     * And the Delivery Rider's, with five pairs — a different duties block, so
+     * one fixture could not have caught a mistake in the pairing alone.
+     */
+    public function test_it_renders_anishs_agreement_line_for_line(): void
+    {
+        $this->assertSame(
+            $this->fixtureLines('anish_dhungana'),
+            $this->renderedLines([
+                'employee_name' => 'Anish Dhungana',
+                'parent_relation' => 'son',
+                'parent_name' => 'Shiva Dhungana',
+                'citizenship_no' => '23017700171',
+                'current_address' => 'Jarankhu, Kathmandu',
+                'permanent_address' => 'Rasuwa',
+                'mobile' => '9848849006',
+                'email' => 'anishdhungana58@gmail.com',
+                'guarantor_name' => 'Shiva Dhungana',
+                'guarantor_relation' => 'Father',
+                'guarantor_mobile' => '9848959116',
+                'designation' => 'Delivery Rider',
+                'agreement_date_en' => '10 July 2026',
+                'agreement_date_bs_en' => '26 Ashadh 2083',
+                'agreement_date_bs_np' => '2083 साल असार 26 गते',
+                'agreement_date_en_np' => '2026 जुलाई 10',
+            ], ['duties' => 'Delivery Rider']),
+        );
+    }
+
+    /**
+     * Every role's duties alternate English, Nepali, English, Nepali.
+     *
+     * The shift that broke the pairing would fail this for all seven at once,
+     * without needing a signed original for each.
+     */
+    public function test_every_roles_duties_pair_english_with_its_own_nepali(): void
+    {
+        $presets = DocumentTemplate::where('key', 'employment_agreement')
+            ->firstOrFail()
+            ->presets['duties'];
+
+        foreach ($presets as $role => $block) {
+            preg_match_all('#<span class="en">(.*?)</span><br><span class="np">(.*?)</span>#s', $block, $m, PREG_SET_ORDER);
+
+            $this->assertNotEmpty($m, "{$role} has no duty pairs");
+
+            foreach ($m as $i => $pair) {
+                [, $en, $np] = $pair;
+                // Devanagari in the Nepali half and none in the English half.
+                $this->assertDoesNotMatchRegularExpression(
+                    '/[\x{0900}-\x{097F}]/u', $en,
+                    "{$role} pair {$i}: Nepali text in the English slot",
+                );
+                $this->assertMatchesRegularExpression(
+                    '/[\x{0900}-\x{097F}]/u', $np,
+                    "{$role} pair {$i}: no Nepali translation",
+                );
+            }
+        }
+    }
+
+    /** The lead-in sentence appears once, not once per duties block. */
+    public function test_the_duties_lead_in_appears_exactly_once(): void
+    {
+        $html = $this->actingAs($this->admin)
+            ->postJson("{$this->base}/documents/preview", [
+                'template_id' => $this->templateId('employment_agreement'),
+                'values' => $this->aashra(),
+                'presets' => ['duties' => 'Accountant'],
+            ])
+            ->assertOk()
+            ->json('body_html');
+
+        $this->assertSame(
+            1,
+            substr_count($html, 'shall diligently perform the following duties'),
+        );
+    }
+
     // ===================== Issuing =====================
 
     public function test_saving_keeps_the_body_as_issued(): void
