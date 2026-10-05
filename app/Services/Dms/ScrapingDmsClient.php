@@ -1299,7 +1299,22 @@ class ScrapingDmsClient implements DmsVendorClient
 
         $html = $page->body();
         $action = $this->loginAction($html, $base, $loginPath);
-        $payload = ['username' => $credentials->username, 'password' => $credentials->password];
+
+        /*
+         | The identifier is trimmed; the password is not.
+         |
+         | Nobody's DMS sign-in begins or ends with a space, so sending one is
+         | only ever a paste artefact, and the panel answers it the same way it
+         | answers a wrong password — which sends somebody to re-type a
+         | credential that was already right.
+         |
+         | The password is left byte-exact on purpose. Trimming it would be
+         | guessing at somebody's secret, and a password that really does end in
+         | a space would then be unenterable with no way to tell. So that one is
+         | reported instead of altered: see credentialShapeNote.
+         */
+        $username = trim((string) $credentials->username);
+        $payload = ['username' => $username, 'password' => $credentials->password];
 
         if ($token = $this->csrfToken($html)) {
             $payload['csrf_test_name'] = $token;
@@ -1335,10 +1350,11 @@ class ScrapingDmsClient implements DmsVendorClient
             $hint = $this->usernameHint($html);
 
             throw new RuntimeException(
-                'DMS login was rejected for '.$this->describe($config, $credentials->username)
+                'DMS login was rejected for '.$this->describe($config, $credentials->username, $vendor)
                     .($said ? '. The DMS said: "'.$said.'"' : '')
                     .($hint ? ". Its sign-in field asks for \"{$hint}\"" : '')
                     .'.'
+                    .$this->credentialShapeNote($hint, $username, $credentials->password)
             );
         }
 
@@ -1402,13 +1418,93 @@ class ScrapingDmsClient implements DmsVendorClient
      * the connection's, and naming the vendor there would send somebody to edit
      * a row that had nothing to do with it.
      */
-    private function describe(DmsSyncConfig $config, ?string $username): string
-    {
-        $source = $username === $config->dms_username
-            ? 'the connection\'s own sign-in'
-            : 'a vendor account\'s sign-in';
+    private function describe(
+        DmsSyncConfig $config,
+        ?string $username,
+        ?DmsVendorAccount $vendor = null,
+    ): string {
+        if ($username === $config->dms_username) {
+            return '"'.$username.'" (the connection\'s own sign-in)';
+        }
 
-        return '"'.$username.'" ('.$source.')';
+        /*
+         | Which vendor's, by name.
+         |
+         | "A vendor account's sign-in" was true and unusable. Under vendor_key
+         | the sync borrows whichever active account has a username, ordered by
+         | name — so on a connection with several of them, being told a vendor
+         | login was rejected leaves somebody opening rows one at a time looking
+         | for the wrong one. The row is known at the point of failure, so it is
+         | named.
+         */
+        return '"'.$username.'" ('.($vendor
+            ? 'the sign-in saved on the vendor account "'.$vendor->vendor_name.'", '
+                .'not the connection\'s own'
+            : 'a vendor account\'s sign-in').')';
+    }
+
+    /**
+     * What is wrong with the credential's shape, when something is.
+     *
+     * A rejection quoted from the panel says the pair was not accepted; it does
+     * not say why, and the panel cannot know. Two causes are visible from here
+     * with certainty rather than guesswork, and both are ordinary mistakes:
+     * something that is not an e-mail address saved in a field the form says
+     * must be one, and whitespace carried in on a paste. Saying so turns "check
+     * the credentials" into one specific thing to change.
+     */
+    private function credentialShapeNote(?string $hint, string $username, ?string $password): string
+    {
+        $notes = [];
+
+        if ($hint !== null && $username !== '' && $this->cannotBeWhatTheFormAsks($hint, $username)) {
+            $notes[] = 'The sign-in saved here is "'.$username.'", which is neither an e-mail '
+                .'address nor a mobile number, so this panel cannot accept it whatever the '
+                .'password is — that looks like a DMS user id or a shop code saved where the '
+                .'login e-mail belongs.';
+        }
+
+        if ($password !== null && $password !== '' && $password !== trim($password)) {
+            $notes[] = 'The saved password begins or ends with a space or a line break, and was '
+                .'sent that way. If it was pasted in, that alone is enough to be rejected: '
+                .'re-enter it without the stray character.';
+        }
+
+        return $notes === [] ? '' : ' '.implode(' ', $notes);
+    }
+
+    /**
+     * Whether the stored identifier could never satisfy the form's own label.
+     *
+     * Judged only against what the panel says it wants, and only for the two
+     * shapes it can be judged on. A form asking for something this does not
+     * recognise gets no opinion: a false accusation here would send somebody to
+     * change a credential that was correct, which is the exact failure this
+     * whole message exists to stop.
+     */
+    private function cannotBeWhatTheFormAsks(string $hint, string $username): bool
+    {
+        $hint = strtolower($hint);
+        $wantsEmail = str_contains($hint, 'mail');
+        $wantsPhone = str_contains($hint, 'mobile') || str_contains($hint, 'phone');
+
+        if (! $wantsEmail && ! $wantsPhone) {
+            return false;
+        }
+
+        if ($wantsEmail && str_contains($username, '@')) {
+            return false;
+        }
+
+        // A mobile number, loosely: seven digits once punctuation is out. Loose
+        // on purpose — country codes, spaces and dashes are all somebody's idea
+        // of how to write one, and the question is only whether this could be a
+        // number at all.
+        if ($wantsPhone && strlen((string) preg_replace('/\D/', '', $username)) >= 7) {
+            return false;
+        }
+
+        return true;
     }
 
     private function loginAction(string $html, string $base, string $loginPath): string
@@ -1745,7 +1841,18 @@ class ScrapingDmsClient implements DmsVendorClient
         $this->startBudget();
 
         $base = rtrim((string) $config->dms_base_url, '/');
-        $client = $this->login($config, $base);
+
+        /*
+         | The same credential the packages sync signs with.
+         |
+         | This asked the config for a username and nothing else, so on a
+         | connection whose login lives on a vendor row — which is what
+         | `vendor_key` means — the COD report refused before it sent anything,
+         | with "No DMS username is configured", while the packages sync against
+         | the same connection signed in perfectly well. Whose credential this is
+         | is one question with one answer; see credentialFallback.
+         */
+        $client = $this->login($config, $base, $this->credentialFallback($config));
         $path = $base.$this->path($config->dms_cod_report_path ?? null, self::DEFAULT_COD_REPORT_PATH);
 
         /*
@@ -1895,7 +2002,9 @@ class ScrapingDmsClient implements DmsVendorClient
         ?string $vendorRef = null,
     ): array {
         $base = rtrim((string) $config->dms_base_url, '/');
-        $client = $this->login($config, $base);
+        // As the fetch does, or the probe diagnoses a sign-in the fetch never
+        // attempts.
+        $client = $this->login($config, $base, $this->credentialFallback($config));
         $path = $base.$this->path($config->dms_cod_report_path ?? null, self::DEFAULT_COD_REPORT_PATH);
 
         // The same parameters the fetch sends, so a probe describes the page the
