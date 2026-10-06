@@ -33,6 +33,27 @@ class RiderAttendanceController extends Controller
     }
 
     /**
+     * Somebody past their last working day does not mark attendance.
+     *
+     * The admin sheet refuses it and so must this: a leaver whose login has not
+     * been turned off yet would otherwise keep opening days on their own, and a
+     * day nobody can see on the sheet is a day nobody will ever correct. Said in
+     * the second person, because the person reading it is the one it is about.
+     */
+    private function hasLeft(mixed $staff, string $date): ?JsonResponse
+    {
+        if (! $staff->hadLeftBy($date)) {
+            return null;
+        }
+
+        return response()->json([
+            'message' => 'Your last working day was '.$staff->left_on->toDateString()
+                .', so attendance can no longer be recorded. Speak to the office if that is wrong.',
+            'has_left' => true,
+        ], 422);
+    }
+
+    /**
      * Ingest one fix or a batch (the background tracker buffers and flushes).
      * Auto-opens today's attendance on the first fix and accumulates distance.
      */
@@ -41,6 +62,13 @@ class RiderAttendanceController extends Controller
         $staff = $this->staffOrFail();
         if (! $staff) {
             return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        // A fix opens today's attendance by itself, so this is the same door.
+        if ($refusal = $this->hasLeft(
+            $staff, OfficeAttendanceRules::for($staff->company)->now()->toDateString()
+        )) {
+            return $refusal;
         }
 
         $data = $request->validate([
@@ -111,6 +139,11 @@ class RiderAttendanceController extends Controller
         ]);
 
         $rules = OfficeAttendanceRules::for($staff->company);
+
+        if ($refusal = $this->hasLeft($staff, $rules->now()->toDateString())) {
+            return $refusal;
+        }
+
         $officeBound = $rules->appliesTo($staff);
         $lat = isset($data['lat']) ? (float) $data['lat'] : null;
         $lng = isset($data['lng']) ? (float) $data['lng'] : null;

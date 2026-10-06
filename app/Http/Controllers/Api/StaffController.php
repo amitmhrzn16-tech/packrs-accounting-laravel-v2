@@ -99,15 +99,34 @@ class StaffController extends Controller
 
         $validated = $request->validate([
             'include_inactive' => 'nullable|boolean',
+            // The date the caller is asking about. The attendance sheet passes
+            // the day it is showing, so somebody who left in August is off
+            // September's sheet and still on August's — the days they worked
+            // stay markable instead of vanishing with the name.
+            'as_of' => 'nullable|date_format:Y-m-d',
         ]);
 
         $query = Staff::where('company_id', $companyId);
         if (empty($validated['include_inactive'])) {
             $query->where('is_active', true);
         }
+        if (! empty($validated['as_of'])) {
+            $query->workingOn($validated['as_of']);
+        }
 
         $withPay = $user->hasFeatureAccess($companyId, 'salary', 'view');
 
+        /*
+         * Names, not staff records — including the leaving date.
+         *
+         * This picker is readable by anyone holding Advances, Collections or
+         * any of the other modules that need to name a person, specifically
+         * without the Staff module. What it serves is pinned by
+         * StaffPickerAccessTest, and a leaving date is employment history those
+         * users were deliberately not given. `as_of` above is how the leaving
+         * date reaches this endpoint's answer: it decides which rows come back,
+         * without disclosing why any one of them did not.
+         */
         $columns = ['id', 'name', 'position', 'is_active'];
         if ($withPay) {
             $columns[] = 'salary';
@@ -198,6 +217,9 @@ class StaffController extends Controller
             'designation' => 'nullable|string|max:255',
             'salary' => 'nullable|numeric|min:0',
             'join_date' => 'nullable|date_format:Y-m-d',
+            // Their last working day, when they have one. Not the same as
+            // deactivating them: see the left_on migration.
+            'left_on' => 'nullable|date_format:Y-m-d|after_or_equal:join_date',
             'emergency_contact' => 'nullable|string|max:255',
             'bank_name' => 'nullable|string|max:255',
             'bank_account' => 'nullable|string|max:255',
@@ -282,6 +304,7 @@ class StaffController extends Controller
             'designation' => 'sometimes|nullable|string|max:255',
             'salary' => 'sometimes|nullable|numeric|min:0',
             'join_date' => 'sometimes|nullable|date_format:Y-m-d',
+            'left_on' => 'sometimes|nullable|date_format:Y-m-d',
             'is_active' => 'sometimes|boolean',
             'emergency_contact' => 'sometimes|nullable|string|max:255',
             'bank_name' => 'sometimes|nullable|string|max:255',

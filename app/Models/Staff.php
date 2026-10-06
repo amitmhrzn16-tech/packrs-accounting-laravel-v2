@@ -18,7 +18,7 @@ class Staff extends Authenticatable
     protected $fillable = [
         'company_id', 'name', 'phone', 'email', 'position',
         'requires_office_checkin', 'check_in_time', 'check_out_time',
-        'salary', 'join_date', 'is_active', 'created_by',
+        'salary', 'join_date', 'left_on', 'is_active', 'created_by',
         'designation', 'emergency_contact', 'bank_name',
         'bank_account', 'address', 'permanent_address', 'citizenship_no', 'notes',
         'password', 'can_login', 'last_login_at',
@@ -31,6 +31,7 @@ class Staff extends Authenticatable
     protected $casts = [
         'salary' => 'decimal:2',
         'join_date' => 'date',
+        'left_on' => 'date',
         'is_active' => 'boolean',
         'can_login' => 'boolean',
         'requires_office_checkin' => 'boolean',
@@ -71,5 +72,29 @@ class Staff extends Authenticatable
     public function attendances()
     {
         return $this->hasMany(Attendance::class);
+    }
+
+    /**
+     * Still on the attendance sheet on this date.
+     *
+     * `left_on` is the last working day, so it is inclusive: somebody who left
+     * on the 20th belongs on the 20th's sheet and on none after it. A row with
+     * no leaving date has not left.
+     *
+     * Only about the sheet. `is_active` is a separate question with separate
+     * consequences — a login, the staff list, new pickers — and the two are
+     * asked together where both matter rather than folded into one here.
+     */
+    public function scopeWorkingOn($query, string $date)
+    {
+        return $query->where(
+            fn ($q) => $q->whereNull('left_on')->orWhere('left_on', '>=', $date)
+        );
+    }
+
+    /** Whether this person had already left by the given date. */
+    public function hadLeftBy(string $date): bool
+    {
+        return $this->left_on !== null && $this->left_on->toDateString() < $date;
     }
 }

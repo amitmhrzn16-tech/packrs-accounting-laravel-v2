@@ -150,6 +150,30 @@ class AttendanceController extends Controller
             ], 422);
         }
 
+        /*
+         * And nobody is marked for a day after their last one.
+         *
+         * The same guard as above, for the leaving date rather than the active
+         * switch — and it has to be the date being marked, not today, because
+         * that is the whole reason the leaving date exists. A rider who left on
+         * the 20th can still have the 18th filled in; the 21st is not theirs to
+         * have.
+         */
+        $departed = Staff::where('company_id', $companyId)
+            ->whereIn('id', array_column($data['entries'], 'staff_id'))
+            ->whereNotNull('left_on')
+            ->where('left_on', '<', $data['date'])
+            ->pluck('name', 'id');
+
+        if ($departed->isNotEmpty()) {
+            return response()->json([
+                'message' => 'These staff had already left on '.$data['date'].', so they cannot be '
+                    .'marked for it: '.$departed->values()->implode(', ')
+                    .'. Clear or correct the leaving date on Staff & Riders if this is wrong.',
+                'departed_staff_ids' => $departed->keys()->all(),
+            ], 422);
+        }
+
         $canOverrideLock = $user->hasFeatureAccess($companyId, 'attendance', 'approve');
 
         // Once an attendance row is saved for a (staff, date), only an approver
@@ -335,10 +359,17 @@ class AttendanceController extends Controller
 
         $staffMap = Staff::where('company_id', $companyId)
             ->when(! empty($validated['staff_id']), fn ($q) => $q->where('id', $validated['staff_id']))
-            ->where(fn ($q) => $q->where('is_active', true)
-                ->orWhereIn('id', $workedHere))
+            // Still here during this window, or gone but with rows in it. A
+            // leaver with a date is off the windows that start after their last
+            // day, so October stops listing somebody who left in August — while
+            // August keeps them, because the clause below keeps anybody the
+            // records name.
+            ->where(fn ($q) => $q->where(
+                fn ($still) => $still->where('is_active', true)
+                    ->workingOn($start->toDateString())
+            )->orWhereIn('id', $workedHere))
             ->orderBy('name')
-            ->get(['id', 'name', 'position', 'salary', 'is_active'])
+            ->get(['id', 'name', 'position', 'salary', 'is_active', 'left_on'])
             ->keyBy('id');
 
         $result = [];
@@ -362,8 +393,12 @@ class AttendanceController extends Controller
                 'staff_name' => $staff->name,
                 'position' => $staff->position,
                 // So the screen can say why somebody with a full month of
-                // attendance is no longer on the marking sheet.
-                'has_left' => ! $staff->is_active,
+                // attendance is no longer on the marking sheet. Either reason
+                // counts: the switch is off, or their last working day has
+                // passed — and the second is now the usual one, because it is
+                // the one that does not also stop a final salary payment.
+                'has_left' => ! $staff->is_active || $staff->hadLeftBy(now()->toDateString()),
+                'left_on' => $staff->left_on?->toDateString(),
                 'base_salary' => (float) $staff->salary,
                 'working_days' => $workingDays,
                 'per_day_rate' => $perDayRate,
