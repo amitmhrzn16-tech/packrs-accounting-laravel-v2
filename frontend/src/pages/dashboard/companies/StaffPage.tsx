@@ -22,7 +22,8 @@ import AttachmentsInput, { uploadPendingAttachments } from '@/components/Attachm
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { formatCurrency } from '@/lib/utils';
+import { hasLeftBy, isActive, tenureLabel } from '@/lib/staffTenure';
+import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -56,6 +57,7 @@ interface Staff {
   designation?: string;
   salary: number;
   join_date?: string;
+  left_on?: string | null;
   status?: 'active' | 'inactive';
   is_active?: boolean;
   emergency_contact?: string;
@@ -79,6 +81,7 @@ const emptyForm = {
   designation: '',
   salary: '',
   join_date: '',
+  left_on: '',
   emergency_contact: '',
   bank_name: '',
   bank_account: '',
@@ -175,6 +178,7 @@ export default function StaffPage() {
       designation: s.designation || '',
       salary: String(s.salary),
       join_date: s.join_date ? String(s.join_date).split('T')[0] : '',
+      left_on: s.left_on ? String(s.left_on).split('T')[0] : '',
       emergency_contact: s.emergency_contact || '',
       bank_name: s.bank_name || '',
       bank_account: s.bank_account || '',
@@ -214,6 +218,9 @@ export default function StaffPage() {
       };
       if (form.password) payload.password = form.password;
       if (form.join_date) payload.join_date = form.join_date;
+      // Always sent, unlike join_date: an empty value has to be able to clear a
+      // leaving date, for somebody marked as leaving who then stayed.
+      payload.left_on = form.left_on || null;
       let savedId: string | number | undefined = editingId ?? undefined;
       if (editingId) {
         await api.put(`/companies/${companyId}/staff/${editingId}`, payload);
@@ -265,8 +272,7 @@ export default function StaffPage() {
 
   const filtered = useMemo(() => {
     return staff.filter((s) => {
-      const isActive = (s.is_active ?? s.status === 'active') !== false;
-      if (!showInactive && !isActive) return false;
+      if (!showInactive && !isActive(s)) return false;
       if (roleFilter !== 'all' && (s.position || '').toLowerCase() !== roleFilter.toLowerCase())
         return false;
       if (search) {
@@ -282,14 +288,21 @@ export default function StaffPage() {
     });
   }, [staff, search, roleFilter, showInactive]);
 
-  const totalStaff = staff.filter((s) => (s.is_active ?? s.status === 'active') !== false).length;
-  const riders = staff.filter(
-    (s) => (s.position ?? '').toLowerCase().includes('rider') &&
-      (s.is_active ?? s.status === 'active') !== false
+  /*
+   | The headline numbers are about the people who are here.
+   |
+   | Somebody past their last working day is neither a head to count nor a
+   | salary to budget for, and they are not necessarily deactivated either —
+   | the row stays active while a final payment is still owed. So the count,
+   | the rider count and the payroll total all ask both questions.
+   */
+  const onTheBooks = staff.filter((s) => isActive(s) && !hasLeftBy(s));
+
+  const totalStaff = onTheBooks.length;
+  const riders = onTheBooks.filter(
+    (s) => (s.position ?? '').toLowerCase().includes('rider')
   ).length;
-  const monthlyPayroll = staff
-    .filter((s) => (s.is_active ?? s.status === 'active') !== false)
-    .reduce((sum, s) => sum + Number(s.salary ?? 0), 0);
+  const monthlyPayroll = onTheBooks.reduce((sum, s) => sum + Number(s.salary ?? 0), 0);
 
   return (
     <div className="space-y-6">
@@ -414,7 +427,7 @@ export default function StaffPage() {
                 </thead>
                 <tbody>
                   {filtered.map((s) => {
-                    const active = (s.is_active ?? s.status === 'active') !== false;
+                    const active = isActive(s);
                     return (
                       <tr key={s.id} className="border-b last:border-0 hover:bg-muted/40">
                         <td className="py-3 px-3 font-medium">{s.name}</td>
@@ -448,9 +461,25 @@ export default function StaffPage() {
                           )}
                         </td>
                         <td className="py-3 px-3">
-                          <Badge variant={active ? 'default' : 'secondary'}>
-                            {active ? 'active' : 'inactive'}
-                          </Badge>
+                          <div className="flex flex-col items-start gap-1">
+                            <Badge variant={active ? 'default' : 'secondary'}>
+                              {active ? 'active' : 'inactive'}
+                            </Badge>
+                            {/* The leaving date, which is what takes somebody
+                                off the attendance sheet. Shown here because it
+                                is otherwise invisible until you open the row,
+                                and "why is this person still on attendance" is
+                                answered by its absence. */}
+                            {(() => {
+                              const tenure = tenureLabel(s);
+                              if (!tenure) return null;
+                              return (
+                                <Badge variant="outline" className="whitespace-nowrap text-xs">
+                                  {tenure.state === 'left' ? 'left' : 'leaving'} {formatDate(tenure.on)}
+                                </Badge>
+                              );
+                            })()}
+                          </div>
                         </td>
                         <td className="py-3 px-3 text-right">
                           <div className="flex justify-end gap-1">
@@ -493,7 +522,7 @@ export default function StaffPage() {
 
             <div className="space-y-3 sm:hidden">
               {filtered.map((s) => {
-                const active = (s.is_active ?? s.status === 'active') !== false;
+                const active = isActive(s);
                 return (
                   <div key={s.id} className="rounded-lg border bg-card p-3">
                     <div className="flex items-start justify-between gap-3">
@@ -528,6 +557,15 @@ export default function StaffPage() {
                       <Badge variant={active ? 'default' : 'secondary'}>
                         {active ? 'active' : 'inactive'}
                       </Badge>
+                      {(() => {
+                        const tenure = tenureLabel(s);
+                        if (!tenure) return null;
+                        return (
+                          <Badge variant="outline" className="whitespace-nowrap text-xs">
+                            {tenure.state === 'left' ? 'left' : 'leaving'} {formatDate(tenure.on)}
+                          </Badge>
+                        );
+                      })()}
                     </div>
                     <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
                       <Button
@@ -693,6 +731,25 @@ export default function StaffPage() {
                   value={form.join_date}
                   onChange={(e) => setForm({ ...form, join_date: e.target.value })}
                 />
+              </div>
+              {/* Their last working day, which is what takes them off the
+                  attendance sheet — from the day after, not retroactively, so
+                  the month they left in can still be completed. Separate from
+                  Can Login and from the active switch on purpose: somebody
+                  working out their notice is still here. */}
+              <div className="space-y-2">
+                <Label>Last Working Day</Label>
+                <Input
+                  type="date"
+                  value={form.left_on}
+                  min={form.join_date || undefined}
+                  onChange={(e) => setForm({ ...form, left_on: e.target.value })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {form.left_on
+                    ? 'Off the attendance sheet from the next day. Earlier days stay markable.'
+                    : 'Set this when someone leaves to drop them from attendance. Leave blank if they are still here.'}
+                </p>
               </div>
               <div className="space-y-2">
                 <Label>Emergency Contact</Label>

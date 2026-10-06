@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { CheckCircle2, XCircle, CalendarDays, Save, Users, Lock, MailQuestion } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
+import { isOnAttendanceSheet } from '@/lib/staffTenure';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -26,6 +27,8 @@ interface Staff {
   name: string;
   position?: string;
   is_active?: boolean;
+  // Deliberately no left_on: the picker does not serve it (see the fetch
+  // below), so `as_of` is what keeps leavers off the sheet.
 }
 
 interface AttendanceRow {
@@ -90,15 +93,34 @@ export default function AttendancePage() {
   const [submittingDraft, setSubmittingDraft] = useState(false);
 
   useEffect(() => {
-    if (!companyId) return;
+    if (!companyId || !date) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
       try {
-        const all = await fetchAllPages<Staff>(`/companies/${companyId}/staff/options`, { per_page: 100 });
+        /*
+         | The sheet asks about a day, so the staff list has to as well.
+         |
+         | Somebody who left in August is not on September's sheet and is still
+         | on August's — their last days were worked and may not be marked yet,
+         | and once the name is gone from the sheet nobody can ever go back and
+         | mark them.
+         |
+         | `as_of` is where that is decided, server-side. The picker does not
+         | serve the leaving date — it is readable without the Staff module, so
+         | it says who, never why — which is why the filter below can only
+         | re-check the active flag. The date is the server's answer, not this
+         | page's to second-guess.
+         */
+        const all = await fetchAllPages<Staff>(`/companies/${companyId}/staff/options`, {
+          per_page: 100,
+          as_of: date,
+        });
         if (cancelled) return;
-        const active = all.filter((s) => s.is_active !== false).sort((a, b) => a.name.localeCompare(b.name));
-        setStaff(active);
+        const onSheet = all
+          .filter((s) => isOnAttendanceSheet(s, date))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        setStaff(onSheet);
       } catch {
         if (!cancelled) toast.error('Failed to load staff list');
       } finally {
@@ -108,7 +130,7 @@ export default function AttendancePage() {
     return () => {
       cancelled = true;
     };
-  }, [companyId]);
+  }, [companyId, date]);
 
   useEffect(() => {
     if (!companyId || !date) return;
