@@ -335,7 +335,7 @@ export default function StaffPage() {
         uploadPath={`/companies/${companyId}/staff/import`}
         templatePath={`/companies/${companyId}/staff/import/template`}
         templateFileName="staff_import_template.csv"
-        expectedColumns={['name', 'phone', 'email', 'position', 'designation', 'salary', 'join_date', 'emergency_contact', 'bank_name', 'bank_account', 'address', 'permanent_address', 'citizenship_no', 'notes']}
+        expectedColumns={['name', 'phone', 'email', 'position', 'designation', 'salary', 'join_date', 'left_on', 'emergency_contact', 'bank_name', 'bank_account', 'address', 'permanent_address', 'citizenship_no', 'notes']}
       />
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

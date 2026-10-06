@@ -12,6 +12,15 @@ import {
 
 interface ImportResult {
   created: number;
+  /*
+   | Rows that corrected somebody already on file rather than adding anybody.
+   |
+   | Optional, because most importers only ever create. The staff import also
+   | sets a leaving date on a matched person, so a file of past leavers is a
+   | successful import that creates nobody — and "created: 0" alone was
+   | reported back as "Nothing imported".
+   */
+  updated?: number;
   skipped: number;
   duplicates?: number;
   errors: string[];
@@ -86,7 +95,7 @@ export function ImportDialog({
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       setResult(res.data);
-      if ((res.data.created ?? 0) > 0) {
+      if ((res.data.created ?? 0) > 0 || (res.data.updated ?? 0) > 0) {
         toast.success(res.data.message || `Imported ${res.data.created} rows`);
         onImported?.();
       } else if ((res.data.errors?.length ?? 0) > 0) {
@@ -134,7 +143,9 @@ export function ImportDialog({
           {result && (
             <div className="rounded-md border p-3 text-xs space-y-2">
               <div className="font-semibold">
-                Imported {result.created} · Duplicates {result.duplicates ?? 0} · Skipped {result.skipped}
+                Imported {result.created}
+                {(result.updated ?? 0) > 0 && <> · Updated {result.updated}</>}
+                {' '}· Duplicates {result.duplicates ?? 0} · Skipped {result.skipped}
               </div>
               {result.errors && result.errors.length > 0 && (
                 <div>

@@ -382,8 +382,30 @@ class StaffController extends Controller
             abort(403, 'Unauthorized');
         }
 
-        $headers = ['name', 'phone', 'email', 'position', 'designation', 'salary', 'join_date', 'emergency_contact', 'bank_name', 'bank_account', 'address', 'permanent_address', 'citizenship_no', 'notes'];
-        $example = ['Jane Rider', '9812345678', 'jane@example.com', 'rider', 'Senior Rider', '25000.00', '2026-01-15', '9876543210', 'Nabil Bank', '0123456789012', 'Lalitpur', 'Assigned route A'];
+        $headers = ['name', 'phone', 'email', 'position', 'designation', 'salary', 'join_date', 'left_on', 'emergency_contact', 'bank_name', 'bank_account', 'address', 'permanent_address', 'citizenship_no', 'notes'];
+
+        /*
+         * One example value per heading, which it had stopped being.
+         *
+         * `permanent_address` and `citizenship_no` were added to the headings
+         * and not to the example, so the row was twelve values under fourteen
+         * headings and everything after `address` had shifted: 'Lalitpur' sat
+         * under address, 'Assigned route A' under permanent_address, and notes
+         * was blank. Anybody filling the template in by following the example
+         * was being shown the wrong column for their notes.
+         *
+         * The two are now pinned to the same length by a test, because this is
+         * exactly the kind of drift that nothing notices.
+         */
+        $example = [
+            'Jane Rider', '9812345678', 'jane@example.com', 'rider', 'Senior Rider',
+            '25000.00', '2026-01-15',
+            // Blank for somebody still here. A date is their last working day,
+            // which takes them off the attendance sheet from the day after.
+            '',
+            '9876543210', 'Nabil Bank', '0123456789012', 'Lalitpur',
+            'Bhaktapur', '12-34-56-78901', 'Assigned route A',
+        ];
 
         return response()->streamDownload(function () use ($headers, $example) {
             $out = fopen('php://output', 'w');
@@ -396,8 +418,12 @@ class StaffController extends Controller
     /**
      * Bulk-import staff from an uploaded xlsx/xls/csv file.
      * Expected headers (case-insensitive): name, phone, email, position, designation,
-     * salary, join_date (YYYY-MM-DD), emergency_contact, bank_name, bank_account,
-     * address, notes.
+     * salary, join_date (YYYY-MM-DD), left_on (YYYY-MM-DD), emergency_contact,
+     * bank_name, bank_account, address, permanent_address, citizenship_no, notes.
+     *
+     * Creates people, with one exception: a row naming somebody already on file
+     * and carrying a leaving date records that date on them, and changes
+     * nothing else about them. See the duplicate branch below for why.
      */
     public function import(Request $request, $companyId)
     {
@@ -426,6 +452,7 @@ class StaffController extends Controller
         }
 
         $created = 0;
+        $updated = 0;
         $skipped = 0;
         $duplicates = 0;
         $errors = [];
@@ -433,19 +460,22 @@ class StaffController extends Controller
         // Build phone+position and email+position lookup keys so the import
         // matches the create/update flow (duplicate = same role + same phone
         // or same email).
+        // The id rather than just `true`: a row naming somebody already here and
+        // carrying a leaving date is a correction to that person, so the match
+        // has to be able to point at them.
         $existingByPhone = [];
         $existingByEmail = [];
         Staff::where('company_id', $companyId)
-            ->get(['name', 'phone', 'email', 'position'])
+            ->get(['id', 'name', 'phone', 'email', 'position'])
             ->each(function ($s) use (&$existingByPhone, &$existingByEmail) {
                 $position = strtolower(trim((string) $s->position));
                 $phone = trim((string) $s->phone);
                 $email = strtolower(trim((string) $s->email));
                 if ($phone !== '') {
-                    $existingByPhone["{$position}|{$phone}"] = true;
+                    $existingByPhone["{$position}|{$phone}"] = $s->id;
                 }
                 if ($email !== '') {
-                    $existingByEmail["{$position}|{$email}"] = true;
+                    $existingByEmail["{$position}|{$email}"] = $s->id;
                 }
             });
         $seenPhonesInFile = [];
@@ -454,14 +484,10 @@ class StaffController extends Controller
         foreach ($parsed['rows'] as $idx => $row) {
             $lineNo = $idx + 2;
 
-            $joinDate = $row['join_date'] ?? null;
-            if (is_numeric($joinDate)) {
-                try {
-                    $joinDate = Date::excelToDateTimeObject((float) $joinDate)->format('Y-m-d');
-                } catch (\Throwable $e) {
-                    $joinDate = null;
-                }
-            }
+            $joinDate = self::spreadsheetDate($row['join_date'] ?? null);
+            // The same treatment, because a leaving date typed into Excel
+            // arrives as a serial number exactly as a joining date does.
+            $leftOn = self::spreadsheetDate($row['left_on'] ?? null);
 
             $payload = [
                 'name' => (string) ($row['name'] ?? ''),
@@ -471,6 +497,7 @@ class StaffController extends Controller
                 'designation' => $row['designation'] ?? null,
                 'salary' => is_numeric($row['salary'] ?? null) ? (float) $row['salary'] : 0,
                 'join_date' => $joinDate ?: null,
+                'left_on' => $leftOn ?: null,
                 'emergency_contact' => $row['emergency_contact'] ?? null,
                 'bank_name' => $row['bank_name'] ?? null,
                 'bank_account' => $row['bank_account'] ?? null,
@@ -488,6 +515,7 @@ class StaffController extends Controller
                 'designation' => 'nullable|string|max:100',
                 'salary' => 'nullable|numeric|min:0',
                 'join_date' => 'nullable|date_format:Y-m-d',
+                'left_on' => 'nullable|date_format:Y-m-d',
                 'emergency_contact' => 'nullable|string|max:50',
                 'bank_name' => 'nullable|string|max:100',
                 'bank_account' => 'nullable|string|max:100',
@@ -514,6 +542,50 @@ class StaffController extends Controller
                 || ($emailKey !== null && (isset($existingByEmail[$emailKey]) || isset($seenEmailsInFile[$emailKey])));
 
             if ($isDup) {
+                /*
+                 | A leaving date for somebody already here is a correction.
+                 |
+                 | Import creates people, and every row naming an existing one
+                 | was counted as a duplicate and dropped. That is right for a
+                 | re-upload of the same list — and it made a list of past
+                 | leavers do nothing at all: every row matched somebody, so
+                 | every row was skipped, and the answer came back "0 imported,
+                 | 20 duplicates" with not one date set.
+                 |
+                 | So a matched row carrying a leaving date writes that date,
+                 | and nothing else about the person. Deliberately narrow:
+                 |
+                 |  - Only `left_on`. An import must not quietly rewrite
+                 |    somebody's salary or bank account because a stale
+                 |    spreadsheet disagreed with the record.
+                 |  - Only a value. A blank cell leaves the stored date alone
+                 |    rather than clearing it, because most rows in most files
+                 |    are blank there and a wipe is not what a blank means.
+                 |  - Only a change. Re-uploading the same file counts as
+                 |    duplicates the second time, which is what it is.
+                 |
+                 | Matched against people who were already here, never against
+                 | rows repeated inside the file — those are a duplicate twice
+                 | over and are not about anybody in the database.
+                 */
+                $existingId = null;
+                if ($phoneKey !== null && isset($existingByPhone[$phoneKey])) {
+                    $existingId = $existingByPhone[$phoneKey];
+                } elseif ($emailKey !== null && isset($existingByEmail[$emailKey])) {
+                    $existingId = $existingByEmail[$emailKey];
+                }
+
+                if ($existingId !== null && filled($payload['left_on'])) {
+                    $existing = Staff::where('company_id', $companyId)->find($existingId);
+
+                    if ($existing && $existing->left_on?->toDateString() !== $payload['left_on']) {
+                        $existing->update(['left_on' => $payload['left_on']]);
+                        $updated++;
+
+                        continue;
+                    }
+                }
+
                 $duplicates++;
 
                 continue;
@@ -533,12 +605,46 @@ class StaffController extends Controller
             $created++;
         }
 
+        // Named, because a file of leavers creates nobody: without this the
+        // answer to a successful import was "Imported 0 staff", which reads as
+        // having done nothing.
+        $message = "Imported {$created} staff"
+            .($updated > 0 ? ", set a leaving date on {$updated}" : '')
+            .", skipped {$duplicates} duplicates (".count($errors).' errors).';
+
         return response()->json([
-            'message' => "Imported {$created} staff, skipped {$duplicates} duplicates (".count($errors).' errors).',
+            'message' => $message,
             'created' => $created,
+            'updated' => $updated,
             'skipped' => $skipped,
             'duplicates' => $duplicates,
             'errors' => array_slice($errors, 0, 50),
         ]);
+    }
+
+    /**
+     * A date out of a spreadsheet cell, as Y-m-d or not at all.
+     *
+     * A date typed into Excel arrives as a serial number — 46042, not
+     * 2026-01-15 — so a column that is not converted fails `date_format` on
+     * every single row of an .xlsx and passes on every row of the same file
+     * saved as .csv. Shared by both date columns so the next one cannot be
+     * added without it.
+     */
+    private static function spreadsheetDate(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if (! is_numeric($value)) {
+            return (string) $value;
+        }
+
+        try {
+            return Date::excelToDateTimeObject((float) $value)->format('Y-m-d');
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 }

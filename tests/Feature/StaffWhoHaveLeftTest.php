@@ -13,7 +13,9 @@ use App\Services\Accounting\CompanyProvisioningService;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 /**
@@ -415,5 +417,189 @@ class StaffWhoHaveLeftTest extends TestCase
         $this->asRider($this->here)
             ->postJson('/api/rider/attendance/check-in', ['lat' => 27.7, 'lng' => 85.3])
             ->assertOk();
+    }
+
+    // ── The import template ─────────────────────────────────────────────────
+
+    /** @param array<int, array<int, string>> $rows */
+    private function upload(array $rows): TestResponse
+    {
+        $out = fopen('php://temp', 'r+');
+        fputcsv($out, ['name', 'phone', 'email', 'position', 'salary', 'join_date', 'left_on']);
+        foreach ($rows as $row) {
+            fputcsv($out, $row);
+        }
+        rewind($out);
+        $csv = stream_get_contents($out);
+        fclose($out);
+
+        return $this->actingAs($this->admin)->post($this->base().'/staff/import', [
+            'file' => UploadedFile::fake()->createWithContent('staff.csv', $csv),
+        ]);
+    }
+
+    public function test_the_template_offers_the_leaving_date(): void
+    {
+        $csv = $this->actingAs($this->admin)
+            ->get($this->base().'/staff/import/template')
+            ->assertOk()
+            ->streamedContent();
+
+        $this->assertStringContainsString('left_on', explode("\n", $csv)[0]);
+    }
+
+    /**
+     * One example value per heading.
+     *
+     * The example row had fallen two short of the headings — permanent_address
+     * and citizenship_no were added to one and not the other — so everything
+     * after `address` was under the wrong column, and anybody following the
+     * example put their notes in the permanent-address field. Pinned, because
+     * this is exactly the drift nothing notices.
+     */
+    public function test_the_template_example_lines_up_with_its_headings(): void
+    {
+        $csv = $this->actingAs($this->admin)
+            ->get($this->base().'/staff/import/template')
+            ->assertOk()
+            ->streamedContent();
+
+        [$headings, $example] = array_map('str_getcsv', array_slice(explode("\n", trim($csv)), 0, 2));
+
+        $this->assertCount(count($headings), $example);
+        $this->assertSame('left_on', $headings[7]);
+    }
+
+    public function test_a_new_staff_member_can_be_imported_with_a_leaving_date(): void
+    {
+        $res = $this->upload([
+            ['Hari Thapa', '9800000001', 'hari@example.test', 'rider', '15000', '2026-01-01', '2026-08-31'],
+        ])->assertOk();
+
+        $this->assertSame(1, $res->json('created'));
+        $this->assertSame(
+            '2026-08-31',
+            Staff::where('name', 'Hari Thapa')->first()->left_on->toDateString(),
+        );
+    }
+
+    /**
+     * The case this column is actually for: a list of people who have already
+     * gone.
+     *
+     * Import creates people, and every row naming somebody already on file was
+     * counted as a duplicate and dropped — so a file of past leavers matched on
+     * every row, skipped on every row, and came back "0 imported, 20
+     * duplicates" with not one date set. Adding the column to the template
+     * without this would have been a column that does nothing.
+     */
+    public function test_a_leaving_date_for_somebody_already_here_is_recorded(): void
+    {
+        $this->here->update(['phone' => '9811111111']);
+
+        $res = $this->upload([
+            ['Ram Bahadur', '9811111111', '', 'rider', '20000', '2026-01-01', '2026-10-31'],
+        ])->assertOk();
+
+        $this->assertSame(0, $res->json('created'));
+        $this->assertSame(1, $res->json('updated'));
+        $this->assertSame('2026-10-31', $this->here->fresh()->left_on->toDateString());
+        $this->assertStringContainsString('leaving date on 1', $res->json('message'));
+    }
+
+    /** Matched on the e-mail too, not only the phone. */
+    public function test_a_row_matched_by_email_is_recorded(): void
+    {
+        $this->here->update(['email' => 'ram@example.test', 'phone' => '']);
+
+        $this->upload([
+            ['Ram Bahadur', '', 'RAM@example.test', 'rider', '20000', '2026-01-01', '2026-10-31'],
+        ])->assertOk();
+
+        $this->assertSame('2026-10-31', $this->here->fresh()->left_on->toDateString());
+    }
+
+    /**
+     * A blank cell is not an instruction to forget.
+     *
+     * Most rows in most files are blank there, and a wipe is not what a blank
+     * means — least of all from a spreadsheet somebody exported last month.
+     */
+    public function test_a_blank_leaving_date_does_not_clear_a_stored_one(): void
+    {
+        $this->leaver->update(['phone' => '9822222222']);
+
+        $res = $this->upload([
+            ['Sita Rai', '9822222222', '', 'rider', '18000', '2026-01-01', ''],
+        ])->assertOk();
+
+        $this->assertSame(0, $res->json('updated'));
+        $this->assertSame(1, $res->json('duplicates'));
+        $this->assertSame($this->lastDay, $this->leaver->fresh()->left_on->toDateString());
+    }
+
+    /** The same file twice is a duplicate the second time, which is what it is. */
+    public function test_re_uploading_the_same_file_is_not_another_update(): void
+    {
+        $this->here->update(['phone' => '9811111111']);
+        $rows = [['Ram Bahadur', '9811111111', '', 'rider', '20000', '2026-01-01', '2026-10-31']];
+
+        $this->assertSame(1, $this->upload($rows)->assertOk()->json('updated'));
+
+        $second = $this->upload($rows)->assertOk();
+        $this->assertSame(0, $second->json('updated'));
+        $this->assertSame(1, $second->json('duplicates'));
+    }
+
+    /**
+     * Only the leaving date.
+     *
+     * An import must not quietly rewrite somebody's salary or phone because a
+     * stale spreadsheet disagreed with the record.
+     */
+    public function test_a_matched_row_changes_nothing_else(): void
+    {
+        $this->here->update(['phone' => '9811111111']);
+
+        $this->upload([
+            ['Ram Bahadur CHANGED', '9811111111', 'new@example.test', 'rider', '99999', '2020-01-01', '2026-10-31'],
+        ])->assertOk();
+
+        $fresh = $this->here->fresh();
+        $this->assertSame('Ram Bahadur', $fresh->name);
+        $this->assertEqualsWithDelta(20000.0, (float) $fresh->salary, 0.01);
+        $this->assertSame('2026-01-01', $fresh->join_date->toDateString());
+        $this->assertSame('2026-10-31', $fresh->left_on->toDateString());
+    }
+
+    /**
+     * A date typed into Excel is a serial number by the time it gets here.
+     *
+     * 46285, not 2026-09-20. The joining date was already converted; a leaving
+     * date that was not would fail `date_format` on every row of an .xlsx and
+     * pass on every row of the same file saved as .csv.
+     */
+    public function test_an_excel_serial_leaving_date_is_understood(): void
+    {
+        $this->upload([
+            ['Hari Thapa', '9800000001', '', 'rider', '15000', '2026-01-01', '46285'],
+        ])->assertOk();
+
+        $this->assertSame(
+            '2026-09-20',
+            Staff::where('name', 'Hari Thapa')->first()->left_on->toDateString(),
+        );
+    }
+
+    /** An unreadable date is a named row error, not a silent null. */
+    public function test_an_unreadable_leaving_date_is_reported(): void
+    {
+        $res = $this->upload([
+            ['Hari Thapa', '9800000001', '', 'rider', '15000', '2026-01-01', 'last month'],
+        ])->assertOk();
+
+        $this->assertSame(0, $res->json('created'));
+        $this->assertStringContainsString('Row 2', $res->json('errors.0'));
+        $this->assertNull(Staff::where('name', 'Hari Thapa')->first());
     }
 }
