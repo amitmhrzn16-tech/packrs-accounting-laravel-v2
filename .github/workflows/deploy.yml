@@ -35,19 +35,6 @@ jobs:
 
       - name: Install PHP dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
-        env:
-          # Composer downloads package archives from GitHub's API, which allows
-          # 60 requests an hour to an unauthenticated caller — and a runner's
-          # address is shared, so the real budget is far less than that. It went
-          # unnoticed for months because `vendor` was restored from the cache and
-          # almost nothing had to be fetched. Actions evicts a cache after seven
-          # days unused; the first run after that gap downloads everything, which
-          # is where the PHP Composer workflow's identical step failed with
-          # "Could not authenticate against github.com". This one would too.
-          #
-          # GITHUB_TOKEN is issued to the job automatically, needs no setting up,
-          # and raises the limit to 1000 an hour for this repository.
-          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ secrets.GITHUB_TOKEN }}"}}'
 
       - name: Prepare Laravel test environment
         run: |

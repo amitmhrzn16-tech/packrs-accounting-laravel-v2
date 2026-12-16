@@ -27,26 +27,36 @@ class ManageMcpConnections extends Command
 
     protected $description = 'Issue, list or revoke a Claude MCP connector token';
 
+    /*
+     | The private helpers below are named away from Illuminate\Console\Command's
+     | own API on purpose. `fail()` is a public method on it, and a private
+     | override is not a smaller mistake than a wrong one — PHP refuses to load
+     | the class at all, which took down `artisan package:discover`, which
+     | composer runs after dumping the autoloader, which failed `composer
+     | install` and skipped the test suite entirely. `php -l` cannot see it;
+     | only loading the class can.
+     */
+
     public function handle(): int
     {
         return match ($this->argument('action')) {
-            'issue' => $this->issue(),
-            'list' => $this->list(),
-            'revoke' => $this->revoke(),
-            default => $this->fail('Action must be issue, list or revoke.'),
+            'issue' => $this->issueConnection(),
+            'list' => $this->listConnections(),
+            'revoke' => $this->revokeConnection(),
+            default => $this->refuse('Action must be issue, list or revoke.'),
         };
     }
 
-    private function issue(): int
+    private function issueConnection(): int
     {
         $company = Company::find((string) $this->option('company'));
         if (! $company) {
-            return $this->fail('--company must be an existing company id.');
+            return $this->refuse('--company must be an existing company id.');
         }
 
         $user = User::where('email', (string) $this->option('user'))->first();
         if (! $user) {
-            return $this->fail('--user must be the e-mail of an existing user.');
+            return $this->refuse('--user must be the e-mail of an existing user.');
         }
 
         /*
@@ -58,12 +68,12 @@ class ManageMcpConnections extends Command
          | and does nothing, which is worse than being refused here.
          */
         if (! $user->hasCompanyAccess($company->id)) {
-            return $this->fail("{$user->email} has no access to {$company->name}. Give them access first.");
+            return $this->refuse("{$user->email} has no access to {$company->name}. Give them access first.");
         }
 
         $name = trim((string) $this->option('name'));
         if ($name === '') {
-            return $this->fail('--name is required, so this can be told apart when revoking.');
+            return $this->refuse('--name is required, so this can be told apart when revoking.');
         }
 
         ['connection' => $connection, 'token' => $token] = McpConnection::issue(
@@ -88,7 +98,7 @@ class ManageMcpConnections extends Command
         return self::SUCCESS;
     }
 
-    private function list(): int
+    private function listConnections(): int
     {
         $rows = McpConnection::with(['user:id,email', 'company:id,name'])
             ->orderByDesc('created_at')
@@ -115,12 +125,12 @@ class ManageMcpConnections extends Command
         return self::SUCCESS;
     }
 
-    private function revoke(): int
+    private function revokeConnection(): int
     {
         $connection = McpConnection::find((string) $this->option('id'));
 
         if (! $connection) {
-            return $this->fail('--id must be an existing connection id. See: mcp:connection list');
+            return $this->refuse('--id must be an existing connection id. See: mcp:connection list');
         }
 
         $connection->update(['is_active' => false]);
@@ -130,7 +140,7 @@ class ManageMcpConnections extends Command
         return self::SUCCESS;
     }
 
-    private function fail(string $message): int
+    private function refuse(string $message): int
     {
         $this->error($message);
 
