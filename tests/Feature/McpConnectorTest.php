@@ -15,6 +15,7 @@ use App\Services\Accounting\CompanyProvisioningService;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -485,6 +486,54 @@ class McpConnectorTest extends TestCase
 
         $this->assertSame(0, $this->callJson('staff_directory', [])['count']);
         $this->assertSame(1, $this->callJson('staff_directory', ['include_departed' => true])['count']);
+    }
+
+    /**
+     * "Today" is the company's day, not the server's.
+     *
+     * config('app.timezone') is UTC and a company defaults to Asia/Kathmandu,
+     * so for the five and three quarter hours before midnight UTC the server's
+     * date is already yesterday here. A directory that asked `now()` would drop
+     * somebody on the morning of their last working day, or keep them a day
+     * too long, depending on the hour it was asked — which is the worst kind of
+     * wrong, because it is right most of the time.
+     *
+     * The clock is frozen rather than left to the hour this runs: a test that
+     * only fails between 18:15 and midnight is a test that passes for weeks and
+     * then blames whatever was pushed that evening. That is exactly how this
+     * surfaced.
+     */
+    public function test_the_directory_reads_the_companys_clock_not_the_servers(): void
+    {
+        // 20:00 UTC is already 01:45 the next day in Kathmandu.
+        Carbon::setTestNow('2026-06-15 20:00:00');
+        $this->company->update(['timezone' => 'Asia/Kathmandu']);
+
+        Staff::create([
+            'company_id' => $this->company->id, 'name' => 'Sita Rai',
+            'position' => 'rider', 'is_active' => true,
+            // Yesterday on the company's clock; still today on the server's.
+            'left_on' => '2026-06-15',
+            'created_by' => $this->owner->id,
+        ]);
+
+        $this->assertSame(0, $this->callJson('staff_directory', [])['count']);
+    }
+
+    /** And somebody whose last day it still is stays listed. */
+    public function test_somebody_on_their_last_day_is_still_in_the_directory(): void
+    {
+        Carbon::setTestNow('2026-06-15 20:00:00');
+        $this->company->update(['timezone' => 'Asia/Kathmandu']);
+
+        Staff::create([
+            'company_id' => $this->company->id, 'name' => 'Sita Rai',
+            'position' => 'rider', 'is_active' => true,
+            'left_on' => '2026-06-16',   // today, in Kathmandu
+            'created_by' => $this->owner->id,
+        ]);
+
+        $this->assertSame(1, $this->callJson('staff_directory', [])['count']);
     }
 
     /**

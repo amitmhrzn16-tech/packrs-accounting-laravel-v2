@@ -13,6 +13,7 @@ use App\Services\Accounting\CashFlowService;
 use App\Services\Accounting\IncomeStatementService;
 use App\Services\Accounting\TrialBalanceService;
 use App\Services\Accounting\VatReturnService;
+use App\Services\Hr\OfficeAttendanceRules;
 use Carbon\CarbonImmutable;
 
 /**
@@ -143,6 +144,24 @@ class ToolRegistry
     private function company(): Company
     {
         return app('currentCompany');
+    }
+
+    /**
+     * Today on the company's clock, not the server's.
+     *
+     * `config('app.timezone')` is UTC and companies default to Asia/Kathmandu,
+     * so for the five and three quarter hours before midnight UTC the server's
+     * date is already yesterday here. Asking `now()` what day it is would drop
+     * somebody from the directory on the morning of their last working day, or
+     * keep them a day too long — depending on the hour the question was asked,
+     * which is the worst kind of wrong because it is right most of the time.
+     *
+     * OfficeAttendanceRules already owns this question for the rider app; it
+     * is the same clock, so it is the same answer.
+     */
+    private function today(): string
+    {
+        return OfficeAttendanceRules::for($this->company())->now()->toDateString();
     }
 
     // ── The five financial statements ───────────────────────────────────────
@@ -393,7 +412,7 @@ class ToolRegistry
                 $query = Staff::where('company_id', $this->company()->id)
                     ->when(! $includeDeparted, fn ($q) => $q
                         ->where('is_active', true)
-                        ->workingOn(now()->toDateString()))
+                        ->workingOn($this->today()))
                     ->orderBy('name');
 
                 $total = (clone $query)->count();

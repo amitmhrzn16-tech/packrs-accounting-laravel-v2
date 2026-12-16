@@ -10,6 +10,8 @@ use App\Models\Currency;
 use App\Models\Staff;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
+use App\Services\Hr\OfficeAttendanceRules;
+use Carbon\CarbonImmutable;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -370,6 +372,21 @@ class StaffWhoHaveLeftTest extends TestCase
      * opening days on their own — and a day the admin sheet cannot show is a
      * day nobody will ever correct.
      */
+    /**
+     * Today on the company's clock, which is the one the rider app answers to.
+     *
+     * `config('app.timezone')` is UTC and a company defaults to Asia/Kathmandu,
+     * so between 18:15 UTC and midnight the two disagree about what day it is.
+     * This test asked `now()` — the server's clock — and the controller asked
+     * the company's, so for five and three quarter hours of every day the two
+     * were talking about different dates and a rider on their last working day
+     * was refused. It passed for weeks because nothing ran in that window.
+     */
+    private function companyToday(): string
+    {
+        return OfficeAttendanceRules::for($this->company->fresh())->now()->toDateString();
+    }
+
     private function asRider(Staff $staff): self
     {
         $staff->update(['can_login' => true, 'password' => 'RiderPass!234']);
@@ -381,7 +398,9 @@ class StaffWhoHaveLeftTest extends TestCase
 
     public function test_a_rider_past_their_last_day_cannot_check_in(): void
     {
-        $this->leaver->update(['left_on' => now()->subDay()->toDateString()]);
+        $this->leaver->update([
+            'left_on' => CarbonImmutable::parse($this->companyToday())->subDay()->toDateString(),
+        ]);
 
         $res = $this->asRider($this->leaver)
             ->postJson('/api/rider/attendance/check-in', ['lat' => 27.7, 'lng' => 85.3])
@@ -393,7 +412,7 @@ class StaffWhoHaveLeftTest extends TestCase
 
     public function test_a_rider_can_still_check_in_on_their_last_day(): void
     {
-        $this->leaver->update(['left_on' => now()->toDateString()]);
+        $this->leaver->update(['left_on' => $this->companyToday()]);
 
         $this->asRider($this->leaver)
             ->postJson('/api/rider/attendance/check-in', ['lat' => 27.7, 'lng' => 85.3])
@@ -403,7 +422,9 @@ class StaffWhoHaveLeftTest extends TestCase
     /** A location fix opens today's attendance by itself, so it is the same door. */
     public function test_a_departed_riders_location_fix_does_not_open_a_day(): void
     {
-        $this->leaver->update(['left_on' => now()->subDay()->toDateString()]);
+        $this->leaver->update([
+            'left_on' => CarbonImmutable::parse($this->companyToday())->subDay()->toDateString(),
+        ]);
 
         $this->asRider($this->leaver)
             ->postJson('/api/rider/attendance/location', ['lat' => 27.7, 'lng' => 85.3])
