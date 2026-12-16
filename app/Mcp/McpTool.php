@@ -48,15 +48,43 @@ final class McpTool
      */
     public function allows(User $user, string $companyId): bool
     {
+        return $this->deniedReason($user, $companyId) === null;
+    }
+
+    /**
+     * Why this person cannot call it, or null when they can.
+     *
+     * The same three gates as `allows()` — it is written once here and that
+     * method is the yes/no view of it, rather than the two being kept in step
+     * by hand.
+     *
+     * The reason exists because "no tools appeared" is the least useful thing
+     * a connector can tell somebody. Which gate closed is the difference
+     * between switching a module on, granting a module action, and granting a
+     * permission the screens never used, and those are three different people's
+     * jobs. `mcp:connection issue` prints it at the one moment somebody is in a
+     * position to act on it.
+     *
+     * Not served over the wire: the connector tells Claude what it may call,
+     * never what it may not and why. That would be handing a model a map of
+     * the permissions it does not have.
+     */
+    public function deniedReason(User $user, string $companyId): ?string
+    {
         if (! ToolRegistry::moduleEnabledForCompany($this->module)) {
-            return false;
+            return "the \"{$this->module}\" module is switched off for this company";
         }
 
         if (! $user->hasFeatureAccess($companyId, $this->module, $this->action)) {
-            return false;
+            return "no \"{$this->action}\" grant for \"{$this->module}\" (Settings, Users)";
         }
 
-        return $this->permission === null || $user->can($this->permission);
+        if ($this->permission !== null && ! $user->can($this->permission)) {
+            return "missing the \"{$this->permission}\" permission (carried by the Owner,"
+                .' Accountant, Bookkeeper and Viewer roles)';
+        }
+
+        return null;
     }
 
     /** The shape `tools/list` wants. */

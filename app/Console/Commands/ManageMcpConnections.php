@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Mcp\ToolRegistry;
 use App\Models\Company;
 use App\Models\McpConnection;
 use App\Models\User;
@@ -85,6 +86,12 @@ class ManageMcpConnections extends Command
         $this->line('  '.$token);
         $this->line('');
         $this->warn('This is the only time the token is shown. Only its hash is stored.');
+
+        // After the token, not before it: the token is the thing that cannot be
+        // recovered if somebody closes the terminal, and burying it under a
+        // list is how that happens.
+        $this->reportTools($user, $company);
+
         $this->line('');
         $this->line('Claude Code:');
         $this->line('  claude mcp add --transport http packrs '.url('/api/mcp')
@@ -96,6 +103,58 @@ class ManageMcpConnections extends Command
         $this->line("Revoke with: php artisan mcp:connection revoke --id={$connection->id}");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * What this connector will actually answer, and why not where it will not.
+     *
+     * A connector carries its owner's access and nothing more, so one issued to
+     * somebody without the grants is not broken — it is empty, and empty looks
+     * exactly like broken from the other end. Saying so here puts the answer in
+     * front of the one person who can do something about it, at the one moment
+     * they are already thinking about it.
+     *
+     * The gates have to be asked the way a request asks them, so the company is
+     * bound and the permission team set first. In a console there is neither:
+     * without this every Spatie permission reads as absent and the report would
+     * be a confident list of false refusals.
+     */
+    private function reportTools(User $user, Company $company): void
+    {
+        app()->instance('currentCompany', $company);
+        setPermissionsTeamId($company->id);
+
+        $tools = app(ToolRegistry::class)->all();
+        $allowed = [];
+        $refused = [];
+
+        foreach ($tools as $tool) {
+            $reason = $tool->deniedReason($user, $company->id);
+            $reason === null
+                ? $allowed[] = $tool->name
+                : $refused[$tool->name] = $reason;
+        }
+
+        $this->line('');
+        $this->line('Tools this connector will offer ('.count($allowed).' of '.count($tools).'):');
+
+        if ($allowed === []) {
+            $this->line('  (none)');
+        }
+
+        foreach ($allowed as $name) {
+            $this->line("  <fg=green>yes</> {$name}");
+        }
+
+        foreach ($refused as $name => $reason) {
+            $this->line("  <fg=yellow>no </> {$name} — {$reason}");
+        }
+
+        if ($allowed === []) {
+            $this->line('');
+            $this->warn('This connector will answer nothing until those are granted. It is not'
+                .' broken — it carries this person\'s access, and they have none of it yet.');
+        }
     }
 
     private function listConnections(): int

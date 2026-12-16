@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mcp\ToolRegistry;
 use App\Models\Company;
 use App\Models\CompanyModule;
 use App\Models\CompanyUser;
@@ -510,6 +511,132 @@ class McpConnectorTest extends TestCase
 
         $withPay = $this->callJson('staff_directory', [], $token);
         $this->assertEqualsWithDelta(20000.0, $withPay['staff'][0]['salary'], 0.01);
+    }
+
+    // ── Issuing one tells you what it will answer ───────────────────────────
+
+    /**
+     * "No tools appeared" is the least useful thing a connector can report.
+     *
+     * A connector carries its owner's access and nothing more, so one issued to
+     * somebody without the grants is empty — and empty looks exactly like
+     * broken from the other end. The issue command says which tools it will
+     * offer and, for the rest, which of the three gates closed, at the one
+     * moment somebody is in a position to act on it.
+     */
+    public function test_issuing_a_connector_lists_the_tools_it_will_offer(): void
+    {
+        $this->artisan('mcp:connection', [
+            'action' => 'issue',
+            '--company' => $this->company->id,
+            '--user' => $this->owner->email,
+            '--name' => 'Reporting laptop',
+        ])
+            ->expectsOutputToContain('Tools this connector will offer')
+            ->expectsOutputToContain('trial_balance')
+            ->expectsOutputToContain('staff_directory')
+            ->assertExitCode(0);
+    }
+
+    /**
+     * And names the gate that closed, which decides whose job the fix is:
+     * a module switch, a module grant, or a permission the screens never used.
+     */
+    public function test_a_refused_tool_says_which_gate_closed(): void
+    {
+        $clerk = $this->userWithGrants(['staff']);
+
+        $this->artisan('mcp:connection', [
+            'action' => 'issue',
+            '--company' => $this->company->id,
+            '--user' => $clerk->email,
+            '--name' => 'Clerk laptop',
+        ])
+            ->expectsOutputToContain('staff_directory')
+            ->expectsOutputToContain('general_ledger')
+            ->assertExitCode(0);
+    }
+
+    /** Somebody with no grants at all is told the connector is empty, not broken. */
+    public function test_a_connector_that_can_answer_nothing_says_so(): void
+    {
+        $nobody = $this->userWithGrants([]);
+
+        $this->artisan('mcp:connection', [
+            'action' => 'issue',
+            '--company' => $this->company->id,
+            '--user' => $nobody->email,
+            '--name' => 'Empty',
+        ])
+            ->expectsOutputToContain('will answer nothing')
+            ->assertExitCode(0);
+    }
+
+    /** Issuing grants nothing, so somebody outside the company is refused. */
+    public function test_a_connector_is_refused_for_somebody_outside_the_company(): void
+    {
+        $outsider = User::create([
+            'name' => 'Outsider', 'email' => 'mcp-outsider@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'user', 'password_changed_at' => now(),
+        ]);
+
+        $this->artisan('mcp:connection', [
+            'action' => 'issue',
+            '--company' => $this->company->id,
+            '--user' => $outsider->email,
+            '--name' => 'Nope',
+        ])->assertExitCode(1);
+
+        $this->assertSame(0, McpConnection::where('user_id', $outsider->id)->count());
+    }
+
+    // ── The reasons themselves ──────────────────────────────────────────────
+
+    /**
+     * Each gate gives its own reason, because each is a different person's job.
+     */
+    public function test_each_gate_gives_its_own_reason(): void
+    {
+        app()->instance('currentCompany', $this->company);
+        setPermissionsTeamId($this->company->id);
+
+        $registry = new ToolRegistry;
+        $clerk = $this->userWithGrants(['staff']);
+
+        // No module grant.
+        $this->assertStringContainsString(
+            'grant',
+            $registry->find('pending_expense_vouchers')->deniedReason($clerk, $this->company->id),
+        );
+
+        // Module grant held, Spatie permission missing.
+        $this->grant($clerk, ['general_ledger']);
+        $this->assertStringContainsString(
+            'reports.financial.view',
+            $registry->find('trial_balance')->deniedReason($clerk, $this->company->id),
+        );
+
+        // Module switched off for the whole company.
+        CompanyModule::where('company_id', $this->company->id)
+            ->where('module_key', 'staff')
+            ->update(['enabled' => false]);
+        $this->assertStringContainsString(
+            'switched off',
+            $registry->find('staff_directory')->deniedReason($clerk, $this->company->id),
+        );
+    }
+
+    /** Nothing to complain about reads as nothing, not as an empty string. */
+    public function test_an_allowed_tool_has_no_reason(): void
+    {
+        app()->instance('currentCompany', $this->company);
+        setPermissionsTeamId($this->company->id);
+
+        $this->assertNull(
+            (new ToolRegistry)->find('trial_balance')
+                ->deniedReason($this->owner, $this->company->id),
+        );
     }
 
     /** @return array<string,mixed> the decoded payload of a successful call */
