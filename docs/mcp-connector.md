@@ -1,0 +1,113 @@
+# Claude connector
+
+One endpoint, `POST /api/mcp`, that Claude connects to as a custom connector.
+It is read-only, and it cannot reach past what the person who owns it can open
+in the app.
+
+## How the permissions work
+
+A connector token is **not** a principal with rights of its own. It names a
+`User` and a `Company`, and every tool re-asks the same questions the HTTP
+routes ask about that person:
+
+1. Is the module switched on for this company? (`EnsureFeatureAccess::moduleEnabledForCompany`)
+2. Does the person hold the `CompanyUserModule` grant for it?
+3. Where the matching controller checks a Spatie permission — `reports.financial.view`
+   for the GL reports, `tax.return.view` for VAT — does the person hold that too?
+
+So a connector shows Claude exactly what its owner would see in the browser, and
+taking a grant away takes it away from Claude in the same breath. There is
+deliberately no second permission model: one would drift from
+`CompanyUserModule` the first time a module was added, in the direction of
+showing too much.
+
+Tools are filtered twice — once when `tools/list` is answered, and again when
+one is called. The second is the one that matters, because a client may call
+whatever it likes and a grant withdrawn five minutes ago has to bite now.
+
+## Issuing one
+
+```bash
+php artisan mcp:connection issue \
+  --company=<company-uuid> \
+  --user=someone@example.com \
+  --name="Amit's laptop"
+```
+
+The token is printed once; only its SHA-256 hash is stored. The command also
+prints the two ways to add it.
+
+```bash
+php artisan mcp:connection list                 # who has one, and when it was last used
+php artisan mcp:connection revoke --id=<uuid>   # stops working on its next request
+```
+
+The person must already have access to the company. Issuing a connector grants
+nothing — it carries whatever access they have — so one issued for somebody with
+none would list no tools and answer nothing, which looks configured and is not.
+
+## Adding it
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http packrs https://<host>/api/mcp \
+  --header "Authorization: Bearer packrs_mcp_..."
+```
+
+**claude.ai** — Settings, Connectors, Add custom connector, with the URL
+`https://<host>/api/mcp` and the token as the credential.
+
+Three header spellings are accepted: `Authorization: Bearer`, `X-Api-Key` and
+`X-Auth-Token`. A token in the query string is **not** read — a URL is written
+to every access log between Claude and here.
+
+## The tools
+
+| Tool | Needs |
+|---|---|
+| `trial_balance`, `income_statement`, `balance_sheet`, `cash_flow` | `general_ledger` + `reports.financial.view` |
+| `vat_return` | `general_ledger` + `tax.return.view` |
+| `cod_report` | `dms_sync` |
+| `pending_expense_vouchers` | `expense_vouchers` |
+| `staff_directory` | `staff` (pay only with `salary`) |
+
+Every tool takes an explicit `from`/`to` date range. The lists run to tens of
+thousands of rows, a client caps results near 150,000 characters, and this app's
+date filters are sargable — an open-ended scan would miss the index and answer a
+different question than the one asked.
+
+`cod_report` reads the **stored** `dms_cod_report_rows` and says when they were
+synced. It never triggers a live DMS scrape: that signs into a courier panel and
+walks it page by page under a four-minute budget of its own, which is longer
+than a tool call gets.
+
+## Protocol notes
+
+- Streamable HTTP, JSON-RPC 2.0. The older HTTP+SSE transport is not built —
+  clients still support it, but it is being deprecated.
+- Stateless: no `Mcp-Session-Id`, nothing held between calls. Nothing here
+  streams, and a session store would have to be shared across web workers.
+- Methods: `initialize`, `ping`, `tools/list`, `tools/call`. A notification
+  (no `id`) is answered with `202` and no body.
+- `initialize` echoes back the client's own `protocolVersion`. This server
+  speaks three methods that have not changed across revisions, so naming a
+  version of its own would only create a disagreement it has no reason to have.
+- A tool that fails returns `isError: true` with the reason, not a JSON-RPC
+  error — so the model can read it and try something else, rather than the
+  client deciding the server is broken.
+
+## Why read-only
+
+The things worth automating here — approving a voucher, paying a salary run,
+posting a journal — are the things that move money, and a mistaken one is a
+payment somebody has to chase back. The value is in the reading anyway: the
+questions people actually ask are "what is owed to vendors", "what did we spend
+on petrol last month".
+
+## Not built yet
+
+- **Attendance summary.** Its paid-days and per-day-rate arithmetic lives in
+  `AttendanceController::summary`, and a second copy of money maths is how the
+  two drift. It wants extracting to a service first.
+- **Writes.** See above.
