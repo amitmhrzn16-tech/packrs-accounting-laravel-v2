@@ -61,8 +61,12 @@ class EnsureFeatureAccess
      * Features with no company-level toggle (dashboard, settings, and anything
      * not in the module registry) are always considered on — only keys that
      * appear in Settings → Modules can be switched off.
+     *
+     * Public because the MCP connector asks the same question outside the HTTP
+     * middleware stack, and a second copy of this rule would drift from it the
+     * first time a module was added — in the direction of showing too much.
      */
-    private static function moduleEnabledForCompany(string $moduleKey): bool
+    public static function moduleEnabledForCompany(string $moduleKey): bool
     {
         if (! in_array($moduleKey, CompanyModule::OPT_OUT_MODULES, true)) {
             return true;

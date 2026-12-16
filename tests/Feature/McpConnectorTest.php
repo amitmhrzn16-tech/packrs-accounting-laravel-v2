@@ -1,0 +1,526 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Company;
+use App\Models\CompanyModule;
+use App\Models\CompanyUser;
+use App\Models\CompanyUserModule;
+use App\Models\Currency;
+use App\Models\McpConnection;
+use App\Models\Staff;
+use App\Models\User;
+use App\Services\Accounting\CompanyProvisioningService;
+use Database\Seeders\CurrencySeeder;
+use Database\Seeders\PermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
+
+/**
+ * The Claude connector: one JSON-RPC endpoint, read-only, and never a way past
+ * the permission model.
+ *
+ * That last part is the whole reason this is tested at length. A token is not a
+ * principal here — it names a person, and every tool re-asks the questions the
+ * HTTP routes ask about that person: the company's module switch, their
+ * CompanyUserModule grant, and the Spatie permission the matching controller
+ * checks. A connector that answered more than its owner could open in the
+ * browser would be a quiet hole in the middle of a system that is careful
+ * everywhere else, and nobody would see it, because it would look like it was
+ * working.
+ */
+class McpConnectorTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Company $company;
+
+    private User $owner;
+
+    private string $token;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed([CurrencySeeder::class, PermissionSeeder::class]);
+
+        $this->owner = User::create([
+            'name' => 'Amit', 'email' => 'mcp-owner@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'company_admin', 'password_changed_at' => now(),
+        ]);
+
+        $this->company = Company::create([
+            'name' => 'Packrs Courier',
+            'base_currency_id' => Currency::where('code', 'NPR')->value('id'),
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4,
+            'created_by_id' => $this->owner->id,
+        ]);
+
+        app()->instance('currentCompany', $this->company);
+        setPermissionsTeamId($this->company->id);
+        app(CompanyProvisioningService::class)->provision(
+            $this->company, 'logistics', ['staff', 'expense_vouchers'], $this->owner,
+        );
+
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $this->owner->id,
+            'role' => 'company_admin',
+        ]);
+
+        foreach (['staff', 'expense_vouchers', 'general_ledger', 'dms_sync'] as $module) {
+            CompanyModule::updateOrCreate(
+                ['company_id' => $this->company->id, 'module_key' => $module],
+                ['enabled' => true],
+            );
+        }
+
+        $this->grant($this->owner, ['staff', 'expense_vouchers', 'general_ledger', 'dms_sync']);
+        $this->owner->givePermissionTo(['reports.financial.view', 'tax.return.view']);
+
+        $this->token = McpConnection::issue(
+            $this->company->id, $this->owner->id, "Amit's laptop",
+        )['token'];
+    }
+
+    /** @param string[] $modules */
+    private function grant(User $user, array $modules, string $action = 'view'): void
+    {
+        foreach ($modules as $module) {
+            CompanyUserModule::firstOrCreate([
+                'company_id' => $this->company->id,
+                'user_id' => $user->id,
+                'module_key' => $module,
+                'action' => $action,
+            ]);
+        }
+    }
+
+    /** One JSON-RPC call, with whatever credential is given. */
+    private function rpc(string $method, array $params = [], ?string $token = null, mixed $id = 1)
+    {
+        $payload = ['jsonrpc' => '2.0', 'id' => $id, 'method' => $method];
+        if ($params !== []) {
+            $payload['params'] = $params;
+        }
+
+        return $this->withHeaders([
+            'Authorization' => 'Bearer '.($token ?? $this->token),
+            'Accept' => 'application/json, text/event-stream',
+        ])->postJson('/api/mcp', $payload);
+    }
+
+    /** @return string[] the tool names offered */
+    private function toolNames(?string $token = null): array
+    {
+        return array_column(
+            $this->rpc('tools/list', [], $token)->assertOk()->json('result.tools'),
+            'name',
+        );
+    }
+
+    // ── The credential ──────────────────────────────────────────────────────
+
+    public function test_a_request_with_no_token_is_refused(): void
+    {
+        $this->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])
+            ->assertStatus(401)
+            ->assertJsonPath('error.code', -32001);
+    }
+
+    public function test_a_wrong_token_is_refused(): void
+    {
+        $this->rpc('tools/list', [], 'packrs_mcp_not-a-real-token')->assertStatus(401);
+    }
+
+    /** Revoking has to bite on the next request, not on some later refresh. */
+    public function test_a_revoked_connector_stops_working(): void
+    {
+        $this->rpc('tools/list')->assertOk();
+
+        McpConnection::query()->update(['is_active' => false]);
+
+        $this->rpc('tools/list')->assertStatus(401);
+    }
+
+    /**
+     * The stored value is a hash, so the token cannot be read back out of the
+     * database by anybody who gets a copy of it.
+     */
+    public function test_only_a_hash_of_the_token_is_stored(): void
+    {
+        $row = McpConnection::first();
+
+        $this->assertNotSame($this->token, $row->token_hash);
+        $this->assertSame(hash('sha256', $this->token), $row->token_hash);
+        $this->assertArrayNotHasKey('token_hash', $row->toArray());
+    }
+
+    /** The other two header spellings Claude's connector UI offers. */
+    public function test_the_api_key_headers_are_accepted(): void
+    {
+        foreach (['X-Api-Key', 'X-Auth-Token'] as $header) {
+            $this->withHeaders([$header => $this->token])
+                ->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'ping'])
+                ->assertOk();
+        }
+    }
+
+    /**
+     * Never from the query string.
+     *
+     * A URL is written to every access log between Claude and here, and
+     * Claude's own guidance says not to read credentials from one.
+     */
+    public function test_a_token_in_the_query_string_is_not_a_credential(): void
+    {
+        $this->postJson('/api/mcp?token='.$this->token, [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list',
+        ])->assertStatus(401);
+    }
+
+    public function test_using_a_connector_records_that_it_was_used(): void
+    {
+        $this->assertNull(McpConnection::first()->last_used_at);
+
+        $this->rpc('ping')->assertOk();
+
+        $this->assertNotNull(McpConnection::first()->last_used_at);
+    }
+
+    // ── The protocol ────────────────────────────────────────────────────────
+
+    public function test_initialize_answers_with_tools_and_who_this_is(): void
+    {
+        $result = $this->rpc('initialize', [
+            'protocolVersion' => '2025-06-18',
+            'capabilities' => [],
+            'clientInfo' => ['name' => 'claude', 'version' => '1.0'],
+        ])->assertOk()->json('result');
+
+        $this->assertSame('2025-06-18', $result['protocolVersion']);
+        $this->assertArrayHasKey('tools', $result['capabilities']);
+        $this->assertSame('packrs-accounting', $result['serverInfo']['name']);
+        // The things a model cannot know about this company's books.
+        $this->assertStringContainsString('NPR', $result['instructions']);
+    }
+
+    /**
+     * A client's own protocol version is agreed to rather than argued with.
+     *
+     * This server speaks three methods that have not changed across revisions,
+     * so naming a version of its own would only create a disagreement it has no
+     * reason to have — and the spec moves faster than this endpoint will.
+     */
+    public function test_a_newer_protocol_version_is_agreed_to(): void
+    {
+        $this->rpc('initialize', ['protocolVersion' => '2026-07-28'])
+            ->assertOk()
+            ->assertJsonPath('result.protocolVersion', '2026-07-28');
+    }
+
+    /** A notification wanted no answer, and 202 with no body is the answer. */
+    public function test_a_notification_gets_no_response_body(): void
+    {
+        $response = $this->withHeaders(['Authorization' => 'Bearer '.$this->token])
+            ->postJson('/api/mcp', ['jsonrpc' => '2.0', 'method' => 'notifications/initialized']);
+
+        $response->assertStatus(202);
+    }
+
+    public function test_an_unknown_method_is_a_protocol_error(): void
+    {
+        $this->rpc('resources/list')->assertOk()->assertJsonPath('error.code', -32601);
+    }
+
+    public function test_a_body_that_is_not_a_request_is_refused(): void
+    {
+        $this->withHeaders(['Authorization' => 'Bearer '.$this->token])
+            ->postJson('/api/mcp', ['hello' => 'there'])
+            ->assertJsonPath('error.code', -32600);
+    }
+
+    // ── What is offered, and to whom ────────────────────────────────────────
+
+    public function test_the_owner_is_offered_every_tool(): void
+    {
+        $names = $this->toolNames();
+
+        foreach ([
+            'trial_balance', 'income_statement', 'balance_sheet', 'cash_flow',
+            'vat_return', 'cod_report', 'pending_expense_vouchers', 'staff_directory',
+        ] as $expected) {
+            $this->assertContains($expected, $names);
+        }
+    }
+
+    /** Read-only: nothing on offer writes, and nothing is named as if it might. */
+    public function test_no_tool_offers_to_change_anything(): void
+    {
+        foreach ($this->toolNames() as $name) {
+            $this->assertDoesNotMatchRegularExpression(
+                '/^(create|update|delete|approve|post|pay|verify|reject|issue)_/',
+                $name,
+                "{$name} reads like a write",
+            );
+        }
+    }
+
+    /** Every tool says it is in NPR, because a model cannot know that. */
+    public function test_every_tool_describes_its_currency(): void
+    {
+        $tools = $this->rpc('tools/list')->assertOk()->json('result.tools');
+
+        foreach ($tools as $tool) {
+            if ($tool['name'] === 'staff_directory') {
+                continue;   // a list of people, with no money in it unless pay is allowed
+            }
+            $this->assertStringContainsString('NPR', $tool['description'], $tool['name']);
+        }
+    }
+
+    /**
+     * A grant the person does not hold is a tool they are never shown.
+     *
+     * This is the test that matters: somebody who cannot open the books in the
+     * browser must not be able to read them through Claude.
+     */
+    public function test_a_person_without_a_grant_is_not_offered_the_tool(): void
+    {
+        $clerk = $this->userWithGrants(['staff']);
+        $token = McpConnection::issue($this->company->id, $clerk->id, 'clerk')['token'];
+
+        $names = $this->toolNames($token);
+
+        $this->assertContains('staff_directory', $names);
+        $this->assertNotContains('trial_balance', $names);
+        $this->assertNotContains('pending_expense_vouchers', $names);
+    }
+
+    /**
+     * And calling it anyway is refused.
+     *
+     * tools/list is a convenience; a client may call whatever it likes, and a
+     * grant withdrawn five minutes ago has to bite on the call.
+     */
+    public function test_a_tool_the_person_cannot_use_is_refused_when_called(): void
+    {
+        $clerk = $this->userWithGrants(['staff']);
+        $token = McpConnection::issue($this->company->id, $clerk->id, 'clerk')['token'];
+
+        $result = $this->rpc('tools/call', [
+            'name' => 'trial_balance',
+            'arguments' => ['from' => '2026-01-01', 'to' => '2026-01-31'],
+        ], $token)->assertOk()->json('result');
+
+        $this->assertTrue($result['isError']);
+        $this->assertStringContainsString('do not have access', $result['content'][0]['text']);
+    }
+
+    /**
+     * The Spatie permission the controller checks is checked here too.
+     *
+     * The GL reports sit behind both a module grant and reports.financial.view.
+     * Holding one without the other opens nothing through the API, and must
+     * open nothing through this.
+     */
+    public function test_the_module_grant_alone_does_not_open_the_books(): void
+    {
+        $bookkeeper = $this->userWithGrants(['general_ledger']);
+        $token = McpConnection::issue($this->company->id, $bookkeeper->id, 'bookkeeper')['token'];
+
+        $this->assertNotContains('trial_balance', $this->toolNames($token));
+
+        $bookkeeper->givePermissionTo('reports.financial.view');
+
+        $this->assertContains('trial_balance', $this->toolNames($token));
+    }
+
+    /** A module the company has switched off does not exist for anyone. */
+    public function test_a_module_switched_off_for_the_company_hides_its_tools(): void
+    {
+        $this->assertContains('pending_expense_vouchers', $this->toolNames());
+
+        CompanyModule::where('company_id', $this->company->id)
+            ->where('module_key', 'expense_vouchers')
+            ->update(['enabled' => false]);
+
+        $this->assertNotContains('pending_expense_vouchers', $this->toolNames());
+    }
+
+    private function userWithGrants(array $modules): User
+    {
+        $user = User::create([
+            'name' => 'Clerk '.count($modules).'-'.uniqid(),
+            'email' => uniqid('mcp-clerk-').'@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'user', 'password_changed_at' => now(),
+        ]);
+
+        CompanyUser::create([
+            'company_id' => $this->company->id,
+            'user_id' => $user->id,
+            'role' => 'accountant',
+        ]);
+
+        $this->grant($user, $modules);
+
+        return $user;
+    }
+
+    // ── Calling a tool ──────────────────────────────────────────────────────
+
+    public function test_a_tool_answers_with_json_text(): void
+    {
+        $result = $this->rpc('tools/call', [
+            'name' => 'staff_directory',
+            'arguments' => [],
+        ])->assertOk()->json('result');
+
+        $this->assertFalse($result['isError']);
+        $this->assertSame('text', $result['content'][0]['type']);
+        $this->assertIsArray(json_decode($result['content'][0]['text'], true));
+    }
+
+    /**
+     * The balance sheet asks for one date, not a range.
+     *
+     * Its service takes a single `as_of` where the other reports take two
+     * dates, and a tool that offered a range would be passing an argument the
+     * report has no use for — which is how this went wrong the first time, with
+     * three arguments handed to a method that takes two.
+     */
+    public function test_the_balance_sheet_takes_a_single_date(): void
+    {
+        $schema = collect($this->rpc('tools/list')->assertOk()->json('result.tools'))
+            ->firstWhere('name', 'balance_sheet')['inputSchema'];
+
+        $this->assertSame(['as_of'], $schema['required']);
+        $this->assertArrayNotHasKey('from', $schema['properties']);
+
+        $result = $this->rpc('tools/call', [
+            'name' => 'balance_sheet',
+            'arguments' => ['as_of' => '2026-03-31'],
+        ])->assertOk()->json('result');
+
+        $this->assertFalse($result['isError'], json_encode($result));
+    }
+
+    /** And says so when it is given nothing to stand on. */
+    public function test_the_balance_sheet_needs_its_date(): void
+    {
+        $result = $this->rpc('tools/call', [
+            'name' => 'balance_sheet',
+            'arguments' => [],
+        ])->assertOk()->json('result');
+
+        $this->assertTrue($result['isError']);
+        $this->assertStringContainsString('as_of', $result['content'][0]['text']);
+    }
+
+    public function test_an_unknown_tool_is_a_protocol_error(): void
+    {
+        $this->rpc('tools/call', ['name' => 'drop_everything', 'arguments' => []])
+            ->assertOk()
+            ->assertJsonPath('error.code', -32602);
+    }
+
+    /**
+     * A missing date is the caller's mistake, said in words the caller can act
+     * on — and as a tool error, so the model reads it and retries rather than
+     * the client deciding the server is broken.
+     */
+    public function test_a_missing_date_range_says_what_is_missing(): void
+    {
+        $result = $this->rpc('tools/call', [
+            'name' => 'pending_expense_vouchers',
+            'arguments' => ['to' => '2026-01-31'],
+        ])->assertOk()->json('result');
+
+        $this->assertTrue($result['isError']);
+        $this->assertStringContainsString('from', $result['content'][0]['text']);
+    }
+
+    public function test_a_backwards_date_range_is_refused(): void
+    {
+        $result = $this->rpc('tools/call', [
+            'name' => 'pending_expense_vouchers',
+            'arguments' => ['from' => '2026-03-01', 'to' => '2026-01-01'],
+        ])->assertOk()->json('result');
+
+        $this->assertTrue($result['isError']);
+    }
+
+    public function test_the_staff_directory_lists_people(): void
+    {
+        Staff::create([
+            'company_id' => $this->company->id, 'name' => 'Ram Bahadur',
+            'position' => 'rider', 'salary' => 20000, 'is_active' => true,
+            'created_by' => $this->owner->id,
+        ]);
+
+        $payload = $this->callJson('staff_directory', []);
+
+        $this->assertSame(1, $payload['count']);
+        $this->assertSame('Ram Bahadur', $payload['staff'][0]['name']);
+    }
+
+    /**
+     * Somebody past their last working day is not current staff here either.
+     *
+     * The same rule the attendance sheet uses, so the two cannot disagree about
+     * who works here.
+     */
+    public function test_the_staff_directory_leaves_out_people_who_have_left(): void
+    {
+        Staff::create([
+            'company_id' => $this->company->id, 'name' => 'Sita Rai',
+            'position' => 'rider', 'is_active' => true,
+            'left_on' => now()->subMonth()->toDateString(),
+            'created_by' => $this->owner->id,
+        ]);
+
+        $this->assertSame(0, $this->callJson('staff_directory', [])['count']);
+        $this->assertSame(1, $this->callJson('staff_directory', ['include_departed' => true])['count']);
+    }
+
+    /**
+     * Pay rides on the grant that already means "may see what people are paid".
+     *
+     * A connector held by somebody who cannot open salary must not be the way
+     * round it — the same rule the staff picker follows.
+     */
+    public function test_pay_is_only_shown_to_somebody_who_may_see_pay(): void
+    {
+        Staff::create([
+            'company_id' => $this->company->id, 'name' => 'Ram Bahadur',
+            'position' => 'rider', 'salary' => 20000, 'is_active' => true,
+            'created_by' => $this->owner->id,
+        ]);
+
+        $clerk = $this->userWithGrants(['staff']);
+        $token = McpConnection::issue($this->company->id, $clerk->id, 'clerk')['token'];
+
+        $withoutPay = $this->callJson('staff_directory', [], $token);
+        $this->assertArrayNotHasKey('salary', $withoutPay['staff'][0]);
+
+        $this->grant($clerk, ['salary']);
+
+        $withPay = $this->callJson('staff_directory', [], $token);
+        $this->assertEqualsWithDelta(20000.0, $withPay['staff'][0]['salary'], 0.01);
+    }
+
+    /** @return array<string,mixed> the decoded payload of a successful call */
+    private function callJson(string $name, array $arguments, ?string $token = null): array
+    {
+        $result = $this->rpc('tools/call', ['name' => $name, 'arguments' => $arguments], $token)
+            ->assertOk()
+            ->json('result');
+
+        $this->assertFalse($result['isError'] ?? true, json_encode($result));
+
+        return json_decode($result['content'][0]['text'], true);
+    }
+}

@@ -123,6 +123,29 @@ return Application::configure(basePath: dirname(__DIR__))
             Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip())
         );
 
+        /*
+         | The Claude connector, counted per connector rather than per address.
+         |
+         | Claude's servers call from a shared pool of addresses, so an
+         | IP-keyed limit is every customer of this app sharing one bucket —
+         | one busy connector would throttle strangers. The token identifies
+         | the connector on its own, before any middleware has run, so the key
+         | is its hash; an unauthenticated request has no token and falls back
+         | to the address, which is the right bucket for whoever is guessing.
+         |
+         | 120/min is generous for a person asking questions and far below what
+         | a loop would need.
+         */
+        RateLimiter::for('mcp', function (Request $request) {
+            $token = $request->bearerToken()
+                ?: $request->header('X-Api-Key')
+                ?: $request->header('X-Auth-Token');
+
+            return Limit::perMinute(120)->by(
+                $token ? 'mcp:'.hash('sha256', $token) : 'mcp-ip:'.$request->ip()
+            );
+        });
+
         // Reports are heavier than plain reads, but the master dashboard loads
         // one per company, so 10/min throttled multi-company users. 60/min per
         // user leaves ample headroom while still bounding abuse.

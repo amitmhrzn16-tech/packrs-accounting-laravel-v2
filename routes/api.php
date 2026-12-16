@@ -28,6 +28,7 @@ use App\Http\Controllers\Api\DailyCashController;
 use App\Http\Controllers\Api\DailyCashPenaltyController;
 use App\Http\Controllers\Api\DailyCollectionController;
 use App\Http\Controllers\Api\DashboardSnapshotController;
+use App\Http\Controllers\Api\McpController;
 use App\Http\Controllers\Api\DeletedEntriesController;
 use App\Http\Controllers\Api\DmsCodReportController;
 use App\Http\Controllers\Api\DocumentController;
@@ -81,6 +82,7 @@ use App\Http\Controllers\Api\VendorPaymentController;
 use App\Http\Controllers\Api\VendorShopApiController;
 use App\Http\Controllers\Api\VendorShopDataController;
 use App\Http\Controllers\Api\WarehouseController;
+use App\Http\Middleware\AuthenticateMcpConnection;
 use App\Http\Middleware\DashboardTokenMiddleware;
 use App\Http\Middleware\MarketingApiTokenMiddleware;
 use App\Models\Currency;
@@ -95,6 +97,18 @@ Route::middleware('throttle:auth')->group(function () {
     Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
     Route::post('/auth/staff/login', [StaffAuthController::class, 'login']);
 });
+
+// ===== CLAUDE MCP CONNECTOR =====
+// One JSON-RPC endpoint Claude connects to as a custom connector. Auth is a
+// per-connection token that names a User and a Company; every tool then re-asks
+// the ordinary permission questions about that person, so a connector can never
+// reach past what its owner can open in the app. Read-only — see ToolRegistry.
+//
+// Outside Sanctum by necessity: Claude's servers hold no session, and the
+// sanctum group ends in a 2FA check that reads one.
+Route::middleware([AuthenticateMcpConnection::class, 'throttle:mcp'])
+    ->post('/mcp', McpController::class)
+    ->name('mcp');
 
 // ===== MASTER DASHBOARD SNAPSHOT =====
 // Bearer-token-protected read-only endpoint consumed by the Master Dashboard.
