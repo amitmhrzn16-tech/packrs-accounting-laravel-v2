@@ -37,6 +37,28 @@ php artisan mcp:connection issue \
 The token is printed once; only its SHA-256 hash is stored. The command also
 prints the two ways to add it.
 
+It then prints the tools that connector will actually offer, and for the rest,
+which of the three gates closed:
+
+```
+Tools this connector will offer (6 of 8):
+  yes trial_balance
+  yes staff_directory
+  ...
+  no  cod_report — the "dms_sync" module is switched off for this company
+  no  vat_return — missing the "tax.return.view" permission (carried by the
+      Owner, Accountant, Bookkeeper and Viewer roles)
+```
+
+That matters because a connector carries its owner's access and nothing more,
+so one issued to somebody without the grants is **empty, not broken** — and from
+Claude's end the two look identical. Which gate closed decides whose job the fix
+is: a module switch, a module grant, or a permission the screens never used.
+
+The reason is never served over the wire. The connector tells Claude what it may
+call, never what it may not and why — that would be handing a model a map of the
+permissions it does not have.
+
 ```bash
 php artisan mcp:connection list                 # who has one, and when it was last used
 php artisan mcp:connection revoke --id=<uuid>   # stops working on its next request
