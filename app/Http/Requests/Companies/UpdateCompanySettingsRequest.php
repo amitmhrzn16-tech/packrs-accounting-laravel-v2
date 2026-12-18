@@ -93,6 +93,7 @@ class UpdateCompanySettingsRequest extends FormRequest
             // be written down.
             'late_action' => ['sometimes', Rule::in(['half_day', 'report_only'])],
             'overtime_mode' => ['sometimes', Rule::in(['off', 'after_shift', 'daily_hours'])],
+            'overtime_all_on_off_days' => ['sometimes', 'boolean'],
             'overtime_daily_hours' => ['sometimes', 'numeric', 'between:1,24'],
             'overtime_min_minutes' => ['sometimes', 'integer', 'between:0,480'],
             'overtime_round_minutes' => ['sometimes', Rule::in([0, 15, 30, 60])],

@@ -214,6 +214,9 @@ class StaffController extends Controller
             'requires_office_checkin' => ['sometimes', 'boolean'],
             'check_in_time' => ['sometimes', 'nullable', 'date_format:H:i'],
             'check_out_time' => ['sometimes', 'nullable', 'date_format:H:i'],
+            // Null is the company's days off. Seven would leave no working day.
+            'weekly_off_days' => ['sometimes', 'nullable', 'array', 'max:6'],
+            'weekly_off_days.*' => ['integer', 'between:1,7', 'distinct'],
             'designation' => 'nullable|string|max:255',
             'salary' => 'nullable|numeric|min:0',
             'join_date' => 'nullable|date_format:Y-m-d',
@@ -301,6 +304,9 @@ class StaffController extends Controller
             'requires_office_checkin' => ['sometimes', 'boolean'],
             'check_in_time' => ['sometimes', 'nullable', 'date_format:H:i'],
             'check_out_time' => ['sometimes', 'nullable', 'date_format:H:i'],
+            // Null is the company's days off. Seven would leave no working day.
+            'weekly_off_days' => ['sometimes', 'nullable', 'array', 'max:6'],
+            'weekly_off_days.*' => ['integer', 'between:1,7', 'distinct'],
             'designation' => 'sometimes|nullable|string|max:255',
             'salary' => 'sometimes|nullable|numeric|min:0',
             'join_date' => 'sometimes|nullable|date_format:Y-m-d',
