@@ -2,6 +2,12 @@
 
 namespace App\Mcp;
 
+use App\Http\Controllers\Api\AdvancePaymentController;
+use App\Http\Controllers\Api\AttendanceController;
+use App\Http\Controllers\Api\DailyCashController;
+use App\Http\Controllers\Api\DmsVendorController;
+use App\Http\Controllers\Api\HrReportController;
+use App\Http\Controllers\Api\TransactionController;
 use App\Http\Middleware\EnsureFeatureAccess;
 use App\Models\Company;
 use App\Models\DmsCodReportRow;
@@ -15,6 +21,8 @@ use App\Services\Accounting\TrialBalanceService;
 use App\Services\Accounting\VatReturnService;
 use App\Services\Hr\OfficeAttendanceRules;
 use Carbon\CarbonImmutable;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 /**
  * Every tool this connector offers, read-only.
@@ -85,7 +93,34 @@ class ToolRegistry
             $this->codReport(),
             $this->pendingExpenseVouchers(),
             $this->staffDirectory(),
+            ...$this->operationalReads(),
         ];
+    }
+
+    /**
+     * A tool that answers with whatever the screen answers.
+     *
+     * These controllers take (Request, $companyId) and already hold the
+     * arithmetic — AttendancePay's paid days, the COD position's running
+     * balance. Reimplementing any of it here would be a second copy of money
+     * maths, and the two would part company the first time one was corrected.
+     * So the controller is called, and the tool is a schema and a gate.
+     *
+     * The user resolver is carried over so the controller's own checks see the
+     * same person the gate did. Its validation applies too, which is why these
+     * tools take the arguments the screens take.
+     */
+    private function fromController(string $controller, string $method, array $query, array $args = []): mixed
+    {
+        $request = Request::create('/', 'GET', array_filter(
+            $query,
+            fn ($v) => $v !== null && $v !== '',
+        ));
+        $request->setUserResolver(fn () => request()->user());
+
+        $response = app($controller)->{$method}($request, $this->company()->id, ...$args);
+
+        return $response instanceof JsonResponse ? $response->getData(true) : $response;
     }
 
     // ── Shared pieces ───────────────────────────────────────────────────────
@@ -384,6 +419,187 @@ class ToolRegistry
                 ];
             },
         );
+    }
+
+    /**
+     * The day-to-day screens, each gated as its own screen is.
+     *
+     * Deliberately not one tool per endpoint: there are 177 reads in this API,
+     * and a model picks badly from a list that long. These are the questions
+     * people actually ask — what did we spend, what is owed to vendors, who
+     * was in, what is outstanding — with the arguments their screens take.
+     *
+     * @return McpTool[]
+     */
+    private function operationalReads(): array
+    {
+        return [
+            new McpTool(
+                name: 'income_entries',
+                title: 'Income',
+                description: 'Income recorded in the period, with its categories and running totals.'
+                    .' Amounts are in NPR.',
+                inputSchema: $this->dateRangeSchema('Entries dated in this period.'),
+                module: 'income',
+                action: 'view',
+                permission: null,
+                handler: function (array $args) {
+                    [$from, $to] = $this->range($args);
+
+                    // `start_date`/`end_date`, which is what this controller
+                    // validates. `from`/`to` would be dropped on the floor and
+                    // the tool would quietly answer about all of time.
+                    return $this->fromController(TransactionController::class, 'index', [
+                        'type' => 'income',
+                        'start_date' => $from->toDateString(),
+                        'end_date' => $to->toDateString(),
+                        'per_page' => self::ROW_CAP,
+                    ]);
+                },
+            ),
+            new McpTool(
+                name: 'expense_entries',
+                title: 'Expenses',
+                description: 'Expenses recorded in the period, with their categories and running'
+                    .' totals. Amounts are in NPR.',
+                inputSchema: $this->dateRangeSchema('Entries dated in this period.'),
+                module: 'expenses',
+                action: 'view',
+                permission: null,
+                handler: function (array $args) {
+                    [$from, $to] = $this->range($args);
+
+                    // `start_date`/`end_date`, which is what this controller
+                    // validates. `from`/`to` would be dropped on the floor and
+                    // the tool would quietly answer about all of time.
+                    return $this->fromController(TransactionController::class, 'index', [
+                        'type' => 'expense',
+                        'start_date' => $from->toDateString(),
+                        'end_date' => $to->toDateString(),
+                        'per_page' => self::ROW_CAP,
+                    ]);
+                },
+            ),
+            new McpTool(
+                name: 'cod_position',
+                title: 'COD payable and receivable',
+                description: 'What is owed to each vendor and what they owe, from the COD ledger:'
+                    .' collected, charged, settled and the balance left. Amounts are in NPR.',
+                inputSchema: [
+                    'type' => 'object',
+                    'properties' => [
+                        'since' => [
+                            'type' => 'string',
+                            'description' => 'Optional. Only movement from this date (YYYY-MM-DD).',
+                        ],
+                    ],
+                    'additionalProperties' => false,
+                ],
+                module: 'dms_sync',
+                action: 'view',
+                permission: null,
+                handler: fn (array $args) => $this->fromController(
+                    DmsVendorController::class, 'codPosition', ['since' => $args['since'] ?? null],
+                ),
+            ),
+            new McpTool(
+                name: 'hr_overview',
+                title: 'HR dashboard',
+                description: 'Headcount, riders, today\'s attendance, pending leave requests and'
+                    .' this month\'s payroll. "Today" is the company\'s own day, not the'
+                    .' server\'s. Amounts are in NPR.',
+                inputSchema: ['type' => 'object', 'properties' => (object) [], 'additionalProperties' => false],
+                module: 'hr',
+                action: 'view',
+                permission: null,
+                handler: fn (array $args) => $this->fromController(
+                    HrReportController::class, 'overview', [],
+                ),
+            ),
+            new McpTool(
+                name: 'attendance_summary',
+                title: 'Attendance summary',
+                description: 'Per person for the period: days present, absent, on leave and on a'
+                    .' day off, the paid days that follow from them, and what that comes to.'
+                    .' Amounts are in NPR.',
+                inputSchema: $this->dateRangeSchema('The period to summarise.'),
+                module: 'attendance',
+                action: 'view',
+                permission: null,
+                handler: function (array $args) {
+                    [$from, $to] = $this->range($args);
+
+                    return $this->fromController(AttendanceController::class, 'summary', [
+                        'start_date' => $from->toDateString(),
+                        'end_date' => $to->toDateString(),
+                    ]);
+                },
+            ),
+            new McpTool(
+                name: 'daily_cash',
+                title: 'Daily cash',
+                description: 'Cash handed in and paid out, per person, with what is still'
+                    .' unapproved. One day at a time — this screen has no date range, so ask for'
+                    .' a date or omit it for the most recent. Amounts are in NPR.',
+                // One date, because that is what the screen takes. Offering a
+                // range the controller does not read would look like it worked
+                // and answer about the wrong days.
+                inputSchema: [
+                    'type' => 'object',
+                    'properties' => [
+                        'date' => [
+                            'type' => 'string',
+                            'description' => 'The day to show (YYYY-MM-DD). Omit for the most recent entries.',
+                        ],
+                    ],
+                    'additionalProperties' => false,
+                ],
+                module: 'daily_cash',
+                action: 'view',
+                permission: null,
+                handler: function (array $args) {
+                    $date = $args['date'] ?? null;
+
+                    if ($date !== null) {
+                        try {
+                            $date = CarbonImmutable::parse($date)->toDateString();
+                        } catch (\Throwable) {
+                            throw new \InvalidArgumentException('"date" must be YYYY-MM-DD.');
+                        }
+                    }
+
+                    return $this->fromController(DailyCashController::class, 'index', [
+                        'date' => $date,
+                        'per_page' => self::ROW_CAP,
+                    ]);
+                },
+            ),
+            new McpTool(
+                name: 'advances_outstanding',
+                title: 'Staff advances',
+                description: 'Advances paid to staff and what is still to be recovered from each.'
+                    .' Amounts are in NPR.',
+                inputSchema: [
+                    'type' => 'object',
+                    'properties' => [
+                        'staff_name' => [
+                            'type' => 'string',
+                            'description' => 'Optional. Restrict to one person, matched on part of the name.',
+                        ],
+                    ],
+                    'additionalProperties' => false,
+                ],
+                module: 'advances',
+                action: 'view',
+                permission: null,
+                handler: fn (array $args) => $this->fromController(
+                    AdvancePaymentController::class, 'index', [
+                        'search' => $args['staff_name'] ?? null,
+                        'per_page' => self::ROW_CAP,
+                    ],
+                ),
+            ),
+        ];
     }
 
     private function staffDirectory(): McpTool

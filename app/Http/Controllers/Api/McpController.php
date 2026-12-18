@@ -9,6 +9,8 @@ use App\Models\McpConnection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /**
  * The connector endpoint: one URL, JSON-RPC 2.0 over HTTP POST.
@@ -146,6 +148,24 @@ class McpController extends Controller
         } catch (\InvalidArgumentException $e) {
             // The caller's fault and fixable by the caller: say what to change.
             return $this->toolError($id, $e->getMessage());
+        } catch (ValidationException $e) {
+            /*
+             | A tool that reuses a screen reuses its validation, so a bad
+             | argument comes back as the message that screen would have shown.
+             | Relaying it beats "it failed": the model can read what was wrong
+             | with the dates and ask again.
+             */
+            return $this->toolError($id, collect($e->errors())->flatten()->implode(' '));
+        } catch (HttpExceptionInterface $e) {
+            /*
+             | The app refusing, in its own words — a module switched off, a
+             | grant withheld, something not found. Already written to be read
+             | by the person it concerns, and more use to them than a generic
+             | failure. Only the message; never the stack.
+             */
+            return $this->toolError($id, $e->getMessage() !== ''
+                ? $e->getMessage()
+                : "\"{$name}\" was refused (HTTP {$e->getStatusCode()}).");
         } catch (\Throwable $e) {
             /*
              | Logged in full, reported in outline.
