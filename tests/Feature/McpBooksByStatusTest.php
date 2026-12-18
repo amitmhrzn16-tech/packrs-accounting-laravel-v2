@@ -89,7 +89,7 @@ class McpBooksByStatusTest extends TestCase
         )['token'];
     }
 
-    private function call(string $name, array $arguments): array
+    private function callTool(string $name, array $arguments): array
     {
         $result = $this->withHeaders([
             'Authorization' => 'Bearer '.$this->token,
@@ -177,7 +177,7 @@ class McpBooksByStatusTest extends TestCase
         $this->cashout('pending', 250);
         $this->cashout('cancelled', 999);
 
-        $out = $this->call('profit_and_loss', self::RANGE);
+        $out = $this->callTool('profit_and_loss', self::RANGE);
 
         $page = $out['as_on_the_profit_and_loss_page'];
         // 1,000 + 400 entered income, plus 550 + 250 in charges; the
@@ -212,7 +212,7 @@ class McpBooksByStatusTest extends TestCase
         $this->txn('income', 1_000, 'approved');
         $this->txn('income', 50, 'rejected');
 
-        $out = $this->call('income_statement', self::RANGE);
+        $out = $this->callTool('income_statement', self::RANGE);
 
         $this->assertArrayHasKey('not_yet_in_ledger', $out);
         $this->assertSame(1, $out['not_yet_in_ledger']['income_transactions']['count']);
@@ -225,7 +225,7 @@ class McpBooksByStatusTest extends TestCase
         $this->cashout('pending', 250);
         $this->cashout('cancelled', 999);
 
-        $out = $this->call('cod_cashouts', self::RANGE);
+        $out = $this->callTool('cod_cashouts', self::RANGE);
 
         $this->assertSame(['pending', 'completed', 'cancelled'], $out['statuses']);
         $this->assertSame(1, $out['by_status']['completed']['count']);
@@ -247,7 +247,7 @@ class McpBooksByStatusTest extends TestCase
         $this->voucher('EV-4', 700, 'approved', 'verified', $posted->id);
         $this->voucher('EV-5', 50, 'rejected', 'verified');
 
-        $out = $this->call('expense_vouchers', self::RANGE);
+        $out = $this->callTool('expense_vouchers', self::RANGE);
         $stages = $out['summary']['stages'];
 
         $this->assertSame(['pending', 'approved', 'rejected'], $out['summary']['statuses']);
@@ -263,7 +263,7 @@ class McpBooksByStatusTest extends TestCase
         $this->assertSame(1, $out['summary']['approved_by_transaction_status']['pending']['count']);
         $this->assertSame(0, $out['summary']['approved_by_transaction_status']['approved']['count']);
 
-        $verified = $this->call('expense_vouchers', self::RANGE + ['verification_status' => 'verified']);
+        $verified = $this->callTool('expense_vouchers', self::RANGE + ['verification_status' => 'verified']);
         $this->assertSame(3, $verified['matching']);
     }
 
@@ -274,7 +274,7 @@ class McpBooksByStatusTest extends TestCase
             $this->voucher(sprintf('EV-%03d', $i), 10, 'pending', $i <= 5 ? 'verified' : 'pending');
         }
 
-        $first = $this->call('pending_expense_vouchers', self::RANGE);
+        $first = $this->callTool('pending_expense_vouchers', self::RANGE);
         $this->assertSame(205, $first['pending_count']);
         $this->assertEqualsWithDelta(2_050, $first['pending_amount'], 0.01);
         $this->assertSame(200, $first['showing']);
@@ -283,7 +283,7 @@ class McpBooksByStatusTest extends TestCase
         $this->assertSame(5, $first['by_verification']['verified']['count']);
         $this->assertSame(200, $first['by_verification']['pending']['count']);
 
-        $second = $this->call('pending_expense_vouchers', self::RANGE + ['offset' => 200]);
+        $second = $this->callTool('pending_expense_vouchers', self::RANGE + ['offset' => 200]);
         $this->assertSame(5, $second['showing']);
         $this->assertFalse($second['truncated']);
         $this->assertNull($second['next_offset']);
@@ -292,7 +292,7 @@ class McpBooksByStatusTest extends TestCase
     /** An empty COD report says where it comes from. */
     public function test_an_empty_cod_report_says_how_it_is_filled(): void
     {
-        $out = $this->call('cod_report', self::RANGE);
+        $out = $this->callTool('cod_report', self::RANGE);
 
         $this->assertNull($out['synced_at']);
         $this->assertStringContainsString('cod_cashouts', $out['note']);
