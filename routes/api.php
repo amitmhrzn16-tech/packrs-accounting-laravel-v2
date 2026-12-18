@@ -30,6 +30,7 @@ use App\Http\Controllers\Api\DailyCashController;
 use App\Http\Controllers\Api\DailyCashPenaltyController;
 use App\Http\Controllers\Api\DailyCollectionController;
 use App\Http\Controllers\Api\DashboardSnapshotController;
+use App\Http\Controllers\Api\McpConnectionController;
 use App\Http\Controllers\Api\McpController;
 use App\Http\Controllers\Api\DeletedEntriesController;
 use App\Http\Controllers\Api\DmsCodReportController;
@@ -344,6 +345,22 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
         // cap (CompanyFeature::ROLE_ACTIONS) on every write, so a viewer can
         // never POST/PUT/DELETE even on routes that don't declare feature:X,Y.
         Route::prefix('companies/{companyId}')->middleware(['company.access', 'role.cap'])->group(function () {
+
+            /*
+             | Claude connectors, issued from the browser.
+             |
+             | Not feature-gated. A connector carries the access of the person
+             | it names and not one permission more, so requiring an extra
+             | grant to be handed your own access in another shape would gate
+             | nothing — see McpConnectionController.
+             */
+            Route::get('/mcp-connections', [McpConnectionController::class, 'index'])
+                ->middleware('throttle:api-read');
+            Route::post('/mcp-connections', [McpConnectionController::class, 'store'])
+                ->middleware('throttle:api-write');
+            Route::delete('/mcp-connections/{id}', [McpConnectionController::class, 'destroy'])
+                ->middleware('throttle:api-write');
+
 
             // === Accounting / General Ledger ===
             Route::middleware('throttle:api-read')->group(function () {

@@ -31,6 +31,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import ClaudeConnectorCard from '@/components/dashboard/ClaudeConnectorCard';
 import {
   Dialog,
   DialogContent,
@@ -478,7 +479,15 @@ export default function SettingsPage() {
           {isSuperAdmin && <TabsTrigger value="integrations">Integrations</TabsTrigger>}
           {isAdmin && <TabsTrigger value="modules">Modules</TabsTrigger>}
           {isSuperAdmin && <TabsTrigger value="permissions">Permissions</TabsTrigger>}
+          <TabsTrigger value="claude">Claude</TabsTrigger>
         </TabsList>
+
+        {/* Open to anyone with access to the company. A connector carries the
+            access of whoever issues it and not one permission more, so there
+            is nothing here to keep an ordinary user from. */}
+        <TabsContent value="claude">
+          {companyId && <ClaudeConnectorCard companyId={companyId} />}
+        </TabsContent>
 
         {isSuperAdmin && (
           <TabsContent value="company">
