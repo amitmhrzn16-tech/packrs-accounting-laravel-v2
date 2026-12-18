@@ -267,10 +267,12 @@ class OvertimeAndLateRulesTest extends TestCase
         $this->actingAs($this->admin)->putJson($url, [
             'late_action' => 'half_day', 'overtime_mode' => 'daily_hours', 'overtime_daily_hours' => 7.5,
             'overtime_min_minutes' => 60, 'overtime_round_minutes' => 30, 'overtime_max_minutes' => null,
+            'overtime_all_on_off_days' => true,
         ])->assertOk();
         $fresh = $this->company->fresh();
         $this->assertSame('daily_hours', $fresh->overtime_mode);
         $this->assertNull($fresh->overtime_max_minutes);
+        $this->assertTrue($fresh->overtime_all_on_off_days);
 
         $this->actingAs($this->admin)->putJson($url, ['overtime_mode' => 'sometimes'])->assertStatus(422);
     }
