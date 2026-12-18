@@ -122,6 +122,30 @@ to every access log between Claude and here.
 | `cod_report` | `dms_sync` |
 | `pending_expense_vouchers` | `expense_vouchers` |
 | `staff_directory` | `staff` (pay only with `salary`) |
+| `income_entries` | `income` |
+| `expense_entries` | `expenses` |
+| `cod_position` | `dms_sync` |
+| `hr_overview` | `hr` |
+| `attendance_summary` | `attendance` |
+| `daily_cash` | `daily_cash` |
+| `advances_outstanding` | `advances` |
+
+Fifteen, and that is close to the ceiling on purpose. There are 177 reads in
+this API; a model picks badly from a list that long, so these are the
+questions people actually ask rather than one tool per endpoint.
+
+The operational tools call the same controllers the screens call, so they
+return what the screen returns and the arithmetic — `AttendancePay`'s paid
+days, the COD position's running balance — has one implementation. They also
+take the arguments those screens take: `daily_cash` asks for one date because
+its screen has no range, and offering one would look like it worked while
+answering about the wrong days. Rows are capped at 100 because that is what
+every one of those controllers validates `per_page` as — a cap that is not
+the app's cap fails the request rather than trimming the answer.
+
+Dates are parsed strictly. `Carbon::parse` reads "last Tuesday" and "+1 week"
+quite happily, so a tool promising YYYY-MM-DD and parsing loosely would
+answer about a date nobody asked for instead of saying it could not.
 
 Every tool takes an explicit `from`/`to` date range. The lists run to tens of
 thousands of rows, a client caps results near 150,000 characters, and this app's

@@ -772,6 +772,187 @@ class McpConnectorTest extends TestCase
         );
     }
 
+    // ── The operational reads ───────────────────────────────────────────────
+
+    /**
+     * Each new tool is gated as its own screen is, which is the whole contract:
+     * a connector shows what its owner could open in the browser.
+     */
+    public function test_each_operational_tool_is_gated_as_its_screen_is(): void
+    {
+        $gates = [
+            'income_entries' => 'income',
+            'expense_entries' => 'expenses',
+            'cod_position' => 'dms_sync',
+            'hr_overview' => 'hr',
+            'attendance_summary' => 'attendance',
+            'daily_cash' => 'daily_cash',
+            'advances_outstanding' => 'advances',
+        ];
+
+        $registry = new ToolRegistry;
+
+        foreach ($gates as $tool => $module) {
+            $this->assertSame($module, $registry->find($tool)?->module, $tool);
+            $this->assertSame('view', $registry->find($tool)?->action, $tool);
+        }
+    }
+
+    /** Held grants show the tool; withheld ones do not, per module. */
+    public function test_the_operational_tools_follow_their_grants(): void
+    {
+        $clerk = $this->userWithGrants(['daily_cash']);
+        $token = McpConnection::issue($this->company->id, $clerk->id, 'clerk')['token'];
+
+        foreach (['daily_cash', 'hr', 'income', 'expenses', 'advances', 'attendance'] as $module) {
+            CompanyModule::updateOrCreate(
+                ['company_id' => $this->company->id, 'module_key' => $module],
+                ['enabled' => true],
+            );
+        }
+
+        $names = $this->toolNames($token);
+
+        $this->assertContains('daily_cash', $names);
+        $this->assertNotContains('hr_overview', $names);
+        $this->assertNotContains('income_entries', $names);
+        $this->assertNotContains('advances_outstanding', $names);
+    }
+
+    /**
+     * Daily cash takes one date, not a range.
+     *
+     * Its screen has no date range, so a tool that offered one would look like
+     * it worked and answer about the wrong days — the parameter would simply
+     * not be read. The same mistake was in the first draft of the income and
+     * expense tools, which were passing `from`/`to` at a controller that
+     * validates `start_date`/`end_date`.
+     */
+    public function test_daily_cash_asks_for_the_date_its_screen_takes(): void
+    {
+        $schema = (new ToolRegistry)->find('daily_cash')->inputSchema;
+
+        $this->assertArrayHasKey('date', $schema['properties']);
+        $this->assertArrayNotHasKey('from', $schema['properties']);
+        $this->assertArrayNotHasKey('to', $schema['properties']);
+    }
+
+    /** And says so rather than guessing when the date is unreadable. */
+    public function test_an_unreadable_daily_cash_date_is_refused(): void
+    {
+        CompanyModule::updateOrCreate(
+            ['company_id' => $this->company->id, 'module_key' => 'daily_cash'],
+            ['enabled' => true],
+        );
+        $this->grant($this->owner, ['daily_cash']);
+
+        $result = $this->rpc('tools/call', [
+            'name' => 'daily_cash',
+            'arguments' => ['date' => 'last Tuesday'],
+        ])->assertOk()->json('result');
+
+        $this->assertTrue($result['isError']);
+        $this->assertStringContainsString('YYYY-MM-DD', $result['content'][0]['text']);
+    }
+
+    /**
+     * A tool that reuses a screen reuses its refusals, and they are already
+     * written to be read by the person they concern — more use than "it
+     * failed", which sends somebody to the logs for a thing the app would
+     * have told them.
+     */
+    public function test_a_screens_own_refusal_is_relayed(): void
+    {
+        CompanyModule::updateOrCreate(
+            ['company_id' => $this->company->id, 'module_key' => 'attendance'],
+            ['enabled' => true],
+        );
+        $this->grant($this->owner, ['attendance']);
+
+        // The summary insists on a window; asking for none is its own refusal.
+        $result = $this->rpc('tools/call', [
+            'name' => 'attendance_summary',
+            'arguments' => ['from' => '2026-03-01', 'to' => '2026-02-01'],
+        ])->assertOk()->json('result');
+
+        $this->assertTrue($result['isError']);
+        $this->assertNotEmpty($result['content'][0]['text']);
+    }
+
+    /**
+     * A tool that reuses a screen has to pass what the screen accepts.
+     *
+     * This is the test that was missing. Every controller these tools reuse
+     * validates `per_page` as between 1 and 100, and the registry was asking
+     * for 200 — which does not return 200, it fails the request. Four of the
+     * seven new tools answered nothing but a validation error on every call,
+     * and nothing in the suite called one to find out.
+     */
+    public function test_a_reused_screen_actually_answers(): void
+    {
+        CompanyModule::updateOrCreate(
+            ['company_id' => $this->company->id, 'module_key' => 'daily_cash'],
+            ['enabled' => true],
+        );
+        $this->grant($this->owner, ['daily_cash']);
+
+        $result = $this->rpc('tools/call', [
+            'name' => 'daily_cash',
+            'arguments' => ['date' => '2026-06-15'],
+        ])->assertOk()->json('result');
+
+        $this->assertFalse($result['isError'], $result['content'][0]['text'] ?? '');
+    }
+
+    /** The row cap is the app's own page cap, or it is not a cap at all. */
+    public function test_the_row_cap_is_one_a_screen_would_accept(): void
+    {
+        $this->assertLessThanOrEqual(100, ToolRegistry::ROW_CAP);
+    }
+
+    /**
+     * "YYYY-MM-DD" has to mean it.
+     *
+     * Carbon::parse reads "last Tuesday", "now" and "+1 week" quite happily,
+     * so a tool that promised a format and parsed loosely would answer about a
+     * date nobody asked for rather than saying it could not.
+     */
+    public function test_a_date_that_is_not_a_date_is_refused(): void
+    {
+        foreach (['last Tuesday', 'now', '+1 week', '2026-13-45', '15/06/2026'] as $notADate) {
+            $result = $this->rpc('tools/call', [
+                'name' => 'pending_expense_vouchers',
+                'arguments' => ['from' => $notADate, 'to' => '2026-06-30'],
+            ])->assertOk()->json('result');
+
+            $this->assertTrue($result['isError'], "\"{$notADate}\" was accepted as a date");
+            $this->assertStringContainsString('YYYY-MM-DD', $result['content'][0]['text']);
+        }
+    }
+
+    /** And a real one still is one. */
+    public function test_a_real_date_is_still_accepted(): void
+    {
+        $result = $this->rpc('tools/call', [
+            'name' => 'pending_expense_vouchers',
+            'arguments' => ['from' => '2026-06-01', 'to' => '2026-06-30'],
+        ])->assertOk()->json('result');
+
+        $this->assertFalse($result['isError'], $result['content'][0]['text'] ?? '');
+    }
+
+    /** Still read-only, now that there are fifteen of them. */
+    public function test_the_whole_set_is_still_read_only(): void
+    {
+        $tools = (new ToolRegistry)->all();
+
+        $this->assertGreaterThanOrEqual(15, count($tools));
+
+        foreach ($tools as $tool) {
+            $this->assertSame('view', $tool->action, "{$tool->name} asks for more than view");
+        }
+    }
+
     /** @return array<string,mixed> the decoded payload of a successful call */
     private function callJson(string $name, array $arguments, ?string $token = null): array
     {
