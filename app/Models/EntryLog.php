@@ -33,6 +33,8 @@ class EntryLog extends Model
         'performed_by_staff_id',
         'performed_by_type',
         'performed_by_name',
+        'via',
+        'via_name',
         'notes',
         'created_at',
     ];
