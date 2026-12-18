@@ -8,8 +8,8 @@ use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\CreditorEntry;
 use App\Models\LiabilityEntry;
-use App\Models\SalaryPayment;
 use App\Models\Transaction;
+use App\Services\Accounting\ProfitLossReport;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -89,111 +89,23 @@ class ReportController extends Controller
         $end = $validated['end_date'];
         $period = $validated['period'] ?? null;
 
-        // Exclude income rows that were auto-created by COD cashout
-        // settlement (`source = 'cod_cashout'`) — those represent the
-        // service-charges revenue and are already counted on the
-        // dedicated `income.cod_charges` line below. Without this
-        // exclusion every COD charge gets summed twice (once as a
-        // transaction, once as a COD charge), making "Income from
-        // transactions" and "Income from COD charges" identical for
-        // companies whose only income source is COD cashout.
-        $incomeTxn = (float) Transaction::where('company_id', $companyId)
-            ->whereBetween('date', [$start, $end])
-            ->where('type', 'income')
-            ->where(function ($q) {
-                $q->where('source', '!=', 'cod_cashout')->orWhereNull('source');
-            })
-            ->sum('amount');
-
-        $expenseTxn = (float) Transaction::where('company_id', $companyId)
-            ->whereBetween('date', [$start, $end])
-            ->where('type', 'expense')
-            ->sum('amount');
-
-        $codRow = CodCashout::where('company_id', $companyId)
-            ->whereBetween('date', [$start, $end])
-            ->whereNotIn('status', ['cancelled'])
-            ->selectRaw('
-                COALESCE(SUM(commission), 0) as commission,
-                COALESCE(SUM(inside_valley_charges), 0) as inside_valley,
-                COALESCE(SUM(outside_valley_charges), 0) as outside_valley,
-                COALESCE(SUM(banking_charges), 0) as banking,
-                COALESCE(SUM(cancellation_charges), 0) as cancellation,
-                COALESCE(SUM(additional_charges), 0) as additional
-            ')
-            ->first();
-
-        $codCharges = [
-            'commission' => (float) $codRow->commission,
-            'inside_valley_charges' => (float) $codRow->inside_valley,
-            'outside_valley_charges' => (float) $codRow->outside_valley,
-            'banking_charges' => (float) $codRow->banking,
-            'cancellation_charges' => (float) $codRow->cancellation,
-            'additional_charges' => (float) $codRow->additional,
-        ];
-        $codChargesTotal = array_sum($codCharges);
-        // Kept on the response for back-compat with frontends that still
-        // read this field. Always 0 now — `additional_charges` is included
-        // in the breakdown above.
-        $codAdditional = 0.0;
-
-        $advances = (float) AdvancePayment::where('company_id', $companyId)
-            ->whereBetween('date', [$start, $end])
-            ->whereNotIn('status', ['cancelled'])
-            ->sum('amount');
-
-        $salaries = (float) SalaryPayment::where('company_id', $companyId)
-            ->where('month', '>=', substr($start, 0, 7))
-            ->where('month', '<=', substr($end, 0, 7))
-            ->where('status', 'paid')
-            ->sum('net_amount');
-
-        // ─── WHOSE CHARGES ARE THESE? ───────────────────────────────────────
-        // Commission and the delivery charges are the courier's revenue, so on
-        // a courier's P&L they belong in income. On a vendor's they are the
-        // opposite: money the courier kept out of the vendor's own collection —
-        // a cost of getting goods to the customer, not something they earned.
-        //
-        // Counting them as the vendor's income overstated their profit by twice
-        // the fee: once by adding what they paid to what they made, and again
-        // because the same charges now post as an expense transaction when a
-        // cashout is mirrored. A vendor's P&L is their income and expense
-        // entries, and nothing else.
-        // `buysFromVendors()`, not `isVendorPortal()`: the portal link is one way
-        // to know a company is a shop, but it can be absent — a shop set up by
-        // hand, or one whose vendor row has not been linked yet — and until it
-        // exists the report called that shop a courier and handed it the
-        // courier's fees as revenue. Its own profile says what it is regardless.
-        $isVendor = Company::find($companyId)?->buysFromVendors() ?? false;
-        $codChargesInIncome = $isVendor ? 0.0 : $codChargesTotal;
-
-        $totalIncome = $incomeTxn + $codChargesInIncome;
-        $totalExpense = $expenseTxn;
-        $netProfit = $totalIncome - $totalExpense - $advances - $salaries;
+        // The figures themselves live in ProfitLossReport, so the Claude
+        // connector reports the same numbers this page shows rather than a
+        // second copy of the arithmetic. See that class for what each line
+        // counts and why COD cashout income rows are left out.
+        $summary = app(ProfitLossReport::class)->summary($companyId, $start, $end);
 
         $response = [
             'period' => ['start' => $start, 'end' => $end],
-            'income' => [
-                'transactions' => $incomeTxn,
-                'cod_charges' => $codChargesInIncome,
-                'cod_charges_breakdown' => $isVendor ? [] : $codCharges,
-                'total' => $totalIncome,
-            ],
+            'income' => $summary['income'],
             // Says plainly why a vendor's report has no COD charge line, rather
             // than leaving a zero somebody has to interpret.
-            'perspective' => $isVendor ? 'vendor' : 'courier',
+            'perspective' => $summary['perspective'],
             'position' => $this->outstandingPosition($companyId),
-            'expense' => [
-                'transactions' => $expenseTxn,
-                'total' => $totalExpense,
-            ],
-            'deductions' => [
-                'advances' => $advances,
-                'salaries' => $salaries,
-                'total' => $advances + $salaries,
-            ],
-            'cod_additional_charges_excluded' => $codAdditional,
-            'net_profit' => $netProfit,
+            'expense' => $summary['expense'],
+            'deductions' => $summary['deductions'],
+            'cod_additional_charges_excluded' => $summary['cod_additional_charges_excluded'],
+            'net_profit' => $summary['net_profit'],
         ];
 
         if ($period) {

@@ -415,6 +415,105 @@ class BackfillService
         );
     }
 
+    /**
+     * What this run would post for the period and has not yet: income and
+     * expense transactions, and completed COD cashouts.
+     *
+     * The same eligibility the run itself uses (a transaction that is not
+     * rejected, a cashout that is completed) and the same link
+     * (source_type + derived source_id), so "not yet in the ledger" here means
+     * exactly "the next `accounting:backfill` would post it". That is the
+     * answer to an income statement reading zero while the Profit & Loss page
+     * does not — the records exist, and the nightly conversion has not reached
+     * them.
+     *
+     * Read-only. It posts nothing.
+     *
+     * @return array<string, mixed>
+     */
+    public function notYetPosted(Company $company, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $result = [
+            'income_transactions' => ['count' => 0, 'amount' => 0.0],
+            'expense_transactions' => ['count' => 0, 'amount' => 0.0],
+            'completed_cod_cashouts' => ['count' => 0, 'commission' => 0.0, 'collection' => 0.0],
+        ];
+
+        Transaction::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->where('status', '!=', 'rejected')
+            ->whereDateFrom('date', $from->toDateString())
+            ->whereDateUpTo('date', $to->toDateString())
+            ->select(['id', 'type', 'amount'])
+            ->chunkById(500, function ($rows) use (&$result) {
+                $posted = $this->postedIds('Transaction', $rows->pluck('id')->all());
+                foreach ($rows as $txn) {
+                    if (isset($posted[$this->legacyToSourceId($txn->id)])) {
+                        continue;
+                    }
+                    $key = $txn->type === 'income' ? 'income_transactions' : 'expense_transactions';
+                    $result[$key]['count']++;
+                    $result[$key]['amount'] += (float) $txn->amount;
+                }
+            });
+
+        CodCashout::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->where('status', 'completed')
+            ->whereDateFrom('date', $from->toDateString())
+            ->whereDateUpTo('date', $to->toDateString())
+            ->select(['id', 'commission', 'collection_amount', 'total_cod_payment'])
+            ->chunkById(500, function ($rows) use (&$result) {
+                $posted = $this->postedIds('CodCashout', $rows->pluck('id')->all());
+                foreach ($rows as $cod) {
+                    if (isset($posted[$this->legacyToSourceId($cod->id)])) {
+                        continue;
+                    }
+                    $result['completed_cod_cashouts']['count']++;
+                    $result['completed_cod_cashouts']['commission'] += (float) $cod->commission;
+                    $result['completed_cod_cashouts']['collection'] += (float) ($cod->collection_amount ?: $cod->total_cod_payment);
+                }
+            });
+
+        array_walk_recursive($result, function (&$v) {
+            if (is_float($v)) {
+                $v = round($v, 2);
+            }
+        });
+
+        $lastPosted = JournalEntry::withoutGlobalScope('company')
+            ->where('company_id', $company->id)
+            ->whereIn('source_type', ['Transaction', 'CodCashout'])
+            ->max('entry_date');
+
+        return $result + [
+            // The latest record date the nightly run has converted, so a reader
+            // can see where the ledger stops rather than infer it.
+            'ledger_last_posted_record_date' => $lastPosted ? substr((string) $lastPosted, 0, 10) : null,
+        ];
+    }
+
+    /**
+     * Which of these legacy rows already have an entry, as a set of derived
+     * source ids. One query per chunk rather than one per row.
+     *
+     * @param  string[]  $legacyUuids
+     * @return array<int, true>
+     */
+    private function postedIds(string $sourceType, array $legacyUuids): array
+    {
+        if ($legacyUuids === []) {
+            return [];
+        }
+
+        return JournalEntry::withoutGlobalScope('company')
+            ->where('source_type', $sourceType)
+            ->whereIn('source_id', array_map(fn ($id) => $this->legacyToSourceId($id), $legacyUuids))
+            ->pluck('source_id')
+            ->mapWithKeys(fn ($id) => [(int) $id => true])
+            ->all();
+    }
+
     private function alreadyPosted(string $sourceType, string $legacyUuid): bool
     {
         return JournalEntry::withoutGlobalScope('company')
