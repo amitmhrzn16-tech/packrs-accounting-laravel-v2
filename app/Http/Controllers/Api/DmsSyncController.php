@@ -9,6 +9,7 @@ use App\Models\DmsSyncLog;
 use App\Models\PaymentMethod;
 use App\Models\Vendor;
 use App\Services\Dms\DmsProviders;
+use App\Services\Dms\DmsCredentialCheck;
 use App\Services\Dms\DmsSyncService;
 use App\Services\Vendors\CashoutMirror;
 use Illuminate\Http\Request;
@@ -173,6 +174,10 @@ class DmsSyncController extends Controller
     private function present(DmsSyncConfig $config): array
     {
         return $config->toArray() + [
+            // Whose sign-in this will be, and what is already known to be
+            // wrong with it — from stored configuration, with nothing sent.
+            // The DMS being unreachable is exactly when this matters.
+            'credential' => DmsCredentialCheck::for($config),
             'has_password' => filled($config->getRawOriginal('dms_password')),
             'has_api_key' => filled($config->getRawOriginal('dms_api_key')),
             // What the outstanding balance means here, so the UI doesn't have

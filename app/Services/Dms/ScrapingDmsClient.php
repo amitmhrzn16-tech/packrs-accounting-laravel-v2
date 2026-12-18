@@ -1238,15 +1238,9 @@ class ScrapingDmsClient implements DmsVendorClient
      */
     private function credentialFallback(DmsSyncConfig $config): ?DmsVendorAccount
     {
-        if ($config->authMode() !== DmsSyncConfig::AUTH_VENDOR_KEY || filled($config->dms_username)) {
-            return null;
-        }
-
-        return DmsVendorAccount::where('config_id', $config->id)
-            ->where('is_active', true)
-            ->whereNotNull('username')
-            ->orderBy('vendor_name')
-            ->first();
+        // The rule lives with the credential it chooses, so the DMS Sync page
+        // can say whose login this will be before anything is sent.
+        return DmsCredentials::fallbackVendor($config);
     }
 
     private function login(DmsSyncConfig $config, string $base, ?DmsVendorAccount $vendor = null): PendingRequest
