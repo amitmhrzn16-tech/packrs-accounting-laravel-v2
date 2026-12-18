@@ -21,6 +21,7 @@ import { Combobox } from '@/components/ui/combobox';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { toast } from 'sonner';
+import { WEEKDAYS } from '@/lib/weekdays';
 import api from '@/lib/api';
 import { hasLeftBy, isActive, tenureLabel } from '@/lib/staffTenure';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -54,6 +55,7 @@ interface Staff {
   requires_office_checkin?: boolean;
   check_in_time?: string | null;
   check_out_time?: string | null;
+  weekly_off_days?: number[] | null;
   designation?: string;
   salary: number;
   join_date?: string;
@@ -94,6 +96,8 @@ const emptyForm = {
   requires_office_checkin: false,
   check_in_time: '',
   check_out_time: '',
+  // Null is the company's days off.
+  weekly_off_days: null as number[] | null,
 };
 
 export default function StaffPage() {
@@ -175,6 +179,7 @@ export default function StaffPage() {
       requires_office_checkin: Boolean((s as any).requires_office_checkin),
       check_in_time: ((s as any).check_in_time ?? '').slice(0, 5),
       check_out_time: ((s as any).check_out_time ?? '').slice(0, 5),
+      weekly_off_days: s.weekly_off_days ?? null,
       designation: s.designation || '',
       salary: String(s.salary),
       join_date: s.join_date ? String(s.join_date).split('T')[0] : '',
@@ -215,6 +220,7 @@ export default function StaffPage() {
         requires_office_checkin: form.requires_office_checkin,
         check_in_time: form.check_in_time || null,
         check_out_time: form.check_out_time || null,
+        weekly_off_days: form.weekly_off_days,
       };
       if (form.password) payload.password = form.password;
       if (form.join_date) payload.join_date = form.join_date;
@@ -442,6 +448,7 @@ export default function StaffPage() {
                               office
                               {s.check_in_time ? ` ${String(s.check_in_time).slice(0, 5)}` : ''}
                               {s.check_out_time ? `–${String(s.check_out_time).slice(0, 5)}` : ''}
+                              {s.weekly_off_days ? ` · ${7 - s.weekly_off_days.length} days/week` : ''}
                             </span>
                           )}
                         </td>
@@ -653,8 +660,8 @@ export default function StaffPage() {
                 <span className="text-sm">
                   <span className="font-medium">Must check in at the office</span>
                   <span className="block text-xs text-muted-foreground">
-                    Check-in is refused away from the office pin, and arriving late or leaving
-                    early marks the day a half day. Leave off for riders.
+                    Check-in is refused away from the office pin, and late arrival, overtime and
+                    absence follow the rules in Settings. Leave off for riders.
                   </span>
                 </span>
               </label>
@@ -677,8 +684,56 @@ export default function StaffPage() {
                   />
                 </div>
               </div>
+              <div className="space-y-2">
+                <Label>Working days</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={form.weekly_off_days === null ? 'default' : 'outline'}
+                    className="h-7 text-xs"
+                    onClick={() =>
+                      setForm({ ...form, weekly_off_days: form.weekly_off_days === null ? [6] : null })
+                    }
+                  >
+                    Same as company
+                  </Button>
+                  {form.weekly_off_days !== null &&
+                    WEEKDAYS.map((day) => {
+                      const off = form.weekly_off_days ?? [];
+                      const works = !off.includes(day.iso);
+                      return (
+                        <Button
+                          key={day.iso}
+                          type="button"
+                          size="sm"
+                          variant={works ? 'default' : 'outline'}
+                          className="h-7 text-xs"
+                          aria-pressed={works}
+                          // Somebody has to work at least one day.
+                          disabled={works && off.length >= 6}
+                          onClick={() =>
+                            setForm({
+                              ...form,
+                              weekly_off_days: works
+                                ? [...off, day.iso].sort()
+                                : off.filter((d) => d !== day.iso),
+                            })
+                          }
+                        >
+                          {day.label}
+                        </Button>
+                      );
+                    })}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {form.weekly_off_days === null
+                    ? 'Press the button to choose their own days.'
+                    : `Works ${7 - form.weekly_off_days.length} days a week. Never absent or late on the other days.`}
+                </p>
+              </div>
               <p className="text-xs text-muted-foreground">
-                Blank uses the company hours from Settings → Payroll &amp; Cash. With neither set,
+                Blank hours use the company hours from Settings → Office Check-in. With neither set,
                 nobody is ever late. Hours can be filled in before the switch above is turned on —
                 they simply do nothing until it is.
               </p>

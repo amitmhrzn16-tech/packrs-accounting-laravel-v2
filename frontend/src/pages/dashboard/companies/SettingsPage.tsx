@@ -21,6 +21,7 @@ import {
   MapPin,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { WEEKDAYS } from '@/lib/weekdays';
 import api from '@/lib/api';
 import { formatDate } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
@@ -77,6 +78,7 @@ interface CompanySettings {
   attendance_grace_minutes?: number | null;
   late_action?: string;
   overtime_mode?: string;
+  overtime_all_on_off_days?: boolean;
   overtime_daily_hours?: number | string;
   overtime_min_minutes?: number;
   overtime_round_minutes?: number;
@@ -189,16 +191,6 @@ const TIMEZONES = [
   'UTC',
 ];
 
-const WEEKDAYS = [
-  { iso: 1, label: 'Mon' },
-  { iso: 2, label: 'Tue' },
-  { iso: 3, label: 'Wed' },
-  { iso: 4, label: 'Thu' },
-  { iso: 5, label: 'Fri' },
-  { iso: 6, label: 'Sat' },
-  { iso: 7, label: 'Sun' },
-];
-
 function defaultSlackModules(): Record<string, boolean> {
   return SLACK_MODULES.reduce<Record<string, boolean>>((acc, m) => {
     acc[m.key] = true;
@@ -252,6 +244,7 @@ export default function SettingsPage() {
     attendance_grace_minutes: '20',
     late_action: 'half_day',
     overtime_mode: 'off',
+    overtime_all_on_off_days: false,
     overtime_daily_hours: '8',
     overtime_min_minutes: '30',
     overtime_round_minutes: '15',
@@ -315,6 +308,7 @@ export default function SettingsPage() {
         attendance_grace_minutes: String(data.attendance_grace_minutes ?? 20),
         late_action: data.late_action ?? 'half_day',
         overtime_mode: data.overtime_mode ?? 'off',
+        overtime_all_on_off_days: Boolean(data.overtime_all_on_off_days),
         overtime_daily_hours: String(Number(data.overtime_daily_hours ?? 8)),
         overtime_min_minutes: String(data.overtime_min_minutes ?? 30),
         overtime_round_minutes: String(data.overtime_round_minutes ?? 15),
@@ -390,6 +384,7 @@ export default function SettingsPage() {
         attendance_grace_minutes: parseInt(form.attendance_grace_minutes, 10) || 0,
         late_action: form.late_action,
         overtime_mode: form.overtime_mode,
+        overtime_all_on_off_days: form.overtime_all_on_off_days,
         overtime_daily_hours: parseFloat(form.overtime_daily_hours) || 8,
         overtime_min_minutes: parseInt(form.overtime_min_minutes, 10) || 0,
         overtime_round_minutes: parseInt(form.overtime_round_minutes, 10),
@@ -951,6 +946,27 @@ export default function SettingsPage() {
                     </div>
                   </div>
                 )}
+                {form.overtime_mode !== 'off' && (
+                  <div className="space-y-2">
+                    <Label>Work on a day off</Label>
+                    <Select
+                      value={form.overtime_all_on_off_days ? 'all' : 'same'}
+                      onValueChange={(v) => setForm({ ...form, overtime_all_on_off_days: v === 'all' })}
+                    >
+                      <SelectTrigger className="max-w-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="same">Same overtime rule as other days</SelectItem>
+                        <SelectItem value="all">All of it is overtime</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">
+                      The day is also marked present, which already counts as a paid day. Allow for
+                      that when paying overtime for it.
+                    </p>
+                  </div>
+                )}
                 <p className="text-xs text-muted-foreground">
                   Overtime waits on the Attendance page until an approver accepts it, and is never
                   added to a salary by itself. New rules apply to days recorded from now on.
@@ -983,7 +999,8 @@ export default function SettingsPage() {
                     })}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Nobody is marked absent for a day the office was shut. Every other day, an
+                    Staff can have their own working days on their record. Nobody is marked absent
+                    or late on a day off. Every other day, an
                     office staff member who never checks in is marked absent overnight.
                   </p>
                 </div>

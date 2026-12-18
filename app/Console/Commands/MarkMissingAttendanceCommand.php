@@ -48,19 +48,21 @@ class MarkMissingAttendanceCommand extends Command
                 ? Carbon::parse($this->option('date'), $rules->timezone())->startOfDay()
                 : $rules->now()->subDay()->startOfDay();
 
-            // A day the office was shut is not a day anybody failed to attend.
-            if (! $rules->isWorkingDay($date)) {
-                $skippedDays++;
-
-                continue;
-            }
-
             $staff = Staff::where('company_id', $company->id)
                 ->where('is_active', true)
                 ->where('requires_office_checkin', true)
                 ->get();
 
             if ($staff->isEmpty()) {
+                continue;
+            }
+
+            // A day off, the office's or their own, is not a day anybody failed
+            // to attend.
+            $staff = $staff->filter(fn (Staff $member) => $rules->isWorkingDay($date, $member));
+            if ($staff->isEmpty()) {
+                $skippedDays++;
+
                 continue;
             }
 

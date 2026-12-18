@@ -126,7 +126,8 @@ class OfficeAttendanceRules
     public function minutesLate(Staff $staff, CarbonInterface $arrivedAt): int
     {
         $due = $this->dueAt($staff, 'in', $arrivedAt);
-        if (! $due) {
+        // Nobody is late for a day they were not due in.
+        if (! $due || ! $this->isWorkingDay($arrivedAt, $staff)) {
             return 0;
         }
 
@@ -142,7 +143,7 @@ class OfficeAttendanceRules
     public function minutesEarly(Staff $staff, CarbonInterface $leftAt): int
     {
         $due = $this->dueAt($staff, 'out', $leftAt);
-        if (! $due) {
+        if (! $due || ! $this->isWorkingDay($leftAt, $staff)) {
             return 0;
         }
 
@@ -165,7 +166,8 @@ class OfficeAttendanceRules
      *
      * Two ways of counting, chosen by the company: time past the finish of the
      * shift, or time worked beyond a number of hours. Arriving early earns
-     * nothing under the first. Whatever is left after the minimum is rounded
+     * nothing under the first. A company may also count everything worked on a
+     * person's day off, whichever way it counts the rest. Whatever is left after the minimum is rounded
      * down and then capped, in that order, so the cap is never exceeded.
      *
      * Only people who keep office hours have overtime: a rider's day has no
@@ -185,7 +187,9 @@ class OfficeAttendanceRules
             return 0;
         }
 
-        if ($mode === 'daily_hours') {
+        if ($this->company->overtime_all_on_off_days && ! $this->isWorkingDay($in, $staff)) {
+            $extra = (int) $in->diffInMinutes($out);
+        } elseif ($mode === 'daily_hours') {
             $extra = (int) $in->diffInMinutes($out)
                 - (int) round((float) ($this->company->overtime_daily_hours ?? 8) * 60);
         } else {
@@ -274,10 +278,13 @@ class OfficeAttendanceRules
         return min($accuracyM, (float) self::MAX_ACCURACY_SLACK_M);
     }
 
-    /** ISO-8601 weekdays (1 Mon … 7 Sun) the office is shut. */
-    public function weeklyOffDays(): array
+    /**
+     * ISO-8601 weekdays (1 Mon … 7 Sun) off: the person's own when they have
+     * them, otherwise the days the office is shut.
+     */
+    public function weeklyOffDays(?Staff $staff = null): array
     {
-        $days = $this->company->weekly_off_days;
+        $days = $staff?->weekly_off_days ?? $this->company->weekly_off_days;
 
         // Saturday, which is the weekend here, until a company says otherwise.
         if (! is_array($days)) {
@@ -287,8 +294,8 @@ class OfficeAttendanceRules
         return array_values(array_filter(array_map('intval', $days), fn ($d) => $d >= 1 && $d <= 7));
     }
 
-    public function isWorkingDay(CarbonInterface $date): bool
+    public function isWorkingDay(CarbonInterface $date, ?Staff $staff = null): bool
     {
-        return ! in_array((int) $this->local($date)->isoWeekday(), $this->weeklyOffDays(), true);
+        return ! in_array((int) $this->local($date)->isoWeekday(), $this->weeklyOffDays($staff), true);
     }
 }

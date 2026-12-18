@@ -274,4 +274,52 @@ class OvertimeAndLateRulesTest extends TestCase
 
         $this->actingAs($this->admin)->putJson($url, ['overtime_mode' => 'sometimes'])->assertStatus(422);
     }
+
+    public function test_a_persons_own_hours_decide_late_and_overtime(): void
+    {
+        $this->clerk->update(['check_in_time' => '11:00', 'check_out_time' => '19:00']);
+
+        $att = $this->punch('11:24:06', '20:13:54');
+        $this->assertSame(15, $att->late_minutes);   // 14m06s past 11:10
+        $this->assertSame(60, $att->overtime_minutes); // 1h13m past 19:00
+    }
+
+    /** DAY is a Thursday, which is 4. */
+    public function test_work_on_their_own_day_off_is_never_late_and_may_all_be_overtime(): void
+    {
+        $this->clerk->update(['weekly_off_days' => [4, 6]]);
+        $this->rules(['late_action' => 'half_day']);
+
+        $att = $this->punch('11:00:00', '14:00:00');
+        $this->assertSame('present', $att->status);
+        $this->assertSame(0, $att->late_minutes);
+        $this->assertSame(0, $att->overtime_minutes, 'the normal rule, until the company says otherwise');
+
+        $this->rules(['overtime_all_on_off_days' => true]);
+        $this->assertSame(195, $this->punch('14:15:00')->overtime_minutes);
+    }
+
+    public function test_the_absence_sweep_keeps_to_each_persons_days(): void
+    {
+        $this->clerk->update(['weekly_off_days' => [4]]);
+        $this->artisan('attendance:mark-missing', ['--date' => self::DAY])->assertSuccessful();
+        $this->assertSame(0, Attendance::count());
+
+        // Saturday: the office is shut, and this person works.
+        $this->artisan('attendance:mark-missing', ['--date' => '2026-12-12'])->assertSuccessful();
+        $this->assertSame('absent', $this->day()->status);
+    }
+
+    public function test_working_days_are_saved_on_the_staff_record(): void
+    {
+        $url = $this->url("/staff/{$this->clerk->id}");
+
+        $this->actingAs($this->admin)->putJson($url, ['weekly_off_days' => [6, 7]])->assertOk();
+        $this->assertSame([6, 7], $this->clerk->fresh()->weekly_off_days);
+
+        $this->actingAs($this->admin)->putJson($url, ['weekly_off_days' => [1, 2, 3, 4, 5, 6, 7]])->assertStatus(422);
+
+        $this->actingAs($this->admin)->putJson($url, ['weekly_off_days' => null])->assertOk();
+        $this->assertNull($this->clerk->fresh()->weekly_off_days);
+    }
 }
