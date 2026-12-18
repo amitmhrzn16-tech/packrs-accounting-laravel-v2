@@ -621,6 +621,88 @@ class McpConnectorTest extends TestCase
             ->assertExitCode(0);
     }
 
+    /**
+     * Nobody knows a UUID.
+     *
+     * Issuing a connector used to begin with a trip to the database to fetch
+     * one, which is a strange thing to ask of a command whose job is to be
+     * quicker than that. The person already decides the answer when they belong
+     * to one company, which is the ordinary case.
+     */
+    public function test_the_company_can_be_left_out_when_there_is_only_one(): void
+    {
+        $this->artisan('mcp:connection', [
+            'action' => 'issue',
+            '--user' => $this->owner->email,
+            '--name' => 'Only company',
+        ])
+            ->expectsOutputToContain('Packrs Courier')
+            ->assertExitCode(0);
+
+        $this->assertSame(
+            $this->company->id,
+            McpConnection::where('name', 'Only company')->first()->company_id,
+        );
+    }
+
+    /** And part of the name does where a UUID did. */
+    public function test_the_company_can_be_named_instead_of_identified(): void
+    {
+        $this->artisan('mcp:connection', [
+            'action' => 'issue',
+            '--company' => 'packrs',      // lower case, and only part of it
+            '--user' => $this->owner->email,
+            '--name' => 'By name',
+        ])->assertExitCode(0);
+
+        $this->assertSame(
+            $this->company->id,
+            McpConnection::where('name', 'By name')->first()->company_id,
+        );
+    }
+
+    /**
+     * Where the person's companies do not decide it, the choice is printed
+     * rather than left to them to go and look up.
+     */
+    public function test_an_ambiguous_company_is_refused_with_the_list(): void
+    {
+        $second = Company::create([
+            'name' => 'Packrs Logistics',
+            'base_currency_id' => Currency::where('code', 'NPR')->value('id'),
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4,
+            'created_by_id' => $this->owner->id,
+        ]);
+        CompanyUser::create([
+            'company_id' => $second->id, 'user_id' => $this->owner->id, 'role' => 'company_admin',
+        ]);
+
+        $this->artisan('mcp:connection', [
+            'action' => 'issue',
+            '--company' => 'packrs',      // now matches both
+            '--user' => $this->owner->email,
+            '--name' => 'Ambiguous',
+        ])
+            ->expectsOutputToContain('Packrs Courier')
+            ->expectsOutputToContain('Packrs Logistics')
+            ->assertExitCode(1);
+
+        $this->assertSame(0, McpConnection::where('name', 'Ambiguous')->count());
+    }
+
+    /** A name that matches nothing of theirs is refused, not guessed at. */
+    public function test_a_company_that_is_not_theirs_is_refused(): void
+    {
+        $this->artisan('mcp:connection', [
+            'action' => 'issue',
+            '--company' => 'Some Other Firm',
+            '--user' => $this->owner->email,
+            '--name' => 'Wrong company',
+        ])->assertExitCode(1);
+
+        $this->assertSame(0, McpConnection::where('name', 'Wrong company')->count());
+    }
+
     /** Issuing grants nothing, so somebody outside the company is refused. */
     public function test_a_connector_is_refused_for_somebody_outside_the_company(): void
     {
@@ -635,7 +717,9 @@ class McpConnectorTest extends TestCase
             '--company' => $this->company->id,
             '--user' => $outsider->email,
             '--name' => 'Nope',
-        ])->assertExitCode(1);
+        ])
+            ->expectsOutputToContain('access to no company')
+            ->assertExitCode(1);
 
         $this->assertSame(0, McpConnection::where('user_id', $outsider->id)->count());
     }

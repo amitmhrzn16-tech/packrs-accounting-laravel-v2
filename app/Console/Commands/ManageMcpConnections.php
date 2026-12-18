@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\McpConnection;
 use App\Models\User;
 use Illuminate\Console\Command;
+use Illuminate\Support\Collection;
 
 /**
  * Issue, list and revoke Claude connectors.
@@ -21,7 +22,7 @@ class ManageMcpConnections extends Command
 {
     protected $signature = 'mcp:connection
         {action : issue | list | revoke}
-        {--company= : Company id (issue)}
+        {--company= : Company id or part of its name (issue); omit if the person has only one}
         {--user= : The e-mail of the person it acts as (issue)}
         {--name= : What this connector is for, e.g. "Amit\'s laptop" (issue)}
         {--id= : Connection id (revoke)}';
@@ -50,26 +51,14 @@ class ManageMcpConnections extends Command
 
     private function issueConnection(): int
     {
-        $company = Company::find((string) $this->option('company'));
-        if (! $company) {
-            return $this->refuse('--company must be an existing company id.');
-        }
-
         $user = User::where('email', (string) $this->option('user'))->first();
         if (! $user) {
             return $this->refuse('--user must be the e-mail of an existing user.');
         }
 
-        /*
-         | The person has to already belong to the company.
-         |
-         | Issuing a connector is not a way to grant access: it carries whatever
-         | access they have, so somebody with none would get a connector that
-         | lists no tools and answers nothing — a thing that looks configured
-         | and does nothing, which is worse than being refused here.
-         */
-        if (! $user->hasCompanyAccess($company->id)) {
-            return $this->refuse("{$user->email} has no access to {$company->name}. Give them access first.");
+        $company = $this->companyFor($user);
+        if (! $company) {
+            return self::FAILURE;
         }
 
         $name = trim((string) $this->option('name'));
@@ -103,6 +92,74 @@ class ManageMcpConnections extends Command
         $this->line("Revoke with: php artisan mcp:connection revoke --id={$connection->id}");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Which company this connector is for, asked of the person rather than of
+     * the operator's memory.
+     *
+     * It used to want a UUID. Nobody knows a UUID, so issuing a connector began
+     * with a trip to the database or the browser's address bar to fetch one —
+     * which is a strange thing to ask of a command whose whole job is to be
+     * quicker than that. The person named by --user already determines the
+     * answer in almost every case, and where it does not, the choice is a short
+     * list that can be printed.
+     *
+     * Still matched only against companies this person belongs to: a company
+     * they have no access to is not a company this command should help anybody
+     * find, and a connector for one would answer nothing anyway.
+     */
+    private function companyFor(User $user): ?Company
+    {
+        $theirs = $user->companies()->orderBy('name')->get();
+
+        if ($theirs->isEmpty()) {
+            $this->refuse("{$user->email} has access to no company. Give them access first.");
+
+            return null;
+        }
+
+        $given = trim((string) $this->option('company'));
+
+        if ($given === '') {
+            if ($theirs->count() === 1) {
+                return $theirs->first();
+            }
+
+            $this->refuse('--company is needed: '.$user->email.' belongs to more than one.');
+            $this->listCompanies($theirs);
+
+            return null;
+        }
+
+        $exact = $theirs->firstWhere('id', $given);
+        if ($exact) {
+            return $exact;
+        }
+
+        $matches = $theirs->filter(
+            fn (Company $c) => str_contains(mb_strtolower($c->name), mb_strtolower($given))
+        );
+
+        if ($matches->count() === 1) {
+            return $matches->first();
+        }
+
+        $this->refuse($matches->isEmpty()
+            ? "No company of {$user->email}'s matches \"{$given}\"."
+            : "\"{$given}\" matches more than one of {$user->email}'s companies.");
+        $this->listCompanies($matches->isEmpty() ? $theirs : $matches);
+
+        return null;
+    }
+
+    private function listCompanies(Collection $companies): void
+    {
+        $this->line('');
+        foreach ($companies as $company) {
+            $this->line("  {$company->name}");
+            $this->line("    --company={$company->id}");
+        }
     }
 
     /**
