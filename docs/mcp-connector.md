@@ -39,6 +39,10 @@ permission more, so being handed your own access in another shape escalates
 nobody. The user is taken from the session and never from the request — a field
 naming somebody else would be a way to mint a credential that acts as them.
 
+Revoking is a POST, not a DELETE: nothing is deleted. `is_active` goes false
+and the row stays, so a revoked connector is still on the list with the date it
+was last used.
+
 You see and revoke your own. A company admin sees and can revoke everybody's,
 because these are long-lived bearer tokens on their books: unlike a browser
 session they do not expire and do not stop at 2FA, so somebody has to be able

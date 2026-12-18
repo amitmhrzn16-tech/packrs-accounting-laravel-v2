@@ -90,7 +90,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
   async function revoke(c: Connection) {
     if (!confirm(`Revoke "${c.name}"? It stops working on its next request.`)) return;
     try {
-      await api.delete(`/companies/${companyId}/mcp-connections/${c.id}`);
+      await api.post(`/companies/${companyId}/mcp-connections/${c.id}/revoke`);
       toast.success('Connector revoked');
       await load();
     } catch {

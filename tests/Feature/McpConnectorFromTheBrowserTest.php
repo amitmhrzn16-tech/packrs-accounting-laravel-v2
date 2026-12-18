@@ -251,7 +251,7 @@ class McpConnectorFromTheBrowserTest extends TestCase
         $id = McpConnection::issue($this->company->id, $this->clerk->id, 'Clerk laptop')['connection']->id;
 
         $this->actingAs($this->clerk)
-            ->deleteJson("{$this->base}/mcp-connections/{$id}")
+            ->postJson("{$this->base}/mcp-connections/{$id}/revoke")
             ->assertOk();
 
         $this->assertFalse(McpConnection::find($id)->is_active);
@@ -267,7 +267,7 @@ class McpConnectorFromTheBrowserTest extends TestCase
         $id = McpConnection::issue($this->company->id, $this->admin->id, 'Admin laptop')['connection']->id;
 
         $this->actingAs($this->clerk)
-            ->deleteJson("{$this->base}/mcp-connections/{$id}")
+            ->postJson("{$this->base}/mcp-connections/{$id}/revoke")
             ->assertNotFound();
 
         $this->assertTrue(McpConnection::find($id)->is_active);
@@ -278,10 +278,61 @@ class McpConnectorFromTheBrowserTest extends TestCase
         $id = McpConnection::issue($this->company->id, $this->clerk->id, 'Clerk laptop')['connection']->id;
 
         $this->actingAs($this->admin)
-            ->deleteJson("{$this->base}/mcp-connections/{$id}")
+            ->postJson("{$this->base}/mcp-connections/{$id}/revoke")
             ->assertOk();
 
         $this->assertFalse(McpConnection::find($id)->is_active);
+    }
+
+    /**
+     * A viewer may hold one too, and may end it.
+     *
+     * The role cap stops a lesser role writing the COMPANY's data, and it was
+     * refusing this: an accountant could not revoke their own token because
+     * DELETE reads as a delete. Backwards. A connector carries only the
+     * caller's own access, so issuing one writes nothing of the company's —
+     * and ending your own credential is not a thing to need an admin for,
+     * least of all in a hurry.
+     */
+    public function test_a_viewer_may_issue_and_revoke_their_own(): void
+    {
+        $viewer = User::create([
+            'name' => 'Viewer', 'email' => 'browser-viewer@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'user', 'password_changed_at' => now(),
+        ]);
+        CompanyUser::create([
+            'company_id' => $this->company->id, 'user_id' => $viewer->id, 'role' => 'viewer',
+        ]);
+
+        $id = $this->actingAs($viewer)
+            ->postJson("{$this->base}/mcp-connections", ['name' => 'Viewer laptop'])
+            ->assertCreated()
+            ->json('id');
+
+        $this->actingAs($viewer)
+            ->postJson("{$this->base}/mcp-connections/{$id}/revoke")
+            ->assertOk();
+
+        $this->assertFalse(McpConnection::find($id)->is_active);
+    }
+
+    /** Revoking keeps the row, so the list still shows it and when it was used. */
+    public function test_revoking_keeps_the_record(): void
+    {
+        $id = McpConnection::issue($this->company->id, $this->clerk->id, 'Clerk laptop')['connection']->id;
+
+        $this->actingAs($this->clerk)
+            ->postJson("{$this->base}/mcp-connections/{$id}/revoke")
+            ->assertOk();
+
+        $row = $this->actingAs($this->clerk)
+            ->getJson("{$this->base}/mcp-connections")
+            ->assertOk()
+            ->json('data.0');
+
+        $this->assertSame('Clerk laptop', $row['name']);
+        $this->assertFalse($row['is_active']);
     }
 
     /** Another company's connector is not reachable through this one's URL. */
@@ -296,7 +347,7 @@ class McpConnectorFromTheBrowserTest extends TestCase
         $id = McpConnection::issue($other->id, $this->admin->id, 'Elsewhere')['connection']->id;
 
         $this->actingAs($this->admin)
-            ->deleteJson("{$this->base}/mcp-connections/{$id}")
+            ->postJson("{$this->base}/mcp-connections/{$id}/revoke")
             ->assertNotFound();
 
         $this->assertTrue(McpConnection::find($id)->is_active);
@@ -315,7 +366,7 @@ class McpConnectorFromTheBrowserTest extends TestCase
         $call()->assertOk();
 
         $this->actingAs($this->admin)
-            ->deleteJson("{$this->base}/mcp-connections/{$issued['id']}")
+            ->postJson("{$this->base}/mcp-connections/{$issued['id']}/revoke")
             ->assertOk();
 
         $call()->assertStatus(401);

@@ -103,7 +103,7 @@ class McpConnectionController extends Controller
         ], 201);
     }
 
-    public function destroy(Request $request, string $companyId, string $id): JsonResponse
+    public function revoke(Request $request, string $companyId, string $id): JsonResponse
     {
         $connection = McpConnection::where('company_id', $companyId)->findOrFail($id);
 
@@ -114,6 +114,9 @@ class McpConnectionController extends Controller
             abort(404);
         }
 
+        // Not deleted. The row stays so the list can still show it, and when
+        // it was last used — which is the question somebody asks after
+        // revoking one in a hurry.
         $connection->update(['is_active' => false]);
 
         return response()->json(['message' => 'Connector revoked. It stops working on its next request.']);
