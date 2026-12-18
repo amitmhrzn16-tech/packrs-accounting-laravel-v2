@@ -3,14 +3,17 @@
 namespace App\Mcp;
 
 use App\Http\Middleware\EnsureFeatureAccess;
+use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\DmsCodReportRow;
 use App\Models\ExpenseVoucher;
 use App\Models\Staff;
 use App\Models\User;
+use App\Services\Accounting\BackfillService;
 use App\Services\Accounting\BalanceSheetService;
 use App\Services\Accounting\CashFlowService;
 use App\Services\Accounting\IncomeStatementService;
+use App\Services\Accounting\ProfitLossReport;
 use App\Services\Accounting\TrialBalanceService;
 use App\Services\Accounting\VatReturnService;
 use App\Services\Hr\OfficeAttendanceRules;
@@ -82,7 +85,10 @@ class ToolRegistry
             ...$this->financialReports(),
             $this->balanceSheet(),
             $this->vatReturn(),
+            $this->profitAndLoss(),
+            $this->codCashouts(),
             $this->codReport(),
+            $this->expenseVouchers(),
             $this->pendingExpenseVouchers(),
             $this->staffDirectory(),
         ];
@@ -164,6 +170,17 @@ class ToolRegistry
         return OfficeAttendanceRules::for($this->company())->now()->toDateString();
     }
 
+    /**
+     * Records dated in the period that the nightly posting run has not yet
+     * converted to journal entries — the reason a ledger report can read
+     * zero while the Profit & Loss page does not. Asked of BackfillService,
+     * the run itself, so "waiting" means exactly what its next pass would post.
+     */
+    private function notYetInLedger(CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return app(BackfillService::class)->notYetPosted($this->company(), $from, $to);
+    }
+
     // ── The five financial statements ───────────────────────────────────────
 
     /**
@@ -189,7 +206,11 @@ class ToolRegistry
         return array_map(fn (array $r) => new McpTool(
             name: $r[0],
             title: $r[1],
-            description: $r[3].' Amounts are in NPR. The company\'s fiscal year starts in month 4,'
+            description: $r[3].' Read from the posted double-entry ledger only. Income, expense and COD'
+                .' cashout records reach the ledger when the nightly posting run converts them, so a period'
+                .' after its last run reads low or zero; `not_yet_in_ledger` says what is waiting, and'
+                .' `profit_and_loss` gives the same period from the records themselves.'
+                .' Amounts are in NPR. The company\'s fiscal year starts in month 4,'
                 .' so a "financial year" is not the Gregorian one — give explicit dates.',
             inputSchema: $this->dateRangeSchema('Opening balances are taken from before this date.'),
             module: 'general_ledger',
@@ -200,7 +221,8 @@ class ToolRegistry
             handler: function (array $args) use ($r) {
                 [$from, $to] = $this->range($args);
 
-                return app($r[2])->generate($this->company(), $from, $to);
+                return app($r[2])->generate($this->company(), $from, $to)
+                    + ['not_yet_in_ledger' => $this->notYetInLedger($from, $to)];
             },
         ), $reports);
     }
@@ -270,6 +292,166 @@ class ToolRegistry
         );
     }
 
+    // ── The app's own Profit & Loss ─────────────────────────────────────────
+
+    /**
+     * The Profit & Loss page, with the money cut by approval status.
+     *
+     * The ledger reports above only see what the nightly posting run has
+     * converted. This reads the records the page reads — income and expense
+     * transactions and the service charges on COD cashouts — through
+     * ProfitLossReport, the same class the page's controller calls, so the
+     * total here is the total there.
+     *
+     * Gated on `reports`, the module the page's route checks.
+     */
+    private function profitAndLoss(): McpTool
+    {
+        return new McpTool(
+            name: 'profit_and_loss',
+            title: 'Profit & Loss (from the records)',
+            description: 'Income, expenses and profit for the period exactly as the app\'s Profit & Loss page'
+                .' shows them, read from the income and expense entries and the COD cashouts rather than'
+                .' the posted ledger. Income is income entries plus the service charges (commission,'
+                .' inside and outside valley, banking, cancellation, additional) on every COD cashout that'
+                .' is not cancelled. Also splits the same money by status: entries are pending, approved'
+                .' or rejected; COD cashouts are pending, completed or cancelled. `approved_only` is the'
+                .' signed-off part; `ledger` is what the posted books say for the same dates and'
+                .' `not_yet_in_ledger` what is still waiting to be posted. Amounts are in NPR. The'
+                .' fiscal year starts in month 4 — give explicit dates.',
+            inputSchema: $this->dateRangeSchema('Entries and cashouts dated in this period.'),
+            module: 'reports',
+            action: 'view',
+            permission: null,
+            handler: function (array $args) {
+                [$from, $to] = $this->range($args);
+                $report = app(ProfitLossReport::class);
+                $companyId = $this->company()->id;
+                $start = $from->toDateString();
+                $end = $to->toDateString();
+
+                $ledger = app(IncomeStatementService::class)->generate($this->company(), $from, $to);
+
+                return [
+                    'from' => $start,
+                    'to' => $end,
+                    'as_on_the_profit_and_loss_page' => $report->summary($companyId, $start, $end),
+                    'by_status' => $report->byStatus($companyId, $start, $end),
+                    'ledger' => [
+                        'revenue' => $ledger['revenue']['total'],
+                        'other_revenue' => $ledger['other_revenue']['total'],
+                        'net_profit' => $ledger['net_profit'],
+                    ],
+                    'not_yet_in_ledger' => $this->notYetInLedger($from, $to),
+                ];
+            },
+        );
+    }
+
+    /**
+     * COD settlements: what was collected for each vendor, what we kept, and
+     * where each settlement stands.
+     *
+     * This is where COD income lives. The DMS sync drafts one `pending`
+     * cashout per vendor per day with the collection and our commission; an
+     * operator fills in the charges, payment method and payout and marks it
+     * `completed`. Saving it writes the "COD service charges" income entry.
+     */
+    private function codCashouts(): McpTool
+    {
+        return new McpTool(
+            name: 'cod_cashouts',
+            title: 'COD cashouts',
+            description: 'COD settlements to vendors for the period: COD collected, the service charges'
+                .' kept (commission, inside and outside valley, banking, cancellation, additional — the'
+                .' courier\'s COD income) and the net payable, totalled by status (pending, completed,'
+                .' cancelled) and by vendor. Pending includes the settlements the DMS sync drafts each day,'
+                .' which carry the collection and commission until somebody completes them.'
+                .' Amounts are in NPR.',
+            inputSchema: [
+                'type' => 'object',
+                'properties' => [
+                    'from' => ['type' => 'string', 'description' => 'Start date (YYYY-MM-DD, inclusive).'],
+                    'to' => ['type' => 'string', 'description' => 'End date (YYYY-MM-DD, inclusive).'],
+                    'status' => [
+                        'type' => 'string',
+                        'enum' => ['pending', 'completed', 'cancelled'],
+                        'description' => 'Optional. Only settlements with this status in the by-vendor list.',
+                    ],
+                    'vendor_name' => [
+                        'type' => 'string',
+                        'description' => 'Optional. Restrict to one vendor, matched on part of the name.',
+                    ],
+                ],
+                'required' => ['from', 'to'],
+                'additionalProperties' => false,
+            ],
+            module: 'cod_cashout',
+            action: 'view',
+            permission: null,
+            handler: function (array $args) {
+                [$from, $to] = $this->range($args);
+
+                $status = $args['status'] ?? null;
+                if ($status !== null && ! in_array($status, ['pending', 'completed', 'cancelled'], true)) {
+                    throw new \InvalidArgumentException('"status" is pending, completed or cancelled.');
+                }
+
+                $rows = CodCashout::where('company_id', $this->company()->id)
+                    ->whereDateFrom('date', $from->toDateString())
+                    ->whereDateUpTo('date', $to->toDateString())
+                    ->when(
+                        filled($args['vendor_name'] ?? null),
+                        fn ($q) => $q->where('vendor_name', 'like', '%'.$args['vendor_name'].'%'),
+                    )
+                    ->get();
+
+                $charges = fn (CodCashout $c) => array_sum(array_map(
+                    fn ($f) => (float) $c->{$f},
+                    ProfitLossReport::CHARGE_FIELDS,
+                ));
+                $collected = fn (CodCashout $c) => (float) ($c->collection_amount ?: $c->total_cod_payment);
+
+                $totals = fn ($group) => [
+                    'count' => $group->count(),
+                    'collected' => round((float) $group->sum($collected), 2),
+                    'service_charges' => round((float) $group->sum($charges), 2),
+                    'charges_breakdown' => collect(ProfitLossReport::CHARGE_FIELDS)
+                        ->mapWithKeys(fn ($f) => [$f => round((float) $group->sum(fn ($c) => (float) $c->{$f}), 2)])
+                        ->all(),
+                    // The model's own figure: what was entered, or the
+                    // collection less every charge for a DMS draft.
+                    'net_payable' => round((float) $group->sum(fn (CodCashout $c) => $c->net_payable), 2),
+                ];
+
+                $byStatus = [];
+                foreach (['pending', 'completed', 'cancelled'] as $s) {
+                    $byStatus[$s] = $totals($rows->where('status', $s));
+                }
+
+                $listed = $status ? $rows->where('status', $status) : $rows;
+                $byVendor = $listed->groupBy(fn ($c) => $c->vendor_name ?: '(unnamed)')
+                    ->map(fn ($group, $vendor) => ['vendor' => $vendor] + $totals($group))
+                    ->sortByDesc('collected')
+                    ->values();
+
+                return [
+                    'from' => $from->toDateString(),
+                    'to' => $to->toDateString(),
+                    'statuses' => ['pending', 'completed', 'cancelled'],
+                    'by_status' => $byStatus,
+                    'drafted_by_dms_sync' => $rows->filter(
+                        fn ($c) => str_starts_with((string) $c->reference_no, 'DMS-')
+                    )->count(),
+                    'vendors' => $byVendor->count(),
+                    'showing_vendors' => min($byVendor->count(), self::ROW_CAP),
+                    'truncated' => $byVendor->count() > self::ROW_CAP,
+                    'by_vendor' => $byVendor->take(self::ROW_CAP)->all(),
+                ];
+            },
+        );
+    }
+
     // ── Operational reads ───────────────────────────────────────────────────
 
     /**
@@ -288,7 +470,9 @@ class ToolRegistry
             name: 'cod_report',
             title: 'COD report',
             description: 'Cash-on-delivery collected per vendor from the DMS, with charges and net payable.'
-                .' Reads the last synced data rather than fetching live, and says when it was synced.'
+                .' Reads the rows last loaded by the refresh button under DMS Sync, COD report, and says'
+                .' when that was; it is not filled by the daily sync. For settlements and COD income use'
+                .' cod_cashouts.'
                 .' Amounts are in NPR.',
             inputSchema: [
                 'type' => 'object',
@@ -337,6 +521,164 @@ class ToolRegistry
                         'net_amount' => round((float) $rows->sum('net_amount'), 2),
                     ],
                     'by_vendor' => $byVendor,
+                ] + ($rows->isEmpty() ? [
+                    'note' => 'Nothing has been loaded for these dates. This report is filled only when'
+                        .' somebody presses refresh under DMS Sync, COD report. The settlements the daily'
+                        .' DMS sync drafts, and the COD service charges, are in cod_cashouts.',
+                ] : []);
+            },
+        );
+    }
+
+    /**
+     * Where every expense voucher in the period stands, uncapped.
+     *
+     * A voucher passes two checks before it is money: a verifier marks it
+     * `verified` (or `failed`), then somebody else approves it. Approval
+     * writes an expense transaction, and that transaction has its own status,
+     * which starts at `pending` until it is approved in Transactions.
+     */
+    private function voucherStages(string $companyId, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $rows = ExpenseVoucher::query()
+            ->where('expense_vouchers.company_id', $companyId)
+            ->whereNull('expense_vouchers.deleted_at')
+            ->whereDateFrom('expense_vouchers.date', $from->toDateString())
+            ->whereDateUpTo('expense_vouchers.date', $to->toDateString())
+            ->leftJoin('transactions', 'transactions.id', '=', 'expense_vouchers.transaction_id')
+            ->groupBy('expense_vouchers.status', 'expense_vouchers.verification_status', 'transactions.status')
+            ->selectRaw('expense_vouchers.status as status')
+            ->selectRaw('expense_vouchers.verification_status as verification_status')
+            ->selectRaw('transactions.status as transaction_status')
+            ->selectRaw('COUNT(*) as n')
+            ->selectRaw('COALESCE(SUM(expense_vouchers.amount), 0) as amount')
+            ->toBase()
+            ->get();
+
+        $bucket = fn (callable $match) => [
+            'count' => (int) $rows->filter($match)->sum('n'),
+            'amount' => round((float) $rows->filter($match)->sum('amount'), 2),
+        ];
+
+        return [
+            'statuses' => ['pending', 'approved', 'rejected'],
+            'verification_statuses' => ['pending', 'verified', 'failed'],
+            'all' => $bucket(fn () => true),
+            'stages' => [
+                // Raised, nobody has checked it yet.
+                'pending_awaiting_verification' => $bucket(fn ($r) => $r->status === 'pending'
+                    && ($r->verification_status ?? 'pending') === 'pending'),
+                // Checked and found right, waiting on a second person to approve.
+                'pending_verified_awaiting_approval' => $bucket(fn ($r) => $r->status === 'pending'
+                    && $r->verification_status === 'verified'),
+                // Checked and found wrong; cannot be approved until it is fixed.
+                'pending_verification_failed' => $bucket(fn ($r) => $r->status === 'pending'
+                    && $r->verification_status === 'failed'),
+                'approved' => $bucket(fn ($r) => $r->status === 'approved'),
+                'rejected' => $bucket(fn ($r) => $r->status === 'rejected'),
+            ],
+            'by_verification_status' => collect(['pending', 'verified', 'failed'])
+                ->mapWithKeys(fn ($s) => [$s => $bucket(fn ($r) => ($r->verification_status ?? 'pending') === $s)])
+                ->all(),
+            // What an approved voucher turned into: its expense transaction.
+            'approved_by_transaction_status' => collect(['pending', 'approved', 'rejected'])
+                ->mapWithKeys(fn ($s) => [$s => $bucket(fn ($r) => $r->status === 'approved'
+                    && $r->transaction_status === $s)])
+                ->all(),
+        ];
+    }
+
+    private function voucherRow(ExpenseVoucher $v): array
+    {
+        return [
+            'voucher_no' => $v->voucher_no,
+            'date' => optional($v->date)->toDateString(),
+            'staff' => $v->staff?->name,
+            'amount' => round((float) $v->amount, 2),
+            'status' => $v->status,
+            'verification' => $v->verification_status,
+            'notes' => $v->notes,
+        ];
+    }
+
+    private function offset(array $args): int
+    {
+        $offset = $args['offset'] ?? 0;
+        if (! is_int($offset) && ! (is_string($offset) && ctype_digit($offset))) {
+            throw new \InvalidArgumentException('"offset" is a whole number, 0 or more.');
+        }
+
+        return (int) $offset;
+    }
+
+    private function expenseVouchers(): McpTool
+    {
+        $schema = $this->dateRangeSchema('Vouchers dated in this period.');
+        $schema['properties'] += [
+            'status' => [
+                'type' => 'string',
+                'enum' => ['pending', 'approved', 'rejected'],
+                'description' => 'Optional. Only list vouchers with this status.',
+            ],
+            'verification_status' => [
+                'type' => 'string',
+                'enum' => ['pending', 'verified', 'failed'],
+                'description' => 'Optional. Only list vouchers with this verification status.',
+            ],
+            'offset' => [
+                'type' => 'integer',
+                'minimum' => 0,
+                'description' => 'Optional. Skip this many vouchers in the list, to page past '.self::ROW_CAP.'.',
+            ],
+        ];
+
+        return new McpTool(
+            name: 'expense_vouchers',
+            title: 'Expense vouchers by stage',
+            description: 'Every expense voucher in the period, counted and totalled by where it stands, with'
+                .' the app\'s own labels: status is pending, approved or rejected; verification is pending,'
+                .' verified or failed. A voucher has to be verified, then approved by somebody other than the'
+                .' verifier. Approving one writes an expense transaction, which starts out pending in'
+                .' Transactions — `approved_by_transaction_status` shows where those stand. The totals cover'
+                .' every voucher; the list shows '.self::ROW_CAP.' at a time, so use `offset` for the rest.'
+                .' Amounts are in NPR.',
+            inputSchema: $schema,
+            module: 'expense_vouchers',
+            action: 'view',
+            permission: null,
+            handler: function (array $args) {
+                [$from, $to] = $this->range($args);
+                $offset = $this->offset($args);
+
+                foreach (['status' => ['pending', 'approved', 'rejected'],
+                    'verification_status' => ['pending', 'verified', 'failed']] as $key => $allowed) {
+                    if (isset($args[$key]) && ! in_array($args[$key], $allowed, true)) {
+                        throw new \InvalidArgumentException("\"{$key}\" is one of ".implode(', ', $allowed).'.');
+                    }
+                }
+
+                $query = ExpenseVoucher::with('staff:id,name')
+                    ->where('company_id', $this->company()->id)
+                    ->whereDateFrom('date', $from->toDateString())
+                    ->whereDateUpTo('date', $to->toDateString())
+                    ->when(isset($args['status']), fn ($q) => $q->where('status', $args['status']))
+                    ->when(isset($args['verification_status']),
+                        fn ($q) => $q->where('verification_status', $args['verification_status']))
+                    ->orderBy('date')
+                    ->orderBy('voucher_no');
+
+                $matching = (clone $query)->count();
+                $rows = $query->offset($offset)->limit(self::ROW_CAP)->get();
+
+                return [
+                    'from' => $from->toDateString(),
+                    'to' => $to->toDateString(),
+                    'summary' => $this->voucherStages($this->company()->id, $from, $to),
+                    'matching' => $matching,
+                    'offset' => $offset,
+                    'showing' => $rows->count(),
+                    'next_offset' => $offset + $rows->count() < $matching ? $offset + $rows->count() : null,
+                    'vouchers' => $rows->map(fn (ExpenseVoucher $v) => $this->voucherRow($v))->all(),
                 ];
             },
         );
@@ -344,35 +686,59 @@ class ToolRegistry
 
     private function pendingExpenseVouchers(): McpTool
     {
+        $schema = $this->dateRangeSchema('Vouchers dated in this period.');
+        $schema['properties']['offset'] = [
+            'type' => 'integer',
+            'minimum' => 0,
+            'description' => 'Optional. Skip this many vouchers, to page past '.self::ROW_CAP.'.',
+        ];
+
         return new McpTool(
             name: 'pending_expense_vouchers',
             title: 'Pending expense vouchers',
-            description: 'Expense claims raised in the period that are still waiting on a check or an approval,'
-                .' with who raised each one and what for. Amounts are in NPR.',
-            inputSchema: $this->dateRangeSchema('Vouchers dated in this period.'),
+            description: 'Expense claims raised in the period that are still pending, with who raised each one'
+                .' and what for. `by_verification` splits them into verification pending (not checked yet),'
+                .' verified (waiting on approval) and failed. The counts cover every pending voucher; the'
+                .' list shows '.self::ROW_CAP.' at a time, so use `offset` for the rest, or `expense_vouchers`'
+                .' for approved and rejected ones too. Amounts are in NPR.',
+            inputSchema: $schema,
             module: 'expense_vouchers',
             action: 'view',
             permission: null,
             handler: function (array $args) {
                 [$from, $to] = $this->range($args);
+                $offset = $this->offset($args);
 
                 $query = ExpenseVoucher::with('staff:id,name')
                     ->where('company_id', $this->company()->id)
                     ->where('status', 'pending')
                     ->whereDateFrom('date', $from->toDateString())
                     ->whereDateUpTo('date', $to->toDateString())
-                    ->orderBy('date');
+                    ->orderBy('date')
+                    ->orderBy('voucher_no');
 
                 $total = (clone $query)->count();
-                $rows = $query->limit(self::ROW_CAP)->get();
+                $rows = $query->offset($offset)->limit(self::ROW_CAP)->get();
+                $stages = $this->voucherStages($this->company()->id, $from, $to)['stages'];
 
                 return [
                     'from' => $from->toDateString(),
                     'to' => $to->toDateString(),
                     'pending_count' => $total,
-                    'pending_amount' => round((float) (clone $query)->sum('amount'), 2),
+                    'pending_amount' => round((float) ExpenseVoucher::where('company_id', $this->company()->id)
+                        ->where('status', 'pending')
+                        ->whereDateFrom('date', $from->toDateString())
+                        ->whereDateUpTo('date', $to->toDateString())
+                        ->sum('amount'), 2),
+                    'by_verification' => [
+                        'pending' => $stages['pending_awaiting_verification'],
+                        'verified' => $stages['pending_verified_awaiting_approval'],
+                        'failed' => $stages['pending_verification_failed'],
+                    ],
+                    'offset' => $offset,
                     'showing' => $rows->count(),
-                    'truncated' => $total > $rows->count(),
+                    'truncated' => $offset + $rows->count() < $total,
+                    'next_offset' => $offset + $rows->count() < $total ? $offset + $rows->count() : null,
                     'vouchers' => $rows->map(fn (ExpenseVoucher $v) => [
                         'voucher_no' => $v->voucher_no,
                         'date' => optional($v->date)->toDateString(),

@@ -119,8 +119,10 @@ to every access log between Claude and here.
 |---|---|
 | `trial_balance`, `income_statement`, `balance_sheet`, `cash_flow` | `general_ledger` + `reports.financial.view` |
 | `vat_return` | `general_ledger` + `tax.return.view` |
+| `profit_and_loss` | `reports` (the same gate as the Profit & Loss page) |
+| `cod_cashouts` | `cod_cashout` |
 | `cod_report` | `dms_sync` |
-| `pending_expense_vouchers` | `expense_vouchers` |
+| `expense_vouchers`, `pending_expense_vouchers` | `expense_vouchers` |
 | `staff_directory` | `staff` (pay only with `salary`) |
 
 Every tool takes an explicit `from`/`to` date range. The lists run to tens of
@@ -131,7 +133,35 @@ different question than the one asked.
 `cod_report` reads the **stored** `dms_cod_report_rows` and says when they were
 synced. It never triggers a live DMS scrape: that signs into a courier panel and
 walks it page by page under a four-minute budget of its own, which is longer
-than a tool call gets.
+than a tool call gets. Those rows are written only by the refresh button under
+DMS Sync → COD report, never by the daily sync, so an empty answer says so and
+points at `cod_cashouts`.
+
+### Posted ledger versus the records
+
+The five statements and `vat_return` read journal entries, and journal entries
+are written only by the nightly `accounting:backfill` run (03:00). Income,
+expense and COD cashouts saved since its last run are in the app but not yet in
+the ledger, so a statement can read zero for a month the Profit & Loss page
+shows full. Each statement now carries `not_yet_in_ledger`: what the next run
+would post for the same dates, and the latest record date the ledger has.
+
+`profit_and_loss` reads what the Profit & Loss page reads, through the same
+class (`ProfitLossReport`): income entries plus the service charges on every COD
+cashout that is not cancelled — commission, inside and outside valley, banking,
+cancellation and additional. That is where COD income comes from: the DMS sync
+drafts a `pending` cashout per vendor per day, and saving it with a payment
+method writes an `approved` income entry with source `cod_cashout` for the
+charges. The page excludes those mirror entries and counts the charges once,
+from the cashout, and so does this. The tool also cuts the money by the app's
+statuses — entries `pending`/`approved`/`rejected`, cashouts
+`pending`/`completed`/`cancelled` — with `approved_only` the signed-off part.
+
+`expense_vouchers` totals every voucher by stage, using the voucher's `status`
+(`pending`/`approved`/`rejected`) and `verification_status`
+(`pending`/`verified`/`failed`). Approving a voucher writes an expense entry
+that itself starts `pending`, so `approved_by_transaction_status` shows those.
+Lists are capped at 200 rows; totals are not, and `offset` pages the list.
 
 ## Protocol notes
 
