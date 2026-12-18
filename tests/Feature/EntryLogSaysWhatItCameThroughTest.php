@@ -71,10 +71,15 @@ class EntryLogSaysWhatItCameThroughTest extends TestCase
             'company_id' => $this->company->id, 'user_id' => $this->admin->id,
             'role' => 'company_admin',
         ]);
-        CompanyModule::updateOrCreate(
-            ['company_id' => $this->company->id, 'module_key' => 'staff'],
-            ['enabled' => true],
-        );
+        // `payroll` as well as `staff`: the staff routes live inside a
+        // `module:payroll` group, so without it they answer 404 — a disabled
+        // module is deliberately indistinguishable from one never built.
+        foreach (['payroll', 'staff'] as $module) {
+            CompanyModule::updateOrCreate(
+                ['company_id' => $this->company->id, 'module_key' => $module],
+                ['enabled' => true],
+            );
+        }
         foreach (['view', 'add', 'edit'] as $action) {
             CompanyUserModule::firstOrCreate([
                 'company_id' => $this->company->id, 'user_id' => $this->admin->id,
