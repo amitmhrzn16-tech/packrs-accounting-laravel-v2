@@ -185,7 +185,7 @@ statuses — entries `pending`/`approved`/`rejected`, cashouts
 (`pending`/`approved`/`rejected`) and `verification_status`
 (`pending`/`verified`/`failed`). Approving a voucher writes an expense entry
 that itself starts `pending`, so `approved_by_transaction_status` shows those.
-Lists are capped at 200 rows; totals are not, and `offset` pages the list.
+Lists are capped at `ROW_CAP` rows; totals are not, and `offset` pages the list.
 
 ## Protocol notes
 

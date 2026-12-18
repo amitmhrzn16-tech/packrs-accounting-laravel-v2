@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mcp\ToolRegistry;
 use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\CompanyModule;
@@ -270,20 +271,22 @@ class McpBooksByStatusTest extends TestCase
     /** More than one page of vouchers: the totals see all, offset pages the list. */
     public function test_pending_vouchers_page_past_the_cap(): void
     {
-        for ($i = 1; $i <= 205; $i++) {
+        $cap = ToolRegistry::ROW_CAP;
+        $total = $cap + 5;
+        for ($i = 1; $i <= $total; $i++) {
             $this->voucher(sprintf('EV-%03d', $i), 10, 'pending', $i <= 5 ? 'verified' : 'pending');
         }
 
         $first = $this->callTool('pending_expense_vouchers', self::RANGE);
-        $this->assertSame(205, $first['pending_count']);
-        $this->assertEqualsWithDelta(2_050, $first['pending_amount'], 0.01);
-        $this->assertSame(200, $first['showing']);
+        $this->assertSame($total, $first['pending_count']);
+        $this->assertEqualsWithDelta($total * 10, $first['pending_amount'], 0.01);
+        $this->assertSame($cap, $first['showing']);
         $this->assertTrue($first['truncated']);
-        $this->assertSame(200, $first['next_offset']);
+        $this->assertSame($cap, $first['next_offset']);
         $this->assertSame(5, $first['by_verification']['verified']['count']);
-        $this->assertSame(200, $first['by_verification']['pending']['count']);
+        $this->assertSame($total - 5, $first['by_verification']['pending']['count']);
 
-        $second = $this->callTool('pending_expense_vouchers', self::RANGE + ['offset' => 200]);
+        $second = $this->callTool('pending_expense_vouchers', self::RANGE + ['offset' => $cap]);
         $this->assertSame(5, $second['showing']);
         $this->assertFalse($second['truncated']);
         $this->assertNull($second['next_offset']);
