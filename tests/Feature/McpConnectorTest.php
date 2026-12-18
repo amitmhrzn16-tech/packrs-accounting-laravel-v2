@@ -904,10 +904,30 @@ class McpConnectorTest extends TestCase
         $this->assertFalse($result['isError'], $result['content'][0]['text'] ?? '');
     }
 
-    /** The row cap is the app's own page cap, or it is not a cap at all. */
-    public function test_the_row_cap_is_one_a_screen_would_accept(): void
+    /**
+     * Two caps, because they are two limits.
+     *
+     * What a reused screen accepts as `per_page` is the app's business and is
+     * `between:1,100`; how many rows a tool returns from its own query is
+     * this registry's, and the voucher tools page by it. Collapsing them into
+     * one number turned a page size of 200 into a per_page of 200 and made
+     * main red — green on each pull request, broken once both were in.
+     */
+    public function test_the_screen_cap_is_one_a_screen_would_accept(): void
     {
-        $this->assertLessThanOrEqual(100, ToolRegistry::ROW_CAP);
+        $this->assertLessThanOrEqual(100, ToolRegistry::SCREEN_PAGE_CAP);
+    }
+
+    /** And no controller is handed the other one. */
+    public function test_no_reused_screen_is_asked_for_more_than_it_allows(): void
+    {
+        $source = file_get_contents(base_path('app/Mcp/ToolRegistry.php'));
+
+        $this->assertStringNotContainsString(
+            "'per_page' => self::ROW_CAP",
+            $source,
+            'a reused screen is being asked for the registry page size, which it will refuse',
+        );
     }
 
     /**
