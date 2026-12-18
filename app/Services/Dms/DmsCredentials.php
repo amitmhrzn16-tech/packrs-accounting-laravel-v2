@@ -50,6 +50,31 @@ final class DmsCredentials
         return new self($config->dms_username, $config->dms_password, $config->dms_api_key);
     }
 
+    /**
+     * The vendor row a connection borrows its login from, when it has none.
+     *
+     * Lived in ScrapingDmsClient, where only a sync could ask it. The DMS Sync
+     * page needs the same answer to say whose sign-in it will use before
+     * anything is sent — and a second copy would drift from this one the first
+     * time the ordering changed, which is a screen confidently naming the
+     * wrong account.
+     *
+     * Ordered by name so the answer is stable: whichever row is named here is
+     * the row the sync will actually sign in with.
+     */
+    public static function fallbackVendor(DmsSyncConfig $config): ?DmsVendorAccount
+    {
+        if ($config->authMode() !== DmsSyncConfig::AUTH_VENDOR_KEY || filled($config->dms_username)) {
+            return null;
+        }
+
+        return DmsVendorAccount::where('config_id', $config->id)
+            ->where('is_active', true)
+            ->whereNotNull('username')
+            ->orderBy('vendor_name')
+            ->first();
+    }
+
     public function hasLogin(): bool
     {
         return filled($this->username);

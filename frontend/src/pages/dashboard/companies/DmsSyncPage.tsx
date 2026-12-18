@@ -23,7 +23,24 @@ interface Provider {
   extra_checks: Record<string, string>;
 }
 
+/**
+ * What is known about the sign-in before anything is sent.
+ *
+ * Computed from stored configuration, so it arrives with the page and is
+ * there even when the DMS is unreachable — which is exactly when nobody can
+ * otherwise find out whose login the sync would have used.
+ */
+interface CredentialCheck {
+  source: string | null;
+  identifier: string | null;
+  vendor_account_id: string | null;
+  has_password: boolean;
+  problems: string[];
+  notes: string[];
+}
+
 interface DmsConfig {
+  credential?: CredentialCheck;
   id?: number;
   company_id?: number;
   /** Which delivery system this points at. Drives the path defaults. */
@@ -417,6 +434,35 @@ export default function DmsSyncPage() {
           <CardContent className="space-y-1 py-3 text-sm text-amber-900">
             <p className="font-semibold">The sync did not run.</p>
             <p className="whitespace-pre-wrap break-words">{refusal}</p>
+          </CardContent>
+        </Card>
+      )}
+      {/* Before the failure banner, because this needs no DMS and no attempt:
+          it is what the stored configuration already says. A connection that
+          cannot reach the panel at all still gets an answer here. */}
+      {config.credential && (config.credential.problems.length > 0 || config.credential.notes.length > 0) && (
+        <Card className={config.credential.problems.length > 0 ? 'border-red-300 bg-red-50/60' : 'border-amber-300 bg-amber-50/60'}>
+          <CardContent className="space-y-2 py-3 text-sm">
+            <p className="font-semibold">
+              {config.credential.problems.length > 0
+                ? 'This sign-in cannot work as saved.'
+                : 'Worth checking about this sign-in.'}
+            </p>
+            {config.credential.source && (
+              <p className="text-xs">
+                The sync signs in as{' '}
+                <span className="font-mono">{config.credential.identifier}</span>, using{' '}
+                {config.credential.source}.
+              </p>
+            )}
+            <ul className="list-disc space-y-1 pl-5">
+              {config.credential.problems.map((p, i) => (
+                <li key={`p${i}`} className="text-red-900">{p}</li>
+              ))}
+              {config.credential.notes.map((n, i) => (
+                <li key={`n${i}`} className="text-amber-900">{n}</li>
+              ))}
+            </ul>
           </CardContent>
         </Card>
       )}
