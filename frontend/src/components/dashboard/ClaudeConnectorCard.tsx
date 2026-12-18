@@ -1,0 +1,273 @@
+import { useEffect, useState } from 'react';
+import { Bot, Check, Copy, Loader2, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+import api from '@/lib/api';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+
+interface Connection {
+  id: string;
+  name: string;
+  is_active: boolean;
+  last_used_at: string | null;
+  created_at: string | null;
+  is_mine: boolean;
+  owner: string | null;
+}
+
+interface Tool {
+  name: string;
+  title: string;
+  allowed: boolean;
+  reason: string | null;
+}
+
+interface Issued {
+  token: string;
+  url: string;
+  name: string;
+  tools: Tool[];
+  allowed_count: number;
+}
+
+/**
+ * Issuing a Claude connector without a terminal.
+ *
+ * The artisan command came first and assumed a shell. Plenty of people who run
+ * these books have a browser and a deploy pipeline and nothing else, which made
+ * the one feature they had asked for the one they could not reach.
+ *
+ * A connector carries its owner's access and not one permission more, so this
+ * issues one for whoever is signed in and never asks who it is for.
+ */
+export default function ClaudeConnectorCard({ companyId }: { companyId: string }) {
+  const [connections, setConnections] = useState<Connection[]>([]);
+  const [seesEveryone, setSeesEveryone] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [name, setName] = useState('');
+  const [issuing, setIssuing] = useState(false);
+  const [issued, setIssued] = useState<Issued | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  async function load() {
+    try {
+      const res = await api.get(`/companies/${companyId}/mcp-connections`);
+      setConnections(res.data?.data ?? []);
+      setSeesEveryone(!!res.data?.sees_everyone);
+    } catch {
+      toast.error('Failed to load connectors');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (companyId) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId]);
+
+  async function issue() {
+    if (!name.trim()) {
+      toast.error('Give it a name, so it can be told apart when revoking.');
+      return;
+    }
+    try {
+      setIssuing(true);
+      const res = await api.post(`/companies/${companyId}/mcp-connections`, { name: name.trim() });
+      setIssued(res.data);
+      setName('');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to issue connector');
+    } finally {
+      setIssuing(false);
+    }
+  }
+
+  async function revoke(c: Connection) {
+    if (!confirm(`Revoke "${c.name}"? It stops working on its next request.`)) return;
+    try {
+      await api.post(`/companies/${companyId}/mcp-connections/${c.id}/revoke`);
+      toast.success('Connector revoked');
+      await load();
+    } catch {
+      toast.error('Failed to revoke');
+    }
+  }
+
+  function copy(text: string, what: string) {
+    navigator.clipboard.writeText(text).then(
+      () => {
+        setCopied(what);
+        setTimeout(() => setCopied(null), 2000);
+      },
+      () => toast.error('Could not copy — select it and copy by hand.'),
+    );
+  }
+
+  const addCommand = issued
+    ? `claude mcp add --transport http packrs ${issued.url} --header "Authorization: Bearer ${issued.token}"`
+    : '';
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Bot className="h-5 w-5" /> Claude connector
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Lets Claude read this company&rsquo;s figures — the financial statements, the VAT
+            return, the COD report, pending expense vouchers and the staff directory. It is
+            read-only and can never see more than you can see in this app, so a connector you
+            issue carries your own access and nothing more.
+          </p>
+
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-56 flex-1 space-y-2">
+              <Label htmlFor="connector-name">What is it for?</Label>
+              <Input
+                id="connector-name"
+                value={name}
+                placeholder="My laptop"
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && issue()}
+              />
+            </div>
+            <Button onClick={issue} disabled={issuing}>
+              {issuing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
+              Issue connector
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* The token, once. Kept on screen until it is dismissed rather than
+          shown in a toast: it cannot be recovered, and a message that fades
+          after four seconds is how it gets lost. */}
+      {issued && (
+        <Card className="border-emerald-300 bg-emerald-50/50">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-emerald-900">
+              <ShieldCheck className="h-5 w-5" /> &ldquo;{issued.name}&rdquo; is ready
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4 text-sm">
+            <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-900">
+              <strong>Copy this now.</strong> It is shown once and never again — only a
+              fingerprint of it is stored, so if you lose it you will need to issue another.
+            </div>
+
+            <div className="space-y-2">
+              <Label>Token</Label>
+              <div className="flex gap-2">
+                <code className="min-w-0 flex-1 truncate rounded-md border bg-background px-3 py-2 font-mono text-xs">
+                  {issued.token}
+                </code>
+                <Button variant="outline" size="sm" onClick={() => copy(issued.token, 'token')}>
+                  {copied === 'token' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label>In Claude Code, run this</Label>
+              <div className="flex gap-2">
+                <code className="min-w-0 flex-1 truncate rounded-md border bg-background px-3 py-2 font-mono text-xs">
+                  {addCommand}
+                </code>
+                <Button variant="outline" size="sm" onClick={() => copy(addCommand, 'command')}>
+                  {copied === 'command' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                On claude.ai instead: Settings, Connectors, Add custom connector, with the URL{' '}
+                <code className="font-mono">{issued.url}</code> and that token as the credential.
+              </p>
+            </div>
+
+            {/* What it will actually answer. A connector issued to somebody
+                without the grants is empty, and from Claude's end empty looks
+                exactly like broken — so the gate that closed is named here,
+                where somebody can still do something about it. */}
+            <div className="space-y-1">
+              <Label>
+                It can answer {issued.allowed_count} of {issued.tools.length}
+              </Label>
+              <ul className="space-y-1">
+                {issued.tools.map((t) => (
+                  <li key={t.name} className="flex flex-wrap items-baseline gap-2 text-xs">
+                    <Badge variant={t.allowed ? 'default' : 'secondary'}>
+                      {t.allowed ? 'yes' : 'no'}
+                    </Badge>
+                    <span className="font-medium">{t.title}</span>
+                    {t.reason && <span className="text-muted-foreground">— {t.reason}</span>}
+                  </li>
+                ))}
+              </ul>
+              {issued.allowed_count === 0 && (
+                <p className="pt-1 text-xs text-amber-800">
+                  This connector will answer nothing until those are granted. It is not broken —
+                  it carries your access, and you do not have those yet.
+                </p>
+              )}
+            </div>
+
+            <Button variant="outline" size="sm" onClick={() => setIssued(null)}>
+              I have copied it
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{seesEveryone ? 'All connectors' : 'Your connectors'}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
+          ) : connections.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              None yet. Issue one above.
+            </p>
+          ) : (
+            <ul className="divide-y">
+              {connections.map((c) => (
+                <li key={c.id} className="flex flex-wrap items-center gap-3 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate font-medium">{c.name}</span>
+                      {!c.is_active && <Badge variant="secondary">revoked</Badge>}
+                      {c.owner && !c.is_mine && (
+                        <Badge variant="outline" className="whitespace-nowrap">{c.owner}</Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {c.last_used_at ? `Last used ${c.last_used_at}` : 'Never used'}
+                    </p>
+                  </div>
+                  {c.is_active && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-red-600 hover:text-red-700"
+                      onClick={() => revoke(c)}
+                    >
+                      <Trash2 className="mr-1 h-4 w-4" /> Revoke
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

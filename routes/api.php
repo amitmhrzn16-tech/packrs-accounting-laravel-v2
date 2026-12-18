@@ -30,6 +30,7 @@ use App\Http\Controllers\Api\DailyCashController;
 use App\Http\Controllers\Api\DailyCashPenaltyController;
 use App\Http\Controllers\Api\DailyCollectionController;
 use App\Http\Controllers\Api\DashboardSnapshotController;
+use App\Http\Controllers\Api\McpConnectionController;
 use App\Http\Controllers\Api\McpController;
 use App\Http\Controllers\Api\DeletedEntriesController;
 use App\Http\Controllers\Api\DmsCodReportController;
@@ -344,6 +345,48 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
         // cap (CompanyFeature::ROLE_ACTIONS) on every write, so a viewer can
         // never POST/PUT/DELETE even on routes that don't declare feature:X,Y.
         Route::prefix('companies/{companyId}')->middleware(['company.access', 'role.cap'])->group(function () {
+
+            /*
+             | Claude connectors, issued from the browser.
+             |
+             | Not feature-gated. A connector carries the access of the person
+             | it names and not one permission more, so requiring an extra
+             | grant to be handed your own access in another shape would gate
+             | nothing — see McpConnectionController.
+             */
+            /*
+             | The role cap is lifted on both writes, not re-declared.
+             |
+             | It is applied by the group above, so adding `role.cap:view` here
+             | only ran it twice: the group's copy still infers `add` from the
+             | verb, and a viewer holds `view` alone.
+             |
+             | The cap exists to stop a lesser role writing the COMPANY's data.
+             | Neither of these does: issuing a connector mints a credential
+             | that carries the caller's own access and not one permission
+             | more, and revoking one ends a credential that was already
+             | theirs. Letting the verb speak refused an accountant the right to
+             | revoke their own token — which is backwards, because ending your
+             | own credential is a thing nobody should have to ask an admin for,
+             | least of all in a hurry.
+             |
+             | `company.access` still applies, and the controller takes the user
+             | from the session, so what is reachable here is only ever the
+             | caller's own.
+             |
+             | A POST, not a DELETE: nothing is deleted. `is_active` goes false
+             | and the row stays, so a revoked connector is still on the list
+             | and still says when it was last used.
+             */
+            Route::get('/mcp-connections', [McpConnectionController::class, 'index'])
+                ->middleware('throttle:api-read');
+            Route::post('/mcp-connections', [McpConnectionController::class, 'store'])
+                ->withoutMiddleware('role.cap')
+                ->middleware('throttle:api-write');
+            Route::post('/mcp-connections/{id}/revoke', [McpConnectionController::class, 'revoke'])
+                ->withoutMiddleware('role.cap')
+                ->middleware('throttle:api-write');
+
 
             // === Accounting / General Ledger ===
             Route::middleware('throttle:api-read')->group(function () {
