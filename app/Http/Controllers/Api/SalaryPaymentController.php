@@ -588,6 +588,8 @@ class SalaryPaymentController extends Controller
             'unpaid_days' => $unpaidDays,
             'attendance_payable' => $payable,
             'suggested_deduction' => $suggestedDeduction,
+            'overtime_pending_minutes' => (int) $records->where('overtime_status', 'pending')->sum('overtime_minutes'),
+            'overtime_approved_minutes' => (int) $records->sum('overtime_approved_minutes'),
             'counts' => [
                 'present' => $records->where('status', 'present')->count(),
                 'absent' => $records->where('status', 'absent')->count(),

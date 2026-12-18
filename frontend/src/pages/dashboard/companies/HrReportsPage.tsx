@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Bike, Download, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
+import { formatMinutes } from '@/lib/minutes';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
 import { Card } from '@/components/ui/card';
@@ -22,6 +23,9 @@ interface AttendanceRow {
   per_day_rate: number;
   paid_days: number;
   unpaid_days: number;
+  late_days?: number;
+  overtime_approved_minutes?: number;
+  overtime_pending_minutes?: number;
   attendance_payable: number;
   counts: { present: number; absent: number; half_day: number; leave: number; holiday: number; weekend: number };
 }
@@ -80,6 +84,15 @@ interface RiderPerf {
   data: RiderPerfRow[];
   rate: number;
   totals: { delivered: number; earnings: number; expenses: number; salary: number; net: number };
+}
+
+/** Late days and overtime, said only when there are some. */
+function extras(r: { late_days?: number; overtime_approved_minutes?: number; overtime_pending_minutes?: number }) {
+  return [
+    r.late_days ? ` · late ${r.late_days}×` : '',
+    r.overtime_approved_minutes ? ` · overtime ${formatMinutes(r.overtime_approved_minutes)}` : '',
+    r.overtime_pending_minutes ? ` · ${formatMinutes(r.overtime_pending_minutes)} overtime pending` : '',
+  ].join('');
 }
 
 export default function HrReportsPage() {
@@ -216,7 +229,7 @@ export default function HrReportsPage() {
   }, [attendance, filteredRows]);
 
   function exportCSV() {
-    const header = ['Name', 'Position', 'Present', 'HalfDay', 'Leave', 'Absent', 'Holiday', 'Days', 'Rate%', 'Payable'];
+    const header = ['Name', 'Position', 'Present', 'HalfDay', 'Leave', 'Absent', 'Holiday', 'Days', 'Rate%', 'Payable', 'LateDays', 'OvertimeApprovedMinutes', 'OvertimePendingMinutes'];
     const lines = filteredRows.map((r) =>
       [
         r.staff_name,
@@ -229,6 +242,9 @@ export default function HrReportsPage() {
         r.total,
         r.rate,
         r.attendance_payable,
+        r.late_days ?? 0,
+        r.overtime_approved_minutes ?? 0,
+        r.overtime_pending_minutes ?? 0,
       ]
         .map((v) => `"${String(v).replace(/"/g, '""')}"`)
         .join(','),
@@ -519,6 +535,7 @@ export default function HrReportsPage() {
                                 </p>
                                 <p className="text-xs text-gray-500">
                                   {formatCurrency(r.base_salary)} · {r.paid_days} paid days
+                                  {extras(r)}
                                 </p>
                               </div>
                             </div>
@@ -596,6 +613,7 @@ export default function HrReportsPage() {
                             </p>
                             <p className="text-xs text-gray-500">
                               {formatCurrency(r.base_salary)} · {r.paid_days} paid days
+                                  {extras(r)}
                             </p>
                           </div>
                         </div>

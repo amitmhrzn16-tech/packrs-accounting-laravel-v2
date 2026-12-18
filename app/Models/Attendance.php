@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsChangesToEntryLog;
+use App\Services\Hr\AttendanceFigures;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 
@@ -11,6 +12,17 @@ class Attendance extends Model
     use HasUuids, LogsChangesToEntryLog;
 
     public string $entryLogModule = 'attendance';
+
+    /** Set by FingerprintAttendance while it writes a row it owns. */
+    public bool $writtenByDevice = false;
+
+    protected static function booted(): void
+    {
+        // Every way a day can be recorded — the device, the app, the sheet, a
+        // change request — passes through here, so late and overtime cannot
+        // depend on which one was used.
+        static::saving(fn (self $att) => AttendanceFigures::refresh($att));
+    }
 
     protected $fillable = [
         'company_id', 'staff_id', 'date',
@@ -26,6 +38,10 @@ class Attendance extends Model
     protected $casts = [
         'date' => 'date',
         'hours' => 'decimal:2',
+        'late_minutes' => 'integer',
+        'overtime_minutes' => 'integer',
+        'overtime_approved_minutes' => 'integer',
+        'overtime_reviewed_at' => 'datetime',
         'paid_factor' => 'decimal:2',
         'checked_in_at' => 'datetime',
         'checked_out_at' => 'datetime',

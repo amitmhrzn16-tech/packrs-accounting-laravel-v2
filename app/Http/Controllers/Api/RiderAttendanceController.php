@@ -210,7 +210,7 @@ class RiderAttendanceController extends Controller
             ? $rules->minutesLate($staff, Carbon::parse($att->checked_in_at))
             : 0;
         if ($lateBy > 0) {
-            $this->markHalfDay($att, sprintf(
+            $this->recordBrokenHours($att, $rules, sprintf(
                 'Checked in %d minute%s late (due %s, %d-minute grace).',
                 $lateBy,
                 $lateBy === 1 ? '' : 's',
@@ -262,7 +262,7 @@ class RiderAttendanceController extends Controller
         // only once: a day that is already half is not halved again.
         $earlyBy = $rules->appliesTo($staff) ? $rules->minutesEarly($staff, $now) : 0;
         if ($earlyBy > 0) {
-            $this->markHalfDay($att, sprintf(
+            $this->recordBrokenHours($att, $rules, sprintf(
                 'Checked out %d minute%s early (due %s, %d-minute grace).',
                 $earlyBy,
                 $earlyBy === 1 ? '' : 's',
@@ -277,18 +277,20 @@ class RiderAttendanceController extends Controller
     }
 
     /**
-     * Halve the day, and say why on the record.
+     * Halve the day, unless the company only records lateness, and say why.
      *
      * Once, however many rules were broken: somebody who arrived late and left
      * early has lost half a day, not the whole of it. The reason is appended
      * rather than replacing what is there, so both halves of that story survive
      * for whoever reviews it.
      */
-    private function markHalfDay(Attendance $att, string $reason): void
+    private function recordBrokenHours(Attendance $att, OfficeAttendanceRules $rules, string $reason): void
     {
-        $att->status = 'half_day';
-        $att->paid_factor = AttendanceController::paidFactorFor('half_day');
-        $att->half_day_period = $att->half_day_period ?: 'first_half';
+        if ($rules->lateHalvesTheDay()) {
+            $att->status = 'half_day';
+            $att->paid_factor = AttendanceController::paidFactorFor('half_day');
+            $att->half_day_period = $att->half_day_period ?: 'first_half';
+        }
 
         $existing = trim((string) $att->notes);
         if (! str_contains($existing, $reason)) {

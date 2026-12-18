@@ -75,6 +75,12 @@ interface CompanySettings {
   office_lng?: number | string | null;
   office_radius_m?: number | null;
   attendance_grace_minutes?: number | null;
+  late_action?: string;
+  overtime_mode?: string;
+  overtime_daily_hours?: number | string;
+  overtime_min_minutes?: number;
+  overtime_round_minutes?: number;
+  overtime_max_minutes?: number | null;
   default_check_in_time?: string | null;
   default_check_out_time?: string | null;
   weekly_off_days?: number[] | null;
@@ -244,6 +250,12 @@ export default function SettingsPage() {
     office_lng: '',
     office_radius_m: '200',
     attendance_grace_minutes: '20',
+    late_action: 'half_day',
+    overtime_mode: 'off',
+    overtime_daily_hours: '8',
+    overtime_min_minutes: '30',
+    overtime_round_minutes: '15',
+    overtime_max_minutes: '240',
     default_check_in_time: '',
     default_check_out_time: '',
     weekly_off_days: [6] as number[],
@@ -301,6 +313,12 @@ export default function SettingsPage() {
         office_lng: data.office_lng == null ? '' : String(data.office_lng),
         office_radius_m: String(data.office_radius_m ?? 200),
         attendance_grace_minutes: String(data.attendance_grace_minutes ?? 20),
+        late_action: data.late_action ?? 'half_day',
+        overtime_mode: data.overtime_mode ?? 'off',
+        overtime_daily_hours: String(Number(data.overtime_daily_hours ?? 8)),
+        overtime_min_minutes: String(data.overtime_min_minutes ?? 30),
+        overtime_round_minutes: String(data.overtime_round_minutes ?? 15),
+        overtime_max_minutes: data.overtime_max_minutes == null ? '' : String(data.overtime_max_minutes),
         default_check_in_time: (data.default_check_in_time ?? '').slice(0, 5),
         default_check_out_time: (data.default_check_out_time ?? '').slice(0, 5),
         weekly_off_days: Array.isArray(data.weekly_off_days) ? data.weekly_off_days : [6],
@@ -370,6 +388,12 @@ export default function SettingsPage() {
         office_lng: form.office_lng === '' ? null : parseFloat(form.office_lng),
         office_radius_m: parseInt(form.office_radius_m, 10) || 200,
         attendance_grace_minutes: parseInt(form.attendance_grace_minutes, 10) || 0,
+        late_action: form.late_action,
+        overtime_mode: form.overtime_mode,
+        overtime_daily_hours: parseFloat(form.overtime_daily_hours) || 8,
+        overtime_min_minutes: parseInt(form.overtime_min_minutes, 10) || 0,
+        overtime_round_minutes: parseInt(form.overtime_round_minutes, 10),
+        overtime_max_minutes: form.overtime_max_minutes === '' ? null : parseInt(form.overtime_max_minutes, 10),
         default_check_in_time: form.default_check_in_time || null,
         default_check_out_time: form.default_check_out_time || null,
         weekly_off_days: form.weekly_off_days,
@@ -812,7 +836,7 @@ export default function SettingsPage() {
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label>Grace (minutes)</Label>
+                    <Label>Late grace (minutes)</Label>
                     <Input
                       type="number"
                       min="0"
@@ -825,10 +849,111 @@ export default function SettingsPage() {
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Checking in more than the grace after the start, or out more than the grace before
-                  the finish, marks that day a <strong>half day</strong> — which halves what the day
-                  pays. Doing both still costs half a day, not the whole one. Individual staff can
-                  override these hours on their own record.
+                  Somebody who checks in more than the grace after the start is late. Individual
+                  staff can override these hours on their own record.
+                </p>
+
+                <div className="space-y-2">
+                  <Label>When somebody is late</Label>
+                  <Select
+                    value={form.late_action}
+                    onValueChange={(v) => setForm({ ...form, late_action: v })}
+                  >
+                    <SelectTrigger className="max-w-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="half_day">Mark a half day (half pay)</SelectItem>
+                      <SelectItem value="report_only">Only record it (full pay)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    The same applies to checking out in the app more than the grace before the
+                    finish. Doing both still costs half a day, not the whole one.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Overtime</Label>
+                  <Select
+                    value={form.overtime_mode}
+                    onValueChange={(v) => setForm({ ...form, overtime_mode: v })}
+                  >
+                    <SelectTrigger className="max-w-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="off">Off</SelectItem>
+                      <SelectItem value="after_shift">Time after the finish</SelectItem>
+                      <SelectItem value="daily_hours">Time beyond daily hours</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {form.overtime_mode === 'after_shift' && !form.default_check_out_time && (
+                    <p className="text-xs text-amber-700">
+                      Set a default finish above, or no overtime is counted for staff without their
+                      own hours.
+                    </p>
+                  )}
+                </div>
+
+                {form.overtime_mode !== 'off' && (
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    {form.overtime_mode === 'daily_hours' && (
+                      <div className="space-y-2">
+                        <Label>Daily hours</Label>
+                        <Input
+                          type="number"
+                          min="1"
+                          max="24"
+                          step="0.5"
+                          value={form.overtime_daily_hours}
+                          onChange={(e) => setForm({ ...form, overtime_daily_hours: e.target.value })}
+                        />
+                      </div>
+                    )}
+                    <div className="space-y-2">
+                      <Label>Minimum (minutes)</Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        max="480"
+                        value={form.overtime_min_minutes}
+                        onChange={(e) => setForm({ ...form, overtime_min_minutes: e.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Round down to</Label>
+                      <Select
+                        value={form.overtime_round_minutes}
+                        onValueChange={(v) => setForm({ ...form, overtime_round_minutes: v })}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="0">No rounding</SelectItem>
+                          <SelectItem value="15">15 minutes</SelectItem>
+                          <SelectItem value="30">30 minutes</SelectItem>
+                          <SelectItem value="60">1 hour</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Daily limit (minutes)</Label>
+                      <Input
+                        type="number"
+                        min="15"
+                        max="1440"
+                        placeholder="No limit"
+                        value={form.overtime_max_minutes}
+                        onChange={(e) => setForm({ ...form, overtime_max_minutes: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  Overtime waits on the Attendance page until an approver accepts it, and is never
+                  added to a salary by itself. New rules apply to days recorded from now on.
                 </p>
 
                 <div className="space-y-2">

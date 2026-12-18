@@ -12,14 +12,21 @@ use Illuminate\Support\Carbon;
  * Turns fingerprint punches into attendance.
  *
  * The first punch of the day is the check-in and the last is the check-out.
- * The device only ever writes rows it owns (source = 'biometric'): a day HR
- * marked by hand, or one the staff member checked into from the app, is left
+ * The device only ever writes rows it owns (source = 'biometric'), or an absence
+ * the nightly sweep assumed before the punches arrived: a day HR marked or
+ * corrected by hand, or one the staff member checked into from the app, is left
  * exactly as it is. Lateness follows the same office rules as the app
  * check-in, so the same arrival costs the same whichever way it was recorded.
  */
 class FingerprintAttendance
 {
     public const SOURCE = 'biometric';
+
+    /**
+     * An absence nobody saw, only assumed for want of a check-in. The collector
+     * may have been switched off that day, so punches that turn up later win.
+     */
+    public const ASSUMED_ABSENT = 'auto_absent';
 
     /** Rebuild one staff member's attendance for one local date from punches. */
     public static function rebuild(string $staffId, string $date): void
@@ -30,7 +37,7 @@ class FingerprintAttendance
         }
 
         $att = Attendance::where('staff_id', $staffId)->whereDateOn('date', $date)->first();
-        if ($att && $att->source !== self::SOURCE) {
+        if ($att && ! in_array($att->source, [self::SOURCE, self::ASSUMED_ABSENT], true)) {
             return;
         }
 
@@ -41,7 +48,9 @@ class FingerprintAttendance
 
         if ($times->isEmpty()) {
             // A punch was moved to someone else; take back what it made.
-            $att?->delete();
+            if ($att?->source === self::SOURCE) {
+                $att->delete();
+            }
 
             return;
         }
@@ -57,8 +66,9 @@ class FingerprintAttendance
         if (! $att) {
             $att = new Attendance(['staff_id' => $staffId, 'date' => $date]);
             $att->company_id = $staff->company_id;
-            $att->source = self::SOURCE;
         }
+        $att->source = self::SOURCE;
+        $att->writtenByDevice = true;
 
         $att->status = 'present';
         $att->half_day_period = null;
@@ -72,9 +82,11 @@ class FingerprintAttendance
 
         $lateBy = $rules->appliesTo($staff) ? $rules->minutesLate($staff, $first) : 0;
         if ($lateBy > 0) {
-            $att->status = 'half_day';
-            $att->half_day_period = 'first_half';
-            $att->paid_factor = AttendanceController::paidFactorFor('half_day');
+            if ($rules->lateHalvesTheDay()) {
+                $att->status = 'half_day';
+                $att->half_day_period = 'first_half';
+                $att->paid_factor = AttendanceController::paidFactorFor('half_day');
+            }
             $att->notes .= sprintf(
                 ' Punched in %d minute%s late (due %s, %d-minute grace).',
                 $lateBy,

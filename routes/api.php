@@ -611,6 +611,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::post('/attendance/bulk', [AttendanceController::class, 'bulkUpsert'])->middleware('feature:attendance,add');
                     Route::put('/attendance/{id}', [AttendanceController::class, 'update'])->middleware('feature:attendance,edit');
                     Route::delete('/attendance/{id}', [AttendanceController::class, 'destroy'])->middleware('feature:attendance,delete');
+                    Route::post('/attendance/{id}/overtime', [AttendanceController::class, 'reviewOvertime'])->middleware('feature:attendance,approve');
                 });
 
                 // === Fingerprint punches (devices, user links, punch footage) ===
