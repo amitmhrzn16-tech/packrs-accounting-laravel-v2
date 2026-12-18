@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class Company extends Model
@@ -241,6 +242,41 @@ class Company extends Model
     {
         return $this->isVendorPortal()
             || in_array($this->profile, ['retail', 'clothing'], true);
+    }
+
+    /**
+     * The company's own clock.
+     *
+     * `config('app.timezone')` is UTC and a company defaults to
+     * Asia/Kathmandu, so for the first five and three quarter hours of each
+     * Nepali day the server's date is still yesterday's. Anything that turns
+     * "now" into a calendar day and compares it with a stored date — a
+     * leaving date, an attendance date, an invoice's due date — gets the wrong
+     * answer for that whole window, and the right one for the rest of the day,
+     * which is why it goes unnoticed.
+     *
+     * So the question "what day is it here?" has one answer, and it lives on
+     * the company that defines it. OfficeAttendanceRules asks this rather than
+     * keeping its own copy.
+     */
+    public function timezoneName(): string
+    {
+        return $this->timezone ?: config('app.timezone', 'UTC');
+    }
+
+    /** Now, on that clock. */
+    public function now(): Carbon
+    {
+        return Carbon::now($this->timezoneName());
+    }
+
+    /**
+     * Today on that clock, at midnight — the same shape as Carbon::today(),
+     * so it drops into a date comparison where that used to be.
+     */
+    public function today(): Carbon
+    {
+        return $this->now()->startOfDay();
     }
 
     public function hasModule(string $key): bool

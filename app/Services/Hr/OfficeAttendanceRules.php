@@ -66,7 +66,8 @@ class OfficeAttendanceRules
      */
     public function timezone(): string
     {
-        return $this->company->timezone ?: config('app.timezone', 'UTC');
+        // The company owns this; see Company::timezoneName().
+        return $this->company->timezoneName();
     }
 
     /** Now, on that clock. */

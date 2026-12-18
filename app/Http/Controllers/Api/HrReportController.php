@@ -40,8 +40,12 @@ class HrReportController extends Controller
             'rate' => 'nullable|numeric|min:0',
         ]);
 
-        $start = $validated['start_date'] ?? Carbon::today()->startOfMonth()->toDateString();
-        $end = $validated['end_date'] ?? Carbon::today()->endOfMonth()->toDateString();
+        // Defaulted on the company's clock: at a month boundary the server's
+        // date is still last month here for the first hours of the day, and
+        // the report would quietly cover the wrong one.
+        $hereToday = app('currentCompany')->today();
+        $start = $validated['start_date'] ?? $hereToday->copy()->startOfMonth()->toDateString();
+        $end = $validated['end_date'] ?? $hereToday->copy()->endOfMonth()->toDateString();
         // Explicit ?rate wins; otherwise fall back to the company's saved default.
         $companyRate = optional(Company::find($companyId))->rider_parcel_rate;
         $rate = (float) ($validated['rate'] ?? $companyRate ?? 100);
@@ -139,8 +143,18 @@ class HrReportController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $today = Carbon::today()->toDateString();
-        $month = Carbon::today()->format('Y-m');
+        /*
+         | "Today" on this dashboard is the company's today.
+         |
+         | `date` on an attendance row is a local calendar day, and
+         | config('app.timezone') is UTC while a company defaults to
+         | Asia/Kathmandu — so for the first five and three quarter hours of
+         | each Nepali day this showed yesterday's present/absent counts under
+         | today's heading. Couriers start before six.
+         */
+        $hereToday = app('currentCompany')->today();
+        $today = $hereToday->toDateString();
+        $month = $hereToday->format('Y-m');
 
         // Deactivated staff are excluded everywhere on the HR dashboard, so
         // scope the base query to active members. Headcount therefore reflects
