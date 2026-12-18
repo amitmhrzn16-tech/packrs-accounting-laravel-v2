@@ -376,6 +376,11 @@ class AttendanceController extends Controller
         $rows = $query->get();
         $byStaff = $rows->groupBy('staff_id');
 
+        // The company's day, not the server's. A leaving date is a local
+        // calendar day, so asking UTC what today is marks somebody departed
+        // early for the first few hours of every Nepali morning.
+        $todayHere = app('currentCompany')->today()->toDateString();
+
         /*
          * Everybody still here, plus anybody who has left but worked in this
          * period.
@@ -430,7 +435,7 @@ class AttendanceController extends Controller
                 // counts: the switch is off, or their last working day has
                 // passed — and the second is now the usual one, because it is
                 // the one that does not also stop a final salary payment.
-                'has_left' => ! $staff->is_active || $staff->hadLeftBy(now()->toDateString()),
+                'has_left' => ! $staff->is_active || $staff->hadLeftBy($todayHere),
                 'left_on' => $staff->left_on?->toDateString(),
                 'base_salary' => (float) $staff->salary,
                 'working_days' => $pay['working_days'],

@@ -136,9 +136,26 @@ class DashboardSnapshotController extends Controller
     //  Top-level
     // ─────────────────────────────────────────────────────────────────
 
+    /**
+     * Today on the company's clock, not the server's.
+     *
+     * `due_date` and an attendance `date` are local calendar days, and
+     * config('app.timezone') is UTC while a company defaults to
+     * Asia/Kathmandu. Asking Carbon::today() made an invoice overdue five and
+     * three quarter hours early, and showed yesterday's attendance under
+     * today's heading, for the first hours of every Nepali day.
+     *
+     * One accessor rather than the five scattered calls it replaces, so none
+     * of them can drift back.
+     */
+    protected function today(): Carbon
+    {
+        return app('currentCompany')->today();
+    }
+
     protected function deriveHealth(): string
     {
-        $today = Carbon::today();
+        $today = $this->today();
         $overdueOld = Invoice::query()
             ->whereIn('status', ['sent', 'partial', 'overdue'])
             ->where('balance', '>', 0)
@@ -218,14 +235,14 @@ class DashboardSnapshotController extends Controller
         return Invoice::query()
             ->whereIn('status', ['sent', 'partial', 'overdue'])
             ->where('balance', '>', 0)
-            ->where('due_date', '<=', Carbon::today())
+            ->where('due_date', '<=', $this->today())
             ->orderBy('due_date')
             ->limit(15)
             ->get()
             ->map(fn (Invoice $i) => [
                 'id' => 'inv-'.$i->id,
                 'title' => "Follow up on overdue invoice {$i->invoice_no}",
-                'priority' => $i->due_date->lt(Carbon::today()->subDays(7)) ? 'urgent' : 'high',
+                'priority' => $i->due_date->lt($this->today()->subDays(7)) ? 'urgent' : 'high',
                 'owner' => null,
                 'due_at' => $i->due_date?->toIso8601String(),
                 'source_url' => url("/invoices/{$i->id}"),
@@ -365,13 +382,13 @@ class DashboardSnapshotController extends Controller
         $outstanding = Invoice::query()
             ->whereIn('status', ['sent', 'partial'])
             ->where('balance', '>', 0)
-            ->where('due_date', '>=', Carbon::today())
+            ->where('due_date', '>=', $this->today())
             ->selectRaw('COUNT(*) c, SUM(balance) s')->first();
 
         $overdue = Invoice::query()
             ->whereIn('status', ['sent', 'partial', 'overdue'])
             ->where('balance', '>', 0)
-            ->where('due_date', '<', Carbon::today())
+            ->where('due_date', '<', $this->today())
             ->selectRaw('COUNT(*) c, SUM(balance) s')->first();
 
         return [
@@ -461,7 +478,7 @@ class DashboardSnapshotController extends Controller
                 'net' => (int) $r->net,
             ])->all();
 
-        $todayDate = Carbon::today();
+        $todayDate = $this->today();
         $att = Attendance::query()
             ->whereDateOn('date', $todayDate)
             ->select('status', DB::raw('COUNT(*) as c'))
