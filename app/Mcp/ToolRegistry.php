@@ -547,9 +547,9 @@ class ToolRegistry
             ->whereDateUpTo('expense_vouchers.date', $to->toDateString())
             ->leftJoin('transactions', 'transactions.id', '=', 'expense_vouchers.transaction_id')
             ->groupBy('expense_vouchers.status', 'expense_vouchers.verification_status', 'transactions.status')
-            ->selectRaw('expense_vouchers.status as status')
-            ->selectRaw('expense_vouchers.verification_status as verification_status')
-            ->selectRaw('transactions.status as transaction_status')
+            ->selectRaw('expense_vouchers.status as voucher_status')
+            ->selectRaw('expense_vouchers.verification_status as check_status')
+            ->selectRaw('transactions.status as txn_status')
             ->selectRaw('COUNT(*) as n')
             ->selectRaw('COALESCE(SUM(expense_vouchers.amount), 0) as amount')
             ->toBase()
@@ -566,24 +566,24 @@ class ToolRegistry
             'all' => $bucket(fn () => true),
             'stages' => [
                 // Raised, nobody has checked it yet.
-                'pending_awaiting_verification' => $bucket(fn ($r) => $r->status === 'pending'
-                    && ($r->verification_status ?? 'pending') === 'pending'),
+                'pending_awaiting_verification' => $bucket(fn ($r) => $r->voucher_status === 'pending'
+                    && ($r->check_status ?? 'pending') === 'pending'),
                 // Checked and found right, waiting on a second person to approve.
-                'pending_verified_awaiting_approval' => $bucket(fn ($r) => $r->status === 'pending'
-                    && $r->verification_status === 'verified'),
+                'pending_verified_awaiting_approval' => $bucket(fn ($r) => $r->voucher_status === 'pending'
+                    && $r->check_status === 'verified'),
                 // Checked and found wrong; cannot be approved until it is fixed.
-                'pending_verification_failed' => $bucket(fn ($r) => $r->status === 'pending'
-                    && $r->verification_status === 'failed'),
-                'approved' => $bucket(fn ($r) => $r->status === 'approved'),
-                'rejected' => $bucket(fn ($r) => $r->status === 'rejected'),
+                'pending_verification_failed' => $bucket(fn ($r) => $r->voucher_status === 'pending'
+                    && $r->check_status === 'failed'),
+                'approved' => $bucket(fn ($r) => $r->voucher_status === 'approved'),
+                'rejected' => $bucket(fn ($r) => $r->voucher_status === 'rejected'),
             ],
             'by_verification_status' => collect(['pending', 'verified', 'failed'])
-                ->mapWithKeys(fn ($s) => [$s => $bucket(fn ($r) => ($r->verification_status ?? 'pending') === $s)])
+                ->mapWithKeys(fn ($s) => [$s => $bucket(fn ($r) => ($r->check_status ?? 'pending') === $s)])
                 ->all(),
             // What an approved voucher turned into: its expense transaction.
             'approved_by_transaction_status' => collect(['pending', 'approved', 'rejected'])
-                ->mapWithKeys(fn ($s) => [$s => $bucket(fn ($r) => $r->status === 'approved'
-                    && $r->transaction_status === $s)])
+                ->mapWithKeys(fn ($s) => [$s => $bucket(fn ($r) => $r->voucher_status === 'approved'
+                    && $r->txn_status === $s)])
                 ->all(),
         ];
     }
