@@ -4,6 +4,7 @@ import { CheckCircle2, XCircle, CalendarDays, Save, Users, Lock, MailQuestion } 
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { isOnAttendanceSheet } from '@/lib/staffTenure';
+import { formatMinutes } from '@/lib/minutes';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -41,6 +42,10 @@ interface AttendanceRow {
   hours?: number | null;
   notes?: string | null;
   paid_factor?: number;
+  late_minutes?: number;
+  overtime_minutes?: number;
+  overtime_status?: 'pending' | 'approved' | 'rejected' | null;
+  overtime_approved_minutes?: number | null;
   distance_km?: number | string | null;
   last_lat?: number | string | null;
   last_lng?: number | string | null;
@@ -87,6 +92,9 @@ export default function AttendancePage() {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [rowsByStaff, setRowsByStaff] = useState<Record<string, AttendanceRow>>({});
   const [savedStaffIds, setSavedStaffIds] = useState<Set<string>>(new Set());
+  // Rows somebody changed on this page. Only these are saved: sending the rest
+  // would write back times that were read before the latest punch arrived.
+  const [touched, setTouched] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<RequestDraft | null>(null);
@@ -150,6 +158,7 @@ export default function AttendancePage() {
         }
         setRowsByStaff(map);
         setSavedStaffIds(saved);
+        setTouched(new Set());
       } catch {
         if (!cancelled) toast.error('Failed to load attendance');
       }
@@ -177,6 +186,7 @@ export default function AttendancePage() {
   }, [staff, rowsByStaff]);
 
   function setRow(staffId: string, patch: Partial<AttendanceRow>) {
+    setTouched((prev) => new Set(prev).add(staffId));
     setRowsByStaff((prev) => {
       const existing = prev[staffId] ?? { staff_id: staffId, status: 'present' as Status };
       return { ...prev, [staffId]: { ...existing, ...patch } };
@@ -185,6 +195,7 @@ export default function AttendancePage() {
 
   function markAll(status: Status) {
     if (!canEdit) return;
+    setTouched(new Set(staff.filter((s) => !isLockedFor(s.id)).map((s) => s.id)));
     setRowsByStaff((prev) => {
       const next: Record<string, AttendanceRow> = { ...prev };
       for (const s of staff) {
@@ -203,7 +214,7 @@ export default function AttendancePage() {
   async function save() {
     if (!companyId || !canEdit) return;
     const entries = staff
-      .filter((s) => !isLockedFor(s.id))
+      .filter((s) => touched.has(s.id) && !isLockedFor(s.id))
       .map((s) => rowsByStaff[s.id])
       .filter(Boolean)
       .map((r) => ({
@@ -217,7 +228,7 @@ export default function AttendancePage() {
       }));
 
     if (entries.length === 0) {
-      toast.error('Nothing to save — locked rows need a change request.');
+      toast.error('Nothing has been changed. Locked rows need a change request.');
       return;
     }
 
@@ -225,6 +236,7 @@ export default function AttendancePage() {
     try {
       const res = await api.post(`/companies/${companyId}/attendance/bulk`, { date, entries });
       toast.success(`Saved attendance for ${entries.length} staff`);
+      setTouched(new Set());
       // Re-mark these rows as saved/locked for non-approvers.
       const saved = res.data?.data ?? [];
       setSavedStaffIds((prev) => {
@@ -241,6 +253,26 @@ export default function AttendancePage() {
       toast.error(e?.response?.data?.message || 'Failed to save attendance');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function reviewOvertime(row: AttendanceRow, action: 'approve' | 'reject', minutes?: number) {
+    try {
+      const res = await api.post(`/companies/${companyId}/attendance/${row.id}/overtime`, { action, minutes });
+      // Only the overtime: the rest of the row may hold edits not saved yet.
+      const { overtime_status, overtime_minutes, overtime_approved_minutes } = res.data;
+      setRowsByStaff((prev) => ({
+        ...prev,
+        [row.staff_id]: {
+          ...prev[row.staff_id],
+          overtime_status,
+          overtime_minutes,
+          overtime_approved_minutes,
+        },
+      }));
+      toast.success(action === 'approve' ? 'Overtime approved' : 'Overtime rejected');
+    } catch (e: any) {
+      toast.error(e?.response?.data?.message || 'Failed to save the overtime decision');
     }
   }
 
@@ -365,6 +397,8 @@ export default function AttendancePage() {
                 <th className="px-3 py-2">In</th>
                 <th className="px-3 py-2">Out</th>
                 <th className="px-3 py-2">Hours</th>
+                <th className="px-3 py-2">Late</th>
+                <th className="px-3 py-2">Overtime</th>
                 <th className="px-3 py-2 text-right">Km</th>
                 <th className="px-3 py-2">Notes</th>
                 <th className="px-3 py-2 text-right">Actions</th>
@@ -373,13 +407,13 @@ export default function AttendancePage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={10} className="p-6 text-center text-gray-500">
+                  <td colSpan={12} className="p-6 text-center text-gray-500">
                     Loading...
                   </td>
                 </tr>
               ) : staff.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="p-6 text-center text-gray-500">
+                  <td colSpan={12} className="p-6 text-center text-gray-500">
                     No active staff.
                   </td>
                 </tr>
@@ -480,6 +514,12 @@ export default function AttendancePage() {
                           disabled={inputsDisabled}
                           className="h-8 w-20"
                         />
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-xs tabular-nums">
+                        <LateText minutes={row?.late_minutes} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <OvertimeCell key={`${date}-${row?.overtime_minutes}-${row?.overtime_status}`} row={row} canApprove={canApprove} onReview={reviewOvertime} />
                       </td>
                       <td className="px-3 py-2 text-right text-xs tabular-nums">
                         {row?.distance_km != null && Number(row.distance_km) > 0 ? (
@@ -653,6 +693,17 @@ export default function AttendancePage() {
                     </div>
                   </div>
 
+                  <div className="mt-3 grid grid-cols-2 gap-3">
+                    <div>
+                      <Label className="text-xs text-muted-foreground">Late</Label>
+                      <p className="text-sm"><LateText minutes={row?.late_minutes} /></p>
+                    </div>
+                    <div>
+                      <Label className="text-xs text-muted-foreground">Overtime</Label>
+                      <OvertimeCell key={`${date}-${row?.overtime_minutes}-${row?.overtime_status}`} row={row} canApprove={canApprove} onReview={reviewOvertime} />
+                    </div>
+                  </div>
+
                   <div className="mt-3">
                     <Label className="text-xs text-muted-foreground">Notes</Label>
                     <Input
@@ -794,6 +845,73 @@ export default function AttendancePage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function LateText({ minutes }: { minutes?: number }) {
+  return minutes ? (
+    <span className="font-medium text-amber-700">{formatMinutes(minutes)}</span>
+  ) : (
+    <span className="text-gray-300">—</span>
+  );
+}
+
+/** A day's overtime, and the decision on it. Fewer minutes may be approved. */
+function OvertimeCell({
+  row,
+  canApprove,
+  onReview,
+}: {
+  row?: AttendanceRow;
+  canApprove: boolean;
+  onReview: (row: AttendanceRow, action: 'approve' | 'reject', minutes?: number) => Promise<void>;
+}) {
+  const worked = row?.overtime_minutes ?? 0;
+  const [minutes, setMinutes] = useState(String(worked));
+  const [busy, setBusy] = useState(false);
+
+  if (!row?.id || !worked) return <span className="text-gray-300">—</span>;
+
+  const review = async (action: 'approve' | 'reject') => {
+    setBusy(true);
+    await onReview(row, action, action === 'approve' ? Number(minutes) : undefined);
+    setBusy(false);
+  };
+  const valid = Number.isInteger(Number(minutes)) && Number(minutes) >= 1 && Number(minutes) <= worked;
+
+  if (row.overtime_status === 'pending') {
+    return (
+      <div className="space-y-1">
+        <div className="whitespace-nowrap text-xs font-medium">{formatMinutes(worked)} pending</div>
+        {canApprove && (
+          <div className="flex items-center gap-1">
+            <Input
+              type="number"
+              min="1"
+              max={worked}
+              value={minutes}
+              onChange={(e) => setMinutes(e.target.value)}
+              className="h-7 w-16 text-xs"
+              aria-label="Overtime minutes to approve"
+            />
+            <Button size="sm" className="h-7 px-2 text-xs" disabled={busy || !valid} onClick={() => review('approve')}>
+              Approve
+            </Button>
+            <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy} onClick={() => review('reject')}>
+              Reject
+            </Button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return row.overtime_status === 'approved' ? (
+    <span className="whitespace-nowrap text-xs font-medium text-emerald-700">
+      {formatMinutes(row.overtime_approved_minutes ?? 0)} approved
+    </span>
+  ) : (
+    <span className="whitespace-nowrap text-xs text-gray-500">{formatMinutes(worked)} rejected</span>
   );
 }
 

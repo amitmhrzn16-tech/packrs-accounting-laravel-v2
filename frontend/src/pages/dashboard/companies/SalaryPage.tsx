@@ -17,6 +17,7 @@ import AttachmentsInput, { uploadPendingAttachments } from '@/components/Attachm
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { formatMinutes } from '@/lib/minutes';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { StatCard } from '@/components/dashboard/StatCard';
@@ -361,6 +362,8 @@ export default function SalaryPage() {
     unpaid_days: number;
     per_day_rate: number;
     suggested_deduction: number;
+    overtime_approved_minutes?: number;
+    overtime_pending_minutes?: number;
     counts: { present: number; absent: number; half_day: number; leave: number; holiday: number; weekend: number };
   } | null>(null);
 
@@ -1556,6 +1559,14 @@ export default function SalaryPage() {
                       P {attendanceInfo.counts.present} · ½ {attendanceInfo.counts.half_day} · L{' '}
                       {attendanceInfo.counts.leave} · A {attendanceInfo.counts.absent} · H {attendanceInfo.counts.holiday}
                     </div>
+                    {((attendanceInfo.overtime_approved_minutes ?? 0) > 0 ||
+                      (attendanceInfo.overtime_pending_minutes ?? 0) > 0) && (
+                      <div className="text-xs font-medium">
+                        Overtime approved {formatMinutes(attendanceInfo.overtime_approved_minutes ?? 0)}
+                        {(attendanceInfo.overtime_pending_minutes ?? 0) > 0 &&
+                          ` · ${formatMinutes(attendanceInfo.overtime_pending_minutes ?? 0)} still to review`}
+                      </div>
+                    )}
                   </div>
                   <div className="text-right">
                     <div className="text-xs uppercase text-muted-foreground">Suggested deduction</div>

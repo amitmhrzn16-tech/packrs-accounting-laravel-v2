@@ -89,6 +89,14 @@ class UpdateCompanySettingsRequest extends FormRequest
             'office_lng' => ['sometimes', 'nullable', 'numeric', 'between:-180,180'],
             'office_radius_m' => ['sometimes', 'nullable', 'integer', 'between:20,20000'],
             'attendance_grace_minutes' => ['sometimes', 'nullable', 'integer', 'between:0,240'],
+            // What being late (or leaving early) does: halve the day, or only
+            // be written down.
+            'late_action' => ['sometimes', Rule::in(['half_day', 'report_only'])],
+            'overtime_mode' => ['sometimes', Rule::in(['off', 'after_shift', 'daily_hours'])],
+            'overtime_daily_hours' => ['sometimes', 'numeric', 'between:1,24'],
+            'overtime_min_minutes' => ['sometimes', 'integer', 'between:0,480'],
+            'overtime_round_minutes' => ['sometimes', Rule::in([0, 15, 30, 60])],
+            'overtime_max_minutes' => ['sometimes', 'nullable', 'integer', 'between:15,1440'],
             'default_check_in_time' => ['sometimes', 'nullable', 'date_format:H:i'],
             'default_check_out_time' => ['sometimes', 'nullable', 'date_format:H:i'],
             'weekly_off_days' => ['sometimes', 'nullable', 'array', 'max:7'],

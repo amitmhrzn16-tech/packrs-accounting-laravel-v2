@@ -59,6 +59,12 @@ class Company extends Model
         'office_lng',
         'office_radius_m',
         'attendance_grace_minutes',
+        'late_action',
+        'overtime_mode',
+        'overtime_daily_hours',
+        'overtime_min_minutes',
+        'overtime_round_minutes',
+        'overtime_max_minutes',
         'default_check_in_time',
         'default_check_out_time',
         'weekly_off_days',
@@ -80,6 +86,10 @@ class Company extends Model
         'office_lng' => 'decimal:7',
         'office_radius_m' => 'integer',
         'attendance_grace_minutes' => 'integer',
+        'overtime_daily_hours' => 'decimal:2',
+        'overtime_min_minutes' => 'integer',
+        'overtime_round_minutes' => 'integer',
+        'overtime_max_minutes' => 'integer',
         'weekly_off_days' => 'array',
     ];
 

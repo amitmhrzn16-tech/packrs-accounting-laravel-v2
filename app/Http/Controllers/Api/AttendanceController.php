@@ -199,23 +199,24 @@ class AttendanceController extends Controller
         DB::transaction(function () use ($data, $companyId, $user, &$saved) {
             foreach ($data['entries'] as $entry) {
                 $paidFactor = self::paidFactorFor($entry['status'] ?? 'present');
-                $row = Attendance::updateOrCreate(
-                    [
+                $row = Attendance::where('company_id', $companyId)
+                    ->where('staff_id', $entry['staff_id'])
+                    ->whereDateOn('date', $data['date'])
+                    ->first() ?? new Attendance([
                         'company_id' => $companyId,
                         'staff_id' => $entry['staff_id'],
                         'date' => $data['date'],
-                    ],
-                    [
-                        'status' => $entry['status'],
-                        'half_day_period' => $entry['status'] === 'half_day' ? ($entry['half_day_period'] ?? 'first_half') : null,
-                        'check_in' => $entry['check_in'] ?? null,
-                        'check_out' => $entry['check_out'] ?? null,
-                        'hours' => $entry['hours'] ?? null,
-                        'paid_factor' => $paidFactor,
-                        'notes' => $entry['notes'] ?? null,
-                        'marked_by' => $user->id,
-                    ]
-                );
+                    ]);
+                $row->fill([
+                    'status' => $entry['status'],
+                    'half_day_period' => $entry['status'] === 'half_day' ? ($entry['half_day_period'] ?? 'first_half') : null,
+                    'check_in' => $entry['check_in'] ?? null,
+                    'check_out' => $entry['check_out'] ?? null,
+                    'hours' => $entry['hours'] ?? null,
+                    'paid_factor' => $paidFactor,
+                    'notes' => $entry['notes'] ?? null,
+                    'marked_by' => $user->id,
+                ])->save();
                 $saved[] = $row;
             }
         });
@@ -279,6 +280,38 @@ class AttendanceController extends Controller
             }
         }
         $row->update($data);
+
+        return response()->json($row->fresh(['staff:id,name']));
+    }
+
+    /**
+     * Approver — decide one day's overtime. Approving fewer minutes than were
+     * worked is allowed; approving more is not.
+     */
+    public function reviewOvertime(Request $request, string $companyId, string $id): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user || ! $user->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $row = Attendance::where('company_id', $companyId)->findOrFail($id);
+        if ($row->overtime_minutes <= 0) {
+            return response()->json(['message' => 'There is no overtime on this day.'], 422);
+        }
+
+        $data = $request->validate([
+            'action' => ['required', 'in:approve,reject'],
+            'minutes' => ['nullable', 'integer', 'min:1', 'max:'.$row->overtime_minutes],
+        ]);
+
+        $approved = $data['action'] === 'approve';
+        $row->forceFill([
+            'overtime_status' => $approved ? 'approved' : 'rejected',
+            'overtime_approved_minutes' => $approved ? ($data['minutes'] ?? $row->overtime_minutes) : 0,
+            'overtime_reviewed_by' => $user->id,
+            'overtime_reviewed_at' => now(),
+        ])->save();
 
         return response()->json($row->fresh(['staff:id,name']));
     }
@@ -406,6 +439,10 @@ class AttendanceController extends Controller
                 'unpaid_days' => $unpaidDays,
                 'attendance_payable' => $expectedPaid,
                 'counts' => $counts,
+                'late_days' => $records->where('late_minutes', '>', 0)->count(),
+                'late_minutes' => (int) $records->sum('late_minutes'),
+                'overtime_pending_minutes' => (int) $records->where('overtime_status', 'pending')->sum('overtime_minutes'),
+                'overtime_approved_minutes' => (int) $records->sum('overtime_approved_minutes'),
             ];
         }
 

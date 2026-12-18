@@ -154,6 +154,64 @@ class OfficeAttendanceRules
             : 0;
     }
 
+    /** Does lateness halve the day, or is it only written down? */
+    public function lateHalvesTheDay(): bool
+    {
+        return ($this->company->late_action ?? 'half_day') === 'half_day';
+    }
+
+    /**
+     * Overtime earned by a day, in minutes, before anybody has approved it.
+     *
+     * Two ways of counting, chosen by the company: time past the finish of the
+     * shift, or time worked beyond a number of hours. Arriving early earns
+     * nothing under the first. Whatever is left after the minimum is rounded
+     * down and then capped, in that order, so the cap is never exceeded.
+     *
+     * Only people who keep office hours have overtime: a rider's day has no
+     * finish to run past.
+     */
+    public function overtimeMinutes(Staff $staff, CarbonInterface $in, CarbonInterface $out): int
+    {
+        $mode = $this->company->overtime_mode ?? 'off';
+        if ($mode === 'off' || ! $this->appliesTo($staff)) {
+            return 0;
+        }
+
+        // Read off the clock to the minute, so 18:29:50 is 18:29.
+        $in = $this->local($in)->startOfMinute();
+        $out = $this->local($out)->startOfMinute();
+        if ($out->lessThanOrEqualTo($in)) {
+            return 0;
+        }
+
+        if ($mode === 'daily_hours') {
+            $extra = (int) $in->diffInMinutes($out)
+                - (int) round((float) ($this->company->overtime_daily_hours ?? 8) * 60);
+        } else {
+            $due = $this->dueAt($staff, 'out', $in);
+            if (! $due) {
+                return 0;
+            }
+            // Somebody who only came in after the finish has worked since they
+            // arrived, not since the finish.
+            $extra = (int) ($in->greaterThan($due) ? $in : $due)->diffInMinutes($out, false);
+        }
+
+        if ($extra <= 0 || $extra < (int) ($this->company->overtime_min_minutes ?? 30)) {
+            return 0;
+        }
+
+        $step = (int) ($this->company->overtime_round_minutes ?? 15);
+        if ($step > 0) {
+            $extra = intdiv($extra, $step) * $step;
+        }
+
+        $cap = $this->company->overtime_max_minutes;
+
+        return $cap === null ? $extra : min($extra, (int) $cap);
+    }
+
     /** Metres between a fix and the office pin, or null with no pin set. */
     public function metresFromOffice(float $lat, float $lng): ?float
     {

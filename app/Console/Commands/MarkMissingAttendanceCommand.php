@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Attendance;
 use App\Models\Company;
 use App\Models\Staff;
+use App\Services\Hr\FingerprintAttendance;
 use App\Services\Hr\OfficeAttendanceRules;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -90,6 +91,7 @@ class MarkMissingAttendanceCommand extends Command
                     'status' => 'absent',
                     'paid_factor' => 0,
                     'notes' => 'Marked absent automatically: no check-in recorded.',
+                    'source' => FingerprintAttendance::ASSUMED_ABSENT,
                 ]);
             }
         }
