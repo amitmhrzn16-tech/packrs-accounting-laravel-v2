@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { History, Filter, X } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
+import { actorLabel } from '@/lib/entryLogActor';
 import { formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -26,6 +27,9 @@ interface EntryLog {
   field_changes?: Record<string, unknown> | string | null;
   performed_by?: string;
   performed_by_name?: string;
+  performed_by_type?: string | null;
+  via?: string | null;
+  via_name?: string | null;
   notes?: string;
   created_at: string;
   performed_by_user?: { id: string; name: string; email?: string } | null;
@@ -240,7 +244,13 @@ export default function AuditLogPage() {
                 const changes = parseChanges(l.field_changes);
                 const style = ACTION_STYLES[l.action] ?? 'bg-gray-100 text-gray-700 border-gray-200';
                 const isExpanded = expandedId === l.id;
-                const userName = l.performed_by_user?.name ?? l.performed_by_name ?? 'system';
+                // The connector, where there was one: an action taken through
+                // one is the person's, and should still be findable as having
+                // come through it.
+                const userName = actorLabel(
+                  { ...l, performed_by_name: l.performed_by_user?.name ?? l.performed_by_name },
+                  'system',
+                );
                 return (
                   <div key={l.id} className="rounded-lg border">
                     <button

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
+import { actorLabel } from '@/lib/entryLogActor';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Pagination } from '@/components/dashboard/Pagination';
@@ -61,6 +62,8 @@ interface LogRow {
   action: string;
   performed_by_name?: string | null;
   performed_by_type?: string | null;
+  via?: string | null;
+  via_name?: string | null;
   notes?: string | null;
   created_at: string;
 }
@@ -915,8 +918,7 @@ export default function ExpenseVouchersPage() {
                 <li key={row.id} className="border-l-2 pl-3">
                   <div className="text-sm font-medium">{LOG_LABELS[row.action] ?? row.action}</div>
                   <div className="text-xs text-muted-foreground">
-                    {row.performed_by_name || 'System'}
-                    {row.performed_by_type === 'staff' && ' (staff)'} · {logStamp(row.created_at)}
+                    {actorLabel(row)} · {logStamp(row.created_at)}
                   </div>
                   {row.notes && <p className="mt-0.5 text-xs italic">{row.notes}</p>}
                 </li>
