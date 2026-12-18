@@ -8,6 +8,7 @@ use App\Models\Company;
 use App\Models\LeaveRequest;
 use App\Models\SalaryPayment;
 use App\Models\Staff;
+use App\Services\Hr\AttendancePay;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -276,11 +277,13 @@ class HrReportController extends Controller
             $end = (clone $start)->endOfMonth();
         }
 
-        $rangeDays = $start->diffInDays($end) + 1;
+        $rangeDays = (int) $start->diffInDays($end->copy()->startOfDay()) + 1;
 
         $staff = Staff::where('company_id', $companyId)->where('is_active', true)
-            ->orderBy('name')->get(['id', 'name', 'salary']);
+            ->orderBy('name')->get(['id', 'name', 'salary', 'join_date', 'left_on',
+                'requires_office_checkin', 'weekly_off_days']);
 
+        $company = Company::findOrFail($companyId);
         $attendance = Attendance::where('company_id', $companyId)
             ->whereBetween('date', [$start->toDateString(), $end->toDateString()])
             ->get()
@@ -312,17 +315,15 @@ class HrReportController extends Controller
         ];
         foreach ($staff as $s) {
             $records = $attendance->get($s->id, collect());
-            $paidFactor = (float) $records->sum('paid_factor');
-            $workingDays = $rangeDays;
-            $perDay = $workingDays > 0 ? round(((float) $s->salary) / $workingDays, 2) : 0;
-            $payable = round($paidFactor * $perDay, 2);
+            $pay = AttendancePay::for($company, $s, $records, $start, $end);
+            $payable = $pay['payable'];
 
             $sal = $salaries->get($s->id);
             $rows[] = [
                 'staff_id' => $s->id,
                 'staff_name' => $s->name,
                 'base_salary' => (float) $s->salary,
-                'paid_factor' => $paidFactor,
+                'paid_factor' => $pay['paid_days'],
                 'attendance_payable' => $payable,
                 'salary_net' => $sal ? (float) $sal->net_amount : null,
                 'salary_status' => $sal?->status,

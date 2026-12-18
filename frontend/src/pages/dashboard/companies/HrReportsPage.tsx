@@ -24,6 +24,7 @@ interface AttendanceRow {
   paid_days: number;
   unpaid_days: number;
   late_days?: number;
+  absence_fine?: number;
   overtime_approved_minutes?: number;
   overtime_pending_minutes?: number;
   attendance_payable: number;
@@ -87,9 +88,10 @@ interface RiderPerf {
 }
 
 /** Late days and overtime, said only when there are some. */
-function extras(r: { late_days?: number; overtime_approved_minutes?: number; overtime_pending_minutes?: number }) {
+function extras(r: { late_days?: number; absence_fine?: number; overtime_approved_minutes?: number; overtime_pending_minutes?: number }) {
   return [
     r.late_days ? ` · late ${r.late_days}×` : '',
+    r.absence_fine ? ` · absence fine ${formatCurrency(r.absence_fine)}` : '',
     r.overtime_approved_minutes ? ` · overtime ${formatMinutes(r.overtime_approved_minutes)}` : '',
     r.overtime_pending_minutes ? ` · ${formatMinutes(r.overtime_pending_minutes)} overtime pending` : '',
   ].join('');
@@ -229,7 +231,7 @@ export default function HrReportsPage() {
   }, [attendance, filteredRows]);
 
   function exportCSV() {
-    const header = ['Name', 'Position', 'Present', 'HalfDay', 'Leave', 'Absent', 'Holiday', 'Days', 'Rate%', 'Payable', 'LateDays', 'OvertimeApprovedMinutes', 'OvertimePendingMinutes'];
+    const header = ['Name', 'Position', 'Present', 'HalfDay', 'Leave', 'Absent', 'Holiday', 'Days', 'Rate%', 'Payable', 'LateDays', 'OvertimeApprovedMinutes', 'OvertimePendingMinutes', 'AbsenceFine'];
     const lines = filteredRows.map((r) =>
       [
         r.staff_name,
@@ -245,6 +247,7 @@ export default function HrReportsPage() {
         r.late_days ?? 0,
         r.overtime_approved_minutes ?? 0,
         r.overtime_pending_minutes ?? 0,
+        r.absence_fine ?? 0,
       ]
         .map((v) => `"${String(v).replace(/"/g, '""')}"`)
         .join(','),

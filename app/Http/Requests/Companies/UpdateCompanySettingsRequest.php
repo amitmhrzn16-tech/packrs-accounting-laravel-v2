@@ -92,6 +92,10 @@ class UpdateCompanySettingsRequest extends FormRequest
             // What being late (or leaving early) does: halve the day, or only
             // be written down.
             'late_action' => ['sometimes', Rule::in(['half_day', 'report_only'])],
+            // A fine per day absent without approved leave: money, or days' pay.
+            'absence_fine_mode' => ['sometimes', Rule::in(['off', 'amount', 'days'])],
+            'absence_fine_value' => ['sometimes', 'numeric', 'min:0', 'max:99999',
+                Rule::when($this->input('absence_fine_mode') === 'days', ['max:5'])],
             'overtime_mode' => ['sometimes', Rule::in(['off', 'after_shift', 'daily_hours'])],
             'overtime_all_on_off_days' => ['sometimes', 'boolean'],
             'overtime_daily_hours' => ['sometimes', 'numeric', 'between:1,24'],
