@@ -261,6 +261,8 @@ class Company extends Model
      */
     public function timezoneName(): string
     {
+        // `?:` rather than `??`: the column is NOT NULL with a default, so the
+        // value to guard against is a blank one, not a missing one.
         return $this->timezone ?: config('app.timezone', 'UTC');
     }
 

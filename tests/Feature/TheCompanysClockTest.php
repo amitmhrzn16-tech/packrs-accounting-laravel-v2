@@ -107,10 +107,18 @@ class TheCompanysClockTest extends TestCase
         $this->assertSame('Asia/Kathmandu', $this->company->timezoneName());
     }
 
-    /** A company with no timezone of its own falls back to the app's. */
+    /**
+     * A company with no timezone of its own falls back to the app's.
+     *
+     * Blank, not null: `companies.timezone` is NOT NULL with a default of
+     * Asia/Kathmandu, so null is a state the schema will not hold — the first
+     * version of this test asserted it and CI rightly refused. Blank is the
+     * falsy value the column can actually carry, and the one the fallback is
+     * there for.
+     */
     public function test_a_company_without_a_timezone_uses_the_apps(): void
     {
-        $this->company->update(['timezone' => null]);
+        $this->company->update(['timezone' => '']);
 
         $this->assertSame(
             config('app.timezone'),
