@@ -359,9 +359,12 @@ export default function SalaryPage() {
   const [perPage, setPerPage] = useState(20);
   const [attendanceInfo, setAttendanceInfo] = useState<{
     paid_days: number;
+    days_off?: number;
     unpaid_days: number;
     per_day_rate: number;
     suggested_deduction: number;
+    absent_days?: number;
+    absence_fine?: number;
     overtime_approved_minutes?: number;
     overtime_pending_minutes?: number;
     counts: { present: number; absent: number; half_day: number; leave: number; holiday: number; weekend: number };
@@ -386,18 +389,33 @@ export default function SalaryPage() {
     };
   }, [companyId, form.staff_id, form.month]);
 
+  const attendanceTotal = (attendanceInfo?.suggested_deduction ?? 0) + (attendanceInfo?.absence_fine ?? 0);
+
   function applyAttendanceDeduction() {
-    if (!attendanceInfo || attendanceInfo.suggested_deduction <= 0) return;
-    const label = `Attendance — ${attendanceInfo.unpaid_days} unpaid day(s)`;
-    const amount = String(attendanceInfo.suggested_deduction);
+    if (!attendanceInfo || attendanceTotal <= 0) return;
+    // Two lines, so the fine can be changed or removed without touching the pay
+    // for the days themselves.
+    const lines = [
+      {
+        prefix: 'Attendance —',
+        label: `Attendance — ${attendanceInfo.unpaid_days} unpaid day(s)`,
+        value: attendanceInfo.suggested_deduction,
+      },
+      {
+        prefix: 'Absence fine —',
+        label: `Absence fine — ${attendanceInfo.absent_days ?? 0} day(s) without approved leave`,
+        value: attendanceInfo.absence_fine ?? 0,
+      },
+    ];
     setDeductionsState((prev) => {
-      const idx = prev.findIndex((l) => l.label.startsWith('Attendance —'));
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = { label, amount };
-        return next;
+      let next = [...prev];
+      for (const { prefix, label, value } of lines) {
+        const idx = next.findIndex((l) => l.label.startsWith(prefix));
+        if (value <= 0) next = next.filter((l) => !l.label.startsWith(prefix));
+        else if (idx >= 0) next[idx] = { label, amount: String(value) };
+        else next.push({ label, amount: String(value) });
       }
-      return [...prev, { label, amount }];
+      return next;
     });
     toast.success('Attendance deduction applied');
   }
@@ -1552,7 +1570,7 @@ export default function SalaryPage() {
                   <div className="text-sm">
                     <div className="font-medium">Attendance summary — {form.month}</div>
                     <div className="text-xs text-muted-foreground">
-                      Paid {attendanceInfo.paid_days} · Unpaid {attendanceInfo.unpaid_days} · Per-day{' '}
+                      Paid {attendanceInfo.paid_days} · Days off {attendanceInfo.days_off ?? 0} · Unpaid {attendanceInfo.unpaid_days} · Per-day{' '}
                       {formatCurrency(attendanceInfo.per_day_rate)}
                     </div>
                     <div className="text-xs text-muted-foreground">
@@ -1570,13 +1588,20 @@ export default function SalaryPage() {
                   </div>
                   <div className="text-right">
                     <div className="text-xs uppercase text-muted-foreground">Suggested deduction</div>
-                    <div className="text-lg font-semibold">{formatCurrency(attendanceInfo.suggested_deduction)}</div>
+                    <div className="text-lg font-semibold">{formatCurrency(attendanceTotal)}</div>
+                    {(attendanceInfo.absence_fine ?? 0) > 0 && (
+                      <div className="text-xs text-muted-foreground">
+                        Unpaid days {formatCurrency(attendanceInfo.suggested_deduction)} + fine{' '}
+                        {formatCurrency(attendanceInfo.absence_fine ?? 0)} for {attendanceInfo.absent_days} day(s)
+                        without approved leave
+                      </div>
+                    )}
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
                       onClick={applyAttendanceDeduction}
-                      disabled={attendanceInfo.suggested_deduction <= 0}
+                      disabled={attendanceTotal <= 0}
                       className="mt-1"
                     >
                       Apply to deductions

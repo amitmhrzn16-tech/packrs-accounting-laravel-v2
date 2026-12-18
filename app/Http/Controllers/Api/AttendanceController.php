@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Attendance;
+use App\Models\Company;
 use App\Models\LeaveRequest;
 use App\Models\Staff;
+use App\Services\Hr\AttendancePay;
 use Carbon\CarbonPeriod;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -363,7 +365,7 @@ class AttendanceController extends Controller
 
         // Inclusive day count for the selected window — used as the working-day
         // denominator so per-day rate scales with the range the user picked.
-        $rangeDays = $start->diffInDays($end) + 1;
+        $rangeDays = (int) $start->diffInDays($end->copy()->startOfDay()) + 1;
 
         $query = Attendance::where('company_id', $companyId)
             ->whereBetween('date', [$start->toDateString(), $end->toDateString()]);
@@ -402,9 +404,11 @@ class AttendanceController extends Controller
                     ->workingOn($start->toDateString())
             )->orWhereIn('id', $workedHere))
             ->orderBy('name')
-            ->get(['id', 'name', 'position', 'salary', 'is_active', 'left_on'])
+            ->get(['id', 'name', 'position', 'salary', 'is_active', 'join_date', 'left_on',
+                'requires_office_checkin', 'weekly_off_days'])
             ->keyBy('id');
 
+        $company = Company::findOrFail($companyId);
         $result = [];
         foreach ($staffMap as $staff) {
             $records = $byStaff->get($staff->id, collect());
@@ -416,11 +420,7 @@ class AttendanceController extends Controller
                 'holiday' => $records->where('status', 'holiday')->count(),
                 'weekend' => $records->where('status', 'weekend')->count(),
             ];
-            $paidDays = (float) $records->sum('paid_factor');
-            $workingDays = $rangeDays;
-            $perDayRate = $workingDays > 0 ? round(((float) $staff->salary) / $workingDays, 2) : 0;
-            $expectedPaid = round($paidDays * $perDayRate, 2);
-            $unpaidDays = round(max(0, $workingDays - $paidDays - $counts['weekend'] - $counts['holiday']), 2);
+            $pay = AttendancePay::for($company, $staff, $records, $start, $end);
             $result[] = [
                 'staff_id' => $staff->id,
                 'staff_name' => $staff->name,
@@ -433,11 +433,13 @@ class AttendanceController extends Controller
                 'has_left' => ! $staff->is_active || $staff->hadLeftBy(now()->toDateString()),
                 'left_on' => $staff->left_on?->toDateString(),
                 'base_salary' => (float) $staff->salary,
-                'working_days' => $workingDays,
-                'per_day_rate' => $perDayRate,
-                'paid_days' => $paidDays,
-                'unpaid_days' => $unpaidDays,
-                'attendance_payable' => $expectedPaid,
+                'working_days' => $pay['working_days'],
+                'per_day_rate' => $pay['per_day_rate'],
+                'paid_days' => $pay['paid_days'],
+                'days_off' => $pay['days_off'],
+                'unpaid_days' => $pay['unpaid_days'],
+                'attendance_payable' => $pay['payable'],
+                'absence_fine' => $pay['fine'],
                 'counts' => $counts,
                 'late_days' => $records->where('late_minutes', '>', 0)->count(),
                 'late_minutes' => (int) $records->sum('late_minutes'),
@@ -500,21 +502,22 @@ class AttendanceController extends Controller
             $status = $isHalf ? 'half_day' : 'leave';
             $paidFactor = $isHalf ? 0.5 : self::paidFactorFor('leave');
 
-            Attendance::updateOrCreate(
-                [
+            $row = Attendance::where('company_id', $leave->company_id)
+                ->where('staff_id', $leave->staff_id)
+                ->whereDateOn('date', $day->toDateString())
+                ->first() ?? new Attendance([
                     'company_id' => $leave->company_id,
                     'staff_id' => $leave->staff_id,
                     'date' => $day->toDateString(),
-                ],
-                [
-                    'status' => $status,
-                    'half_day_period' => $isHalf ? $leave->half_day_period : null,
-                    'paid_factor' => $paidFactor,
-                    'leave_request_id' => $leave->id,
-                    'notes' => 'Auto-synced from leave request',
-                    'marked_by' => $leave->reviewed_by,
-                ]
-            );
+                ]);
+            $row->fill([
+                'status' => $status,
+                'half_day_period' => $isHalf ? $leave->half_day_period : null,
+                'paid_factor' => $paidFactor,
+                'leave_request_id' => $leave->id,
+                'notes' => 'Auto-synced from leave request',
+                'marked_by' => $leave->reviewed_by,
+            ])->save();
         }
     }
 

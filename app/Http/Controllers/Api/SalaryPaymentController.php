@@ -8,6 +8,7 @@ use App\Models\AdvanceRecovery;
 use App\Models\Attendance;
 use App\Models\SalaryPayment;
 use App\Models\Staff;
+use App\Services\Hr\AttendancePay;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -565,29 +566,23 @@ class SalaryPaymentController extends Controller
             ->whereBetween('date', [$start->toDateString(), $end->toDateString()])
             ->get();
 
-        $workingDays = $start->daysInMonth;
-        $baseSalary = (float) $staff->salary;
-        $perDayRate = $workingDays > 0 ? round($baseSalary / $workingDays, 2) : 0;
-        $paidFactor = (float) $records->sum('paid_factor');
-        $payable = round($paidFactor * $perDayRate, 2);
-        $unpaidDays = max(0.0, $workingDays
-            - $paidFactor
-            - $records->where('status', 'weekend')->count()
-            - $records->where('status', 'holiday')->count());
-        $suggestedDeduction = round($unpaidDays * $perDayRate, 2);
+        $pay = AttendancePay::for($staff->company, $staff, $records, $start, $end);
 
         return response()->json([
             'month' => $validated['month'],
             'staff_id' => $staff->id,
             'staff_name' => $staff->name,
-            'working_days' => $workingDays,
-            'base_salary' => $baseSalary,
-            'per_day_rate' => $perDayRate,
-            'paid_factor' => $paidFactor,
-            'paid_days' => $paidFactor,
-            'unpaid_days' => $unpaidDays,
-            'attendance_payable' => $payable,
-            'suggested_deduction' => $suggestedDeduction,
+            'working_days' => $pay['working_days'],
+            'base_salary' => (float) $staff->salary,
+            'per_day_rate' => $pay['per_day_rate'],
+            'paid_factor' => $pay['paid_days'],
+            'paid_days' => $pay['paid_days'],
+            'days_off' => $pay['days_off'],
+            'unpaid_days' => $pay['unpaid_days'],
+            'attendance_payable' => $pay['payable'],
+            'suggested_deduction' => $pay['deduction'],
+            'absent_days' => $pay['absent_days'],
+            'absence_fine' => $pay['fine'],
             'overtime_pending_minutes' => (int) $records->where('overtime_status', 'pending')->sum('overtime_minutes'),
             'overtime_approved_minutes' => (int) $records->sum('overtime_approved_minutes'),
             'counts' => [

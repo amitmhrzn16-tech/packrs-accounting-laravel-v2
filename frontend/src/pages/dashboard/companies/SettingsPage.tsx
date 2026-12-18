@@ -77,6 +77,8 @@ interface CompanySettings {
   office_radius_m?: number | null;
   attendance_grace_minutes?: number | null;
   late_action?: string;
+  absence_fine_mode?: string;
+  absence_fine_value?: number | string;
   overtime_mode?: string;
   overtime_all_on_off_days?: boolean;
   overtime_daily_hours?: number | string;
@@ -243,6 +245,8 @@ export default function SettingsPage() {
     office_radius_m: '200',
     attendance_grace_minutes: '20',
     late_action: 'half_day',
+    absence_fine_mode: 'off',
+    absence_fine_value: '0',
     overtime_mode: 'off',
     overtime_all_on_off_days: false,
     overtime_daily_hours: '8',
@@ -307,6 +311,8 @@ export default function SettingsPage() {
         office_radius_m: String(data.office_radius_m ?? 200),
         attendance_grace_minutes: String(data.attendance_grace_minutes ?? 20),
         late_action: data.late_action ?? 'half_day',
+        absence_fine_mode: data.absence_fine_mode ?? 'off',
+        absence_fine_value: String(Number(data.absence_fine_value ?? 0)),
         overtime_mode: data.overtime_mode ?? 'off',
         overtime_all_on_off_days: Boolean(data.overtime_all_on_off_days),
         overtime_daily_hours: String(Number(data.overtime_daily_hours ?? 8)),
@@ -383,6 +389,8 @@ export default function SettingsPage() {
         office_radius_m: parseInt(form.office_radius_m, 10) || 200,
         attendance_grace_minutes: parseInt(form.attendance_grace_minutes, 10) || 0,
         late_action: form.late_action,
+        absence_fine_mode: form.absence_fine_mode,
+        absence_fine_value: parseFloat(form.absence_fine_value) || 0,
         overtime_mode: form.overtime_mode,
         overtime_all_on_off_days: form.overtime_all_on_off_days,
         overtime_daily_hours: parseFloat(form.overtime_daily_hours) || 8,
@@ -869,6 +877,45 @@ export default function SettingsPage() {
                 </div>
 
                 <div className="space-y-2">
+                  <Label>Fine for absence without approved leave</Label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select
+                      value={form.absence_fine_mode}
+                      onValueChange={(v) =>
+                        // The number means something else under each choice.
+                        setForm({ ...form, absence_fine_mode: v, absence_fine_value: v === 'days' ? '1' : '0' })
+                      }
+                    >
+                      <SelectTrigger className="w-64">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="off">No fine</SelectItem>
+                        <SelectItem value="amount">Fixed amount per day</SelectItem>
+                        <SelectItem value="days">Extra days&rsquo; pay per day</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {form.absence_fine_mode !== 'off' && (
+                      <Input
+                        type="number"
+                        min="0"
+                        max={form.absence_fine_mode === 'days' ? 5 : 99999}
+                        step={form.absence_fine_mode === 'days' ? 0.5 : 1}
+                        value={form.absence_fine_value}
+                        onChange={(e) => setForm({ ...form, absence_fine_value: e.target.value })}
+                        className="w-28"
+                        aria-label="Fine per day absent"
+                      />
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Added to the unpaid day itself, for each day marked Absent. Approving a leave
+                    request removes it. The salary screen suggests it as a separate line, and it is
+                    never taken by itself.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
                   <Label>Overtime</Label>
                   <Select
                     value={form.overtime_mode}
@@ -962,8 +1009,8 @@ export default function SettingsPage() {
                       </SelectContent>
                     </Select>
                     <p className="text-xs text-muted-foreground">
-                      The day is also marked present, which already counts as a paid day. Allow for
-                      that when paying overtime for it.
+                      Office staff are paid for a day off whether or not they work it, so overtime is
+                      the only extra pay for working one.
                     </p>
                   </div>
                 )}
