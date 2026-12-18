@@ -29,10 +29,15 @@ whatever it likes and a grant withdrawn five minutes ago has to bite now.
 
 ```bash
 php artisan mcp:connection issue \
-  --company=<company-uuid> \
   --user=someone@example.com \
   --name="Amit's laptop"
 ```
+
+`--company` is only needed when that person belongs to more than one, and it
+takes part of the name as happily as a UUID (`--company=packrs`). Where the
+name is ambiguous the command prints the choices rather than leaving you to go
+and look one up. It only ever matches companies that person belongs to — a
+connector for one they cannot open would answer nothing anyway.
 
 The token is printed once; only its SHA-256 hash is stored. The command also
 prints the two ways to add it.
