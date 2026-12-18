@@ -139,7 +139,13 @@ return what the screen returns and the arithmetic — `AttendancePay`'s paid
 days, the COD position's running balance — has one implementation. They also
 take the arguments those screens take: `daily_cash` asks for one date because
 its screen has no range, and offering one would look like it worked while
-answering about the wrong days.
+answering about the wrong days. Rows are capped at 100 because that is what
+every one of those controllers validates `per_page` as — a cap that is not
+the app's cap fails the request rather than trimming the answer.
+
+Dates are parsed strictly. `Carbon::parse` reads "last Tuesday" and "+1 week"
+quite happily, so a tool promising YYYY-MM-DD and parsing loosely would
+answer about a date nobody asked for instead of saying it could not.
 
 Every tool takes an explicit `from`/`to` date range. The lists run to tens of
 thousands of rows, a client caps results near 150,000 characters, and this app's

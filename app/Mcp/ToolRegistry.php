@@ -46,8 +46,16 @@ use Illuminate\Http\Request;
  */
 class ToolRegistry
 {
-    /** Rows a list tool will return before it says it stopped. */
-    public const ROW_CAP = 200;
+    /**
+     * Rows a list tool will return before it says it stopped.
+     *
+     * 100, because that is what the screens allow: every controller these
+     * tools reuse validates `per_page` as `between:1,100`. Asking for 200 did
+     * not return 200 — it failed the request outright, so four of these tools
+     * answered nothing but a validation error on every call. A cap that is
+     * not the app's cap is not a cap, it is a bug waiting for its first user.
+     */
+    public const ROW_CAP = 100;
 
     /**
      * The company-level module switch, asked by the middleware that owns the
@@ -156,24 +164,46 @@ class ToolRegistry
     /** @return array{0: CarbonImmutable, 1: CarbonImmutable} */
     private function range(array $args): array
     {
-        foreach (['from', 'to'] as $key) {
-            if (! isset($args[$key]) || ! is_string($args[$key])) {
-                throw new \InvalidArgumentException("\"{$key}\" is required, as YYYY-MM-DD.");
-            }
-        }
-
-        try {
-            $from = CarbonImmutable::parse($args['from'])->startOfDay();
-            $to = CarbonImmutable::parse($args['to'])->startOfDay();
-        } catch (\Throwable) {
-            throw new \InvalidArgumentException('Dates must be YYYY-MM-DD.');
-        }
+        $from = self::day($args['from'] ?? null, 'from');
+        $to = self::day($args['to'] ?? null, 'to');
 
         if ($to->lessThan($from)) {
             throw new \InvalidArgumentException('"to" is before "from".');
         }
 
         return [$from, $to];
+    }
+
+    /**
+     * One calendar day, and only if that is genuinely what was given.
+     *
+     * `CarbonImmutable::parse()` is not a validator. It reads "last Tuesday",
+     * "now" and "+1 week" quite happily, so a tool that said "must be
+     * YYYY-MM-DD" and parsed loosely was making a promise it did not keep —
+     * and would have answered about a date nobody asked for rather than
+     * saying it could not.
+     *
+     * The round-trip check is the part that matters: createFromFormat rolls
+     * 2026-13-45 forward into a real date instead of refusing it, so the only
+     * way to know the input was a date is to format it back and compare.
+     */
+    private static function day(mixed $value, string $field): CarbonImmutable
+    {
+        if (! is_string($value) || $value === '') {
+            throw new \InvalidArgumentException("\"{$field}\" is required, as YYYY-MM-DD.");
+        }
+
+        try {
+            $parsed = CarbonImmutable::createFromFormat('!Y-m-d', $value);
+        } catch (\Throwable) {
+            throw new \InvalidArgumentException("\"{$field}\" must be a date as YYYY-MM-DD.");
+        }
+
+        if (! $parsed || $parsed->format('Y-m-d') !== $value) {
+            throw new \InvalidArgumentException("\"{$field}\" must be a date as YYYY-MM-DD.");
+        }
+
+        return $parsed;
     }
 
     private function company(): Company
@@ -558,15 +588,9 @@ class ToolRegistry
                 action: 'view',
                 permission: null,
                 handler: function (array $args) {
-                    $date = $args['date'] ?? null;
-
-                    if ($date !== null) {
-                        try {
-                            $date = CarbonImmutable::parse($date)->toDateString();
-                        } catch (\Throwable) {
-                            throw new \InvalidArgumentException('"date" must be YYYY-MM-DD.');
-                        }
-                    }
+                    $date = isset($args['date'])
+                        ? self::day($args['date'], 'date')->toDateString()
+                        : null;
 
                     return $this->fromController(DailyCashController::class, 'index', [
                         'date' => $date,

@@ -879,6 +879,68 @@ class McpConnectorTest extends TestCase
         $this->assertNotEmpty($result['content'][0]['text']);
     }
 
+    /**
+     * A tool that reuses a screen has to pass what the screen accepts.
+     *
+     * This is the test that was missing. Every controller these tools reuse
+     * validates `per_page` as between 1 and 100, and the registry was asking
+     * for 200 — which does not return 200, it fails the request. Four of the
+     * seven new tools answered nothing but a validation error on every call,
+     * and nothing in the suite called one to find out.
+     */
+    public function test_a_reused_screen_actually_answers(): void
+    {
+        CompanyModule::updateOrCreate(
+            ['company_id' => $this->company->id, 'module_key' => 'daily_cash'],
+            ['enabled' => true],
+        );
+        $this->grant($this->owner, ['daily_cash']);
+
+        $result = $this->rpc('tools/call', [
+            'name' => 'daily_cash',
+            'arguments' => ['date' => '2026-06-15'],
+        ])->assertOk()->json('result');
+
+        $this->assertFalse($result['isError'], $result['content'][0]['text'] ?? '');
+    }
+
+    /** The row cap is the app's own page cap, or it is not a cap at all. */
+    public function test_the_row_cap_is_one_a_screen_would_accept(): void
+    {
+        $this->assertLessThanOrEqual(100, ToolRegistry::ROW_CAP);
+    }
+
+    /**
+     * "YYYY-MM-DD" has to mean it.
+     *
+     * Carbon::parse reads "last Tuesday", "now" and "+1 week" quite happily,
+     * so a tool that promised a format and parsed loosely would answer about a
+     * date nobody asked for rather than saying it could not.
+     */
+    public function test_a_date_that_is_not_a_date_is_refused(): void
+    {
+        foreach (['last Tuesday', 'now', '+1 week', '2026-13-45', '15/06/2026'] as $notADate) {
+            $result = $this->rpc('tools/call', [
+                'name' => 'pending_expense_vouchers',
+                'arguments' => ['from' => $notADate, 'to' => '2026-06-30'],
+            ])->assertOk()->json('result');
+
+            $this->assertTrue($result['isError'], "\"{$notADate}\" was accepted as a date");
+            $this->assertStringContainsString('YYYY-MM-DD', $result['content'][0]['text']);
+        }
+    }
+
+    /** And a real one still is one. */
+    public function test_a_real_date_is_still_accepted(): void
+    {
+        $result = $this->rpc('tools/call', [
+            'name' => 'pending_expense_vouchers',
+            'arguments' => ['from' => '2026-06-01', 'to' => '2026-06-30'],
+        ])->assertOk()->json('result');
+
+        $this->assertFalse($result['isError'], $result['content'][0]['text'] ?? '');
+    }
+
     /** Still read-only, now that there are fifteen of them. */
     public function test_the_whole_set_is_still_read_only(): void
     {
