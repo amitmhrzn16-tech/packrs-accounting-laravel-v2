@@ -149,6 +149,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // Reports are heavier than plain reads, but the master dashboard loads
         // one per company, so 10/min throttled multi-company users. 60/min per
         // user leaves ample headroom while still bounding abuse.
+        // The punch collector posts every 30 seconds plus up to 20 clips a
+        // round, from the office's one IP.
+        RateLimiter::for('biometric', fn (Request $request) =>
+            Limit::perMinute(600)->by($request->ip())
+        );
+
         RateLimiter::for('reports', fn (Request $request) =>
             Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip())
         );

@@ -53,6 +53,7 @@ import HrDashboardPage from '@/pages/dashboard/companies/HrDashboardPage';
 import AttendancePage from '@/pages/dashboard/companies/AttendancePage';
 import LiveLocationsPage from '@/pages/dashboard/companies/LiveLocationsPage';
 import AttendanceChangeRequestsPage from '@/pages/dashboard/companies/AttendanceChangeRequestsPage';
+import FingerprintPunchesPage from '@/pages/dashboard/companies/FingerprintPunchesPage';
 import HrReportsPage from '@/pages/dashboard/companies/HrReportsPage';
 import FixedAssetsPage from '@/pages/dashboard/companies/FixedAssetsPage';
 import InventoryPage from '@/pages/dashboard/companies/InventoryPage';
@@ -148,6 +149,7 @@ export default function App() {
           <Route path="companies/:companyId/attendance" element={<AttendancePage />} />
           <Route path="companies/:companyId/live-locations" element={<LiveLocationsPage />} />
           <Route path="companies/:companyId/attendance/change-requests" element={<AttendanceChangeRequestsPage />} />
+          <Route path="companies/:companyId/fingerprint-punches" element={<FingerprintPunchesPage />} />
           <Route path="companies/:companyId/hr-reports" element={<HrReportsPage />} />
           <Route path="companies/:companyId/assets" element={<FixedAssetsPage />} />
           <Route path="companies/:companyId/inventory" element={<InventoryPage />} />
