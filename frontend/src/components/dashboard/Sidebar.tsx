@@ -49,6 +49,7 @@ import {
   BookMarked,
   Scale,
   BookOpen,
+  Fingerprint,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -142,6 +143,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
             { to: `/dashboard/companies/${companyId}/attendance`, label: 'Attendance', icon: CalendarCheck, feature: 'attendance' },
             { to: `/dashboard/companies/${companyId}/live-locations`, label: 'Live Locations', icon: Navigation, feature: 'attendance' },
             { to: `/dashboard/companies/${companyId}/attendance/change-requests`, label: 'Attendance Changes', icon: ClipboardEdit, feature: 'attendance' },
+            { to: `/dashboard/companies/${companyId}/fingerprint-punches`, label: 'Fingerprint Punches', icon: Fingerprint, feature: 'attendance' },
             { to: `/dashboard/companies/${companyId}/leave-requests`, label: 'Leave Requests', icon: UserCheck, feature: 'attendance' },
             { to: `/dashboard/companies/${companyId}/hr-reports`, label: 'HR Reports', icon: ClipboardList, feature: 'attendance' },
             { to: `/dashboard/companies/${companyId}/staff-report`, label: 'Staff Report', icon: UserCheck, feature: 'staff' },

@@ -6,6 +6,8 @@ use App\Http\Controllers\Api\AttachmentLibraryController;
 use App\Http\Controllers\Api\AttendanceChangeRequestController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\BiometricCollectorController;
+use App\Http\Controllers\Api\BiometricController;
 use App\Http\Controllers\Api\BankAccountController;
 use App\Http\Controllers\Api\BankReconciliationController;
 use App\Http\Controllers\Api\BillController;
@@ -196,6 +198,16 @@ Route::middleware('throttle:api-write')
 Route::middleware('signed')
     ->get('/files/{attachment}', [UploadController::class, 'download'])
     ->name('attachments.download');
+
+// ===== FINGERPRINT PUNCH COLLECTOR =====
+// The office punch collector, authenticated by its own device token (added in
+// HR > Fingerprint Punches). No user session, so no CSRF and no 2FA.
+Route::prefix('biometric')
+    ->middleware([\App\Http\Middleware\BiometricDeviceToken::class, 'throttle:biometric'])
+    ->group(function () {
+        Route::post('/sync', [BiometricCollectorController::class, 'sync']);
+        Route::post('/punches/{id}/media', [BiometricCollectorController::class, 'media']);
+    });
 
 // ===== RIDER (Staff guard) ROUTES =====
 // auth.staff.token lets native riders authenticate with a Bearer token; web
@@ -599,6 +611,20 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::post('/attendance/bulk', [AttendanceController::class, 'bulkUpsert'])->middleware('feature:attendance,add');
                     Route::put('/attendance/{id}', [AttendanceController::class, 'update'])->middleware('feature:attendance,edit');
                     Route::delete('/attendance/{id}', [AttendanceController::class, 'destroy'])->middleware('feature:attendance,delete');
+                });
+
+                // === Fingerprint punches (devices, user links, punch footage) ===
+                Route::middleware('throttle:api-read')->group(function () {
+                    Route::get('/biometric/devices', [BiometricController::class, 'devices'])->middleware('feature:attendance,view');
+                    Route::get('/biometric/users', [BiometricController::class, 'users'])->middleware('feature:attendance,view');
+                    Route::get('/biometric/punches', [BiometricController::class, 'punches'])->middleware('feature:attendance,view');
+                    Route::get('/biometric/punches/{id}/photo', [BiometricController::class, 'photo'])->middleware('feature:attendance,view');
+                    Route::get('/biometric/punches/{id}/clip', [BiometricController::class, 'clip'])->middleware('feature:attendance,view');
+                });
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/biometric/devices', [BiometricController::class, 'storeDevice'])->middleware('feature:attendance,approve');
+                    Route::delete('/biometric/devices/{id}', [BiometricController::class, 'revokeDevice'])->middleware('feature:attendance,approve');
+                    Route::put('/biometric/users/{id}', [BiometricController::class, 'linkUser'])->middleware('feature:attendance,approve');
                 });
 
                 // === Complaints (staff/rider lodge → admin only sees) ===

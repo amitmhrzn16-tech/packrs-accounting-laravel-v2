@@ -17,7 +17,7 @@ class Attendance extends Model
         'status', 'half_day_period',
         'check_in', 'check_out', 'hours',
         'paid_factor', 'leave_request_id',
-        'notes', 'marked_by',
+        'notes', 'marked_by', 'source',
         'checked_in_at', 'checked_out_at', 'distance_km',
         'check_in_lat', 'check_in_lng',
         'last_lat', 'last_lng', 'last_location_at',
