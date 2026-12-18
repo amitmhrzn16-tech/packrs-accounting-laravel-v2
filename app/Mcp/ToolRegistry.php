@@ -50,15 +50,25 @@ use Illuminate\Http\Request;
 class ToolRegistry
 {
     /**
-     * Rows a list tool will return before it says it stopped.
+     * Rows a list tool returns from its own query before it says it stopped,
+     * and the step `offset` pages by.
      *
-     * 100, because that is what the screens allow: every controller these
-     * tools reuse validates `per_page` as `between:1,100`. Asking for 200 did
-     * not return 200 — it failed the request outright, so four of these tools
-     * answered nothing but a validation error on every call. A cap that is
-     * not the app's cap is not a cap, it is a bug waiting for its first user.
+     * Not the same number as the one below, which is the mistake that made
+     * main red: these were briefly collapsed into one, and a page size of 200
+     * became a per_page of 200 at controllers that refuse anything over 100.
+     * Two limits, two reasons, two constants.
      */
-    public const ROW_CAP = 100;
+    public const ROW_CAP = 200;
+
+    /**
+     * What a reused screen will accept as `per_page`.
+     *
+     * Every controller these tools call validates it as `between:1,100`.
+     * Asking for more does not return more — it fails the request, so the tool
+     * answers a validation error and nothing else. A cap that is not the
+     * app's cap is not a cap.
+     */
+    public const SCREEN_PAGE_CAP = 100;
 
     /**
      * The company-level module switch, asked by the middleware that owns the
@@ -849,7 +859,7 @@ class ToolRegistry
                         'type' => 'income',
                         'start_date' => $from->toDateString(),
                         'end_date' => $to->toDateString(),
-                        'per_page' => self::ROW_CAP,
+                        'per_page' => self::SCREEN_PAGE_CAP,
                     ]);
                 },
             ),
@@ -872,7 +882,7 @@ class ToolRegistry
                         'type' => 'expense',
                         'start_date' => $from->toDateString(),
                         'end_date' => $to->toDateString(),
-                        'per_page' => self::ROW_CAP,
+                        'per_page' => self::SCREEN_PAGE_CAP,
                     ]);
                 },
             ),
@@ -960,7 +970,7 @@ class ToolRegistry
 
                     return $this->fromController(DailyCashController::class, 'index', [
                         'date' => $date,
-                        'per_page' => self::ROW_CAP,
+                        'per_page' => self::SCREEN_PAGE_CAP,
                     ]);
                 },
             ),
@@ -985,7 +995,7 @@ class ToolRegistry
                 handler: fn (array $args) => $this->fromController(
                     AdvancePaymentController::class, 'index', [
                         'search' => $args['staff_name'] ?? null,
-                        'per_page' => self::ROW_CAP,
+                        'per_page' => self::SCREEN_PAGE_CAP,
                     ],
                 ),
             ),
