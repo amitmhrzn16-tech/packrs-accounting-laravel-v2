@@ -251,4 +251,90 @@ class RiderAttendanceTrackingTest extends TestCase
             ->getJson("/api/companies/{$this->company->id}/live-locations/{$other->id}/trail")
             ->assertStatus(404);
     }
+
+    public function test_opening_the_app_starts_a_riders_shift_so_tracking_begins(): void
+    {
+        // The app asks this on every open; "checked in" is what starts streaming.
+        $this->asRider()->getJson('/api/rider/attendance/today')
+            ->assertOk()
+            ->assertJsonPath('checked_in', true)
+            ->assertJsonPath('checked_out', false)
+            ->assertJsonPath('tracking', true);
+
+        $att = Attendance::where('staff_id', $this->staff->id)->firstOrFail();
+        $this->assertSame('present', $att->status);
+        $this->assertNotNull($att->checked_in_at);
+        $this->assertNotNull($att->check_in);
+
+        // Opening it again the same day does not open a second day.
+        $this->asRider()->getJson('/api/rider/attendance/today')->assertOk()
+            ->assertJsonPath('attendance_id', $att->id);
+        $this->assertSame(1, Attendance::where('staff_id', $this->staff->id)->count());
+
+        // And the fixes that follow put the rider on the admin map.
+        $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => [
+            ['lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8],
+        ]])->assertOk()->assertJsonPath('accepted', 1);
+
+        $adminToken = $this->admin->createToken('web')->plainTextToken;
+        $row = collect($this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->getJson("/api/companies/{$this->company->id}/live-locations")
+            ->assertOk()->json('data'))->firstWhere('staff_id', $this->staff->id);
+        $this->assertNotNull($row);
+        $this->assertTrue($row['is_live']);
+    }
+
+    public function test_opening_the_app_after_check_out_does_not_restart_tracking(): void
+    {
+        $this->asRider()->postJson('/api/rider/attendance/check-in', [
+            'lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8,
+        ])->assertOk();
+        $this->asRider()->postJson('/api/rider/attendance/check-out')->assertOk();
+
+        $this->asRider()->getJson('/api/rider/attendance/today')
+            ->assertOk()
+            ->assertJsonPath('checked_out', true)
+            ->assertJsonPath('tracking', false);
+    }
+
+    public function test_opening_the_app_leaves_a_day_the_office_already_marked(): void
+    {
+        $tz = $this->company->timezoneName();
+        Attendance::create([
+            'company_id' => $this->company->id,
+            'staff_id' => $this->staff->id,
+            'date' => now($tz)->toDateString(),
+            'status' => 'leave',
+        ]);
+
+        $this->asRider()->getJson('/api/rider/attendance/today')
+            ->assertOk()
+            ->assertJsonPath('checked_in', false)
+            ->assertJsonPath('tracking', false);
+
+        $this->assertSame('leave', Attendance::where('staff_id', $this->staff->id)->firstOrFail()->status);
+    }
+
+    public function test_office_staff_are_not_checked_in_by_opening_the_app(): void
+    {
+        $this->staff->update(['position' => 'accountant', 'requires_office_checkin' => true]);
+
+        $this->asRider()->getJson('/api/rider/attendance/today')
+            ->assertOk()
+            ->assertJsonPath('checked_in', false)
+            ->assertJsonPath('tracking', false);
+
+        $this->assertSame(0, Attendance::where('staff_id', $this->staff->id)->count());
+    }
+
+    public function test_a_rider_who_has_left_is_not_checked_in_by_opening_the_app(): void
+    {
+        $this->staff->update(['left_on' => now()->subDays(3)->toDateString()]);
+
+        $this->asRider()->getJson('/api/rider/attendance/today')
+            ->assertOk()
+            ->assertJsonPath('checked_in', false);
+
+        $this->assertSame(0, Attendance::where('staff_id', $this->staff->id)->count());
+    }
 }
