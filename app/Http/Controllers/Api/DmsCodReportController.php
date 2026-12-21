@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\DmsCodReportRow;
+use App\Models\DmsCodReportVendor;
 use App\Models\DmsSyncConfig;
 use App\Services\Dms\DmsClientFactory;
 use App\Services\Dms\DmsCodReportService;
@@ -34,46 +34,50 @@ class DmsCodReportController extends Controller
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
             'vendor' => ['nullable', 'string', 'max:100'],
-            'status' => ['nullable', 'string', 'max:100'],
             'search' => ['nullable', 'string', 'max:100'],
-            'per_page' => ['nullable', 'integer', 'between:1,200'],
+            'per_page' => ['nullable', 'integer', 'between:1,500'],
         ]);
 
         $query = $this->scoped($companyId, $validated);
 
-        /*
-         | Totals over the whole filtered set rather than the visible page.
-         |
-         | The question a COD report answers is how much is owed across a
-         | period; a total that silently meant "of the hundred rows on screen"
-         | would be wrong in the way nobody checks.
-         |
-         | Summed in the database, not by loading every row, which is the
-         | mistake the other money screens made.
-         */
-        /*
-         | line_count, not `lines`.
-         |
-         | LINES is a reserved word in MySQL and MariaDB — it belongs to LOAD
-         | DATA — so `COUNT(*) as lines` is a syntax error on the real database.
-         | SQLite does not reserve it, so the whole test suite passed and
-         | production answered 1064 on the first page load. Aliases are now
-         | named rather than quoted: a backtick would work and would leave the
-         | next person to find this out the same way.
-         */
-        $totals = (clone $query)
-            ->selectRaw('COUNT(*) as line_count')
-            ->selectRaw('SUM(cod_amount) as cod_total')
-            ->selectRaw('SUM(charge) as charge_total')
-            ->selectRaw('SUM(net_amount) as net_total')
-            ->first();
+        // Totals over the whole filtered set, summed in the database. Aliases
+        // avoid reserved words; see the note in git history about `lines`.
+        $totalsQuery = (clone $query)->selectRaw('COUNT(*) as vendor_count');
+        foreach (array_merge(DmsCodReportVendor::countColumns(), DmsCodReportVendor::amountColumns()) as $column) {
+            $totalsQuery->selectRaw("SUM({$column}) as sum_{$column}");
+        }
+        $sums = $totalsQuery->first();
+
+        $totals = ['vendors' => (int) ($sums->vendor_count ?? 0)];
+        foreach (DmsCodReportVendor::countColumns() as $column) {
+            $totals[$column] = (int) ($sums->{"sum_{$column}"} ?? 0);
+        }
+        foreach (DmsCodReportVendor::amountColumns() as $column) {
+            $totals[$column] = round((float) ($sums->{"sum_{$column}"} ?? 0), 2);
+        }
 
         $rows = $query
-            ->orderByDesc('date')
-            ->orderBy('package_no')
-            ->paginate($validated['per_page'] ?? 100);
+            ->orderByDesc('total_actual_payment_to_be_collected')
+            ->orderBy('vendor_name')
+            ->paginate($validated['per_page'] ?? 300);
 
         $config = DmsSyncConfig::where('company_id', $companyId)->first();
+
+        // The ranges already pulled, so an empty range can say which dates do
+        // have a report rather than reading as "nothing was ever fetched".
+        $ranges = DmsCodReportVendor::where('company_id', $companyId)
+            ->selectRaw('from_date, to_date, COUNT(*) as vendor_count, MAX(fetched_at) as fetched_at')
+            ->groupBy('from_date', 'to_date')
+            ->orderByDesc('fetched_at')
+            ->limit(10)
+            ->get()
+            ->map(fn ($r) => [
+                'from' => substr((string) $r->from_date, 0, 10),
+                'to' => substr((string) $r->to_date, 0, 10),
+                'vendors' => (int) $r->vendor_count,
+                'fetched_at' => $r->fetched_at,
+            ])
+            ->values();
 
         return response()->json([
             'data' => $rows->items(),
@@ -81,19 +85,9 @@ class DmsCodReportController extends Controller
             'last_page' => $rows->lastPage(),
             'per_page' => $rows->perPage(),
             'total' => $rows->total(),
-            // The response keys are unchanged; only the SQL aliases moved.
-            'totals' => [
-                'lines' => (int) ($totals->line_count ?? 0),
-                'cod_amount' => round((float) ($totals->cod_total ?? 0), 2),
-                'charge' => round((float) ($totals->charge_total ?? 0), 2),
-                'net_amount' => round((float) ($totals->net_total ?? 0), 2),
-            ],
-            // How many are held at all, so an empty range can say "nothing in
-            // these dates, but N are stored" rather than "nothing was fetched".
-            // Two different facts with two different next steps; printing the
-            // first when the second is true is how a working fetch reads as a
-            // broken one.
-            'held' => DmsCodReportRow::where('company_id', $companyId)->count(),
+            'totals' => $totals,
+            'held' => DmsCodReportVendor::where('company_id', $companyId)->count(),
+            'ranges' => $ranges,
             'last_error' => $config->cod_report_last_error ?? null,
             'last_attempted_at' => optional($config)->cod_report_last_attempted_at,
         ]);
@@ -194,32 +188,33 @@ class DmsCodReportController extends Controller
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
             'vendor' => ['nullable', 'string', 'max:100'],
-            'status' => ['nullable', 'string', 'max:100'],
             'search' => ['nullable', 'string', 'max:100'],
         ]);
 
         $rows = $this->scoped($companyId, $validated)
-            ->orderByDesc('date')
-            ->orderBy('package_no')
+            ->orderByDesc('total_actual_payment_to_be_collected')
+            ->orderBy('vendor_name')
             ->get();
+
+        $headings = ['Vendor', 'From', 'To', 'Last Package Created', 'Total Packages', 'Cancelled',
+            'Ongoing', 'Left for Invoice', 'Invoiced Packages', 'Released COD', 'Ongoing COD',
+            'Ready to be Billed', 'Invoiced Amount', 'Delivery Charges Earned',
+            'Pending Delivery Charges', 'Actual Payment to be Collected'];
 
         return $this->spreadsheet(
             'dms-cod-report.xlsx',
-            ['Date', 'Package No', 'Vendor', 'Branch', 'Customer', 'Status', 'COD Amount', 'Charge', 'Net'],
-            $rows->map(fn (DmsCodReportRow $r) => [
-                optional($r->date)->toDateString(),
-                // Text, not a number: a long package id is exactly what a
-                // spreadsheet turns into scientific notation.
-                (string) $r->package_no,
-                $r->vendor_name,
-                $r->branch,
-                $r->customer,
-                $r->status,
-                $r->cod_amount === null ? null : (float) $r->cod_amount,
-                $r->charge === null ? null : (float) $r->charge,
-                $r->net_amount === null ? null : (float) $r->net_amount,
-            ])->all(),
-            [6, 7, 8],
+            $headings,
+            $rows->map(fn (DmsCodReportVendor $r) => array_merge(
+                [
+                    $r->vendor_name,
+                    optional($r->from_date)->toDateString(),
+                    optional($r->to_date)->toDateString(),
+                    optional($r->last_package_created_date)->toDateString(),
+                ],
+                array_map(fn ($c) => $r->{$c}, DmsCodReportVendor::countColumns()),
+                array_map(fn ($c) => $r->{$c}, DmsCodReportVendor::amountColumns()),
+            ))->all(),
+            range(9, 15),
         );
     }
 
@@ -236,31 +231,12 @@ class DmsCodReportController extends Controller
 
     private function scoped(string $companyId, array $filters)
     {
-        return DmsCodReportRow::where('company_id', $companyId)
+        return DmsCodReportVendor::where('company_id', $companyId)
+            ->when(! empty($filters['from']), fn ($q) => $q->whereDateOn('from_date', $filters['from']))
+            ->when(! empty($filters['to']), fn ($q) => $q->whereDateOn('to_date', $filters['to']))
             ->when(
-                ! empty($filters['from']),
-                fn ($q) => $q->whereDateFrom('date', $filters['from']),
-            )
-            ->when(
-                ! empty($filters['to']),
-                // Inclusive of the day named: see App\Support\SargableDateFilters.
-                fn ($q) => $q->whereDateUpTo('date', $filters['to']),
-            )
-            ->when(
-                ! empty($filters['vendor']),
-                fn ($q) => $q->where(fn ($w) => $w
-                    ->where('vendor_ref', $filters['vendor'])
-                    ->orWhere('vendor_name', 'like', "%{$filters['vendor']}%")),
-            )
-            ->when(
-                ! empty($filters['status']),
-                fn ($q) => $q->where('status', $filters['status']),
-            )
-            ->when(
-                ! empty($filters['search']),
-                fn ($q) => $q->where(fn ($w) => $w
-                    ->where('package_no', 'like', "%{$filters['search']}%")
-                    ->orWhere('customer', 'like', "%{$filters['search']}%")),
+                ! empty($filters['vendor']) || ! empty($filters['search']),
+                fn ($q) => $q->where('vendor_name', 'like', '%'.($filters['vendor'] ?? $filters['search']).'%'),
             );
     }
 

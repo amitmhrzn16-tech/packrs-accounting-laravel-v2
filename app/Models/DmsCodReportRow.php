@@ -8,7 +8,8 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * One stored line of the DMS panel's COD report.
  *
- * @see \App\Services\Dms\DmsCodReportRow for the fetched, unsaved shape.
+ * The per-parcel layout the report was guessed to have. The panel's report is
+ * per vendor; see DmsCodReportVendor. Kept for what was stored before.
  */
 class DmsCodReportRow extends Model
 {

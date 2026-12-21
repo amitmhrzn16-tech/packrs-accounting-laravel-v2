@@ -2,8 +2,9 @@
 
 namespace App\Services\Dms;
 
-use App\Models\DmsCodReportRow as StoredRow;
+use App\Models\DmsCodReportVendor;
 use App\Models\DmsSyncConfig;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -24,7 +25,7 @@ class DmsCodReportService
     /**
      * Pull a date range and upsert it.
      *
-     * @return array{ok: bool, fetched: int, stored: int, rows_seen: int, error: ?string, headers: array<int, string>}
+     * @return array{ok: bool, fetched: int, stored: int, rows_seen: int, error: ?string}
      */
     public function refresh(
         DmsSyncConfig $config,
@@ -38,7 +39,6 @@ class DmsCodReportService
                 'fetched' => 0,
                 'stored' => 0,
                 'rows_seen' => 0,
-                'headers' => [],
                 'error' => 'The COD report is a page on the DMS admin panel, so it needs the '
                     .'scraping driver. This connection is configured for a JSON API.',
             ];
@@ -90,40 +90,63 @@ class DmsCodReportService
                 'fetched' => 0,
                 'stored' => 0,
                 'rows_seen' => 0,
-                'headers' => [],
                 'error' => $message,
             ];
         }
 
-        $range = "{$fromDate}..{$toDate}";
         $now = now();
         $stored = 0;
+        $kept = [];
 
-        DB::transaction(function () use ($result, $config, $vendorRef, $range, $now, &$stored) {
-            foreach ($result['rows'] as $row) {
-                StoredRow::updateOrCreate(
-                    [
-                        'company_id' => $config->company_id,
-                        'package_no' => $row->packageNo,
-                    ],
-                    [
-                        'vendor_ref' => $vendorRef,
-                        'vendor_name' => $row->vendorName,
-                        'branch' => $row->branch,
-                        'customer' => $row->customer,
-                        'date' => $row->date,
-                        'status' => $row->status,
-                        'cod_amount' => $row->codAmount,
-                        'charge' => $row->charge,
-                        // The report's own net where it states one, ours only
-                        // where it does not. Its figure is the authority.
-                        'net_amount' => $row->net(),
-                        'raw' => $row->raw,
-                        'fetched_range' => $range,
-                        'fetched_at' => $now,
-                    ],
-                );
+        DB::transaction(function () use ($result, $config, $fromDate, $toDate, $now, &$stored, &$kept) {
+            foreach ($result['rows'] as $line) {
+                $name = trim((string) $line['vendor_name']);
+                // Case and spacing only. The loose key used for matching a typed
+                // name also folds repeated letters and digits, which would make
+                // "Shop 1" and "Shop 11" one vendor here.
+                $key = mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $name)));
+
+                $values = [
+                    'vendor_name' => $name,
+                    'last_package_created_date' => $this->date($line['last_package_created_date'] ?? null),
+                    'raw' => $line,
+                    'fetched_at' => $now,
+                ];
+                foreach (DmsCodReportVendor::countColumns() as $column) {
+                    $values[$column] = $this->number($line[$column] ?? null, true);
+                }
+                foreach (DmsCodReportVendor::amountColumns() as $column) {
+                    $values[$column] = $this->number($line[$column] ?? null, false);
+                }
+
+                // Looked up by day, not by the raw string: a date column is
+                // stored with a time on some databases, and an exact match on
+                // "2026-12-01" would miss it and write the line twice.
+                $existing = DmsCodReportVendor::where('company_id', $config->company_id)
+                    ->whereDateOn('from_date', $fromDate)
+                    ->whereDateOn('to_date', $toDate)
+                    ->where('vendor_key', $key)
+                    ->first();
+
+                ($existing ?? new DmsCodReportVendor([
+                    'company_id' => $config->company_id,
+                    'from_date' => $fromDate,
+                    'to_date' => $toDate,
+                    'vendor_key' => $key,
+                ]))->fill($values)->save();
+                $kept[] = $key;
                 $stored++;
+            }
+
+            // A whole-report pull is the panel's word on the range: a vendor it
+            // no longer lists for these dates is dropped from them. A pull for
+            // one vendor says nothing about the others.
+            if ($result['vendor'] === null) {
+                DmsCodReportVendor::where('company_id', $config->company_id)
+                    ->whereDateOn('from_date', $fromDate)
+                    ->whereDateOn('to_date', $toDate)
+                    ->when($kept !== [], fn ($q) => $q->whereNotIn('vendor_key', $kept))
+                    ->delete();
             }
         });
 
@@ -136,10 +159,38 @@ class DmsCodReportService
             'ok' => true,
             'fetched' => count($result['rows']),
             'stored' => $stored,
-            'rows_seen' => $result['rowsSeen'],
-            'headers' => array_values(array_filter($result['headers'])),
+            'rows_seen' => $result['total_rows'],
+            'vendor' => $result['vendor'],
             'error' => null,
         ];
+    }
+
+    private function number(mixed $value, bool $whole): int|float|null
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        $clean = str_replace([',', ' '], '', (string) $value);
+        if (! is_numeric($clean)) {
+            return null;
+        }
+
+        return $whole ? (int) round((float) $clean) : round((float) $clean, 2);
+    }
+
+    private function date(mixed $value): ?string
+    {
+        $value = trim((string) $value);
+        if ($value === '' || $value === '-') {
+            return null;
+        }
+
+        try {
+            return CarbonImmutable::parse(str_replace('/', '-', $value))->toDateString();
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**
