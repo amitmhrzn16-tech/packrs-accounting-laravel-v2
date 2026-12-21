@@ -67,6 +67,7 @@ class DmsSyncConfig extends Model
         'branch_name',
         'sync_enabled',
         'post_transactions',
+        'post_rider_settlements',
         'records_own_sales',
         'driver',
         'sync_cod_cashouts',
@@ -81,6 +82,7 @@ class DmsSyncConfig extends Model
     protected $casts = [
         'sync_enabled' => 'boolean',
         'post_transactions' => 'boolean',
+        'post_rider_settlements' => 'boolean',
         'records_own_sales' => 'boolean',
         'sync_cod_cashouts' => 'boolean',
         'last_sync_at' => 'datetime',

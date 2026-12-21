@@ -1,0 +1,422 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Account;
+use App\Models\Company;
+use App\Models\Currency;
+use App\Models\DailyCashPayment;
+use App\Models\DailyCollection;
+use App\Models\DmsPackage;
+use App\Models\DmsRiderAssignment;
+use App\Models\DmsRiderSettlement;
+use App\Models\DmsSyncConfig;
+use App\Models\DmsVendorAccount;
+use App\Models\JournalEntry;
+use App\Models\Staff;
+use App\Models\User;
+use App\Services\Accounting\BackfillService;
+use App\Services\Accounting\CodClearingAccounts;
+use App\Services\Accounting\CompanyProvisioningService;
+use App\Services\Accounting\FiscalPeriodService;
+use App\Services\Accounting\PostingService;
+use App\Services\Dms\DmsClient;
+use App\Services\Dms\DmsPackageRecord;
+use App\Services\Dms\DmsRiderAssignmentClient;
+use App\Services\Dms\DmsRiderAssignmentSyncService;
+use App\Services\Dms\DmsVendorClient;
+use App\Services\Dms\RiderSettlementService;
+use Carbon\CarbonImmutable;
+use Database\Seeders\CurrencySeeder;
+use Database\Seeders\PermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
+
+/**
+ * The DMS's rider assignments reach the accounting app: one row per parcel,
+ * one settlement per rider per day, and, only when switched on, a draft entry
+ * that the sync may redraft but never change once a person has posted it.
+ *
+ * Runs on the in-memory test database, never on the live books.
+ */
+class DmsRiderAssignmentSyncTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Company $company;
+
+    private User $admin;
+
+    private DmsSyncConfig $config;
+
+    private string $date = '2026-12-15';
+
+    /** What the fake DMS returns, changed between runs by a test. */
+    private array $rows = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed([CurrencySeeder::class, PermissionSeeder::class]);
+
+        $this->admin = User::create([
+            'name' => 'Admin', 'email' => 'riders@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'super_admin', 'password_changed_at' => now(),
+        ]);
+
+        $this->company = Company::create([
+            'name' => 'Packrs Rider Co',
+            'base_currency_id' => Currency::where('code', 'NPR')->value('id'),
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4,
+            'created_by_id' => $this->admin->id,
+        ]);
+
+        app()->instance('currentCompany', $this->company);
+        setPermissionsTeamId($this->company->id);
+        app(CompanyProvisioningService::class)->provision($this->company, 'logistics', ['banking'], $this->admin);
+
+        // Whatever day CI runs on, the test date needs an open period.
+        $periods = app(FiscalPeriodService::class);
+        $periods->createPeriodsForYear($periods->ensureYearForDate($this->company, CarbonImmutable::parse($this->date)));
+
+        $this->config = DmsSyncConfig::create([
+            'company_id' => $this->company->id,
+            'dms_base_url' => 'https://dms.example.test',
+            'dms_username' => 'master',
+            'dms_password' => 'secret',
+            'branch_id' => '1',
+            'sync_enabled' => true,
+        ]);
+
+        $test = $this;
+        $this->app->instance(DmsClient::class, new class($test) implements DmsRiderAssignmentClient, DmsVendorClient
+        {
+            public function __construct(private DmsRiderAssignmentSyncTest $test) {}
+
+            public function fetchRiderAssignments(DmsSyncConfig $config, string $from, string $to): array
+            {
+                return $this->test->dmsRows();
+            }
+
+            public function fetchDeliveries(DmsSyncConfig $config, string $date): array
+            {
+                return [];
+            }
+
+            public function fetchPackages(DmsSyncConfig $config, string $from, string $to, ?DmsVendorAccount $vendor = null): array
+            {
+                return [];
+            }
+
+            public function fetchVendors(DmsSyncConfig $config): array
+            {
+                return [];
+            }
+        });
+    }
+
+    /** @return DmsPackageRecord[] */
+    public function dmsRows(): array
+    {
+        return $this->rows;
+    }
+
+    private function parcel(string $number, string $rider, float $cod, bool $delivered = true, string $vendor = 'Girliyapa'): DmsPackageRecord
+    {
+        return new DmsPackageRecord(
+            packageNumber: $number,
+            vendorName: $vendor,
+            status: $delivered ? 'Delivered' : 'Ready to Deliver',
+            codAmount: $cod,
+            riderName: $rider,
+            createdDate: '2026-12-14',
+            deliveryDate: $delivered ? $this->date : null,
+        );
+    }
+
+    private function rider(string $name): Staff
+    {
+        return Staff::create([
+            'company_id' => $this->company->id, 'name' => $name,
+            'position' => 'rider', 'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+    }
+
+    private function handedIn(Staff $rider, float $cash, float $fonepay = 0): DailyCollection
+    {
+        return DailyCollection::create([
+            'company_id' => $this->company->id, 'staff_id' => $rider->id,
+            'date' => $this->date, 'cash_in' => $cash, 'fonepay_in' => $fonepay, 'status' => 'approved',
+        ]);
+    }
+
+    private function sync(): array
+    {
+        return app(DmsRiderAssignmentSyncService::class)->sync($this->config->fresh(), $this->date, $this->date);
+    }
+
+    private function settlement(string $rider): DmsRiderSettlement
+    {
+        return DmsRiderSettlement::where('company_id', $this->company->id)
+            ->where('rider_key', DmsRiderAssignmentSyncService::riderKey($rider))
+            ->firstOrFail();
+    }
+
+    private function entriesFor(DmsRiderSettlement $s)
+    {
+        return JournalEntry::withoutGlobalScope('company')
+            ->where('source_type', RiderSettlementService::SOURCE_TYPE)
+            ->where('source_id', RiderSettlementService::sourceId($s->id))
+            ->get();
+    }
+
+    // ── Assignments ─────────────────────────────────────────────────────────
+
+    public function test_each_parcel_is_stored_once_with_its_rider_and_the_rider_reaches_the_package(): void
+    {
+        $ravi = $this->rider('Ravi Shrestha');
+
+        // Stored earlier by the package sync from a report with no rider.
+        DmsPackage::create([
+            'company_id' => $this->company->id, 'package_number' => 'P-1',
+            'vendor_name' => 'Girliyapa', 'status' => 'Delivered', 'cod_amount' => 1000,
+        ]);
+
+        $this->rows = [$this->parcel('P-1', 'Ravi  Shrestha', 1000), $this->parcel('P-2', 'Ravi Shrestha', 500)];
+        $first = $this->sync();
+        $again = $this->sync();
+
+        $this->assertSame(2, $first['assignments']);
+        $this->assertSame(1, $first['packages_filled']);
+        $this->assertSame(0, $again['packages_filled']);
+        $this->assertSame(2, DmsRiderAssignment::where('company_id', $this->company->id)->count());
+
+        $p1 = DmsRiderAssignment::where('package_number', 'P-1')->first();
+        $this->assertSame($ravi->id, $p1->staff_id, 'Extra spaces in the DMS name still find the staff record');
+        $this->assertSame($this->date, $p1->assigned_date->toDateString());
+        $this->assertSame('Ravi  Shrestha', DmsPackage::where('package_number', 'P-1')->value('rider_name'));
+    }
+
+    public function test_a_parcel_moved_to_another_rider_keeps_the_first_rider(): void
+    {
+        $this->rider('Ravi');
+        $this->rider('Sita');
+
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000, delivered: false)];
+        $this->sync();
+
+        $this->rows = [$this->parcel('P-1', 'Sita', 1000)];
+        $result = $this->sync();
+
+        $p1 = DmsRiderAssignment::where('package_number', 'P-1')->first();
+        $this->assertSame(1, $result['reassigned']);
+        $this->assertSame('Sita', $p1->rider_name);
+        $this->assertSame('Ravi', $p1->previous_rider_name);
+    }
+
+    // ── Settlements ─────────────────────────────────────────────────────────
+
+    public function test_each_riders_day_is_set_against_what_they_handed_in(): void
+    {
+        $ravi = $this->rider('Ravi');
+        $sita = $this->rider('Sita');
+        $hari = $this->rider('Hari');
+
+        $this->handedIn($ravi, 900, 300);   // 1,200 against 1,500: short 300
+        $this->handedIn($hari, 250);        // 250 against 250: matched
+
+        $this->rows = [
+            $this->parcel('P-1', 'Ravi', 1000),
+            $this->parcel('P-2', 'Ravi', 500),
+            $this->parcel('P-3', 'Ravi', 700, delivered: false), // still out: no money yet
+            $this->parcel('P-4', 'Sita', 400),
+            $this->parcel('P-5', 'Hari', 250),
+            $this->parcel('P-6', 'cancellation departs', 90),
+        ];
+        $this->sync();
+
+        $r = $this->settlement('Ravi');
+        $this->assertSame(DmsRiderSettlement::STATUS_SHORT, $r->status);
+        $this->assertSame(2, $r->delivered_count);
+        $this->assertEquals(1500, (float) $r->delivered_cod);
+        $this->assertEquals(1200, (float) $r->handed_total);
+        $this->assertEquals(-300, (float) $r->difference);
+
+        $this->assertSame(DmsRiderSettlement::STATUS_NOT_HANDED_IN, $this->settlement('Sita')->status);
+        $this->assertSame(DmsRiderSettlement::STATUS_MATCHED, $this->settlement('Hari')->status);
+        $this->assertSame(DmsRiderSettlement::STATUS_UNKNOWN_RIDER, $this->settlement('cancellation departs')->status);
+
+        // Posting is off by default: the tally is there, the books are not touched.
+        $this->assertSame(DmsRiderSettlement::POSTING_OFF, $r->posting_status);
+        $this->assertSame(0, JournalEntry::withoutGlobalScope('company')->where('source_type', RiderSettlementService::SOURCE_TYPE)->count());
+    }
+
+    public function test_a_rider_whose_parcels_vanish_from_a_refetch_drops_to_zero(): void
+    {
+        $this->rider('Ravi');
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000)];
+        $this->sync();
+
+        DmsRiderAssignment::where('package_number', 'P-1')->delete();
+        $this->rows = [];
+        $this->sync();
+
+        $this->assertEquals(0, (float) $this->settlement('Ravi')->delivered_cod);
+    }
+
+    // ── The ledger ──────────────────────────────────────────────────────────
+
+    public function test_with_posting_on_each_riders_day_gets_one_draft_entry(): void
+    {
+        $this->config->update(['post_rider_settlements' => true]);
+        $this->rider('Ravi');
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000), $this->parcel('P-2', 'Ravi', 500)];
+
+        $this->sync();
+        $this->sync();
+
+        $s = $this->settlement('Ravi');
+        $entries = $this->entriesFor($s);
+
+        $this->assertSame(DmsRiderSettlement::POSTING_DRAFT, $s->posting_status);
+        $this->assertCount(1, $entries, 'A re-run keeps the same draft');
+        $this->assertFalse((bool) $entries[0]->is_posted, 'Drafts wait for a person');
+
+        $clearing = app(CodClearingAccounts::class);
+        $lines = $entries[0]->lines->keyBy('account_id');
+        $this->assertEquals(1500, (float) $lines[$clearing->heldByRiders($this->company)->id]->debit);
+        $this->assertEquals(1500, (float) $lines[$clearing->payableToVendors($this->company)->id]->credit);
+        $this->assertSame(0, Account::withoutGlobalScope('company')->where('company_id', $this->company->id)->where('code', '6900')->first()->lines()->count());
+    }
+
+    public function test_a_changed_amount_replaces_the_draft(): void
+    {
+        $this->config->update(['post_rider_settlements' => true]);
+        $this->rider('Ravi');
+
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000)];
+        $this->sync();
+        $firstId = $this->settlement('Ravi')->journal_entry_id;
+
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000), $this->parcel('P-2', 'Ravi', 300)];
+        $this->sync();
+
+        $s = $this->settlement('Ravi');
+        $this->assertSame(DmsRiderSettlement::POSTING_DRAFT, $s->posting_status, (string) $s->posting_note);
+        $this->assertNotSame($firstId, $s->journal_entry_id);
+        $this->assertCount(1, $this->entriesFor($s), 'The old draft is gone from the live entries');
+        $this->assertEquals(1300, (float) $s->posted_amount);
+        $this->assertNotNull(JournalEntry::withoutGlobalScope('company')->withTrashed()->find($firstId)?->deleted_at);
+    }
+
+    public function test_a_posted_entry_is_never_changed_and_a_new_figure_is_flagged(): void
+    {
+        $this->config->update(['post_rider_settlements' => true]);
+        $this->rider('Ravi');
+
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000)];
+        $this->sync();
+
+        $entry = JournalEntry::withoutGlobalScope('company')->find($this->settlement('Ravi')->journal_entry_id);
+        app(PostingService::class)->postDraft($entry, $this->admin);
+
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000), $this->parcel('P-2', 'Ravi', 300)];
+        $this->sync();
+
+        $s = $this->settlement('Ravi');
+        $this->assertSame($entry->id, $s->journal_entry_id);
+        $this->assertSame(DmsRiderSettlement::POSTING_NEEDS_REVIEW, $s->posting_status);
+        $this->assertStringContainsString('1,300.00', (string) $s->posting_note);
+        $this->assertEquals(1000, (float) $entry->fresh()->lines->sum('debit'), 'The posted amount is untouched');
+        $this->assertCount(1, $this->entriesFor($s));
+    }
+
+    public function test_switching_posting_off_leaves_an_existing_draft_alone(): void
+    {
+        $this->config->update(['post_rider_settlements' => true]);
+        $this->rider('Ravi');
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000)];
+        $this->sync();
+
+        $this->config->update(['post_rider_settlements' => false]);
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000), $this->parcel('P-2', 'Ravi', 300)];
+        $this->sync();
+
+        $s = $this->settlement('Ravi');
+        $this->assertCount(1, $this->entriesFor($s));
+        $this->assertEquals(1300, (float) $s->delivered_cod);
+    }
+
+    // ── The handover side ───────────────────────────────────────────────────
+
+    private function handoverRow(Staff $rider): DailyCashPayment
+    {
+        return DailyCashPayment::create([
+            'company_id' => $this->company->id,
+            'staff_id' => $rider->id,
+            'date' => $this->date,
+            'amount' => 1200,
+            'category' => 'rider_collection',
+            'description' => 'Rider collection — 2 parcels, 2 delivered, 0 returned',
+            'payment_method' => 'mixed',
+            'lines' => [
+                ['payment_method' => 'cash', 'category' => 'rider_collection', 'amount' => 900],
+                ['payment_method' => 'fonepay', 'category' => 'rider_collection', 'amount' => 300],
+            ],
+            'status' => 'approved',
+            'created_by' => $this->admin->id,
+        ]);
+    }
+
+    public function test_with_posting_on_a_handover_brings_cod_held_by_riders_down(): void
+    {
+        $this->config->update(['post_rider_settlements' => true]);
+        $ravi = $this->rider('Ravi');
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1200)];
+        $this->sync();
+        $this->handoverRow($ravi);
+
+        $result = app(BackfillService::class)->backfillDailyCash($this->company, $this->admin);
+        $this->assertSame(1, $result['migrated'], json_encode($result['errors']));
+
+        $entry = JournalEntry::withoutGlobalScope('company')->where('source_type', 'DailyCashPayment')->firstOrFail();
+        $held = app(CodClearingAccounts::class)->heldByRiders($this->company);
+        $cash = Account::withoutGlobalScope('company')->where('company_id', $this->company->id)->where('code', '1110')->first();
+
+        $this->assertTrue((bool) $entry->is_posted);
+        $this->assertEquals(1200, (float) $entry->lines->firstWhere('account_id', $held->id)->credit);
+        $this->assertEquals(900, (float) $entry->lines->firstWhere('account_id', $cash->id)->debit);
+        $this->assertEquals(1200, (float) $entry->lines->sum('debit'));
+        $this->assertNull($entry->lines->first(fn ($l) => $l->account->code === '6900'));
+    }
+
+    public function test_with_posting_off_the_handover_posts_as_it_always_has(): void
+    {
+        $ravi = $this->rider('Ravi');
+        $this->handoverRow($ravi);
+
+        app(BackfillService::class)->backfillDailyCash($this->company, $this->admin);
+
+        $entry = JournalEntry::withoutGlobalScope('company')->where('source_type', 'DailyCashPayment')->firstOrFail();
+        $this->assertNotNull($entry->lines->first(fn ($l) => $l->account->code === '6900'));
+    }
+
+    // ── The hourly command ──────────────────────────────────────────────────
+
+    public function test_the_command_records_its_run_and_does_nothing_while_live_sync_is_off(): void
+    {
+        config(['services.dms.live_sync' => false]);
+        $this->artisan('dms:sync-riders')->assertSuccessful();
+        $this->assertSame(0, DmsRiderAssignment::count());
+
+        config(['services.dms.live_sync' => true]);
+        $this->rider('Ravi');
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000)];
+        $this->artisan('dms:sync-riders', ['--date' => $this->date, '--days' => 1])->assertSuccessful();
+
+        $this->assertSame(1, DmsRiderAssignment::count());
+        $this->assertDatabaseHas('dms_sync_logs', ['config_id' => $this->config->id, 'sync_type' => 'riders', 'status' => 'completed']);
+    }
+}

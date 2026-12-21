@@ -8,6 +8,8 @@ use App\Models\AdvanceRecovery;
 use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\DailyCashPayment;
+use App\Models\DmsRiderSettlement;
+use App\Models\DmsSyncConfig;
 use App\Models\JournalEntry;
 use App\Models\SalaryPayment;
 use App\Models\Transaction;
@@ -27,6 +29,7 @@ class BackfillService
         private readonly PostingService $posting,
         private readonly CategoryAccountMapper $categoryMapper,
         private readonly PaymentMethodAccountMapper $paymentMapper,
+        private readonly CodClearingAccounts $codClearing,
     ) {}
 
     public function run(Company $company, ?User $by = null): array
@@ -273,11 +276,13 @@ class BackfillService
         $skipped = 0;
         $errors = [];
 
+        $ridersSettleFrom = $this->ridersSettleThroughDmsFrom($company);
+
         DailyCashPayment::withoutGlobalScope('company')
             ->where('company_id', $company->id)
             ->where('status', 'approved')
             ->orderBy('date')
-            ->chunkById(200, function ($rows) use ($company, $by, &$migrated, &$skipped, &$errors) {
+            ->chunkById(200, function ($rows) use ($company, $by, $ridersSettleFrom, &$migrated, &$skipped, &$errors) {
                 foreach ($rows as $dc) {
                     if ($this->alreadyPosted('DailyCashPayment', $dc->id)) {
                         $skipped++;
@@ -285,6 +290,15 @@ class BackfillService
                         continue;
                     }
                     try {
+                        if ($ridersSettleFrom !== null
+                            && $this->isRiderHandover($dc->category)
+                            && $dc->date->toDateString() >= $ridersSettleFrom) {
+                            $this->postRiderHandover($company, $dc, $by);
+                            $migrated++;
+
+                            continue;
+                        }
+
                         $expenseAccount = $this->accountByCode($company, '6900'); // Miscellaneous if no category
                         $cash = $this->paymentMapper->forPayment($company, $dc->payment_method ?: 'cash');
 
@@ -310,6 +324,98 @@ class BackfillService
             });
 
         return compact('migrated', 'skipped', 'errors');
+    }
+
+    /**
+     * From which day this company books a rider's delivered COD from the DMS,
+     * or null when it does not.
+     *
+     * When it does, the DMS rider sync drafts "COD Held by Riders up" for each
+     * rider's day, and the cash a rider hands in has to bring that account back
+     * down. Posting it as Misc Expense, as the general rule below does, would
+     * book money coming in as money going out and leave the riders' balance
+     * climbing for ever.
+     *
+     * Only from the first day the rider sync has settled. A handover from
+     * before that has no delivery entry to settle against, and posting it
+     * against COD Held by Riders would push that account below zero.
+     */
+    private function ridersSettleThroughDmsFrom(Company $company): ?string
+    {
+        $on = DmsSyncConfig::where('company_id', $company->id)
+            ->where('post_rider_settlements', true)
+            ->exists();
+
+        if (! $on) {
+            return null;
+        }
+
+        $first = DmsRiderSettlement::where('company_id', $company->id)->min('date');
+
+        return $first ? substr((string) $first, 0, 10) : null;
+    }
+
+    /**
+     * The same test the payment balances use for money coming in from riders:
+     * `rider_collection` from the rider app, and the hand-typed "COD collection".
+     */
+    private function isRiderHandover(?string $category): bool
+    {
+        $normalized = strtolower((string) preg_replace('/[^a-z0-9]+/i', '_', (string) $category));
+
+        return in_array($normalized, ['rider_collection', 'cod_collection'], true);
+    }
+
+    /**
+     * A rider handing in the day's COD: cash or Fonepay up, COD Held by Riders
+     * down. One debit line per payment method the rider used, read from the
+     * row's own lines, so a mixed cash-and-Fonepay handover lands in both.
+     */
+    private function postRiderHandover(Company $company, DailyCashPayment $dc, ?User $by): JournalEntry
+    {
+        $heldByRiders = $this->codClearing->heldByRiders($company);
+        $memo = $dc->description ?: 'Rider collection';
+
+        $parts = collect($dc->lines ?: [])
+            ->filter(fn ($l) => (float) ($l['amount'] ?? 0) > 0)
+            ->map(fn ($l) => [
+                'method' => (string) ($l['payment_method'] ?? $dc->payment_method ?? 'cash'),
+                'amount' => (float) $l['amount'],
+            ])
+            ->values();
+
+        if ($parts->isEmpty()) {
+            $parts = collect([['method' => $dc->payment_method ?: 'cash', 'amount' => (float) $dc->amount]]);
+        }
+
+        $lines = [];
+        $total = 0.0;
+        foreach ($parts as $part) {
+            $method = $part['method'] === 'mixed' ? 'cash' : $part['method'];
+            $account = $this->paymentMapper->forPayment($company, $method);
+            $amount = number_format($part['amount'], 2, '.', '');
+            $lines[] = new JournalLineDraft(accountId: $account->id, debit: $amount, memo: $memo);
+            $total += $part['amount'];
+        }
+
+        $lines[] = new JournalLineDraft(
+            accountId: $heldByRiders->id,
+            credit: number_format($total, 2, '.', ''),
+            memo: $memo,
+            analyticTags: ['staff_id' => $dc->staff_id],
+        );
+
+        return $this->posting->post(
+            company: $company,
+            entryDate: CarbonImmutable::parse($dc->date),
+            currencyId: $company->base_currency_id,
+            exchangeRate: '1',
+            lines: $lines,
+            memo: 'Rider collection handed in',
+            sourceType: 'DailyCashPayment',
+            sourceId: $this->legacyToSourceId($dc->id),
+            createdBy: $by,
+        );
     }
 
     public function backfillCodCashouts(Company $company, ?User $by): array

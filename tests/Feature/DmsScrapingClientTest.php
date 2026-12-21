@@ -262,6 +262,53 @@ class DmsScrapingClientTest extends TestCase
     }
 
     /**
+     * All Packages has no rider column; Deliveries does. The rider sync reads
+     * Deliveries with no status filter, keeps parcels that are still out with a
+     * rider, and keeps the status so only delivered ones count as money held.
+     */
+    public function test_rider_assignments_are_read_from_the_deliveries_report(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([
+                ['Chabahil', 'ZVE2XNPU', 'Naari Nepal', '2,200', '2026/07/27', 'Ram', 'Delivered'],
+                ['Chabahil', '9LRPHNOF', 'Beta Store', '1700', '-', 'Shyam', 'Ready to Deliver'],
+                ['Chabahil', 'NORIDER1', 'Beta Store', '500', '-', '-', 'Warehouse'],
+            ]), 200),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)->fetchRiderAssignments($this->config, $this->date, $this->date);
+
+        $this->assertCount(2, $records, 'A parcel with no rider is not an assignment');
+        $this->assertSame('Ram', $records[0]->riderName);
+        $this->assertTrue($records[0]->isDelivered());
+        $this->assertSame('2026-07-27', $records[0]->deliveryDate);
+        $this->assertSame('Shyam', $records[1]->riderName);
+        $this->assertFalse($records[1]->isDelivered());
+
+        Http::assertSent(fn ($r) => str_contains($r->url(), '/dmsadmin/package/deliveries')
+            && str_contains($r->url(), 'from_date=2026-07-27')
+            && ! str_contains($r->url(), 'package_status'));
+    }
+
+    public function test_a_deliveries_report_that_names_no_rider_is_an_error_not_a_quiet_day(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([
+                ['Chabahil', 'ZVE2XNPU', 'Naari Nepal', '2,200', '2026/07/27', '-', 'Delivered'],
+            ]), 200),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('none of them named a rider');
+
+        app(ScrapingDmsClient::class)->fetchRiderAssignments($this->config, $this->date, $this->date);
+    }
+
+    /**
      * Undelivered packages carry an amount but the COD hasn't been collected.
      * Counting them would inflate what the rider is expected to hand in.
      */

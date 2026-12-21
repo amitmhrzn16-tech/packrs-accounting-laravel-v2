@@ -14,7 +14,10 @@ class EntryNumberGenerator
 
         return DB::transaction(function () use ($company, $normalizedFy, $prefix) {
             $pattern = "{$prefix}-{$normalizedFy}-%";
+            // A deleted entry keeps its number. Reading past it would hand the
+            // same number out again and break the unique key on entry_no.
             $latest = JournalEntry::withoutGlobalScope('company')
+                ->withTrashed()
                 ->where('company_id', $company->id)
                 ->where('entry_no', 'like', $pattern)
                 ->orderByDesc('id')

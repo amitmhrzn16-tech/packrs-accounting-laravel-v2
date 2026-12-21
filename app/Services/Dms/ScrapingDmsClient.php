@@ -43,7 +43,7 @@ use RuntimeException;
  * log rather than silently wrong numbers — parsing bails on a short row, and
  * the fetch throws when the table can't be found at all.
  */
-class ScrapingDmsClient implements DmsVendorClient
+class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
 {
     /** Deliveries page rows per request. */
     /**
@@ -856,6 +856,75 @@ class ScrapingDmsClient implements DmsVendorClient
         ];
 
         return $records;
+    }
+
+    /**
+     * Which rider each parcel in the range was given to, read off Deliveries.
+     *
+     * All Packages, which the package sync reads, has no rider column, so the
+     * packages it stores carry no rider and the rider reconciliation could only
+     * ever say "unmatched". Deliveries prints Rider/Courier and the delivery
+     * date on every row, which is exactly the assignment.
+     *
+     * No status filter is sent: this report has no such form, and a parcel that
+     * is out with a rider but not delivered yet is an assignment too. Each row
+     * keeps the status the panel printed, so the settlement can count only the
+     * delivered ones as money the rider holds.
+     *
+     * Rows with no rider are dropped, since they are not an assignment. If rows
+     * came back and not one named a rider, the report did not have the column
+     * this reads, and that is an error rather than a day with no assignments.
+     *
+     * @return DmsPackageRecord[]
+     */
+    public function fetchRiderAssignments(DmsSyncConfig $config, string $from, string $to): array
+    {
+        if (! $config->dms_base_url) {
+            throw new RuntimeException('DMS base URL is not configured.');
+        }
+
+        $this->startBudget();
+
+        $base = rtrim($config->dms_base_url, '/');
+        $client = $this->login($config, $base, $this->credentialFallback($config));
+
+        // The configured fetch path, unless it has been pointed at All
+        // Packages: that report is the one without riders.
+        $configured = $this->path($config->dms_fetch_path, self::DEFAULT_FETCH_PATH);
+        $path = $base.(rtrim($configured, '/') === self::DEFAULT_PACKAGES_PATH
+            ? self::DEFAULT_FETCH_PATH
+            : $configured);
+
+        $dropped = [];
+        $rowsSeen = 0;
+        $hasVendorColumn = null;
+
+        $records = $this->search(
+            $client,
+            $path,
+            $config,
+            ['action' => 'search', 'from_date' => $from, 'to_date' => $to],
+            null,
+            null,
+            $dropped,
+            $rowsSeen,
+            $hasVendorColumn,
+        );
+
+        $assigned = array_values(array_filter(
+            $records,
+            fn (DmsPackageRecord $r) => $r->riderName !== null,
+        ));
+
+        if ($assigned === [] && $records !== []) {
+            throw new RuntimeException(
+                'The Deliveries report returned '.count($records).' parcel(s) and none of them named '
+                    .'a rider. Either the report no longer has a Rider/Courier column, or the fetch '
+                    .'path points at a report without one. Nothing was stored.'
+            );
+        }
+
+        return $assigned;
     }
 
     /**
