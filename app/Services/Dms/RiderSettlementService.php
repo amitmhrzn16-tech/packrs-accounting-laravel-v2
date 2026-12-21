@@ -84,15 +84,49 @@ class RiderSettlementService
             }
         }
 
+        // A rider who handed money in and has no parcel from the DMS that day
+        // is a difference too, and the most telling one: cash with no
+        // delivery behind it, or deliveries the DMS put against another name.
+        $covered = $assignments->keys()->merge($existing->keys())->map(fn ($k) => (string) $k)->all();
+
+        $collections = DailyCollection::where('company_id', $config->company_id)
+            ->whereDateOn('date', $date)
+            ->where('status', '!=', 'rejected')
+            ->with('staff:id,name')
+            ->get();
+
+        foreach ($collections->groupBy('staff_id') as $staffId => $rows) {
+            $name = $rows->first()->staff?->name;
+            if ($name === null) {
+                continue;
+            }
+
+            $key = DmsRiderAssignmentSyncService::riderKey($name);
+            if ($key === '' || in_array($key, $covered, true)) {
+                continue;
+            }
+
+            $this->write($config, $date, $key, [], null, $name, (string) $staffId);
+            $covered[] = $key;
+            $written++;
+        }
+
         return $written;
     }
 
     /** @param DmsRiderAssignment[] $rows */
-    private function write(DmsSyncConfig $config, string $date, string $key, array $rows, ?DmsRiderSettlement $settlement): void
-    {
+    private function write(
+        DmsSyncConfig $config,
+        string $date,
+        string $key,
+        array $rows,
+        ?DmsRiderSettlement $settlement,
+        ?string $fallbackName = null,
+        ?string $fallbackStaffId = null,
+    ): void {
         $first = $rows[0] ?? null;
-        $riderName = $first?->rider_name ?? $settlement?->rider_name ?? $key;
-        $staffId = $first?->staff_id ?? $settlement?->staff_id;
+        $riderName = $first?->rider_name ?? $settlement?->rider_name ?? $fallbackName ?? $key;
+        $staffId = $first?->staff_id ?? $settlement?->staff_id ?? $fallbackStaffId;
 
         $delivered = array_values(array_filter(
             $rows,

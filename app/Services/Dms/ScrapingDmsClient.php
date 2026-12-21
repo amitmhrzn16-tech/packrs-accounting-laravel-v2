@@ -859,21 +859,25 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
     }
 
     /**
-     * Which rider each parcel in the range was given to, read off Deliveries.
+     * Which rider delivered each COD parcel, day by day, read off All Packages.
      *
-     * All Packages, which the package sync reads, has no rider column, so the
-     * packages it stores carry no rider and the rider reconciliation could only
-     * ever say "unmatched". Deliveries prints Rider/Courier and the delivery
-     * date on every row, which is exactly the assignment.
+     * This read the Deliveries report first, because its header says
+     * Rider/Courier. On the live panel that report lists only parcels still on
+     * their way, filtered by the day they were created, and its rows carry no
+     * rider cell at all: the status sits where the header puts the rider. So
+     * "Ready to Dispatch", "Ready to Deliver" and "In Transit" were stored as
+     * three riders, and nobody who delivered anything appeared.
      *
-     * No status filter is sent: this report has no such form, and a parcel that
-     * is out with a rider but not delivered yet is an assignment too. Each row
-     * keeps the status the panel printed, so the settlement can count only the
-     * delivered ones as money the rider holds.
+     * The rider is a search filter, not a column. All Packages' `pickup_rider_id`
+     * is the rider the parcel is with; checked against the live panel, it
+     * accounts for 149 of the 152 COD parcels delivered on 20 Dec 2026, and a
+     * parcel's own status log names the same rider as delivering it. So: one
+     * search per rider per day for delivered COD parcels, dated by delivery,
+     * and each row is that rider's.
      *
-     * Rows with no rider are dropped, since they are not an assignment. If rows
-     * came back and not one named a rider, the report did not have the column
-     * this reads, and that is an error rather than a day with no assignments.
+     * A search takes the panel a few seconds, and there are around eighty
+     * riders, so they are asked four at a time and the scrape gets a longer
+     * budget on the command line than a web request could give it.
      *
      * @return DmsPackageRecord[]
      */
@@ -883,48 +887,126 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
             throw new RuntimeException('DMS base URL is not configured.');
         }
 
-        $this->startBudget();
+        $this->deadline = microtime(true) + (PHP_SAPI === 'cli'
+            ? max($this->budgetSeconds(), (int) config('services.dms.rider_budget_seconds', 900))
+            : $this->budgetSeconds());
 
         $base = rtrim($config->dms_base_url, '/');
         $client = $this->login($config, $base, $this->credentialFallback($config));
+        $path = $base.$this->packagesPath($config);
 
-        // The configured fetch path, unless it has been pointed at All
-        // Packages: that report is the one without riders.
-        $configured = $this->path($config->dms_fetch_path, self::DEFAULT_FETCH_PATH);
-        $path = $base.(rtrim($configured, '/') === self::DEFAULT_PACKAGES_PATH
-            ? self::DEFAULT_FETCH_PATH
-            : $configured);
+        $form = $client->get($path);
+        $riders = $this->riderOptions($form->body());
 
-        $dropped = [];
-        $rowsSeen = 0;
-        $hasVendorColumn = null;
-
-        $records = $this->search(
-            $client,
-            $path,
-            $config,
-            ['action' => 'search', 'from_date' => $from, 'to_date' => $to],
-            null,
-            null,
-            $dropped,
-            $rowsSeen,
-            $hasVendorColumn,
-        );
-
-        $assigned = array_values(array_filter(
-            $records,
-            fn (DmsPackageRecord $r) => $r->riderName !== null,
-        ));
-
-        if ($assigned === [] && $records !== []) {
+        if ($riders === []) {
             throw new RuntimeException(
-                'The Deliveries report returned '.count($records).' parcel(s) and none of them named '
-                    .'a rider. Either the report no longer has a Rider/Courier column, or the fetch '
-                    .'path points at a report without one. Nothing was stored.'
+                'All Packages offered no rider list to search by, so no parcel could be put against a '
+                    .'rider. The panel may have renamed its rider filter, or this login cannot see it.'
             );
         }
 
-        return $assigned;
+        $records = [];
+        $options = $client->getOptions();
+
+        for ($day = CarbonImmutable::parse($from); $day->lte(CarbonImmutable::parse($to)); $day = $day->addDay()) {
+            $date = $day->toDateString();
+            $query = [
+                'action' => 'search',
+                'payment_status' => self::PAYMENT_STATUS_COD,
+                'match_with' => 'delivery_date_time',
+                'package_status' => [self::STATUS_DELIVERED],
+                'from_date' => $date,
+                'to_date' => $date,
+                'limit' => self::PAGE_SIZE,
+            ];
+
+            foreach (array_chunk($riders, 4, true) as $chunk) {
+                $this->checkBudget('reading riders\' delivered parcels for '.$date);
+
+                $responses = Http::pool(fn ($pool) => array_map(
+                    fn ($id) => $pool->as((string) $id)
+                        ->withOptions($options)
+                        ->get($path, $query + ['pickup_rider_id' => $id, 'page' => 1]),
+                    array_keys($chunk),
+                ));
+
+                foreach ($chunk as $id => $name) {
+                    $res = $responses[(string) $id] ?? null;
+
+                    if (! $res instanceof Response || ! $res->successful()) {
+                        throw new RuntimeException(
+                            'The panel did not answer the search for '.$name.'\'s parcels on '.$date
+                                .($res instanceof Response ? ' (HTTP '.$res->status().')' : '').'.'
+                        );
+                    }
+
+                    $html = $res->body();
+                    if (str_contains($html, 'name="password"') && ! str_contains($html, '<table')) {
+                        throw new RuntimeException('DMS session was rejected — check the credentials.');
+                    }
+
+                    $parsed = $this->parseTable($html, $config);
+                    if ($parsed === null) {
+                        throw new RuntimeException(
+                            'Could not find the packages table when reading '.$name.'\'s parcels — the page layout may have changed.'
+                        );
+                    }
+
+                    $rows = $parsed['records'];
+
+                    // A rider with a full page has more: walk the rest the way
+                    // every other search does.
+                    if ($parsed['rowCount'] >= self::PAGE_SIZE) {
+                        $dropped = [];
+                        $seen = 0;
+                        $vendorColumn = null;
+                        $rows = $this->search($client, $path, $config, $query + ['pickup_rider_id' => $id],
+                            $date, self::STATUS_DELIVERED_BUCKET, $dropped, $seen, $vendorColumn);
+                    }
+
+                    foreach ($rows as $row) {
+                        if (! $row->isDelivered()) {
+                            continue; // the panel's filter falling open, as it can
+                        }
+
+                        $records[] = $row->forRider($name)->deliveredOn($date);
+                    }
+                }
+            }
+        }
+
+        return $records;
+    }
+
+    /**
+     * The riders All Packages can be searched by: id => name, without the
+     * branch the panel writes after each name.
+     *
+     * @return array<string, string>
+     */
+    private function riderOptions(string $html): array
+    {
+        $prev = libxml_use_internal_errors(true);
+        $doc = new \DOMDocument;
+        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+
+        if (! $loaded) {
+            return [];
+        }
+
+        $riders = [];
+        foreach ((new \DOMXPath($doc))->query('//select[@name="pickup_rider_id"]/option') as $option) {
+            $id = trim($option->getAttribute('value'));
+            $name = VendorName::withoutBranch($option->textContent);
+
+            if (ctype_digit($id) && $name !== '') {
+                $riders[$id] = $name;
+            }
+        }
+
+        return $riders;
     }
 
     /**

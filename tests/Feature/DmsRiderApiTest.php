@@ -140,4 +140,20 @@ class DmsRiderApiTest extends TestCase
 
         Http::assertNothingSent();
     }
+
+    public function test_fetching_from_the_dms_is_asked_for_and_left_to_the_server(): void
+    {
+        Http::fake();
+        config(['services.dms.live_sync' => true]);
+
+        $this->postJson($this->url('riders/run'), ['from' => '2026-12-14', 'to' => $this->date])
+            ->assertStatus(202)
+            ->assertJsonFragment(['queued' => true]);
+
+        $config = DmsSyncConfig::where('company_id', $this->company->id)->first();
+        $this->assertSame('2026-12-14', $config->riders_requested_from->toDateString());
+        $this->assertSame($this->date, $config->riders_requested_to->toDateString());
+        $this->assertNotNull($config->riders_requested_at);
+        Http::assertNothingSent();
+    }
 }

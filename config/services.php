@@ -65,6 +65,11 @@ return [
         // PHP, which leaves the sync log stuck on "running" with no reason.
         'scrape_budget_seconds' => (int) env('DMS_SCRAPE_BUDGET_SECONDS', 0),
 
+        // The rider fetch searches All Packages once per rider per day, and the
+        // panel takes seconds per search. On the command line it gets this long
+        // instead; a web request still gets the limit above.
+        'rider_budget_seconds' => (int) env('DMS_RIDER_BUDGET_SECONDS', 900),
+
         // Hourly scheduled sync. Runs only for companies with sync_enabled and
         // a configured credential; set false to leave sync manual-only.
         'schedule_enabled' => env('DMS_SCHEDULE_ENABLED', true),

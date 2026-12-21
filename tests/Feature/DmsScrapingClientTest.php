@@ -262,48 +262,81 @@ class DmsScrapingClientTest extends TestCase
     }
 
     /**
-     * All Packages has no rider column; Deliveries does. The rider sync reads
-     * Deliveries with no status filter, keeps parcels that are still out with a
-     * rider, and keeps the status so only delivered ones count as money held.
+     * The Deliveries report has no rider in its rows: on the live panel the
+     * cell under "Rider/Courier" holds the status, so reading riders there
+     * filed "Ready to Deliver" as a rider. All Packages can be searched by
+     * the rider who delivered, so each rider gets their own search.
      */
-    public function test_rider_assignments_are_read_from_the_deliveries_report(): void
+    private function allPackagesPage(array $rows, bool $withRiders = false): string
     {
+        $select = $withRiders
+            ? '<select name="pickup_rider_id"><option value="">Select Rider</option>'
+                .'<option value="700">aashish magar (Head Office)</option>'
+                .'<option value="701">Bikash Tamang (Chabahil)</option></select>'
+            : '';
+
+        $body = '';
+        foreach ($rows as [$pkg, $vendor, $amount, $status]) {
+            $body .= "<tr><td></td><td>Chabahil</td><td>{$pkg}</td><td>{$vendor}</td><td>Cust</td>"
+                ."<td>98000</td><td>Addr</td><td>{$amount}</td><td>Inside Valley</td>"
+                ."<td>2026/07/25</td><td>{$status}</td><td></td></tr>";
+        }
+
+        return '<html><body><form>'.$select.'</form><table><thead><tr>'
+            .'<th></th><th>Branch</th><th>Package ID</th><th>Vendor Name</th><th>Customer Name</th>'
+            .'<th>Customer Mobile</th><th>Customer Address</th><th>Package Amount</th>'
+            .'<th>Package Type</th><th>Created Date</th><th>Status</th><th>Actions</th>'
+            .'</tr></thead><tbody>'.$body.'</tbody></table></body></html>';
+    }
+
+    public function test_rider_assignments_come_from_a_search_per_rider(): void
+    {
+        $byRider = [
+            '700' => [['ZVE2XNPU', 'Naari Nepal', '2,200', 'Delivered'], ['STRAY001', 'Beta Store', '900', 'In Transit']],
+            '701' => [['9LRPHNOF', 'Beta Store', '1700', 'Delivered']],
+        ];
+
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([
-                ['Chabahil', 'ZVE2XNPU', 'Naari Nepal', '2,200', '2026/07/27', 'Ram', 'Delivered'],
-                ['Chabahil', '9LRPHNOF', 'Beta Store', '1700', '-', 'Shyam', 'Ready to Deliver'],
-                ['Chabahil', 'NORIDER1', 'Beta Store', '500', '-', '-', 'Warehouse'],
-            ]), 200),
+            'dms.example.test/dmsadmin/package*' => function ($request) use ($byRider) {
+                $rider = (string) ($request->data()['pickup_rider_id'] ?? '');
+
+                return $rider === ''
+                    ? Http::response($this->allPackagesPage([], true), 200)
+                    : Http::response($this->allPackagesPage($byRider[$rider] ?? []), 200);
+            },
         ]);
 
         $records = app(ScrapingDmsClient::class)->fetchRiderAssignments($this->config, $this->date, $this->date);
 
-        $this->assertCount(2, $records, 'A parcel with no rider is not an assignment');
-        $this->assertSame('Ram', $records[0]->riderName);
-        $this->assertTrue($records[0]->isDelivered());
-        $this->assertSame('2026-07-27', $records[0]->deliveryDate);
-        $this->assertSame('Shyam', $records[1]->riderName);
-        $this->assertFalse($records[1]->isDelivered());
+        $this->assertCount(2, $records, 'Only delivered parcels count, the stray in-transit row does not');
+        $byPackage = collect($records)->keyBy('packageNumber');
+        $this->assertSame('aashish magar', $byPackage['ZVE2XNPU']->riderName, 'The branch after the name is dropped');
+        $this->assertSame('2026-07-27', $byPackage['ZVE2XNPU']->deliveryDate);
+        $this->assertTrue($byPackage['ZVE2XNPU']->isDelivered());
+        $this->assertSame('Bikash Tamang', $byPackage['9LRPHNOF']->riderName);
 
-        Http::assertSent(fn ($r) => str_contains($r->url(), '/dmsadmin/package/deliveries')
-            && str_contains($r->url(), 'from_date=2026-07-27')
-            && ! str_contains($r->url(), 'package_status'));
+        Http::assertSent(fn ($r) => (string) ($r->data()['pickup_rider_id'] ?? '') === '700'
+            && ($r->data()['match_with'] ?? null) === 'delivery_date_time'
+            && ($r->data()['from_date'] ?? null) === '2026-07-27'
+            && in_array('101', array_map('strval', (array) ($r->data()['package_status'] ?? [])), true)
+            && (string) ($r->data()['payment_status'] ?? '') === '2');
+        Http::assertSent(fn ($r) => (string) ($r->data()['pickup_rider_id'] ?? '') === '701'
+            && ($r->data()['match_with'] ?? null) === 'delivery_date_time');
+        Http::assertNotSent(fn ($r) => str_contains($r->url(), '/package/deliveries'));
     }
 
-    public function test_a_deliveries_report_that_names_no_rider_is_an_error_not_a_quiet_day(): void
+    public function test_no_rider_list_to_search_by_is_an_error_not_a_quiet_day(): void
     {
         Http::fake([
             'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
             'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
-            'dms.example.test/dmsadmin/package/deliveries*' => Http::response($this->deliveriesPage([
-                ['Chabahil', 'ZVE2XNPU', 'Naari Nepal', '2,200', '2026/07/27', '-', 'Delivered'],
-            ]), 200),
+            'dms.example.test/dmsadmin/package*' => Http::response($this->allPackagesPage([]), 200),
         ]);
 
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessage('none of them named a rider');
+        $this->expectExceptionMessage('no rider list');
 
         app(ScrapingDmsClient::class)->fetchRiderAssignments($this->config, $this->date, $this->date);
     }

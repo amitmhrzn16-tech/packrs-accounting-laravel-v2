@@ -266,6 +266,25 @@ class DmsRiderAssignmentSyncTest extends TestCase
         $this->assertEquals(0, (float) $this->settlement('Ravi')->delivered_cod);
     }
 
+    public function test_a_rider_who_handed_money_in_with_no_parcel_still_gets_a_row(): void
+    {
+        $ravi = $this->rider('Ravi');
+        $gita = $this->rider('Gita');
+        $this->handedIn($ravi, 1000);
+        $this->handedIn($gita, 650);
+
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000)];
+        $this->sync();
+
+        $g = $this->settlement('Gita');
+        $this->assertSame(DmsRiderSettlement::STATUS_OVER, $g->status);
+        $this->assertEquals($gita->id, $g->staff_id);
+        $this->assertSame(0, $g->delivered_count);
+        $this->assertEquals(650, (float) $g->handed_total);
+        $this->assertSame(DmsRiderSettlement::STATUS_MATCHED, $this->settlement('Ravi')->status);
+        $this->assertSame(2, DmsRiderSettlement::where('company_id', $this->company->id)->count());
+    }
+
     // ── The ledger ──────────────────────────────────────────────────────────
 
     public function test_with_posting_on_each_riders_day_gets_one_draft_entry(): void
@@ -418,5 +437,27 @@ class DmsRiderAssignmentSyncTest extends TestCase
 
         $this->assertSame(1, DmsRiderAssignment::count());
         $this->assertDatabaseHas('dms_sync_logs', ['config_id' => $this->config->id, 'sync_type' => 'riders', 'status' => 'completed']);
+    }
+
+    public function test_the_requested_run_fetches_only_days_someone_asked_for(): void
+    {
+        config(['services.dms.live_sync' => true]);
+        $this->rider('Ravi');
+        $this->rows = [$this->parcel('P-1', 'Ravi', 1000)];
+
+        // Nobody asked: nothing is fetched.
+        $this->artisan('dms:sync-riders', ['--requested' => true])->assertSuccessful();
+        $this->assertSame(0, DmsRiderAssignment::count());
+
+        $this->config->forceFill([
+            'riders_requested_from' => $this->date,
+            'riders_requested_to' => $this->date,
+            'riders_requested_at' => now(),
+        ])->save();
+
+        $this->artisan('dms:sync-riders', ['--requested' => true])->assertSuccessful();
+
+        $this->assertSame(1, DmsRiderAssignment::count());
+        $this->assertNull($this->config->fresh()->riders_requested_from, 'The request is taken off once picked up');
     }
 }

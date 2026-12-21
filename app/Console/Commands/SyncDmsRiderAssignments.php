@@ -22,7 +22,8 @@ use Illuminate\Console\Command;
  * keyed on the parcel, settlements on rider and day, and a posted entry is
  * never changed.
  *
- *   php artisan dms:sync-riders                     # today and yesterday
+ *   php artisan dms:sync-riders                     # today
+ *   php artisan dms:sync-riders --requested         # days asked for on the page
  *   php artisan dms:sync-riders --date=2026-12-18
  *   php artisan dms:sync-riders --days=7 --company=<uuid>
  */
@@ -30,7 +31,8 @@ class SyncDmsRiderAssignments extends Command
 {
     protected $signature = 'dms:sync-riders
         {--date= : Last day to sync (Y-m-d), default today}
-        {--days=2 : How many days back, ending at --date}
+        {--days=1 : How many days back, ending at --date}
+        {--requested : Only the days someone asked for from the Rider COD check page}
         {--company= : Restrict to one company id}
         {--force : Run even when DMS live sync is off}';
 
@@ -67,6 +69,23 @@ class SyncDmsRiderAssignments extends Command
         $failures = 0;
 
         foreach ($configs as $config) {
+            // A day somebody asked for from the page. Taken off the config
+            // before the fetch, so a second press while this one runs is a new
+            // request rather than lost.
+            if ($this->option('requested')) {
+                if ($config->riders_requested_from === null) {
+                    continue;
+                }
+
+                $from = CarbonImmutable::parse($config->riders_requested_from->toDateString());
+                $to = CarbonImmutable::parse(($config->riders_requested_to ?? $config->riders_requested_from)->toDateString());
+
+                $config->forceFill([
+                    'riders_requested_from' => null,
+                    'riders_requested_to' => null,
+                ])->save();
+            }
+
             $log = DmsSyncLog::create([
                 'config_id' => $config->id,
                 'sync_type' => 'riders',

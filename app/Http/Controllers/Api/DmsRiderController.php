@@ -7,7 +7,6 @@ use App\Models\Company;
 use App\Models\DmsRiderAssignment;
 use App\Models\DmsRiderSettlement;
 use App\Models\DmsSyncConfig;
-use App\Services\Dms\DmsRiderAssignmentSyncService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -96,8 +95,15 @@ class DmsRiderController extends Controller
         return response()->json($query->paginate($filters['per_page'] ?? 50));
     }
 
-    /** Fetch from the DMS now, for one day or a short range. */
-    public function run(Request $request, $companyId, DmsRiderAssignmentSyncService $sync)
+    /**
+     * Ask for a day, or up to a week, to be read from the DMS.
+     *
+     * Reading a day means one search per rider, a few seconds each, which is
+     * minutes in all: longer than a web request may run. So this records the
+     * range and the scheduler's every-minute `dms:sync-riders --requested`
+     * reads it. The page is told it is under way, not that it is done.
+     */
+    public function run(Request $request, $companyId)
     {
         Company::findOrFail($companyId);
 
@@ -125,8 +131,6 @@ class DmsRiderController extends Controller
         $to = CarbonImmutable::parse($validated['to'] ?? now()->toDateString());
         $from = CarbonImmutable::parse($validated['from'] ?? $to->toDateString());
 
-        // A wide range is a long scrape inside a web request; the hourly job
-        // and the command are the place for that.
         if ($from->gt($to) || $from->diffInDays($to) > 6) {
             return response()->json([
                 'message' => 'Pick a range of up to 7 days, with the start on or before the end. '
@@ -134,12 +138,17 @@ class DmsRiderController extends Controller
             ], 422);
         }
 
-        try {
-            $result = $sync->sync($config, $from->toDateString(), $to->toDateString());
-        } catch (\Throwable $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
-        }
+        $config->forceFill([
+            'riders_requested_from' => $from->toDateString(),
+            'riders_requested_to' => $to->toDateString(),
+            'riders_requested_at' => now(),
+        ])->save();
 
-        return response()->json($result);
+        return response()->json([
+            'queued' => true,
+            'from' => $from->toDateString(),
+            'to' => $to->toDateString(),
+            'message' => 'Asked the DMS for these days. It takes a few minutes; refresh the page then.',
+        ], 202);
     }
 }
