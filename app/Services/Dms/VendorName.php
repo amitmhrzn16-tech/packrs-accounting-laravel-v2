@@ -55,4 +55,56 @@ final class VendorName
 
         return $a !== '' && $a === self::key($b);
     }
+
+    /**
+     * A looser form, for finding a shop from a name somebody typed.
+     *
+     * The same shop is written "Deda Collection", "deda colllection" and
+     * "DEDA-COLLECTION (Head Office)" across the panel, the cash-out sheet and
+     * a person's keyboard. Lower case, the branch off, everything but letters
+     * and digits gone, and a letter typed twice or three times read as once.
+     * Only for lookup: two shops are never treated as one on this alone.
+     */
+    public static function looseKey(?string $name): string
+    {
+        $key = (string) preg_replace('/[^\p{L}\p{N}]+/u', '', self::key($name));
+
+        return (string) preg_replace('/(.)\1+/u', '$1', $key);
+    }
+
+    /**
+     * How far apart two names are once loosened: 0 is the same shop typed
+     * differently, a small number is a typo, a large one is another shop.
+     *
+     * Two letters swapped ("Trdaers") count as one slip, not two, because that
+     * is how people mistype; plain levenshtein() would call it two and miss it.
+     */
+    public static function distance(?string $a, ?string $b): int
+    {
+        $a = mb_str_split(mb_substr(self::looseKey($a), 0, 100));
+        $b = mb_str_split(mb_substr(self::looseKey($b), 0, 100));
+        $n = count($a);
+        $m = count($b);
+
+        $d = [];
+        for ($i = 0; $i <= $n; $i++) {
+            $d[$i][0] = $i;
+        }
+        for ($j = 0; $j <= $m; $j++) {
+            $d[0][$j] = $j;
+        }
+
+        for ($i = 1; $i <= $n; $i++) {
+            for ($j = 1; $j <= $m; $j++) {
+                $cost = $a[$i - 1] === $b[$j - 1] ? 0 : 1;
+                $d[$i][$j] = min($d[$i - 1][$j] + 1, $d[$i][$j - 1] + 1, $d[$i - 1][$j - 1] + $cost);
+
+                if ($i > 1 && $j > 1 && $a[$i - 1] === $b[$j - 2] && $a[$i - 2] === $b[$j - 1]) {
+                    $d[$i][$j] = min($d[$i][$j], $d[$i - 2][$j - 2] + 1);
+                }
+            }
+        }
+
+        return $d[$n][$m];
+    }
 }
