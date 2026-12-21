@@ -304,6 +304,7 @@ class DmsRiderAssignmentSyncTest extends TestCase
         $this->sync();
 
         $s = $this->settlement('Ravi');
+        $this->assertSame(DmsRiderSettlement::POSTING_DRAFT, $s->posting_status, (string) $s->posting_note);
         $this->assertNotSame($firstId, $s->journal_entry_id);
         $this->assertCount(1, $this->entriesFor($s), 'The old draft is gone from the live entries');
         $this->assertEquals(1300, (float) $s->posted_amount);
