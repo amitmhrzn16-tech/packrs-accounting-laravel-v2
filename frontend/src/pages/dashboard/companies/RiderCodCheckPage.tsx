@@ -93,8 +93,11 @@ export default function RiderCodCheckPage() {
     try {
       setFetching(true);
       const res = await api.post(`/companies/${companyId}/dms-sync/riders/run`, { from: date, to: date });
-      toast.success(`${res.data?.assignments ?? 0} parcel(s) with a rider read from the DMS.`);
-      await loadData();
+      // Reading every rider's parcels takes the DMS a few minutes, so the
+      // server does it in the background and this only says it has started.
+      toast.success(res.data?.message || 'Asked the DMS for this day. Refresh in a few minutes.', {
+        duration: 10_000,
+      });
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'The DMS fetch failed', { duration: 12_000 });
     } finally {
@@ -139,7 +142,7 @@ export default function RiderCodCheckPage() {
         {canEdit && (
           <Button variant="outline" onClick={handleFetch} disabled={fetching}>
             {fetching ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCcw className="mr-2 h-4 w-4" />}
-            {fetching ? 'Fetching…' : 'Fetch from DMS'}
+            {fetching ? 'Asking…' : 'Fetch from DMS'}
           </Button>
         )}
       </div>

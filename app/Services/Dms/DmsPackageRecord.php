@@ -125,6 +125,35 @@ class DmsPackageRecord
     }
 
     /**
+     * The same package, with the rider it was with.
+     *
+     * All Packages has no rider column; the rider is the search filter that
+     * selected the row, so it is said here rather than left blank.
+     */
+    public function forRider(string $riderName): self
+    {
+        return new self(
+            packageNumber: $this->packageNumber,
+            vendorName: $this->vendorName,
+            vendorRef: $this->vendorRef,
+            orderRef: $this->orderRef,
+            customerName: $this->customerName,
+            customerPhone: $this->customerPhone,
+            customerAddress: $this->customerAddress,
+            branch: $this->branch,
+            packageType: $this->packageType,
+            status: $this->status,
+            codAmount: $this->codAmount,
+            deliveryCharge: $this->deliveryCharge,
+            riderName: $riderName,
+            riderRef: $this->riderRef,
+            createdDate: $this->createdDate,
+            deliveryDate: $this->deliveryDate,
+            raw: $this->raw,
+        );
+    }
+
+    /**
      * The same package, with the date it was delivered on filled in.
      *
      * All Packages has no delivery-date column, so when a search is scoped to a

@@ -53,10 +53,31 @@ Schedule::command('dms:refresh-open')
 // Offset from `dms:sync` (:00) and `dms:refresh-open` (:30) for the same reason
 // they are offset from each other: each is a headless login against the DMS.
 // Gated by the same two settings, so it does nothing until DMS sync is on.
+//
+// Reading a day takes the panel minutes (one search per rider), so the hourly
+// run reads today only; a night run reads yesterday again to catch parcels
+// delivered late. A day asked for on the Rider COD check page is picked up
+// within the minute.
 Schedule::command('dms:sync-riders')
     ->hourlyAt(15)
     ->withoutOverlapping(30)
+    // Minutes long: kept off the line so the rest of the schedule still runs on time.
+    ->runInBackground()
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
+Schedule::command('dms:sync-riders', ['--days' => 2])
+    ->dailyAt('03:30')
+    ->withoutOverlapping(30)
+    // Minutes long: kept off the line so the rest of the schedule still runs on time.
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
+Schedule::command('dms:sync-riders', ['--requested'])
+    ->everyMinute()
+    ->withoutOverlapping(30)
+    // Minutes long: kept off the line so the rest of the schedule still runs on time.
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
 
 // Pull Nepal Can Move vendor orders and reconcile released COD against the
 // company's COD cashouts.

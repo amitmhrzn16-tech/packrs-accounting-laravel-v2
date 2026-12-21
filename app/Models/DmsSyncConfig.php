@@ -77,6 +77,9 @@ class DmsSyncConfig extends Model
         'cod_payment_method',
         'sync_frequency',
         'last_sync_at',
+        'riders_requested_from',
+        'riders_requested_to',
+        'riders_requested_at',
     ];
 
     protected $casts = [
@@ -86,6 +89,9 @@ class DmsSyncConfig extends Model
         'records_own_sales' => 'boolean',
         'sync_cod_cashouts' => 'boolean',
         'last_sync_at' => 'datetime',
+        'riders_requested_from' => 'date:Y-m-d',
+        'riders_requested_to' => 'date:Y-m-d',
+        'riders_requested_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
         // Was stored — and returned to the client — in plain text. Encrypted at
