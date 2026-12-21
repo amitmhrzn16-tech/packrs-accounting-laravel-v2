@@ -32,6 +32,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import ClaudeConnectorCard from '@/components/dashboard/ClaudeConnectorCard';
+import SlackLinkCard from '@/components/dashboard/SlackLinkCard';
 import {
   Dialog,
   DialogContent,
@@ -66,6 +67,8 @@ interface CompanySettings {
   logo_url?: string;
   slack_webhook_url?: string;
   slack_modules?: Record<string, boolean> | null;
+  slack_commands_enabled?: boolean;
+  slack_actions_enabled?: boolean;
   notification_email?: string;
   email?: string;
   phone?: string;
@@ -239,6 +242,8 @@ export default function SettingsPage() {
     slack_webhook_url: '',
     notification_email: '',
     slack_modules: defaultSlackModules(),
+    slack_commands_enabled: false,
+    slack_actions_enabled: false,
     vendor_label: '',
     advance_limit_enabled: true,
     advance_limit_amount: String(DEFAULT_ADVANCE_LIMIT),
@@ -306,6 +311,8 @@ export default function SettingsPage() {
         slack_webhook_url: data.slack_webhook_url || '',
         notification_email: data.notification_email || '',
         slack_modules: { ...defaultSlackModules(), ...(data.slack_modules ?? {}) },
+        slack_commands_enabled: !!data.slack_commands_enabled,
+        slack_actions_enabled: !!data.slack_actions_enabled,
         vendor_label: data.vendor_label || '',
         advance_limit_enabled: data.advance_limit_enabled ?? true,
         advance_limit_amount: String(data.advance_limit_amount ?? DEFAULT_ADVANCE_LIMIT),
@@ -380,6 +387,8 @@ export default function SettingsPage() {
         address: form.address || null,
         slack_webhook_url: form.slack_webhook_url || null,
         slack_modules: form.slack_modules,
+        slack_commands_enabled: form.slack_commands_enabled,
+        slack_actions_enabled: form.slack_actions_enabled,
         notification_email: form.notification_email || null,
         vendor_label: form.vendor_label || null,
         payroll_default_deductions: deductions
@@ -1306,6 +1315,40 @@ export default function SettingsPage() {
                     ))}
                   </div>
                 </div>
+
+                <div className="space-y-2 rounded-md border p-3">
+                  <Label className="text-sm font-semibold">Slack commands (/packrs)</Label>
+                  <p className="text-xs text-muted-foreground">
+                    Lets linked people ask the books questions from Slack, and act on expense vouchers.
+                    Everything goes through each person&apos;s own permissions and is logged. Only a
+                    company admin can change these.
+                  </p>
+                  <label className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4"
+                      checked={form.slack_commands_enabled}
+                      onChange={(e) => setForm({
+                        ...form,
+                        slack_commands_enabled: e.target.checked,
+                        slack_actions_enabled: e.target.checked ? form.slack_actions_enabled : false,
+                      })}
+                    />
+                    <span>Allow reports from Slack</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4"
+                      disabled={!form.slack_commands_enabled}
+                      checked={form.slack_actions_enabled}
+                      onChange={(e) => setForm({ ...form, slack_actions_enabled: e.target.checked })}
+                    />
+                    <span>Allow voucher actions from Slack (raise, verify, approve, reject)</span>
+                  </label>
+                </div>
+
+                {companyId && <SlackLinkCard companyId={companyId} />}
 
                 <div className="space-y-2">
                   <Label>Notification Email</Label>

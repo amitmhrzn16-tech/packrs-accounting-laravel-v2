@@ -136,6 +136,15 @@ return Application::configure(basePath: dirname(__DIR__))
          | 120/min is generous for a person asking questions and far below what
          | a loop would need.
          */
+        // Slack: per Slack user when the request says who, else per IP. Slack
+        // sends at most what a person types or clicks, so 60 a minute is room
+        // for a busy channel and a wall for anything scripted.
+        RateLimiter::for('slack', function (Request $request) {
+            $who = (string) ($request->input('team_id', '').':'.$request->input('user_id', ''));
+
+            return Limit::perMinute(60)->by($who !== ':' ? 'slack:'.$who : 'slack-ip:'.$request->ip());
+        });
+
         RateLimiter::for('mcp', function (Request $request) {
             $token = $request->bearerToken()
                 ?: $request->header('X-Api-Key')

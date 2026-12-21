@@ -32,6 +32,7 @@ use App\Http\Controllers\Api\DailyCollectionController;
 use App\Http\Controllers\Api\DashboardSnapshotController;
 use App\Http\Controllers\Api\McpConnectionController;
 use App\Http\Controllers\Api\McpController;
+use App\Http\Controllers\Api\SlackController;
 use App\Http\Controllers\Api\DeletedEntriesController;
 use App\Http\Controllers\Api\DmsCodReportController;
 use App\Http\Controllers\Api\DocumentController;
@@ -87,6 +88,7 @@ use App\Http\Controllers\Api\VendorShopApiController;
 use App\Http\Controllers\Api\VendorShopDataController;
 use App\Http\Controllers\Api\WarehouseController;
 use App\Http\Middleware\AuthenticateMcpConnection;
+use App\Http\Middleware\VerifySlackSignature;
 use App\Http\Middleware\DashboardTokenMiddleware;
 use App\Http\Middleware\MarketingApiTokenMiddleware;
 use App\Models\Currency;
@@ -113,6 +115,16 @@ Route::middleware('throttle:auth')->group(function () {
 Route::middleware([AuthenticateMcpConnection::class, 'throttle:mcp'])
     ->post('/mcp', McpController::class)
     ->name('mcp');
+
+// ===== SLACK (IN) =====
+// The slash command and button presses. Signed by Slack with the app's
+// Signing Secret; no session, no token. Who is acting is the Slack user's
+// linked app account (SlackIdentity), and every read and write re-asks that
+// person's own permissions — see App\Slack\SlackBridge.
+Route::middleware([VerifySlackSignature::class, 'throttle:slack'])->group(function () {
+    Route::post('/slack/commands', [SlackController::class, 'command'])->name('slack.commands');
+    Route::post('/slack/interactions', [SlackController::class, 'interaction'])->name('slack.interactions');
+});
 
 // ===== MASTER DASHBOARD SNAPSHOT =====
 // Bearer-token-protected read-only endpoint consumed by the Master Dashboard.
@@ -379,6 +391,24 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
              | and the row stays, so a revoked connector is still on the list
              | and still says when it was last used.
              */
+            /*
+             | Slack, from the app's side: a one-time code to link your own
+             | Slack user, whether you are linked, and the log of what Slack
+             | has done. Your own link only — like the connector routes above,
+             | nothing here reaches past the caller, so the role cap is lifted
+             | on the writes.
+             */
+            Route::post('/integrations/slack/link-code', [SlackController::class, 'linkCode'])
+                ->withoutMiddleware('role.cap')
+                ->middleware('throttle:api-write');
+            Route::get('/integrations/slack/me', [SlackController::class, 'me'])
+                ->middleware('throttle:api-read');
+            Route::post('/integrations/slack/me/unlink', [SlackController::class, 'unlink'])
+                ->withoutMiddleware('role.cap')
+                ->middleware('throttle:api-write');
+            Route::get('/integrations/slack/actions', [SlackController::class, 'actions'])
+                ->middleware('throttle:api-read');
+
             Route::get('/mcp-connections', [McpConnectionController::class, 'index'])
                 ->middleware('throttle:api-read');
             Route::post('/mcp-connections', [McpConnectionController::class, 'store'])

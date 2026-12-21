@@ -333,6 +333,20 @@ class CompanyController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
+        // The Slack switches let Slack read the books, and act on vouchers.
+        // That is a decision for the company's admin, not for every user who
+        // can open Settings.
+        $user = $request->user();
+        if (($request->has('slack_commands_enabled') || $request->has('slack_actions_enabled'))
+            && ! $user->isSuperAdmin() && $user->companyRole($id) !== 'company_admin') {
+            $company = Company::findOrFail($id);
+            $changing = collect(['slack_commands_enabled', 'slack_actions_enabled'])
+                ->filter(fn ($k) => $request->has($k) && (bool) $request->boolean($k) !== (bool) $company->{$k});
+            if ($changing->isNotEmpty()) {
+                return response()->json(['message' => 'Only a company admin can switch Slack commands or actions on or off.'], 403);
+            }
+        }
+
         $company = Company::findOrFail($id);
         $company->fill($request->validated())->save();
         $company->load('baseCurrency:id,code,symbol', 'modules');

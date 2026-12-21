@@ -62,6 +62,8 @@ class UpdateCompanySettingsRequest extends FormRequest
             'slack_webhook_url' => ['sometimes', 'nullable', 'url', 'max:500'],
             'slack_modules' => ['sometimes', 'nullable', 'array'],
             'slack_modules.*' => ['boolean'],
+            'slack_commands_enabled' => ['sometimes', 'boolean'],
+            'slack_actions_enabled' => ['sometimes', 'boolean'],
             'notification_email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'vendor_label' => ['sometimes', 'nullable', 'string', 'max:50'],
             'payroll_default_deductions' => ['sometimes', 'nullable', 'array'],
