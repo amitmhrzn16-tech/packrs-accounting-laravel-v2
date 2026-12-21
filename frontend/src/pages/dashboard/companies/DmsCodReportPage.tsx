@@ -71,6 +71,9 @@ export default function DmsCodReportPage() {
   const [totals, setTotals] = useState<Totals | null>(null);
   const [held, setHeld] = useState<number>(0);
   const [lastError, setLastError] = useState<string | null>(null);
+  // When that failure happened. The line stays until a pull succeeds, so
+  // without the time an old failure reads as today's.
+  const [lastAttemptedAt, setLastAttemptedAt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [pulling, setPulling] = useState(false);
   const [probing, setProbing] = useState(false);
@@ -136,6 +139,7 @@ export default function DmsCodReportPage() {
       setTotals(body.totals ?? null);
       setHeld(Number(body.held ?? 0));
       setLastError(body.last_error ?? null);
+      setLastAttemptedAt(body.last_attempted_at ?? null);
     } catch (err: any) {
       // Deliberately not swallowed: a failure here set the table to zero rows
       // and said nothing, so every reason it can fail looked like "no COD in
@@ -298,7 +302,14 @@ export default function DmsCodReportPage() {
       {lastError && (
         <Card className="border-red-300 bg-red-50/60">
           <CardContent className="py-3 text-sm text-red-900">
-            <span className="font-semibold">The last pull failed:</span> {lastError}
+            <span className="font-semibold">
+              The last pull failed
+              {lastAttemptedAt ? ` (${new Date(lastAttemptedAt).toLocaleString()})` : ''}:
+            </span>{' '}
+            {lastError}
+            <span className="mt-1 block text-xs text-red-800">
+              This message stays until a pull succeeds. Press “Pull from panel” to try again.
+            </span>
           </CardContent>
         </Card>
       )}
