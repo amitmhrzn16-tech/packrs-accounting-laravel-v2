@@ -101,7 +101,10 @@ class DmsCodReportService
         DB::transaction(function () use ($result, $config, $fromDate, $toDate, $now, &$stored, &$kept) {
             foreach ($result['rows'] as $line) {
                 $name = trim((string) $line['vendor_name']);
-                $key = VendorName::looseKey($name) ?: mb_strtolower($name);
+                // Case and spacing only. The loose key used for matching a typed
+                // name also folds repeated letters and digits, which would make
+                // "Shop 1" and "Shop 11" one vendor here.
+                $key = mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $name)));
 
                 $values = [
                     'vendor_name' => $name,
