@@ -208,7 +208,7 @@ class InactiveStaffAttendanceCleanupTest extends TestCase
         $this->assertCount(2, $this->listedStaff('&include_inactive=1'));
 
         // Reactivating brings them straight back.
-        $this->rider->update(['is_active' => true]);
+        $this->rider->fresh()->update(['is_active' => true]);
         $this->assertCount(2, $this->listedStaff());
     }
 
