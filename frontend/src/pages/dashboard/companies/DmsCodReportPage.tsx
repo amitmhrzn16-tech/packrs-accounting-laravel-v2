@@ -89,6 +89,11 @@ export default function DmsCodReportPage() {
   const [from, setFrom] = useState(daysAgo(30));
   const [to, setTo] = useState(today());
   const [vendor, setVendor] = useState('');
+  // The vendors the connection knows, offered as you type, so a name does not
+  // have to be spelt exactly as the panel spells it.
+  const [vendorOptions, setVendorOptions] = useState<
+    Array<{ vendor_name: string; dms_vendor_ref: string | null }>
+  >([]);
   const [search, setSearch] = useState('');
 
   const params = useMemo(
@@ -108,6 +113,15 @@ export default function DmsCodReportPage() {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId, featuresLoading, from, to, vendor, search]);
+
+  useEffect(() => {
+    if (!companyId || featuresLoading) return;
+    api
+      .get(`/companies/${companyId}/dms-sync/vendors`)
+      .then((res) => setVendorOptions(res.data?.data ?? []))
+      // A missing list only loses the suggestions; typing still works.
+      .catch(() => setVendorOptions([]));
+  }, [companyId, featuresLoading]);
 
   async function loadData() {
     try {
@@ -401,7 +415,17 @@ export default function DmsCodReportPage() {
               onChange={(e) => setVendor(e.target.value)}
               placeholder="id or name"
               className="w-48"
+              list="dms-cod-report-vendors"
             />
+            <datalist id="dms-cod-report-vendors">
+              {vendorOptions.map((v) => (
+                <option
+                  key={`${v.vendor_name}-${v.dms_vendor_ref ?? ''}`}
+                  value={v.vendor_name}
+                  label={v.dms_vendor_ref && /^\d+$/.test(v.dms_vendor_ref) ? `id ${v.dms_vendor_ref}` : undefined}
+                />
+              ))}
+            </datalist>
           </div>
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Search</Label>

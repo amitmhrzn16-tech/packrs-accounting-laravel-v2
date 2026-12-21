@@ -2205,6 +2205,97 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
      * A name is still accepted and looked up, because the screen's field says
      * "id or name" and refusing it silently would be worse than resolving it.
      */
+    /**
+     * The vendor account a typed name means, or null.
+     *
+     * It compared the name exactly, in lower case, against the panel's name
+     * only. The panel files a shop as "DEDA COLLECTION (Head Office)" and the
+     * books call it "deda colllection", so neither the panel's name nor the one
+     * from the cash-out sheet ever matched, and the report could not be pulled
+     * for a vendor that was plainly there.
+     *
+     * In order, stopping at the first that gives exactly one account: the same
+     * shop by {@see VendorName::same} against the panel's or the cash-out name,
+     * then the same once loosened (case, spacing, punctuation, a doubled
+     * letter), then a single account within a typo or two. Two accounts equally
+     * close is no answer, so it is left to the caller to list them.
+     *
+     * @param  \Illuminate\Support\Collection<int, DmsVendorAccount>  $accounts
+     */
+    private function vendorAccountNamed($accounts, string $given): ?DmsVendorAccount
+    {
+        $names = fn (DmsVendorAccount $a) => array_filter([$a->vendor_name, $a->cashout_vendor_name]);
+
+        $only = function ($found) {
+            $found = $found->unique('id')->values();
+
+            return $found->count() === 1 ? $found->first() : null;
+        };
+
+        $exact = $accounts->filter(fn ($a) => collect($names($a))->contains(fn ($n) => VendorName::same($n, $given)));
+        if ($exact->isNotEmpty()) {
+            return $only($exact);
+        }
+
+        $loose = $accounts->filter(fn ($a) => collect($names($a))->contains(
+            fn ($n) => VendorName::looseKey($n) !== '' && VendorName::looseKey($n) === VendorName::looseKey($given)
+        ));
+        if ($loose->isNotEmpty()) {
+            return $only($loose);
+        }
+
+        $allowed = max(1, intdiv(mb_strlen(VendorName::looseKey($given)), 6));
+        $close = $accounts->filter(fn ($a) => collect($names($a))->contains(
+            fn ($n) => VendorName::distance($n, $given) <= $allowed
+        ));
+
+        if ($close->isNotEmpty()) {
+            return $only($close);
+        }
+
+        // The start of a name, as in "deda" for Deda Collection, when only one
+        // shop starts that way. Four letters at least, or "a" would pick one.
+        $start = VendorName::looseKey($given);
+        if (mb_strlen($start) < 4) {
+            return null;
+        }
+
+        return $only($accounts->filter(fn ($a) => collect($names($a))->contains(
+            fn ($n) => str_starts_with(VendorName::looseKey($n), $start)
+        )));
+    }
+
+    /**
+     * Up to five accounts nearest a name, as "Name (id 123)", for the error.
+     *
+     * @param  \Illuminate\Support\Collection<int, DmsVendorAccount>  $accounts
+     * @return list<string>
+     */
+    private function nearestVendorAccounts($accounts, string $given): array
+    {
+        return $accounts
+            ->map(fn (DmsVendorAccount $a) => [
+                'account' => $a,
+                'distance' => min(array_map(
+                    fn ($n) => VendorName::distance($n, $given),
+                    array_filter([$a->vendor_name, $a->cashout_vendor_name]) ?: [''],
+                )),
+            ])
+            ->map(fn ($r) => collect([$r['account']->vendor_name, $r['account']->cashout_vendor_name])
+                ->filter()
+                ->contains(fn ($n) => VendorName::looseKey($given) !== ''
+                    && str_starts_with(VendorName::looseKey($n), VendorName::looseKey($given)))
+                ? ['account' => $r['account'], 'distance' => 0]
+                : $r)
+            ->filter(fn ($r) => $r['distance'] <= max(3, intdiv(mb_strlen(VendorName::looseKey($given)), 2)))
+            ->sortBy('distance')
+            ->take(5)
+            ->map(fn ($r) => $r['account']->vendor_name
+                .(ctype_digit((string) $r['account']->dms_vendor_ref) ? ' (id '.$r['account']->dms_vendor_ref.')' : ''))
+            ->values()
+            ->all();
+    }
+
     private function codReportVendorRef(DmsSyncConfig $config, ?string $given): ?string
     {
         $given = trim((string) $given);
@@ -2216,21 +2307,33 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
         $accounts = DmsVendorAccount::where('company_id', $config->company_id)->get();
 
         if ($given !== '') {
-            $match = $accounts->first(
-                fn (DmsVendorAccount $a) => mb_strtolower((string) $a->vendor_name) === mb_strtolower($given)
-            );
+            $match = $this->vendorAccountNamed($accounts, $given);
 
             if ($match && ctype_digit((string) $match->dms_vendor_ref)) {
                 return (string) $match->dms_vendor_ref;
             }
 
+            if ($match) {
+                throw new RuntimeException(
+                    '"'.$given.'" is '.$match->vendor_name.', but the DMS vendor id for it is not '
+                        .'known yet. Run "Discover vendors" on the DMS Sync page, or type its numeric '
+                        .'vendor id from the panel.'
+                );
+            }
+
             // A name we cannot resolve is not quietly dropped: asking the whole
             // report when somebody asked for one vendor would answer a
             // different question.
+            $near = $this->nearestVendorAccounts($accounts, $given);
+
             throw new RuntimeException(
                 'No DMS vendor account matches "'.$given.'", so there is no vendor id to ask the '
-                    .'report for. Use the numeric vendor id from the panel, or leave it empty to '
-                    .'use this connection\'s own vendor.'
+                    .'report for. '
+                    .($near !== []
+                        ? 'Closest: '.implode(', ', $near).'. Pick one of these, or type'
+                        : 'Type')
+                    .' the numeric vendor id from the panel, or leave it empty to use this '
+                    .'connection\'s own vendor.'
             );
         }
 

@@ -55,4 +55,34 @@ final class VendorName
 
         return $a !== '' && $a === self::key($b);
     }
+
+    /**
+     * A looser form, for finding a shop from a name somebody typed.
+     *
+     * The same shop is written "Deda Collection", "deda colllection" and
+     * "DEDA-COLLECTION (Head Office)" across the panel, the cash-out sheet and
+     * a person's keyboard. Lower case, the branch off, everything but letters
+     * and digits gone, and a letter typed twice or three times read as once.
+     * Only for lookup: two shops are never treated as one on this alone.
+     */
+    public static function looseKey(?string $name): string
+    {
+        $key = (string) preg_replace('/[^\p{L}\p{N}]+/u', '', self::key($name));
+
+        return (string) preg_replace('/(.)\1+/u', '$1', $key);
+    }
+
+    /**
+     * How far apart two names are once loosened: 0 is the same shop typed
+     * differently, a small number is a typo, a large one is another shop.
+     */
+    public static function distance(?string $a, ?string $b): int
+    {
+        $a = self::looseKey($a);
+        $b = self::looseKey($b);
+
+        // levenshtein() counts bytes; these keys are short and mostly ASCII,
+        // and for the odd Devanagari name a byte count is still a fair ranking.
+        return levenshtein(mb_substr($a, 0, 255), mb_substr($b, 0, 255));
+    }
 }

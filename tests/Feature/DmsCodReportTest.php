@@ -513,6 +513,67 @@ class DmsCodReportTest extends TestCase
         $this->assertStringContainsString('Nobody Ltd', (string) $result['error']);
     }
 
+    /**
+     * The panel files the shop as "DEDA COLLECTION (Head Office)" and the books
+     * call it "deda colllection". Compared exactly, in lower case, neither ever
+     * matched, and the report refused a vendor that was plainly there.
+     */
+    public function test_a_misspelt_vendor_name_still_finds_the_shop(): void
+    {
+        $this->vendorAccount('160', 'Acme Traders');
+        $this->vendorAccount('204', 'DEDA COLLECTION (Head Office)');
+        $this->fakePanel($this->reportPage([
+            ['PKG-1001', 'Deda', '2026-09-10', '2500', '100', '2400'],
+        ]));
+
+        $result = $this->service()->refresh($this->config, '2026-09-02', '2026-10-02', 'deda colllection');
+
+        $this->assertTrue($result['ok'], (string) ($result['error'] ?? ''));
+        $this->assertSame('204', $this->codReportQuery()['vendor']);
+    }
+
+    public function test_the_cashout_name_and_a_small_typo_find_the_shop(): void
+    {
+        $this->vendorAccount('160', 'Acme Traders');
+        $deda = $this->vendorAccount('204', 'DEDA COLLECTION');
+        $deda->update(['cashout_vendor_name' => 'Deda Clothing House']);
+        $this->fakePanel($this->reportPage([
+            ['PKG-1001', 'Deda', '2026-09-10', '2500', '100', '2400'],
+        ]));
+
+        $this->service()->refresh($this->config, '2026-09-02', '2026-10-02', 'deda clothing hous');
+        $this->assertSame('204', $this->codReportQuery()['vendor']);
+
+        $this->service()->refresh($this->config, '2026-09-02', '2026-10-02', 'Acme Trdaers');
+        $this->assertSame('160', $this->codReportQuery()['vendor']);
+    }
+
+    /** Two shops equally close is no answer: both are named, neither is picked. */
+    public function test_two_equally_close_shops_are_listed_not_guessed(): void
+    {
+        $this->vendorAccount('301', 'Happy Shopping');
+        $this->vendorAccount('302', 'Happy Shoes');
+        $this->fakePanel($this->reportPage([]));
+
+        $result = $this->service()->refresh($this->config, '2026-09-02', '2026-10-02', 'happy');
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('Happy Shopping (id 301)', (string) $result['error']);
+        $this->assertStringContainsString('Happy Shoes (id 302)', (string) $result['error']);
+        $this->assertSame([], $this->codReportQuery(), 'Nothing is asked of the panel');
+    }
+
+    public function test_a_found_shop_without_a_panel_id_says_how_to_get_one(): void
+    {
+        $this->vendorAccount('deda', 'Deda Collection');
+        $this->fakePanel($this->reportPage([]));
+
+        $result = $this->service()->refresh($this->config, '2026-09-02', '2026-10-02', 'deda colllection');
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('Discover vendors', (string) $result['error']);
+    }
+
     /** With no vendor to be had, the failure says that is what is missing. */
     public function test_a_failure_with_no_vendor_says_the_report_wants_one(): void
     {
