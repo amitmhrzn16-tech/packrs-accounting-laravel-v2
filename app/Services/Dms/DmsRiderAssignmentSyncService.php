@@ -5,7 +5,6 @@ namespace App\Services\Dms;
 use App\Models\DmsPackage;
 use App\Models\DmsRiderAssignment;
 use App\Models\DmsSyncConfig;
-use App\Models\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -82,7 +81,7 @@ class DmsRiderAssignmentSyncService
      */
     private function store(DmsSyncConfig $config, array $records, ?string $syncLogId): array
     {
-        $staffByKey = $this->staffByKey($config->company_id);
+        $matcher = RiderStaffMatcher::forCompany($config->company_id);
 
         $stored = 0;
         $reassigned = 0;
@@ -113,7 +112,7 @@ class DmsRiderAssignmentSyncService
                     'sync_log_id' => $syncLogId,
                     'rider_name' => $riderName,
                     'rider_key' => $key,
-                    'staff_id' => $staffByKey[$key] ?? null,
+                    'staff_id' => $matcher->staffIdFor($riderName),
                     'previous_rider_name' => $previous,
                     'vendor_name' => $record->vendorName,
                     'branch' => $record->branch,
@@ -147,18 +146,6 @@ class DmsRiderAssignmentSyncService
         }
 
         return ['assignments' => $stored, 'reassigned' => $reassigned, 'packages_filled' => $filled];
-    }
-
-    /** @return array<string, string> rider key => staff id */
-    private function staffByKey(string $companyId): array
-    {
-        $map = [];
-
-        foreach (Staff::where('company_id', $companyId)->get(['id', 'name']) as $staff) {
-            $map[self::riderKey($staff->name)] ??= $staff->id;
-        }
-
-        return $map;
     }
 
     /** One spelling per rider: lower case, single spaces. */

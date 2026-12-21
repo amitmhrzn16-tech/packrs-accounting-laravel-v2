@@ -9,6 +9,7 @@ use App\Models\DailyCashPayment;
 use App\Models\DailyCollection;
 use App\Models\DmsPackage;
 use App\Models\DmsRiderAssignment;
+use App\Models\DmsRiderLink;
 use App\Models\DmsRiderSettlement;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
@@ -283,6 +284,64 @@ class DmsRiderAssignmentSyncTest extends TestCase
         $this->assertEquals(650, (float) $g->handed_total);
         $this->assertSame(DmsRiderSettlement::STATUS_MATCHED, $this->settlement('Ravi')->status);
         $this->assertSame(2, DmsRiderSettlement::where('company_id', $this->company->id)->count());
+    }
+
+    public function test_a_rider_the_dms_spells_shorter_still_reaches_their_staff_record(): void
+    {
+        $tej = $this->rider('tej bahadur saud');
+        $this->handedIn($tej, 1000);
+
+        $this->rows = [$this->parcel('P-1', 'Tej Saud', 1000)];
+        $this->sync();
+
+        $s = $this->settlement('Tej Saud');
+        $this->assertSame($tej->id, $s->staff_id);
+        $this->assertSame(DmsRiderSettlement::STATUS_MATCHED, $s->status);
+        $this->assertSame(1, DmsRiderSettlement::where('company_id', $this->company->id)->count(),
+            'The handover is not shown a second time under the staff name');
+    }
+
+    public function test_two_dms_spellings_of_one_rider_are_one_day_and_one_handover(): void
+    {
+        $ravi = $this->rider('ravi kumar shrestha');
+        $this->handedIn($ravi, 1500);
+
+        $this->rows = [
+            $this->parcel('P-1', 'ravi shrestha', 1000),
+            $this->parcel('P-2', 'Ravi Kumar Shrestha', 500),
+        ];
+        $this->sync();
+
+        $rows = DmsRiderSettlement::where('company_id', $this->company->id)->get();
+        $this->assertCount(1, $rows);
+        $this->assertEquals(1500, (float) $rows->first()->delivered_cod);
+        $this->assertEquals(1500, (float) $rows->first()->handed_total);
+        $this->assertSame(DmsRiderSettlement::STATUS_MATCHED, $rows->first()->status);
+    }
+
+    public function test_a_link_set_by_hand_moves_the_day_onto_the_rider(): void
+    {
+        $roshan = $this->rider('roshan magarati');
+        $this->handedIn($roshan, 700);
+
+        $this->rows = [$this->parcel('P-1', 'Mangranti Roshan', 700)];
+        $this->sync();
+
+        $this->assertSame(DmsRiderSettlement::STATUS_UNKNOWN_RIDER, $this->settlement('Mangranti Roshan')->status);
+        $this->assertSame(2, DmsRiderSettlement::where('company_id', $this->company->id)->count());
+
+        DmsRiderLink::create([
+            'company_id' => $this->company->id, 'rider_key' => 'mangranti roshan',
+            'rider_name' => 'Mangranti Roshan', 'staff_id' => $roshan->id,
+        ]);
+        app(RiderSettlementService::class)->rebuild($this->config->fresh(), $this->date);
+
+        $s = $this->settlement('Mangranti Roshan');
+        $this->assertSame($roshan->id, $s->staff_id);
+        $this->assertSame(DmsRiderSettlement::STATUS_MATCHED, $s->status);
+        $this->assertSame(1, DmsRiderSettlement::where('company_id', $this->company->id)->count(),
+            'The cash-only row under the staff name is gone once the parcels are theirs');
+        $this->assertSame($roshan->id, DmsRiderAssignment::where('package_number', 'P-1')->value('staff_id'));
     }
 
     // ── The ledger ──────────────────────────────────────────────────────────

@@ -5,8 +5,13 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\DmsRiderAssignment;
+use App\Models\DmsRiderLink;
 use App\Models\DmsRiderSettlement;
 use App\Models\DmsSyncConfig;
+use App\Models\Staff;
+use App\Services\Dms\DmsRiderAssignmentSyncService;
+use App\Services\Dms\RiderSettlementService;
+use App\Services\Dms\RiderStaffMatcher;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -51,9 +56,47 @@ class DmsRiderController extends Controller
             ->orderBy('rider_name')
             ->get();
 
+        $matcher = RiderStaffMatcher::forCompany((string) $companyId);
+        $links = DmsRiderLink::where('company_id', $companyId)->pluck('staff_id', 'rider_key');
+
+        // How each row's person was found, and for one nobody fits, who might
+        // be meant, so the page can offer the link.
+        $staffNames = Staff::where('company_id', $companyId)
+            ->whereIn('id', $rows->pluck('staff_id')->filter()->unique()->values())
+            ->pluck('name', 'id');
+
+        $rows->each(function (DmsRiderSettlement $row) use ($matcher, $links, $staffNames) {
+            $match = $matcher->match($row->rider_name);
+            $row->setAttribute('staff_name', $row->staff_id ? ($staffNames[$row->staff_id] ?? null) : null);
+            $row->setAttribute('linked', $links->has($row->rider_key));
+            $row->setAttribute('match_how', $row->staff_id ? $match['how'] : null);
+            $row->setAttribute('candidates', $row->staff_id ? [] : $match['candidates']);
+        });
+
+        $activeStaff = Staff::where('company_id', $companyId)
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'position']);
+        $isRider = fn ($s) => mb_strtolower(trim((string) $s->position)) === 'rider';
+
+        // Every active rider, on a day's view: one with no parcels and no
+        // handover still belongs on the list, so a missing day is seen.
+        $settledStaff = $rows->pluck('staff_id')->filter()->map(fn ($id) => (string) $id)->all();
+        $ridersWithoutRow = $from === $to
+            ? $activeStaff->filter($isRider)
+                ->reject(fn ($s) => in_array((string) $s->id, $settledStaff, true))
+                ->map(fn ($s) => ['staff_id' => (string) $s->id, 'name' => $s->name])
+                ->values()
+            : collect();
+
         return response()->json([
             'from' => $from,
             'to' => $to,
+            'riders_without_row' => $ridersWithoutRow,
+            'staff_choices' => $activeStaff
+                ->sortBy(fn ($s) => ($isRider($s) ? '0' : '1').mb_strtolower($s->name))
+                ->map(fn ($s) => ['id' => (string) $s->id, 'name' => $s->name, 'is_rider' => $isRider($s)])
+                ->values(),
             'totals' => [
                 'riders' => $rows->count(),
                 'delivered_count' => (int) $rows->sum('delivered_count'),
@@ -63,6 +106,7 @@ class DmsRiderController extends Controller
                 'short' => $rows->where('status', DmsRiderSettlement::STATUS_SHORT)->count(),
                 'not_handed_in' => $rows->where('status', DmsRiderSettlement::STATUS_NOT_HANDED_IN)->count(),
                 'unknown_rider' => $rows->where('status', DmsRiderSettlement::STATUS_UNKNOWN_RIDER)->count(),
+                'riders_without_row' => $ridersWithoutRow->count(),
                 'drafts_waiting' => $rows->where('posting_status', DmsRiderSettlement::POSTING_DRAFT)->count(),
                 'needs_review' => $rows->where('posting_status', DmsRiderSettlement::POSTING_NEEDS_REVIEW)->count(),
             ],
@@ -81,18 +125,89 @@ class DmsRiderController extends Controller
             // The settlement's own key, so a rider the DMS spells two ways is
             // still one list.
             'rider_key' => ['nullable', 'string', 'max:255'],
+            // A person settled under more than one DMS spelling.
+            'staff_id' => ['nullable', 'string', 'max:64'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
         ]);
 
         $query = DmsRiderAssignment::where('company_id', $companyId)
             ->when($filters['date'] ?? null, fn ($q, $d) => $q->whereDateOn('assigned_date', $d))
             ->when($filters['rider'] ?? null, fn ($q, $r) => $q->where('rider_name', $r))
-            ->when($filters['rider_key'] ?? null, fn ($q, $k) => $q->where('rider_key', $k))
+            ->when(
+                $filters['staff_id'] ?? null,
+                fn ($q, $id) => $q->where('staff_id', $id),
+                fn ($q) => $q->when($filters['rider_key'] ?? null, fn ($q, $k) => $q->where('rider_key', $k)),
+            )
             ->orderBy('assigned_date', 'desc')
             ->orderBy('rider_name')
             ->orderBy('package_number');
 
         return response()->json($query->paginate($filters['per_page'] ?? 50));
+    }
+
+    /**
+     * Tie a DMS rider name to a staff member, or untie it.
+     *
+     * Every day that rider has parcels on in the last 90 days is rebuilt, so
+     * the link shows at once on each of them.
+     */
+    public function link(Request $request, $companyId, RiderSettlementService $settlements)
+    {
+        Company::findOrFail($companyId);
+
+        $validated = $request->validate([
+            'rider_name' => ['required', 'string', 'max:255'],
+            'staff_id' => ['nullable', 'string', 'max:64'],
+        ]);
+
+        $key = RiderStaffMatcher::key($validated['rider_name']);
+        if ($key === '') {
+            return response()->json(['message' => 'Name the DMS rider to link.'], 422);
+        }
+
+        if (filled($validated['staff_id'] ?? null)) {
+            $staff = Staff::where('company_id', $companyId)->find($validated['staff_id']);
+            if (! $staff) {
+                return response()->json(['message' => 'That staff member is not in this company.'], 422);
+            }
+
+            DmsRiderLink::updateOrCreate(
+                ['company_id' => $companyId, 'rider_key' => $key],
+                ['rider_name' => trim($validated['rider_name']), 'staff_id' => $staff->id, 'created_by' => $request->user()?->id],
+            );
+        } else {
+            DmsRiderLink::where('company_id', $companyId)->where('rider_key', $key)->delete();
+        }
+
+        $config = DmsSyncConfig::where('company_id', $companyId)->first();
+        $dates = collect();
+
+        if ($config) {
+            $since = now()->subDays(90)->toDateString();
+
+            $dates = DmsRiderAssignment::where('company_id', $companyId)
+                ->where('rider_key', DmsRiderAssignmentSyncService::riderKey($validated['rider_name']))
+                ->whereDateFrom('assigned_date', $since)
+                ->pluck('assigned_date')
+                ->merge(DmsRiderSettlement::where('company_id', $companyId)
+                    ->where('rider_key', $key)
+                    ->whereDateFrom('date', $since)
+                    ->pluck('date'))
+                ->map(fn ($d) => $d instanceof \DateTimeInterface ? $d->format('Y-m-d') : substr((string) $d, 0, 10))
+                ->unique()
+                ->sort()
+                ->values();
+
+            foreach ($dates as $date) {
+                $settlements->rebuild($config, $date);
+            }
+        }
+
+        return response()->json([
+            'linked' => filled($validated['staff_id'] ?? null),
+            'rider_key' => $key,
+            'days_rebuilt' => $dates->count(),
+        ]);
     }
 
     /**

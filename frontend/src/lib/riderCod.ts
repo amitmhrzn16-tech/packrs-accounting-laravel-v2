@@ -21,6 +21,14 @@ export interface RiderSettlement {
   status: RiderCodStatus | string;
   posting_status: string;
   posting_note: string | null;
+  /** The staff member the DMS name was matched to, as the staff list spells it. */
+  staff_name?: string | null;
+  /** Tied to the staff member by hand on this page. */
+  linked?: boolean;
+  /** How the name was matched: linked, exact, same_words or more_words. */
+  match_how?: string | null;
+  /** For a name nobody fits: the staff who might be meant. */
+  candidates?: Array<{ id: string; name: string }>;
 }
 
 const LABELS: Record<string, string> = {
@@ -28,7 +36,7 @@ const LABELS: Record<string, string> = {
   short: 'Short',
   over: 'Over',
   not_handed_in: 'Not handed in',
-  unknown_rider: 'Not a staff member',
+  unknown_rider: 'No staff match',
 };
 
 export function statusLabel(status: string): string {
