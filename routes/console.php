@@ -46,6 +46,18 @@ Schedule::command('dms:refresh-open')
     ->withoutOverlapping(30)
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
 
+// Which rider has which parcel, from the DMS Deliveries report, and each
+// rider's day settled against what they handed in. Today and yesterday, so a
+// late delivery or a late handover is picked up on the next hour.
+//
+// Offset from `dms:sync` (:00) and `dms:refresh-open` (:30) for the same reason
+// they are offset from each other: each is a headless login against the DMS.
+// Gated by the same two settings, so it does nothing until DMS sync is on.
+Schedule::command('dms:sync-riders')
+    ->hourlyAt(15)
+    ->withoutOverlapping(30)
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
 // Pull Nepal Can Move vendor orders and reconcile released COD against the
 // company's COD cashouts.
 //

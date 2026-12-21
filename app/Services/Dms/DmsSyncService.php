@@ -3,6 +3,7 @@
 namespace App\Services\Dms;
 
 use App\Models\DailyCollection;
+use App\Models\DmsRiderAssignment;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsSyncedTransaction;
 use App\Models\DmsSyncLog;
@@ -71,10 +72,10 @@ class DmsSyncService
                     fn () => (new DmsPackageSyncService($this->client))->sync($config, $date, $log->id)
                 );
 
-                $records = array_values(array_filter(array_map(
+                $records = $this->withAssignedRiders($config->company_id, array_values(array_filter(array_map(
                     DmsDeliveryRecord::fromPackage(...),
                     $packageResult['packages'],
-                )));
+                ))));
             } else {
                 $records = $this->client->fetchDeliveries($config, $date);
             }
@@ -141,6 +142,53 @@ class DmsSyncService
         }
 
         return $log->fresh();
+    }
+
+    /**
+     * Name the rider on rows whose report did not.
+     *
+     * The package fetch reads All Packages, which has no rider column, so its
+     * rows arrive riderless and every one reconciled as `unmatched`. The rider
+     * sync (`dms:sync-riders`) stores who had each parcel; this reads that.
+     *
+     * @param  DmsDeliveryRecord[]  $records
+     * @return DmsDeliveryRecord[]
+     */
+    private function withAssignedRiders(string $companyId, array $records): array
+    {
+        $missing = array_values(array_filter(array_map(
+            fn (DmsDeliveryRecord $r) => $r->riderName === null ? $r->clientRef : null,
+            $records,
+        )));
+
+        if ($missing === []) {
+            return $records;
+        }
+
+        $riders = [];
+        foreach (array_chunk($missing, 500) as $chunk) {
+            $riders += DmsRiderAssignment::where('company_id', $companyId)
+                ->whereIn('package_number', $chunk)
+                ->pluck('rider_name', 'package_number')
+                ->all();
+        }
+
+        return array_map(
+            fn (DmsDeliveryRecord $r) => $r->riderName === null && isset($riders[$r->clientRef])
+                ? new DmsDeliveryRecord(
+                    clientName: $r->clientName,
+                    clientRef: $r->clientRef,
+                    riderName: $riders[$r->clientRef],
+                    riderRef: $r->riderRef,
+                    packages: $r->packages,
+                    codAmount: $r->codAmount,
+                    date: $r->date,
+                    branch: $r->branch,
+                    status: $r->status,
+                )
+                : $r,
+            $records,
+        );
     }
 
     /**

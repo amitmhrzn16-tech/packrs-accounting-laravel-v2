@@ -35,6 +35,7 @@ use App\Http\Controllers\Api\McpController;
 use App\Http\Controllers\Api\DeletedEntriesController;
 use App\Http\Controllers\Api\DmsCodReportController;
 use App\Http\Controllers\Api\DocumentController;
+use App\Http\Controllers\Api\DmsRiderController;
 use App\Http\Controllers\Api\DmsSyncController;
 use App\Http\Controllers\Api\DmsVendorController;
 use App\Http\Controllers\Api\EntryLogController;
@@ -473,6 +474,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/dms-sync/cod-report', [DmsCodReportController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/vendors', [DmsVendorController::class, 'vendors'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/vendors/{vendorAccountId}/statement', [DmsVendorController::class, 'statement'])->middleware('feature:dms_sync,view');
+                // Which rider has which parcel, and each rider's day against
+                // what they handed in. Stored rows only.
+                Route::get('/dms-sync/rider-settlements', [DmsRiderController::class, 'settlements'])->middleware('feature:dms_sync,view');
+                Route::get('/dms-sync/rider-assignments', [DmsRiderController::class, 'assignments'])->middleware('feature:dms_sync,view');
                 // Nepal Can Move vendor API — read-only pull + COD reconciliation.
                 Route::get('/ncm/config', [NcmController::class, 'config'])->middleware('feature:ncm,view');
                 Route::get('/ncm/logs', [NcmController::class, 'logs'])->middleware('feature:ncm,view');
@@ -541,6 +546,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::delete('/categories/{id}', [CategoryController::class, 'destroy']);
                 Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync'])->middleware('feature:dms_sync,edit');
+                Route::post('/dms-sync/riders/run', [DmsRiderController::class, 'run'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/test-connection', [DmsVendorController::class, 'testConnection'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/cod-report/refresh', [DmsCodReportController::class, 'refresh'])->middleware('feature:dms_sync,edit');
                 // Reads the panel's header row and stores nothing: how the

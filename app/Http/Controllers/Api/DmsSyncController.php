@@ -81,6 +81,10 @@ class DmsSyncController extends Controller
             // recognised provider was handed to the scraper.
             'driver' => ['nullable', Rule::in(DmsSyncConfig::DRIVERS)],
             'post_transactions' => 'nullable|boolean',
+            // Draft journal entries for each rider's delivered COD, and post a
+            // rider's handover against them. Changes how the books read, so
+            // it is its own switch, off until someone turns it on.
+            'post_rider_settlements' => 'nullable|boolean',
             // Whether this shop books its own sales. Decides one thing: is the
             // courier's payment income here, or the settlement of a receivable
             // those sales already created. The charges are the shop's expense
