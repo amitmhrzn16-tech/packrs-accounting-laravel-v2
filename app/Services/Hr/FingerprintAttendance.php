@@ -35,6 +35,11 @@ class FingerprintAttendance
         if (! $staff || $staff->hadLeftBy($date)) {
             return;
         }
+        // An inactive person's punches stay stored but make no attendance,
+        // when the company has asked for that.
+        if (InactiveStaffAttendance::skipsDeviceAttendanceFor($staff)) {
+            return;
+        }
 
         $att = Attendance::where('staff_id', $staffId)->whereDateOn('date', $date)->first();
         if ($att && ! in_array($att->source, [self::SOURCE, self::ASSUMED_ABSENT], true)) {

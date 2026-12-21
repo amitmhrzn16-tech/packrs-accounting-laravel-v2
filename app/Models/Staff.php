@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsChangesToEntryLog;
+use App\Services\Hr\InactiveStaffAttendance;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Laravel\Sanctum\HasApiTokens;
@@ -27,6 +28,18 @@ class Staff extends Authenticatable
     protected $hidden = [
         'password', 'remember_token',
     ];
+
+    protected static function booted(): void
+    {
+        // Every way somebody is made inactive — the staff form, an import, a
+        // direct update — passes through here. What happens next depends on
+        // the company setting; with it off, this does nothing.
+        static::updated(function (self $staff) {
+            if ($staff->wasChanged('is_active') && ! $staff->is_active) {
+                InactiveStaffAttendance::whenDeactivated($staff);
+            }
+        });
+    }
 
     protected $casts = [
         'salary' => 'decimal:2',

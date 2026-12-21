@@ -72,6 +72,7 @@ class Company extends Model
         'default_check_in_time',
         'default_check_out_time',
         'weekly_off_days',
+        'clear_inactive_staff_attendance',
     ];
 
     protected $casts = [
@@ -84,6 +85,7 @@ class Company extends Model
         'payroll_default_bonuses' => 'array',
         'slack_modules' => 'array',
         'advance_limit_enabled' => 'boolean',
+        'clear_inactive_staff_attendance' => 'boolean',
         'advance_limit_amount' => 'decimal:2',
         'voucher_particulars' => 'array',
         'office_lat' => 'decimal:7',
