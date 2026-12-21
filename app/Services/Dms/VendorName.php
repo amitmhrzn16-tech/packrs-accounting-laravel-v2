@@ -75,14 +75,36 @@ final class VendorName
     /**
      * How far apart two names are once loosened: 0 is the same shop typed
      * differently, a small number is a typo, a large one is another shop.
+     *
+     * Two letters swapped ("Trdaers") count as one slip, not two, because that
+     * is how people mistype; plain levenshtein() would call it two and miss it.
      */
     public static function distance(?string $a, ?string $b): int
     {
-        $a = self::looseKey($a);
-        $b = self::looseKey($b);
+        $a = mb_str_split(mb_substr(self::looseKey($a), 0, 100));
+        $b = mb_str_split(mb_substr(self::looseKey($b), 0, 100));
+        $n = count($a);
+        $m = count($b);
 
-        // levenshtein() counts bytes; these keys are short and mostly ASCII,
-        // and for the odd Devanagari name a byte count is still a fair ranking.
-        return levenshtein(mb_substr($a, 0, 255), mb_substr($b, 0, 255));
+        $d = [];
+        for ($i = 0; $i <= $n; $i++) {
+            $d[$i][0] = $i;
+        }
+        for ($j = 0; $j <= $m; $j++) {
+            $d[0][$j] = $j;
+        }
+
+        for ($i = 1; $i <= $n; $i++) {
+            for ($j = 1; $j <= $m; $j++) {
+                $cost = $a[$i - 1] === $b[$j - 1] ? 0 : 1;
+                $d[$i][$j] = min($d[$i - 1][$j] + 1, $d[$i][$j - 1] + 1, $d[$i - 1][$j - 1] + $cost);
+
+                if ($i > 1 && $j > 1 && $a[$i - 1] === $b[$j - 2] && $a[$i - 2] === $b[$j - 1]) {
+                    $d[$i][$j] = min($d[$i][$j], $d[$i - 2][$j - 2] + 1);
+                }
+            }
+        }
+
+        return $d[$n][$m];
     }
 }
