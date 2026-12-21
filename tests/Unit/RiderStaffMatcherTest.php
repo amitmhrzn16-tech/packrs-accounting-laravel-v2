@@ -30,7 +30,7 @@ class RiderStaffMatcherTest extends TestCase
         return new RiderStaffMatcher($staff, $links);
     }
 
-    private function name(?string $id): ?string
+    private function staffName(?string $id): ?string
     {
         return [
             's1' => 'aashish susling magar', 's2' => 'tej bahadur saud', 's3' => 'prabin rai',
@@ -55,7 +55,7 @@ class RiderStaffMatcherTest extends TestCase
             'Dil diyali' => 'Dil bahadur dyali',
             'Sujan Bishwakarma' => 'sujan bishwokarma',
         ] as $dms => $expected) {
-            $this->assertSame($expected, $this->name($m->staffIdFor($dms)), $dms);
+            $this->assertSame($expected, $this->staffName($m->staffIdFor($dms)), $dms);
         }
     }
 
@@ -78,7 +78,7 @@ class RiderStaffMatcherTest extends TestCase
         $m = $this->matcher(['dipak rai' => 's10', 'mangranti roshan' => 's13']);
 
         $this->assertSame('s10', $m->staffIdFor('dipak rai'));
-        $this->assertSame('roshan magarati', $this->name($m->staffIdFor('Mangranti Roshan')));
+        $this->assertSame('roshan magarati', $this->staffName($m->staffIdFor('Mangranti Roshan')));
         $this->assertSame(RiderStaffMatcher::HOW_LINKED, $m->match('Mangranti Roshan')['how']);
     }
 
