@@ -11,7 +11,7 @@ use App\Http\Controllers\Api\TransactionController;
 use App\Http\Middleware\EnsureFeatureAccess;
 use App\Models\CodCashout;
 use App\Models\Company;
-use App\Models\DmsCodReportRow;
+use App\Models\DmsCodReportVendor;
 use App\Models\ExpenseVoucher;
 use App\Models\Staff;
 use App\Models\User;
@@ -536,7 +536,7 @@ class ToolRegistry
      * a four-minute budget of its own; a client gives a tool call rather less
      * than that, and a connector that hung on somebody else's slow website
      * would be worse than one that answers from what was last synced. So this
-     * reads dms_cod_report_rows and says when they were fetched, which is the
+     * reads dms_cod_report_vendors and says when they were fetched, which is the
      * honest answer to "how current is this?".
      */
     private function codReport(): McpTool
@@ -544,7 +544,7 @@ class ToolRegistry
         return new McpTool(
             name: 'cod_report',
             title: 'COD report',
-            description: 'Cash-on-delivery collected per vendor from the DMS, with charges and net payable.'
+            description: 'The DMS panel COD report: per vendor, packages, released and ongoing COD, invoiced amounts, delivery charges and the payment still to collect.'
                 .' Reads the rows last loaded by the refresh button under DMS Sync, COD report, and says'
                 .' when that was; it is not filled by the daily sync. For settlements and COD income use'
                 .' cod_cashouts.'
@@ -568,38 +568,49 @@ class ToolRegistry
             handler: function (array $args) {
                 [$from, $to] = $this->range($args);
 
-                $rows = DmsCodReportRow::where('company_id', $this->company()->id)
-                    ->whereDateFrom('date', $from->toDateString())
-                    ->whereDateUpTo('date', $to->toDateString())
+                // The panel's report is one line per vendor for the range it
+                // was pulled for, so the range has to match a pull.
+                $rows = DmsCodReportVendor::where('company_id', $this->company()->id)
+                    ->whereDateOn('from_date', $from->toDateString())
+                    ->whereDateOn('to_date', $to->toDateString())
                     ->when(
                         filled($args['vendor_name'] ?? null),
                         fn ($q) => $q->where('vendor_name', 'like', '%'.$args['vendor_name'].'%'),
                     )
-                    ->get(['vendor_name', 'cod_amount', 'charge', 'net_amount', 'fetched_at']);
+                    ->orderByDesc('total_actual_payment_to_be_collected')
+                    ->get();
 
-                $byVendor = $rows->groupBy('vendor_name')->map(fn ($group, $vendor) => [
-                    'vendor' => $vendor ?: '(unnamed)',
-                    'parcels' => $group->count(),
-                    'cod_amount' => round((float) $group->sum('cod_amount'), 2),
-                    'charge' => round((float) $group->sum('charge'), 2),
-                    'net_amount' => round((float) $group->sum('net_amount'), 2),
-                ])->values();
+                $columns = array_merge(DmsCodReportVendor::countColumns(), DmsCodReportVendor::amountColumns());
+
+                $totals = [];
+                foreach ($columns as $column) {
+                    $totals[$column] = round((float) $rows->sum($column), 2);
+                }
+
+                $held = $rows->isEmpty()
+                    ? DmsCodReportVendor::where('company_id', $this->company()->id)
+                        ->selectRaw('from_date, to_date, MAX(fetched_at) as fetched_at')
+                        ->groupBy('from_date', 'to_date')
+                        ->orderByDesc('fetched_at')
+                        ->limit(5)
+                        ->get()
+                        ->map(fn ($r) => substr((string) $r->from_date, 0, 10).' to '.substr((string) $r->to_date, 0, 10))
+                        ->all()
+                    : [];
 
                 return [
                     'from' => $from->toDateString(),
                     'to' => $to->toDateString(),
                     'synced_at' => optional($rows->max('fetched_at'))?->toDateTimeString(),
-                    'parcels' => $rows->count(),
-                    'totals' => [
-                        'cod_amount' => round((float) $rows->sum('cod_amount'), 2),
-                        'charge' => round((float) $rows->sum('charge'), 2),
-                        'net_amount' => round((float) $rows->sum('net_amount'), 2),
-                    ],
-                    'by_vendor' => $byVendor,
+                    'vendors' => $rows->count(),
+                    'totals' => $totals,
+                    'by_vendor' => $rows->map(fn (DmsCodReportVendor $r) => ['vendor' => $r->vendor_name]
+                        + collect($columns)->mapWithKeys(fn ($c) => [$c => $r->{$c}])->all())->values(),
                 ] + ($rows->isEmpty() ? [
-                    'note' => 'Nothing has been loaded for these dates. This report is filled only when'
-                        .' somebody presses refresh under DMS Sync, COD report. The settlements the daily'
-                        .' DMS sync drafts, and the COD service charges, are in cod_cashouts.',
+                    'note' => 'Nothing has been loaded for exactly these dates. This report is filled only when'
+                        .' somebody presses Pull under DMS Sync, COD report, and each pull is kept for its own'
+                        .' date range'.($held !== [] ? ' (held: '.implode(', ', $held).')' : '').'. The'
+                        .' settlements the daily DMS sync drafts, and the COD service charges, are in cod_cashouts.',
                 ] : []);
             },
         );

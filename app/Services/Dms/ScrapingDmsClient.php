@@ -178,38 +178,6 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
         'status' => 'status',
     ];
 
-    /**
-     * The COD report's columns, matched on header text only.
-     *
-     * Several spellings per field because the panel is inconsistent about them
-     * across reports — Package Number here, Package ID there — and a hint that
-     * does not match simply does not fire. Deliberately no positional fallback
-     * to go with these: see fetchCodReport.
-     */
-    private const COD_REPORT_HINTS = [
-        'package number' => 'package_no',
-        'package id' => 'package_no',
-        'package no' => 'package_no',
-        'tracking' => 'package_no',
-        'vendor' => 'vendor',
-        'merchant' => 'vendor',
-        'shop' => 'vendor',
-        'branch' => 'branch',
-        'customer' => 'customer',
-        'cod amount' => 'cod_amount',
-        'cod' => 'cod_amount',
-        'collected' => 'cod_amount',
-        'delivery charge' => 'charge',
-        'charge' => 'charge',
-        'commission' => 'charge',
-        'net amount' => 'net_amount',
-        'payable' => 'net_amount',
-        'net' => 'net_amount',
-        'delivery date' => 'date',
-        'date' => 'date',
-        'status' => 'status',
-    ];
-
     private const DEFAULT_COD_REPORT_PATH = '/dmsadmin/reports/cod-report';
 
     /** Fallback positions, used when a header can't be matched. */
@@ -1956,26 +1924,37 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
 
     // ── COD report ──────────────────────────────────────────────────────────
 
+    /** The report's figures, as the panel's own data link names them. */
+    public const COD_REPORT_COUNTS = [
+        'total_packages', 'total_cancelled_packages', 'total_ongoing_packages',
+        'total_left_for_invoice', 'total_invoiced_packages',
+    ];
+
+    public const COD_REPORT_AMOUNTS = [
+        'total_release_cod_amount', 'total_ongoing_cod_amount', 'total_ready_to_bill_amount',
+        'total_invoiced_amount', 'total_delivery_charges_earned', 'total_pending_delivery_charges',
+        'total_actual_payment_to_be_collected',
+    ];
+
     /**
-     * The panel's COD report, every page of it.
+     * The panel's COD report: one line per vendor, every page of it.
      *
-     *   GET {base}/dmsadmin/reports/cod-report
+     * The report page itself is an empty table. The panel fills it in the
+     * browser from a JSON link beside it:
+     *
+     *   GET {base}/dmsadmin/reports/load-cod-report
      *         ?from_date=&to_date=&vendor=&limit=&page=
+     *   → {success, data: [{sn, vendor_name, last_package_created_date,
+     *       total_packages, ..., total_actual_payment_to_be_collected}],
+     *      totals: {...}, totalRows, currentPage, totalPages, limit}
      *
-     * Columns are resolved from the header row and there is no positional
-     * fallback, unlike the packages parser above. That difference is deliberate:
-     * those positions were read off the live page, and these have not been. A
-     * guess at this report's layout is how 83 of a shop's parcels once came back
-     * with their vendor reading `dhapakhel` — the position belonged to a column
-     * the header never claimed. So a report whose headers this does not
-     * recognise fails loudly, listing what it saw, rather than returning rows
-     * built from the wrong cells.
+     * The earlier reader parsed the page's HTML for one line per parcel, a
+     * layout guessed before the page was ever seen. Against the live panel it
+     * found an empty table every time. This reads what the page reads.
      *
-     * Each row also keeps the whole header-to-cell map, so a column the hints
-     * miss is still fetched rather than lost, and anybody can see what the
-     * report actually said.
+     * An empty vendor is "All Vendors", as on the panel's own form.
      *
-     * @return array{rows: DmsCodReportRow[], headers: array<int, string>, pages: int, rowsSeen: int}
+     * @return array{rows: list<array<string, mixed>>, totals: array<string, mixed>, vendor: ?string, pages: int, total_rows: int}
      */
     public function fetchCodReport(
         DmsSyncConfig $config,
@@ -1986,159 +1965,60 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
         $this->startBudget();
 
         $base = rtrim((string) $config->dms_base_url, '/');
-
-        /*
-         | The same credential the packages sync signs with.
-         |
-         | This asked the config for a username and nothing else, so on a
-         | connection whose login lives on a vendor row — which is what
-         | `vendor_key` means — the COD report refused before it sent anything,
-         | with "No DMS username is configured", while the packages sync against
-         | the same connection signed in perfectly well. Whose credential this is
-         | is one question with one answer; see credentialFallback.
-         */
         $client = $this->login($config, $base, $this->credentialFallback($config));
-        $path = $base.$this->path($config->dms_cod_report_path ?? null, self::DEFAULT_COD_REPORT_PATH);
+        $reportPath = $base.$this->path($config->dms_cod_report_path ?? null, self::DEFAULT_COD_REPORT_PATH);
+        $dataPath = $this->codReportDataPath($reportPath);
 
-        /*
-         | Exactly the parameters the report's own URL carries.
-         |
-         | from_date, to_date, vendor, limit, page — and nothing else. I had
-         | added action=search here, carried over from the packages search where
-         | it is needed. The report URL that works in a browser does not have
-         | it, and a CodeIgniter controller branching on an unexpected parameter
-         | is a perfectly ordinary way for a page to come back as something
-         | other than the report. Inventing a parameter and then wondering why
-         | the page was unreadable is the mistake; the known-good URL is the
-         | specification.
-         */
-        $query = [
-            'from_date' => $fromDate,
-            'to_date' => $toDate,
-        ];
-
-        /*
-         | The vendor, resolved rather than merely passed through.
-         |
-         | Every working example of this URL carries a vendor id, and this is a
-         | report of what is owed to a vendor — so a request without one is
-         | asking a question the page may not answer. The packages search does
-         | the same thing: it falls back to the connection's own vendor account
-         | when the caller names none, and it only sends a numeric ref because
-         | the panel's filter is a select of ids.
-         */
-        $vendorRef = $this->codReportVendorRef($config, $vendorRef);
-        if ($vendorRef !== null) {
-            $query['vendor'] = $vendorRef;
-        }
+        $vendor = $this->codReportVendorRef($config, $client, $reportPath, $vendorRef);
 
         $rows = [];
-        $headers = [];
-        $rowsSeen = 0;
+        $totals = [];
+        $totalRows = 0;
         $page = 1;
 
         for (; $page <= self::MAX_PAGES; $page++) {
-            $this->checkBudget(
-                'asking for page '.$page.' of the COD report (it had read '.$rowsSeen
-                    .' row(s) by then)'
-            );
+            $this->checkBudget('asking for page '.$page.' of the COD report');
 
-            $res = $client->get($path, $query + ['page' => $page, 'limit' => self::PAGE_SIZE]);
+            $res = $client
+                ->withHeaders(['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json'])
+                ->get($dataPath, [
+                    'from_date' => $fromDate,
+                    'to_date' => $toDate,
+                    'vendor' => $vendor ?? '',
+                    'limit' => self::PAGE_SIZE,
+                    'page' => $page,
+                ]);
 
-            if (! $res->successful()) {
-                $landed = $this->landedAt($res);
+            $json = $this->codReportJson($res, $dataPath);
 
-                throw new RuntimeException(
-                    "DMS COD report request failed: HTTP {$res->status()} from {$path}."
-                        .($landed ? " It ended up at {$landed}." : '')
-                        .' Check the COD report path on the connection.'
-                );
+            foreach ((array) ($json['data'] ?? []) as $line) {
+                if (is_array($line) && trim((string) ($line['vendor_name'] ?? '')) !== '') {
+                    $rows[] = $line;
+                }
             }
 
-            $html = $res->body();
+            $totals = is_array($json['totals'] ?? null) ? $json['totals'] : $totals;
+            $totalRows = (int) ($json['totalRows'] ?? count($rows));
+            $lastPage = max(1, (int) ($json['totalPages'] ?? 1));
 
-            // Being handed the login form back means the session did not take.
-            // Reported as such rather than as an empty report, which is the
-            // same mistake the packages sync made for months.
-            if (str_contains($html, 'name="password"') && ! str_contains($html, '<table')) {
-                throw new RuntimeException('DMS session was rejected — check the credentials.');
-            }
-
-            $parsed = $this->parseCodReport($html);
-
-            if ($parsed === null) {
-                /*
-                 | Where the request ended up, and what the page actually was.
-                 |
-                 | "The layout may have changed, or you may not be allowed to
-                 | open it" named two causes and distinguished neither, which
-                 | leaves somebody with nothing to do about it. A panel that
-                 | will not let this account open a report answers with a
-                 | redirect to the dashboard — so the landing URL separates
-                 | those two causes outright, and describePage says what was
-                 | served when it is neither.
-                 */
-                $landed = $this->landedAt($res);
-
-                throw new RuntimeException(
-                    'Could not find the COD report table at '.$path.'.'
-                        .(isset($query['vendor'])
-                            ? ' Asked for vendor '.$query['vendor'].'.'
-                            : ' No vendor id was sent, and every working example of this report'
-                                .' carries one — set a numeric DMS vendor ref on a vendor account,'
-                                .' or type the id into the Vendor box.')
-                        .' '.$this->describePage($html, $path, $landed, 'COD report')
-                );
-            }
-
-            $headers = $parsed['headers'] !== [] ? $parsed['headers'] : $headers;
-            $rowsSeen += $parsed['rowCount'];
-
-            /*
-             | Rows read and not understood are not a quiet day.
-             |
-             | Every way this parse can fail otherwise ends in zero rows and no
-             | exception, which reads as "no COD in this range" and is a
-             | different fact entirely. Saying which columns were found is what
-             | makes the next step obvious instead of a guess.
-             */
-            if ($parsed['rowCount'] > 0 && $parsed['rows'] === []) {
-                $seen = array_values(array_filter($parsed['headers']));
-
-                throw new RuntimeException(
-                    'Read '.$parsed['rowCount'].' row(s) from the COD report but could not read a '
-                        .'package out of any of them. The columns found were: '
-                        .($seen === [] ? '(the table has no header row)' : implode(' | ', $seen))
-                        .'. The report\'s layout has probably changed.'
-                );
-            }
-
-            foreach ($parsed['rows'] as $row) {
-                $rows[] = $row;
-            }
-
-            // Last page: the panel returned fewer rows than it was asked for.
-            if ($parsed['rowCount'] < self::PAGE_SIZE) {
+            if ($page >= $lastPage || ($json['data'] ?? []) === []) {
                 break;
             }
         }
 
         return [
             'rows' => $rows,
-            'headers' => $headers,
+            'totals' => $totals,
+            'vendor' => $vendor,
             'pages' => min($page, self::MAX_PAGES),
-            'rowsSeen' => $rowsSeen,
+            'total_rows' => $totalRows,
         ];
     }
 
     /**
-     * What the COD report's header row says, without reading any data.
+     * What one request to the report's data link answers, without storing it.
      *
-     * The point of this is to not guess twice. The column mapping below was
-     * written without ever seeing this page; this returns the headers the panel
-     * actually serves, so the mapping is corrected against the real thing.
-     *
-     * @return array{headers: array<int, string>, mapped: array<string, int>, unmapped: list<string>, rowCount: int, sample: array<string, string>}
+     * @return array<string, mixed>
      */
     public function probeCodReport(
         DmsSyncConfig $config,
@@ -2146,51 +2026,30 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
         string $toDate,
         ?string $vendorRef = null,
     ): array {
+        $this->startBudget();
+
         $base = rtrim((string) $config->dms_base_url, '/');
-        // As the fetch does, or the probe diagnoses a sign-in the fetch never
-        // attempts.
         $client = $this->login($config, $base, $this->credentialFallback($config));
-        $path = $base.$this->path($config->dms_cod_report_path ?? null, self::DEFAULT_COD_REPORT_PATH);
+        $reportPath = $base.$this->path($config->dms_cod_report_path ?? null, self::DEFAULT_COD_REPORT_PATH);
+        $dataPath = $this->codReportDataPath($reportPath);
+        $vendor = $this->codReportVendorRef($config, $client, $reportPath, $vendorRef);
 
-        // The same parameters the fetch sends, so a probe describes the page the
-        // fetch would actually get rather than a different one.
-        $query = ['from_date' => $fromDate, 'to_date' => $toDate, 'page' => 1, 'limit' => 5];
-        $vendorRef = $this->codReportVendorRef($config, $vendorRef);
-        if ($vendorRef !== null) {
-            $query['vendor'] = $vendorRef;
-        }
+        $res = $client
+            ->withHeaders(['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json'])
+            ->get($dataPath, [
+                'from_date' => $fromDate, 'to_date' => $toDate,
+                'vendor' => $vendor ?? '', 'limit' => 5, 'page' => 1,
+            ]);
 
-        $res = $client->get($path, $query);
-
-        if (! $res->successful()) {
-            $landed = $this->landedAt($res);
-
-            throw new RuntimeException(
-                "DMS COD report request failed: HTTP {$res->status()} from {$path}."
-                    .($landed ? " It ended up at {$landed}." : '')
-            );
-        }
-
-        $parsed = $this->parseCodReport($res->body());
-
-        /*
-         | A page this cannot parse is the case the probe exists for.
-         |
-         | It used to throw here, which meant the one tool for finding out what
-         | the panel serves failed precisely when the panel served something
-         | unexpected — the only situation anybody would press it in. So it now
-         | reports every table it found, with the headings of each, and where
-         | the request landed. That is enough to say whether this is a login
-         | page, a dashboard, bot protection, or a report whose columns are
-         | simply named differently than guessed.
-         */
-        if ($parsed === null) {
+        try {
+            $json = $this->codReportJson($res, $dataPath);
+        } catch (RuntimeException $e) {
             return [
                 'found' => false,
-                'url' => $path,
+                'url' => $dataPath,
                 'landed' => $this->landedAt($res),
-                'description' => $this->describePage($res->body(), $path, $this->landedAt($res), 'COD report'),
-                'tables' => $this->tableHeadings($res->body()),
+                'description' => $e->getMessage(),
+                'tables' => [],
                 'headers' => [],
                 'mapped' => [],
                 'unmapped' => [],
@@ -2199,94 +2058,68 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
             ];
         }
 
-        $headers = array_values(array_filter($parsed['headers']));
-        $mapped = $parsed['cols'];
-        $mappedPositions = array_values($mapped);
+        $first = (array) (($json['data'] ?? [])[0] ?? []);
+        $known = array_merge(['sn', 'vendor_name', 'last_package_created_date'], self::COD_REPORT_COUNTS, self::COD_REPORT_AMOUNTS);
 
         return [
             'found' => true,
-            'url' => $path,
+            'url' => $dataPath,
             'landed' => $this->landedAt($res),
-            'headers' => $parsed['headers'],
-            'mapped' => $mapped,
-            // The columns the report has and this mapping ignores. Each one is
-            // either worth a hint or genuinely not wanted, and that is a
-            // judgement to make from the real list rather than in advance.
-            'unmapped' => array_values(array_filter(
-                $parsed['headers'],
-                fn ($text, $i) => $text !== '' && ! in_array($i, $mappedPositions, true),
-                ARRAY_FILTER_USE_BOTH,
-            )),
-            'rowCount' => $parsed['rowCount'],
-            'sample' => $parsed['rows'][0]->raw ?? [],
+            'headers' => array_keys($first),
+            'mapped' => array_values(array_intersect(array_keys($first), $known)),
+            'unmapped' => array_values(array_diff(array_keys($first), $known)),
+            'rowCount' => (int) ($json['totalRows'] ?? 0),
+            'sample' => $first,
         ];
     }
 
-    /**
-     * The COD report's headings, from wherever the panel put them.
-     *
-     * headerTexts() reads <th> only, which is right for the deliveries table
-     * and was quietly fatal here. A hand-written CodeIgniter template rendering
-     * its header row as <td> is perfectly ordinary, and with no <th> on the
-     * page every table scored nothing, so the report was refused outright —
-     * reported as "could not find the COD report table" about a table that was
-     * there and readable. The deliveries parser survives this by falling back
-     * to fixed column positions; this one deliberately has no such fallback, so
-     * the cost of only looking in one place was total.
-     *
-     * Still header-driven, which is the point: the first row is accepted as
-     * headings only when at least one of its cells names a column this mapping
-     * knows. A first row of numbers and names is data, and taking it for a
-     * header row would eat a row and mislabel every other one.
-     *
-     * @return array{headers: array<int, string>, fromFirstRow: bool}
-     */
-    private function codHeadings(\DOMXPath $xpath, \DOMElement $table): array
+    /** The data link sits beside the report page: …/cod-report → …/load-cod-report. */
+    private function codReportDataPath(string $reportPath): string
     {
-        $headers = $this->headerTexts($xpath, $table);
+        $slash = strrpos($reportPath, '/');
+        $dir = $slash === false ? '' : substr($reportPath, 0, $slash);
+        $name = $slash === false ? $reportPath : substr($reportPath, $slash + 1);
 
-        if (array_filter($headers) !== []) {
-            return ['headers' => $headers, 'fromFirstRow' => false];
-        }
-
-        $firstRow = $xpath->query('./tbody/tr[td] | ./tr[td]', $table)->item(0);
-
-        if (! $firstRow instanceof \DOMElement) {
-            return ['headers' => [], 'fromFirstRow' => false];
-        }
-
-        $cells = [];
-        foreach ($xpath->query('./td', $firstRow) as $i => $td) {
-            $cells[$i] = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $td->textContent)));
-        }
-
-        $looksLikeHeadings = false;
-        foreach (self::COD_REPORT_HINTS as $needle => $field) {
-            foreach ($cells as $text) {
-                if ($text !== '' && str_contains($text, $needle)) {
-                    $looksLikeHeadings = true;
-                    break 2;
-                }
-            }
-        }
-
-        return $looksLikeHeadings
-            ? ['headers' => $cells, 'fromFirstRow' => true]
-            : ['headers' => [], 'fromFirstRow' => false];
+        return $dir.'/'.(str_starts_with($name, 'load-') ? $name : 'load-'.$name);
     }
 
-    /**
-     * The vendor id to ask the COD report for.
-     *
-     * What the caller gave, when it is a numeric id — the panel's vendor filter
-     * is a select of ids, and a name posted into it matches nothing. Otherwise
-     * the connection's own vendor account, which is how the packages search
-     * resolves the same thing, so a pull with the Vendor box left empty asks
-     * the question somebody meant rather than no question at all.
-     *
-     * A name is still accepted and looked up, because the screen's field says
-     * "id or name" and refusing it silently would be worse than resolving it.
-     */
+    /** @return array<string, mixed> */
+    private function codReportJson(Response $res, string $dataPath): array
+    {
+        if (! $res->successful()) {
+            $landed = $this->landedAt($res);
+
+            throw new RuntimeException(
+                "DMS COD report request failed: HTTP {$res->status()} from {$dataPath}."
+                    .($landed ? " It ended up at {$landed}." : '')
+                    .' Check the COD report path on the connection.'
+            );
+        }
+
+        $body = $res->body();
+        $json = json_decode($body, true);
+
+        if (! is_array($json)) {
+            if (str_contains($body, 'name="password"')) {
+                throw new RuntimeException('DMS session was rejected — check the credentials.');
+            }
+
+            throw new RuntimeException(
+                'The COD report data link at '.$dataPath.' did not answer with data. '
+                    .$this->describePage($body, $dataPath, $this->landedAt($res), 'COD report')
+            );
+        }
+
+        if (($json['success'] ?? true) === false) {
+            throw new RuntimeException(
+                'The panel refused the COD report'
+                    .(is_string($json['message'] ?? null) ? ': '.$json['message'] : '.')
+            );
+        }
+
+        return $json;
+    }
+
     /**
      * The vendor account a typed name means, or null.
      *
@@ -2378,7 +2211,19 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
             ->all();
     }
 
-    private function codReportVendorRef(DmsSyncConfig $config, ?string $given): ?string
+    /**
+     * The vendor id to ask the report for, or null for all vendors.
+     *
+     * Empty means all vendors on a courier's connection, which is what the
+     * panel's own form does. It used to mean "the first vendor account with an
+     * id", so a courier pulling the whole report silently got one shop's line.
+     * A vendor's own connection still asks for its own shop.
+     *
+     * A name is looked up in the vendor accounts the app holds first, then in
+     * the panel's own vendor list on the report page, which carries every
+     * vendor with its id, so a shop nobody has discovered yet is still found.
+     */
+    private function codReportVendorRef(DmsSyncConfig $config, PendingRequest $client, string $reportPath, ?string $given): ?string
     {
         $given = trim((string) $given);
 
@@ -2388,267 +2233,73 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
 
         $accounts = DmsVendorAccount::where('company_id', $config->company_id)->get();
 
-        if ($given !== '') {
-            $match = $this->vendorAccountNamed($accounts, $given);
-
-            if ($match && ctype_digit((string) $match->dms_vendor_ref)) {
-                return (string) $match->dms_vendor_ref;
+        if ($given === '') {
+            if (! $config->isVendorSide()) {
+                return null;
             }
 
-            if ($match) {
-                throw new RuntimeException(
-                    '"'.$given.'" is '.$match->vendor_name.', but the DMS vendor id for it is not '
-                        .'known yet. Run "Discover vendors" on the DMS Sync page, or type its numeric '
-                        .'vendor id from the panel.'
-                );
-            }
+            $own = $accounts->first(fn (DmsVendorAccount $a) => ctype_digit((string) $a->dms_vendor_ref));
 
-            // A name we cannot resolve is not quietly dropped: asking the whole
-            // report when somebody asked for one vendor would answer a
-            // different question.
-            $near = $this->nearestVendorAccounts($accounts, $given);
-
-            throw new RuntimeException(
-                'No DMS vendor account matches "'.$given.'", so there is no vendor id to ask the '
-                    .'report for. '
-                    .($near !== []
-                        ? 'Closest: '.implode(', ', $near).'. Pick one of these, or type'
-                        : 'Type')
-                    .' the numeric vendor id from the panel, or leave it empty to use this '
-                    .'connection\'s own vendor.'
-            );
+            return $own ? (string) $own->dms_vendor_ref : null;
         }
 
-        $numeric = $accounts->first(fn (DmsVendorAccount $a) => ctype_digit((string) $a->dms_vendor_ref));
-
-        return $numeric ? (string) $numeric->dms_vendor_ref : null;
-    }
-
-    /**
-     * Every table on a page, with its headings and row count.
-     *
-     * For the probe, when nothing on the page could be read as the report: the
-     * question then is what the panel actually served, and the headings of
-     * whatever tables are there answer it — a login form, a dashboard, or a
-     * report whose columns are named differently than guessed all look
-     * different in this list.
-     *
-     * @return list<array{headers: list<string>, rows: int}>
-     */
-    private function tableHeadings(string $html): array
-    {
-        $prev = libxml_use_internal_errors(true);
-        $doc = new \DOMDocument;
-        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
-        libxml_clear_errors();
-        libxml_use_internal_errors($prev);
-
-        if (! $loaded) {
-            return [];
+        $match = $this->vendorAccountNamed($accounts, $given);
+        if ($match && ctype_digit((string) $match->dms_vendor_ref)) {
+            return (string) $match->dms_vendor_ref;
         }
 
-        $xpath = new \DOMXPath($doc);
-        $out = [];
-
-        foreach ($xpath->query('//table') as $table) {
-            if (! $table instanceof \DOMElement) {
-                continue;
-            }
-            $th = array_values(array_filter($this->headerTexts($xpath, $table)));
-
-            /*
-             | When a table has no <th>, list its first row instead.
-             |
-             | Otherwise every table on a panel that renders headings as <td>
-             | comes back as "no header row" and the probe says nothing about
-             | what was on the page — which is the one thing it is for. The
-             | first row is what a person would read as the headings anyway.
-             */
-            if ($th === []) {
-                $firstRow = $xpath->query('./tbody/tr[td] | ./tr[td]', $table)->item(0);
-                if ($firstRow instanceof \DOMElement) {
-                    foreach ($xpath->query('./td', $firstRow) as $td) {
-                        $text = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $td->textContent)));
-                        if ($text !== '') {
-                            $th[] = $text;
-                        }
-                    }
-                }
-            }
-
-            $out[] = [
-                'headers' => $th,
-                'rows' => $xpath->query('./tbody/tr[td] | ./tr[td]', $table)->length,
-            ];
+        $panel = $this->codReportVendorOptions($client, $reportPath);
+        $panelMatch = $this->vendorAccountNamed($panel, $given);
+        if ($panelMatch) {
+            return (string) $panelMatch->dms_vendor_ref;
         }
 
-        return $out;
-    }
+        $near = $this->nearestVendorAccounts($panel->isNotEmpty() ? $panel : $accounts, $given);
 
-    /**
-     * @return array{rows: DmsCodReportRow[], rowCount: int, headers: array<int, string>, cols: array<string, int>}|null
-     */
-    private function parseCodReport(string $html): ?array
-    {
-        $prev = libxml_use_internal_errors(true);
-        $doc = new \DOMDocument;
-        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
-        libxml_clear_errors();
-        libxml_use_internal_errors($prev);
-
-        if (! $loaded) {
-            return null;
-        }
-
-        $xpath = new \DOMXPath($doc);
-        $table = $this->bestTableFor($xpath, array_keys(self::COD_REPORT_HINTS));
-
-        if (! $table instanceof \DOMElement) {
-            return null;
-        }
-
-        ['headers' => $headers, 'fromFirstRow' => $headerIsFirstRow] = $this->codHeadings($xpath, $table);
-        $cols = [];
-
-        foreach (self::COD_REPORT_HINTS as $needle => $field) {
-            if (isset($cols[$field])) {
-                continue;
-            }
-            foreach ($headers as $i => $text) {
-                if ($text !== '' && str_contains($text, $needle)) {
-                    $cols[$field] = $i;
-                    break;
-                }
-            }
-        }
-
-        $rows = [];
-        $rowCount = 0;
-        $index = -1;
-
-        foreach ($xpath->query('./tbody/tr[td] | ./tr[td]', $table) as $tr) {
-            $index++;
-
-            // When the headings came out of the first row, that row is not a
-            // parcel. Counting it as one would report a row that could not be
-            // read and claim the layout had changed, about the header row.
-            if ($headerIsFirstRow && $index === 0) {
-                continue;
-            }
-
-            $cells = [];
-            foreach ($xpath->query('./td', $tr) as $td) {
-                $cells[] = trim(preg_replace('/\s+/u', ' ', $td->textContent));
-            }
-
-            // A "no records found" placeholder is one wide cell, not a row.
-            if (count($cells) < 3) {
-                continue;
-            }
-            $rowCount++;
-
-            if ($row = $this->toCodReportRow($cells, $cols, $headers)) {
-                $rows[] = $row;
-            }
-        }
-
-        return ['rows' => $rows, 'rowCount' => $rowCount, 'headers' => $headers, 'cols' => $cols];
-    }
-
-    /**
-     * @param  array<int, string>  $cells
-     * @param  array<string, int>  $cols
-     * @param  array<int, string>  $headers
-     */
-    private function toCodReportRow(array $cells, array $cols, array $headers): ?DmsCodReportRow
-    {
-        $cell = fn (string $field) => $cells[$cols[$field] ?? -1] ?? '';
-
-        $packageNo = $this->clean($cell('package_no'));
-
-        // Without a package number the line cannot be upserted, traced, or
-        // reconciled against a parcel, so it is not a line.
-        if ($packageNo === null) {
-            return null;
-        }
-
-        $raw = [];
-        foreach ($cells as $i => $value) {
-            $key = $headers[$i] ?? ('column '.($i + 1));
-            $raw[$key] = $value;
-        }
-
-        return new DmsCodReportRow(
-            packageNo: $packageNo,
-            vendorName: $this->clean($cell('vendor')),
-            date: $this->date($cell('date')),
-            status: $this->clean($cell('status')),
-            codAmount: $this->money($cell('cod_amount')),
-            charge: $this->money($cell('charge')),
-            netAmount: $this->money($cell('net_amount')),
-            customer: $this->clean($cell('customer')),
-            branch: $this->clean($cell('branch')),
-            raw: $raw,
+        throw new RuntimeException(
+            'No vendor on the panel matches "'.$given.'". '
+                .($near !== []
+                    ? 'Closest: '.implode(', ', $near).'. Pick one of these, or type'
+                    : 'Type')
+                .' the numeric vendor id from the panel, or leave the box empty for all vendors.'
         );
     }
 
     /**
-     * A money cell, or null when the report does not state one.
+     * The vendors the report's own form offers, as unsaved accounts so the
+     * same name matching applies to both lists.
      *
-     * Null rather than 0.0 for a blank: a line with no COD figure and a line
-     * whose COD is genuinely nil are different facts, and summing the first as
-     * the second understates nothing visibly while being wrong.
+     * @return \Illuminate\Support\Collection<int, DmsVendorAccount>
      */
-    private function money(string $value): ?float
+    private function codReportVendorOptions(PendingRequest $client, string $reportPath)
     {
-        $clean = preg_replace('/[^0-9.\-]/', '', $value);
-
-        if ($clean === '' || $clean === null || ! is_numeric($clean)) {
-            return null;
+        $res = $client->get($reportPath);
+        if (! $res->successful()) {
+            return collect();
         }
 
-        return round((float) $clean, 2);
-    }
+        $prev = libxml_use_internal_errors(true);
+        $doc = new \DOMDocument;
+        $loaded = $doc->loadHTML('<?xml encoding="utf-8" ?>'.$res->body());
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
 
-    /**
-     * The table whose headers carry the most of the given column names.
-     *
-     * An admin page is full of tables — filters, summaries, layout — and taking
-     * the first one yields a parse that finds no rows and reports an empty
-     * report. Chosen on evidence, as deliveriesTable already does for its own
-     * report; the difference here is that no table matching anything at all
-     * returns null rather than falling back to the first, because a wrong table
-     * for this report would be read as COD figures.
-     *
-     * @param  list<string>  $needles
-     */
-    private function bestTableFor(\DOMXPath $xpath, array $needles): ?\DOMElement
-    {
-        $best = null;
-        $bestScore = 0;
+        if (! $loaded) {
+            return collect();
+        }
 
-        foreach ($xpath->query('//table') as $table) {
-            if (! $table instanceof \DOMElement) {
-                continue;
-            }
+        $accounts = collect();
+        foreach ((new \DOMXPath($doc))->query('//select[@name="vendor"]/option') as $option) {
+            $id = trim($option->getAttribute('value'));
+            $name = VendorName::withoutBranch($option->textContent);
 
-            // The same reader the parse uses, or selection and parsing
-            // disagree — a table whose headings are in <td> would score
-            // nothing here and then be readable there, or the reverse.
-            $joined = implode(' ', $this->codHeadings($xpath, $table)['headers']);
-            $score = 0;
-            foreach ($needles as $needle) {
-                if (str_contains($joined, $needle)) {
-                    $score++;
-                }
-            }
-
-            if ($score > $bestScore) {
-                $best = $table;
-                $bestScore = $score;
+            if (ctype_digit($id) && $name !== '') {
+                $account = new DmsVendorAccount(['vendor_name' => $name, 'dms_vendor_ref' => $id]);
+                $account->setAttribute('id', 'panel-'.$id);
+                $accounts->push($account);
             }
         }
 
-        return $bestScore > 0 ? $best : null;
+        return $accounts;
     }
 }
