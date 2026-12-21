@@ -79,12 +79,16 @@ class DmsRiderController extends Controller
         $filters = $request->validate([
             'date' => ['nullable', 'date_format:Y-m-d'],
             'rider' => ['nullable', 'string', 'max:255'],
+            // The settlement's own key, so a rider the DMS spells two ways is
+            // still one list.
+            'rider_key' => ['nullable', 'string', 'max:255'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
         ]);
 
         $query = DmsRiderAssignment::where('company_id', $companyId)
             ->when($filters['date'] ?? null, fn ($q, $d) => $q->whereDateOn('assigned_date', $d))
             ->when($filters['rider'] ?? null, fn ($q, $r) => $q->where('rider_name', $r))
+            ->when($filters['rider_key'] ?? null, fn ($q, $k) => $q->where('rider_key', $k))
             ->orderBy('assigned_date', 'desc')
             ->orderBy('rider_name')
             ->orderBy('package_number');

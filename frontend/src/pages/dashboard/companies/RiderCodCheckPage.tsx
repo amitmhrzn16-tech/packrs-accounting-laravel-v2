@@ -1,0 +1,298 @@
+import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { Banknote, ChevronDown, ChevronRight, HandCoins, Loader2, RefreshCcw, TrendingDown, Users } from 'lucide-react';
+import { toast } from 'sonner';
+import api from '@/lib/api';
+import { formatCurrency } from '@/lib/utils';
+import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import { StatCard } from '@/components/dashboard/StatCard';
+import { type RiderSettlement, sortForChecking, statusLabel, statusTone } from '@/lib/riderCod';
+
+interface Totals {
+  riders: number;
+  delivered_count: number;
+  delivered_cod: number;
+  handed_total: number;
+  difference: number;
+  short: number;
+  not_handed_in: number;
+  unknown_rider: number;
+}
+
+interface Parcel {
+  id: string;
+  package_number: string;
+  vendor_name: string | null;
+  status: string | null;
+  cod_amount: number | string;
+  is_delivered: boolean;
+  delivery_date: string | null;
+  previous_rider_name: string | null;
+}
+
+function today(): string {
+  return new Date().toLocaleDateString('en-CA');
+}
+
+function amount(value?: number | string | null) {
+  if (value === null || value === undefined || value === '') return '—';
+  return formatCurrency(Number(value));
+}
+
+/**
+ * Each rider's day: the parcels the DMS shows them delivering, the COD on
+ * those parcels, and the cash and Fonepay they handed in from their daily
+ * collection, with the difference.
+ *
+ * Read from what the hourly rider sync stored, so opening the page never logs
+ * in to the DMS. "Fetch from DMS" does, for the chosen day only.
+ */
+export default function RiderCodCheckPage() {
+  const { companyId } = useParams<{ companyId: string }>();
+  const { can, loading: featuresLoading } = useCompanyFeatures(companyId!);
+  const canEdit = can('dms_sync', 'edit');
+
+  const [date, setDate] = useState(today());
+  const [rows, setRows] = useState<RiderSettlement[]>([]);
+  const [totals, setTotals] = useState<Totals | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [fetching, setFetching] = useState(false);
+  const [onlyProblems, setOnlyProblems] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [parcels, setParcels] = useState<Record<string, Parcel[] | 'loading'>>({});
+
+  useEffect(() => {
+    if (!companyId || featuresLoading) return;
+    loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId, featuresLoading, date]);
+
+  async function loadData() {
+    try {
+      setIsLoading(true);
+      setOpen(null);
+      setParcels({});
+      const res = await api.get(`/companies/${companyId}/dms-sync/rider-settlements`, {
+        params: { from: date, to: date },
+      });
+      setRows(res.data?.data ?? []);
+      setTotals(res.data?.totals ?? null);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not load the rider COD check');
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  async function handleFetch() {
+    try {
+      setFetching(true);
+      const res = await api.post(`/companies/${companyId}/dms-sync/riders/run`, { from: date, to: date });
+      toast.success(`${res.data?.assignments ?? 0} parcel(s) with a rider read from the DMS.`);
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'The DMS fetch failed', { duration: 12_000 });
+    } finally {
+      setFetching(false);
+    }
+  }
+
+  async function toggle(row: RiderSettlement) {
+    if (open === row.id) {
+      setOpen(null);
+      return;
+    }
+    setOpen(row.id);
+    if (parcels[row.id]) return;
+
+    setParcels((p) => ({ ...p, [row.id]: 'loading' }));
+    try {
+      const res = await api.get(`/companies/${companyId}/dms-sync/rider-assignments`, {
+        params: { date, rider_key: row.rider_key, per_page: 200 },
+      });
+      setParcels((p) => ({ ...p, [row.id]: res.data?.data ?? [] }));
+    } catch (err: any) {
+      setParcels((p) => ({ ...p, [row.id]: [] }));
+      toast.error(err?.response?.data?.message || 'Could not load the parcels');
+    }
+  }
+
+  const shown = useMemo(() => {
+    const sorted = sortForChecking(rows);
+    return onlyProblems ? sorted.filter((r) => r.status !== 'matched') : sorted;
+  }, [rows, onlyProblems]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold">Rider COD check</h1>
+          <p className="text-sm text-muted-foreground">
+            Parcels each rider delivered, from the DMS, against the cash and Fonepay they handed in.
+          </p>
+        </div>
+        {canEdit && (
+          <Button variant="outline" onClick={handleFetch} disabled={fetching}>
+            {fetching ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCcw className="mr-2 h-4 w-4" />}
+            {fetching ? 'Fetching…' : 'Fetch from DMS'}
+          </Button>
+        )}
+      </div>
+
+      <Card>
+        <CardContent className="flex flex-wrap items-end gap-4 py-4">
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">Day</Label>
+            <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-40" />
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={onlyProblems}
+              onChange={(e) => setOnlyProblems(e.target.checked)}
+            />
+            Only riders that don’t match
+          </label>
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+        <StatCard
+          title="Riders"
+          value={String(totals?.riders ?? 0)}
+          icon={<Users className="h-4 w-4 text-blue-500" />}
+        />
+        <StatCard
+          title={`COD delivered (${totals?.delivered_count ?? 0} parcels)`}
+          value={amount(totals?.delivered_cod ?? 0)}
+          icon={<Banknote className="h-4 w-4 text-emerald-500" />}
+        />
+        <StatCard
+          title="Handed in"
+          value={amount(totals?.handed_total ?? 0)}
+          icon={<HandCoins className="h-4 w-4 text-purple-500" />}
+        />
+        <StatCard
+          title={`Difference (${(totals?.short ?? 0) + (totals?.not_handed_in ?? 0)} short)`}
+          value={amount(totals?.difference ?? 0)}
+          icon={<TrendingDown className="h-4 w-4 text-red-500" />}
+        />
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Riders on {date}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="flex justify-center py-10">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : shown.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">
+              {rows.length > 0
+                ? 'Every rider matches for this day.'
+                : canEdit
+                  ? 'Nothing has been read from the DMS for this day yet. Press “Fetch from DMS”.'
+                  : 'Nothing has been read from the DMS for this day yet.'}
+            </p>
+          ) : (
+            <div className="overflow-x-auto rounded-md border">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b bg-muted/40">
+                    <th className="w-8 px-2 py-2" />
+                    <th className="px-3 py-2 text-left font-semibold">Rider</th>
+                    <th className="px-3 py-2 text-right font-semibold">Parcels</th>
+                    <th className="px-3 py-2 text-right font-semibold">Delivered</th>
+                    <th className="px-3 py-2 text-right font-semibold">COD delivered</th>
+                    <th className="px-3 py-2 text-right font-semibold">Cash</th>
+                    <th className="px-3 py-2 text-right font-semibold">Fonepay</th>
+                    <th className="px-3 py-2 text-right font-semibold">Difference</th>
+                    <th className="px-3 py-2 text-left font-semibold">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((r) => {
+                    const list = parcels[r.id];
+                    return (
+                      <Fragment key={r.id}>
+                        <tr className="cursor-pointer border-b hover:bg-muted/30" onClick={() => toggle(r)}>
+                          <td className="px-2 py-2 text-muted-foreground">
+                            {open === r.id ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                          </td>
+                          <td className="px-3 py-2 font-medium">{r.rider_name}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{r.assigned_count}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{r.delivered_count}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{amount(r.delivered_cod)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{amount(r.handed_cash)}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">{amount(r.handed_fonepay)}</td>
+                          <td
+                            className={`px-3 py-2 text-right tabular-nums font-medium ${
+                              Number(r.difference) < 0 ? 'text-red-600' : ''
+                            }`}
+                          >
+                            {amount(r.difference)}
+                          </td>
+                          <td className="px-3 py-2">
+                            <Badge variant={statusTone(r.status)}>{statusLabel(r.status)}</Badge>
+                          </td>
+                        </tr>
+                        {open === r.id && (
+                          <tr className="border-b bg-muted/20">
+                            <td />
+                            <td colSpan={8} className="px-3 py-3">
+                              {list === 'loading' || list === undefined ? (
+                                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                              ) : list.length === 0 ? (
+                                <p className="text-xs text-muted-foreground">No parcels stored for this rider on this day.</p>
+                              ) : (
+                                <table className="w-full text-xs">
+                                  <thead>
+                                    <tr className="text-muted-foreground">
+                                      <th className="py-1 text-left font-medium">Package</th>
+                                      <th className="py-1 text-left font-medium">Vendor</th>
+                                      <th className="py-1 text-left font-medium">Status</th>
+                                      <th className="py-1 text-right font-medium">COD</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {list.map((p) => (
+                                      <tr key={p.id} className={p.is_delivered ? '' : 'text-muted-foreground'}>
+                                        <td className="py-1 font-mono">
+                                          {p.package_number}
+                                          {p.previous_rider_name ? ` (was ${p.previous_rider_name})` : ''}
+                                        </td>
+                                        <td className="py-1">{p.vendor_name || '—'}</td>
+                                        <td className="py-1">{p.status || '—'}</td>
+                                        <td className="py-1 text-right tabular-nums">{amount(p.cod_amount)}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              )}
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <p className="px-3 py-2 text-xs text-muted-foreground">
+                Only delivered parcels count as COD the rider holds. Cash and Fonepay come from the
+                rider’s daily collection for the day. “Not a staff member” means the DMS name matches
+                no staff record here.
+              </p>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
