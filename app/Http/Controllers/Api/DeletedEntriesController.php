@@ -497,6 +497,8 @@ class DeletedEntriesController extends Controller
             'fixed_asset_categories' => FixedAssetCategory::class,
             'categories' => Category::class,
             'attendances' => Attendance::class,
+            // Attendance logs under its own module name, not the plural.
+            'attendance' => Attendance::class,
             'leave_requests' => LeaveRequest::class,
             'complaints' => Complaint::class,
         ];

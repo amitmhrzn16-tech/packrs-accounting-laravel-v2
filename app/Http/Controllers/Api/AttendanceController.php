@@ -8,6 +8,7 @@ use App\Models\Company;
 use App\Models\LeaveRequest;
 use App\Models\Staff;
 use App\Services\Hr\AttendancePay;
+use App\Services\Hr\InactiveStaffAttendance;
 use Carbon\CarbonPeriod;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -36,10 +37,19 @@ class AttendanceController extends Controller
             'status' => ['nullable', 'in:present,absent,half_day,leave,holiday,weekend'],
             'per_page' => ['nullable', 'integer', 'between:1,500'],
             'all' => ['nullable', 'boolean'],
+            'include_inactive' => ['nullable', 'boolean'],
         ]);
 
         $query = Attendance::with(['staff:id,name,position'])
             ->where('company_id', $companyId);
+
+        // With the company setting on, inactive staff and riders drop out of
+        // the list. Asking for one named person still shows them, so their
+        // own history stays reachable.
+        if (empty($validated['staff_id']) && empty($validated['include_inactive'])
+            && InactiveStaffAttendance::enabledFor($companyId)) {
+            InactiveStaffAttendance::onlyActiveStaff($query, $companyId);
+        }
 
         if (! empty($validated['from'])) {
             $query->whereDateFrom('date', $validated['from']);

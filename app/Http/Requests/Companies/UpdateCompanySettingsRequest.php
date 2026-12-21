@@ -106,6 +106,10 @@ class UpdateCompanySettingsRequest extends FormRequest
             'default_check_out_time' => ['sometimes', 'nullable', 'date_format:H:i'],
             'weekly_off_days' => ['sometimes', 'nullable', 'array', 'max:7'],
             'weekly_off_days.*' => ['integer', 'between:1,7'],
+            // Inactive staff and riders drop out of the attendance list and the
+            // punch list, and attendance after their last working day is
+            // cleared. See App\Services\Hr\InactiveStaffAttendance.
+            'clear_inactive_staff_attendance' => ['sometimes', 'boolean'],
             // The clock the shift hours are read against. Validated against the
             // real zone list, since a typo here silently shifts everybody's
             // working day.

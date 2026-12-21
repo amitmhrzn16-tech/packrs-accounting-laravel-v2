@@ -89,6 +89,7 @@ interface CompanySettings {
   default_check_in_time?: string | null;
   default_check_out_time?: string | null;
   weekly_off_days?: number[] | null;
+  clear_inactive_staff_attendance?: boolean;
   timezone?: string | null;
   advance_limit_enabled?: boolean;
   advance_limit_amount?: number | string | null;
@@ -257,6 +258,7 @@ export default function SettingsPage() {
     default_check_in_time: '',
     default_check_out_time: '',
     weekly_off_days: [6] as number[],
+    clear_inactive_staff_attendance: false,
     timezone: 'Asia/Kathmandu',
   });
   const [testingSlack, setTestingSlack] = useState(false);
@@ -323,6 +325,7 @@ export default function SettingsPage() {
         default_check_in_time: (data.default_check_in_time ?? '').slice(0, 5),
         default_check_out_time: (data.default_check_out_time ?? '').slice(0, 5),
         weekly_off_days: Array.isArray(data.weekly_off_days) ? data.weekly_off_days : [6],
+        clear_inactive_staff_attendance: Boolean(data.clear_inactive_staff_attendance),
         timezone: data.timezone || 'Asia/Kathmandu',
       });
       setDeductions(
@@ -401,6 +404,7 @@ export default function SettingsPage() {
         default_check_in_time: form.default_check_in_time || null,
         default_check_out_time: form.default_check_out_time || null,
         weekly_off_days: form.weekly_off_days,
+        clear_inactive_staff_attendance: form.clear_inactive_staff_attendance,
         timezone: form.timezone,
         voucher_particulars: voucherParticulars
           .filter((p) => p.label.trim())
@@ -1060,6 +1064,29 @@ export default function SettingsPage() {
                     office staff member who never checks in is marked absent overnight.
                   </p>
                 </div>
+
+                <label className="flex items-start gap-2 rounded-md border p-3">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={form.clear_inactive_staff_attendance}
+                    onChange={(e) =>
+                      setForm({ ...form, clear_inactive_staff_attendance: e.target.checked })
+                    }
+                  />
+                  <span className="text-sm">
+                    <span className="font-medium">
+                      Clear attendance and punches for inactive staff and riders
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      Inactive staff and riders drop out of the attendance and fingerprint punch
+                      lists, and their punches stop making attendance. When someone is set to
+                      inactive, attendance after their last working day (their leaving date, or the
+                      day they were made inactive) is removed and kept in Deleted Entries, where it
+                      can be restored. Days up to their last working day are kept for salary.
+                    </span>
+                  </span>
+                </label>
               </CardContent>
             </Card>
           )}

@@ -8,6 +8,7 @@ use App\Models\BiometricPunch;
 use App\Models\BiometricUser;
 use App\Models\Staff;
 use App\Services\Hr\FingerprintAttendance;
+use App\Services\Hr\InactiveStaffAttendance;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -119,9 +120,17 @@ class BiometricController extends Controller
             'staff_id' => ['nullable', 'string'],
             'unlinked' => ['nullable', 'boolean'],
             'per_page' => ['nullable', 'integer', 'between:1,200'],
+            'include_inactive' => ['nullable', 'boolean'],
         ]);
 
         $q = BiometricPunch::with(['staff:id,name', 'device:id,name'])->where('company_id', $companyId);
+        // With the company setting on, punches of inactive staff and riders
+        // drop out of the list. They are still stored, and asking for one
+        // named person still shows them.
+        if (empty($v['staff_id']) && empty($v['include_inactive'])
+            && InactiveStaffAttendance::enabledFor($companyId)) {
+            InactiveStaffAttendance::onlyActiveStaff($q, $companyId);
+        }
         if (! empty($v['from'])) {
             $q->whereDateFrom('punched_at', $v['from']);
         }
