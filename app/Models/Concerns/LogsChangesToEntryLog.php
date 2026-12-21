@@ -4,6 +4,7 @@ namespace App\Models\Concerns;
 
 use App\Models\EntryLog;
 use App\Models\McpConnection;
+use App\Models\SlackIdentity;
 use App\Models\Staff;
 use Illuminate\Support\Str;
 
@@ -131,8 +132,18 @@ trait LogsChangesToEntryLog
     {
         try {
             $connection = request()?->attributes?->get('mcp_connection');
+            $slack = request()?->attributes?->get('slack_identity');
         } catch (\Throwable) {
             return ['via' => null, 'via_name' => null];
+        }
+
+        // Slack: the Slack person who pressed the button, by their Slack name,
+        // so the log says "approved by Amit, via Slack @amit".
+        if ($slack instanceof SlackIdentity) {
+            return [
+                'via' => 'slack',
+                'via_name' => 'Slack @'.($slack->slack_user_name ?: $slack->slack_user_id),
+            ];
         }
 
         return $connection instanceof McpConnection
