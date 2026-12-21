@@ -9,6 +9,7 @@ use App\Models\CompanyUser;
 use App\Models\Currency;
 use App\Models\Staff;
 use App\Models\User;
+use App\Services\Hr\OfficeAttendanceRules;
 use App\Support\GeoDistance;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
@@ -299,11 +300,13 @@ class RiderAttendanceTrackingTest extends TestCase
 
     public function test_opening_the_app_leaves_a_day_the_office_already_marked(): void
     {
-        $tz = $this->company->timezoneName();
+        // Today on the company's own clock, as the app reads it: the company's
+        // timezone comes from the database default, so read it back from there.
+        $today = OfficeAttendanceRules::for($this->company->fresh())->now()->toDateString();
         Attendance::create([
             'company_id' => $this->company->id,
             'staff_id' => $this->staff->id,
-            'date' => now($tz)->toDateString(),
+            'date' => $today,
             'status' => 'leave',
         ]);
 
