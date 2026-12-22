@@ -16,8 +16,10 @@ use RuntimeException;
  * delivered ones into each vendor's COD ledger, and — when the company has
  * opted in — post the resulting commission to the books.
  *
- * Runs inside the transaction opened by {@see DmsSyncService}, alongside the
- * aggregate rider reconciliation, off a single fetch.
+ * The DMS is read first, with no transaction open, and everything it returned is
+ * then written in one transaction: see {@see self::sync()} for why that order
+ * matters. {@see DmsSyncService} derives the aggregate rider reconciliation from
+ * the same single fetch.
  *
  * ─── WHAT GETS POSTED, AND WHY NOT MORE ─────────────────────────────────────
  * COD principal is deliberately NOT posted as income. Cash collected on a
@@ -47,13 +49,35 @@ class DmsPackageSyncService
     /**
      * Fetch and persist a date's packages.
      *
-     * @return array{packages: DmsPackageRecord[], stored: int, vendors: int, posted: int}
+     * The fetch stays outside the transaction. It walks the DMS panel page by
+     * page for minutes, and the database hears nothing from us meanwhile, so
+     * MySQL closes the idle connection. Between transactions Laravel reconnects
+     * and nobody notices; inside one it cannot, because the transaction died
+     * with the connection, and the run fails with "MySQL server has gone away"
+     * having stored nothing. That is how the hourly runs failed on 22 Dec 2026.
+     *
+     * So do not wrap a call to this in a transaction: that puts it back.
+     *
+     * @return array{packages: DmsPackageRecord[], stored: int, cashouts: int, vendors: int, posted: int}
      */
     public function sync(DmsSyncConfig $config, string $date, ?string $syncLogId = null): array
     {
         $accounts = $this->vendorAccounts($config);
         $packages = $this->fetch($config, $date, $date, $accounts);
 
+        return DB::transaction(fn () => $this->persist($config, $date, $packages, $accounts, $syncLogId));
+    }
+
+    /**
+     * Write one date's packages, ledger and postings. All of it or none of it:
+     * runs in the transaction {@see self::sync()} opens.
+     *
+     * @param  DmsPackageRecord[]  $packages
+     * @param  DmsVendorAccount[]  $accounts
+     * @return array{packages: DmsPackageRecord[], stored: int, cashouts: int, vendors: int, posted: int}
+     */
+    private function persist(DmsSyncConfig $config, string $date, array $packages, array $accounts, ?string $syncLogId): array
+    {
         $stored = $this->storePackages($config, $packages, $accounts, $syncLogId);
         $ledger = $this->buildLedger($config, $date, $packages, $accounts);
         $posted = 0;
