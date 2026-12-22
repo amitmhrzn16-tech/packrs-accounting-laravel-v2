@@ -236,6 +236,16 @@ class DmsStatusReportTest extends TestCase
         $this->assertSame(DmsStatusReportRun::POSTED, DmsStatusReportRun::sole()->status);
     }
 
+    public function test_a_report_the_mac_broke_off_is_posted_again_whole(): void
+    {
+        $this->macPosted('2026-12-22 10:03', []);
+        array_pop($this->channel);
+        $this->at('2026-12-22 10:12');
+
+        $this->assertSame(DmsStatusReportRun::POSTED, DmsStatusReportRun::sole()->status);
+        $this->assertCount(6, $this->channel);
+    }
+
     // ── When something is down ──────────────────────────────────────────────
 
     public function test_a_dms_that_is_down_is_tried_again(): void

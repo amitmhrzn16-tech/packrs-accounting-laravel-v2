@@ -131,13 +131,13 @@ class StatusReportRunner
             if ($this->alreadyThere($bot, $run, $report)) {
                 return;
             }
-
             $this->build($run, $report);
+        }
 
-            // Reading the DMS takes minutes, long enough for the Mac to have posted.
-            if ($this->alreadyThere($bot, $run, $report)) {
-                return;
-            }
+        // Looked for again: reading the DMS takes minutes, and so does waiting
+        // to retry, which is long enough for the Mac to have posted.
+        if ($run->sent === 0 && $this->alreadyThere($bot, $run, $report)) {
+            return;
         }
 
         $outbox = $run->outbox;
@@ -221,7 +221,8 @@ class StatusReportRunner
      * On the very first run that is the Mac mini's latest.
      *
      * A channel we may not read is not a reason to stay silent: the report
-     * goes out, and the note says why it might be there twice.
+     * goes out, and "Check connection" on the settings card names the missing
+     * permission. A report that broke off half way does not count as there.
      */
     private function alreadyThere(SlackBot $bot, DmsStatusReportRun $run, DmsStatusReport $report): bool
     {
@@ -244,7 +245,7 @@ class StatusReportRunner
             $this->remember($report, $latest['open'], CarbonImmutable::instance($latest['at']));
         }
 
-        if ($run->manual || $latest['at'] < $run->slot_at) {
+        if ($run->manual || ! $latest['complete'] || $latest['at'] < $run->slot_at) {
             return false;
         }
 

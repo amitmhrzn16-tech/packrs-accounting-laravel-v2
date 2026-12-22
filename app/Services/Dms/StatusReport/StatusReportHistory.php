@@ -18,13 +18,14 @@ final class StatusReportHistory
     private const SPREAD_SECONDS = 600;
 
     /**
-     * The newest complete report's start time and open follow-ups.
+     * The newest report's start time, whether its last section arrived, and
+     * its open follow-ups.
      *
      * @param  array<int, array<string, mixed>>  $messages  as conversations.history returns them
      *
      * `open` is null when the list could not be read back whole.
      *
-     * @return array{at: DateTimeImmutable, open: ?list<StatusReportFollowup>}|null
+     * @return array{at: DateTimeImmutable, complete: bool, open: ?list<StatusReportFollowup>}|null
      */
     public function latest(array $messages): ?array
     {
@@ -61,7 +62,11 @@ final class StatusReportHistory
             array_push($open, ...$this->openLines($message, $at, $by));
         }
 
-        return ['at' => $at, 'open' => $expected === count($open) ? $open : null];
+        return [
+            'at' => $at,
+            'complete' => $expected !== null,
+            'open' => $expected === count($open) ? $open : null,
+        ];
     }
 
     /** @param array<string, mixed> $message */
