@@ -251,6 +251,10 @@ class BankLineSorter
                     ->where('entry_type', 'contra')->where('bank_account_id', $account->id))
                 ->get()->sortBy(fn (ContraEntry $c) => abs($day->diffInDays($c->date)))->first();
 
+            // Matching asks for a reason when an entry is on a bank line already.
+            // Here that is the other account's end of the same transfer.
+            $note = $transfer ? 'Both ends of one transfer' : null;
+
             if (! $transfer) {
                 $transfer = ContraEntry::create([
                     'company_id' => $account->company_id,
@@ -265,7 +269,7 @@ class BankLineSorter
             }
 
             $taken[] = $transfer->id;
-            $matches[] = ['lines' => [$line->id], 'entries' => [['type' => 'contra', 'id' => $transfer->id]]];
+            $matches[] = ['lines' => [$line->id], 'entries' => [['type' => 'contra', 'id' => $transfer->id]], 'note' => $note];
         }
 
         if ($refused = $this->matches->confirm($account, $matches, $by)['refused']) {
