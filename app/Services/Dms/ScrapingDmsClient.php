@@ -1362,6 +1362,15 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
         return DmsCredentials::fallbackVendor($config);
     }
 
+    /**
+     * A signed-in session on the panel, for a report this class does not read
+     * itself. Same login, same errors, one place that knows how.
+     */
+    public function openSession(DmsSyncConfig $config): PendingRequest
+    {
+        return $this->login($config, rtrim((string) $config->dms_base_url, '/'), $this->credentialFallback($config));
+    }
+
     private function login(DmsSyncConfig $config, string $base, ?DmsVendorAccount $vendor = null): PendingRequest
     {
         $credentials = DmsCredentials::resolve($config, $vendor);

@@ -37,6 +37,7 @@ use App\Http\Controllers\Api\DeletedEntriesController;
 use App\Http\Controllers\Api\DmsCodReportController;
 use App\Http\Controllers\Api\DocumentController;
 use App\Http\Controllers\Api\DmsRiderController;
+use App\Http\Controllers\Api\DmsStatusReportController;
 use App\Http\Controllers\Api\DmsSyncController;
 use App\Http\Controllers\Api\DmsVendorController;
 use App\Http\Controllers\Api\EntryLogController;
@@ -408,6 +409,17 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 ->middleware('throttle:api-write');
             Route::get('/integrations/slack/actions', [SlackController::class, 'actions'])
                 ->middleware('throttle:api-read');
+
+            // The DMS status report to Slack. Admins only, checked in the
+            // controller because the role cap would let an accountant write.
+            Route::get('/integrations/dms-status-report', [DmsStatusReportController::class, 'show'])
+                ->middleware('throttle:api-read');
+            Route::put('/integrations/dms-status-report', [DmsStatusReportController::class, 'update'])
+                ->middleware('throttle:api-write');
+            Route::post('/integrations/dms-status-report/check', [DmsStatusReportController::class, 'check'])
+                ->middleware('throttle:api-write');
+            Route::post('/integrations/dms-status-report/send', [DmsStatusReportController::class, 'send'])
+                ->middleware('throttle:api-write');
 
             Route::get('/mcp-connections', [McpConnectionController::class, 'index'])
                 ->middleware('throttle:api-read');
