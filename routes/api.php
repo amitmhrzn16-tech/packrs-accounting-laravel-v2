@@ -206,10 +206,11 @@ Route::middleware('throttle:30,1')
     ->get('/ncm/balance/{secret}', [NcmBalanceLinkController::class, 'read'])
     ->name('ncm.balance');
 
-// The account balances for a phone widget, on the same terms: the secret is the
-// proof, it only reads, and it stops with its owner's own access.
+// The account balances for a phone widget, on the same terms, but the secret
+// comes in a header, out of the logs. It only reads, and it stops with its
+// owner's own access. With no secret it answers made-up figures.
 Route::middleware('throttle:30,1')
-    ->get('/phone/balances/{secret}', [PhoneBalanceLinkController::class, 'read'])
+    ->get('/phone/balances', [PhoneBalanceLinkController::class, 'read'])
     ->name('phone.balances');
 
 // Inbound webhook for a generic company integration. Same reasoning as the NCM
@@ -325,8 +326,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
 
         // The private link a phone widget reads balances from. One a person.
         Route::get('/user/phone-link', [PhoneBalanceLinkController::class, 'show'])->middleware('throttle:api-read');
-        Route::post('/user/phone-link', [PhoneBalanceLinkController::class, 'issue'])->middleware('throttle:api-write');
-        Route::put('/user/phone-link', [PhoneBalanceLinkController::class, 'update'])->middleware('throttle:api-write');
+        Route::post('/user/phone-link', [PhoneBalanceLinkController::class, 'issue'])->middleware('throttle:pin');
+        Route::put('/user/phone-link', [PhoneBalanceLinkController::class, 'update'])->middleware('throttle:pin');
 
         // Notifications
         Route::get('/notifications/comments', [NotificationController::class, 'comments']);

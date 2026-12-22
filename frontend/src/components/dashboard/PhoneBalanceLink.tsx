@@ -5,6 +5,7 @@ import api from '@/lib/api';
 import { nepalTime } from '@/lib/ncmBalanceLink';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 interface PhoneLink {
@@ -22,6 +23,7 @@ interface PhoneLink {
 export default function PhoneBalanceLink() {
   const [link, setLink] = useState<PhoneLink | null>(null);
   const [url, setUrl] = useState('');
+  const [pin, setPin] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -43,6 +45,7 @@ export default function PhoneBalanceLink() {
       const { data } = await work();
       setLink(data.link);
       setUrl(data.url ?? '');
+      setPin('');
       toast.success(done);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'That did not work. Nothing was changed.');
@@ -53,7 +56,7 @@ export default function PhoneBalanceLink() {
 
   function issue() {
     if (link && !window.confirm('Replace the link? The one in use stops working at once.')) return;
-    send(() => api.post('/user/phone-link'), link ? 'Link replaced' : 'Link made');
+    send(() => api.post('/user/phone-link', { pin }), link ? 'Link replaced' : 'Link made');
   }
 
   if (!loaded) return null;
@@ -99,8 +102,19 @@ export default function PhoneBalanceLink() {
           replace it here.
           {link?.last_read_at && ` Last read ${nepalTime(link.last_read_at)}.`}
         </p>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant={link ? 'outline' : 'default'} disabled={busy} onClick={issue}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            type="password"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={4}
+            placeholder="Your PIN"
+            aria-label="Your PIN, to make the link"
+            className="w-28"
+            value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+          />
+          <Button type="button" variant={link ? 'outline' : 'default'} disabled={busy || pin.length !== 4} onClick={issue}>
             {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {link ? 'Replace link' : 'Make link'}
           </Button>
@@ -108,10 +122,10 @@ export default function PhoneBalanceLink() {
             <Button
               type="button"
               variant={link.enabled ? 'outline' : 'default'}
-              disabled={busy}
+              disabled={busy || (!link.enabled && pin.length !== 4)}
               onClick={() =>
                 send(
-                  () => api.put('/user/phone-link', { enabled: !link.enabled }),
+                  () => api.put('/user/phone-link', { enabled: !link.enabled, ...(link.enabled ? {} : { pin }) }),
                   link.enabled ? 'Switched off' : 'Switched on',
                 )
               }

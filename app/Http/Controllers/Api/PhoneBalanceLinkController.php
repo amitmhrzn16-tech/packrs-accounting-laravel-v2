@@ -8,15 +8,17 @@ use App\Models\ContraEntry;
 use App\Models\PaymentMethod;
 use App\Models\PhoneBalanceLink;
 use App\Models\User;
+use App\Models\UserPin;
 use App\Services\PaymentBalanceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
 
 /**
  * A super admin's account balances on their phone.
  *
- * `read` is the link itself and has no sign-in: the secret in the path proves
- * the caller, as with the NCM balance link. It answers for one company at a
+ * `read` is what the link opens and has no sign-in: the secret, which comes in a
+ * header so that no log keeps it, proves the caller. It answers for one company at a
  * time, and asks each time whether the owner may still see it. It changes
  * nothing but the time it was last read.
  */
@@ -24,15 +26,19 @@ class PhoneBalanceLinkController extends Controller
 {
     private const TRANSFERS = 10;
 
-    public function read(Request $request, PaymentBalanceService $balances, string $secret): JsonResponse
-    {
-        $headers = ['Cache-Control' => 'no-store, private', 'X-Robots-Tag' => 'noindex, nofollow'];
+    public const HEADER = 'X-Phone-Link';
 
-        if ($secret === 'demo') {
+    public function read(Request $request, PaymentBalanceService $balances): JsonResponse
+    {
+        // One address for everybody's link: no cache on the way may keep an answer.
+        $headers = ['Cache-Control' => 'no-store, private', 'Vary' => self::HEADER, 'X-Robots-Tag' => 'noindex, nofollow'];
+
+        $secret = $request->header(self::HEADER);
+        if ($secret === null) {
             return response()->json($this->example($request->query('company')), 200, $headers);
         }
 
-        $link = PhoneBalanceLink::bySecret($secret);
+        $link = PhoneBalanceLink::bySecret((string) $secret);
         $owner = $link?->user;
         if (! $owner?->isSuperAdmin()) {
             // The same answer for a wrong, replaced or switched-off link, and
@@ -58,8 +64,8 @@ class PhoneBalanceLinkController extends Controller
     }
 
     /**
-     * Made-up figures at a link everybody may know, so that the widget can be
-     * tried before a real link is made. It reads nothing from the database.
+     * Made-up figures for a caller with no link, so that the widget can be tried
+     * before one is made. It reads nothing from the database.
      */
     private function example(?string $company): array
     {
@@ -95,10 +101,16 @@ class PhoneBalanceLinkController extends Controller
         return response()->json(['link' => $link->exists ? $this->present($link) : null]);
     }
 
-    /** Make the link, or replace it. The only time the full link is returned. */
+    /**
+     * Make the link, or replace it. The only time the full link is returned.
+     *
+     * The link shows balances without the PIN, so the PIN is asked for here:
+     * a session left open is not enough to make one.
+     */
     public function issue(Request $request): JsonResponse
     {
         $link = $this->linkOf($request);
+        $this->provePin($request);
         $url = $link->issue();
 
         return response()->json(['link' => $this->present($link->fresh()), 'url' => $url]);
@@ -109,9 +121,20 @@ class PhoneBalanceLinkController extends Controller
         $validated = $request->validate(['enabled' => 'required|boolean']);
         $link = $this->linkOf($request);
         abort_unless($link->exists, 404);
+        if ($validated['enabled'] && ! $link->enabled) {
+            $this->provePin($request);
+        }
         $link->fill($validated)->save();
 
         return response()->json(['link' => $this->present($link->fresh())]);
+    }
+
+    private function provePin(Request $request): void
+    {
+        $request->validate(['pin' => 'nullable|string|size:4']);
+        $pin = UserPin::where('user_id', $request->user()->id)->where('is_set', true)->first();
+        abort_unless($pin, 422, 'Set your PIN first, then make the link.');
+        abort_unless(Hash::check((string) $request->input('pin'), $pin->pin_hash), 422, 'That PIN is not right.');
     }
 
     private function linkOf(Request $request): PhoneBalanceLink

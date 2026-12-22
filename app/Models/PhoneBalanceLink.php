@@ -49,7 +49,9 @@ class PhoneBalanceLink extends Model
             'enabled' => true,
         ])->save();
 
-        return url("/api/phone/balances/{$secret}");
+        // After the #, which no browser or app sends: the secret travels in a
+        // header, so it stands in no server or proxy log.
+        return url('/api/phone/balances').'#'.$secret;
     }
 
     public static function bySecret(string $secret): ?self
