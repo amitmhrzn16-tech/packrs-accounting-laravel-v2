@@ -448,6 +448,8 @@ class DmsRiderAssignmentSyncTest extends TestCase
         $result = $this->sync();
 
         $this->assertSame(2, $result['open_parcels']);
+        $this->assertSame('2026-12-10', DmsRiderAssignment::where('package_number', 'P-1')->value('assigned_date')->toDateString(),
+            'With no day of change from the DMS, it sits on the day it was created');
         $this->assertNull($result['open_error']);
         $this->assertSame(RiderCodGroup::POSTPONED, DmsRiderAssignment::where('package_number', 'P-1')->value('cod_group'));
         $this->assertSame(0, DmsRiderSettlement::count(), 'A parcel still out is not money the rider owes');
@@ -458,6 +460,21 @@ class DmsRiderAssignmentSyncTest extends TestCase
 
         $this->assertSame(RiderCodGroup::POSTPONED, DmsRiderAssignment::where('package_number', 'P-1')->value('cod_group'));
         $this->assertSame(RiderCodGroup::MOVED_ON, DmsRiderAssignment::where('package_number', 'L-1')->value('cod_group'));
+    }
+
+    public function test_an_open_parcel_sits_on_the_day_its_status_was_set(): void
+    {
+        $this->rider('Ravi');
+        $this->openRows = [$this->withStatus('P-1', 'Ravi', 1500, 'Postponed', false)->statusChangedOn('2026-12-14')];
+        $this->sync();
+
+        $p = DmsRiderAssignment::where('package_number', 'P-1')->first();
+        $this->assertSame('2026-12-14', $p->assigned_date->toDateString());
+
+        // Postponed again on a later day: it moves to that day.
+        $this->openRows = [$this->withStatus('P-1', 'Ravi', 1500, 'Postponed', false)->statusChangedOn('2026-12-15')];
+        $this->sync();
+        $this->assertSame('2026-12-15', $p->fresh()->assigned_date->toDateString());
     }
 
     public function test_a_parcel_delivered_then_moved_back_is_taken_off_the_day_and_listed(): void

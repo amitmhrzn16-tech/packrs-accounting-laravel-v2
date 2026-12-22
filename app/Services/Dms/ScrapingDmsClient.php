@@ -917,17 +917,102 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
 
         foreach ([['6'], ['103', '104', '111']] as $statuses) {
             $query = $base + ['package_status' => $statuses];
+            $found = [];
 
             foreach ($this->searchEachRider($client, $path, $config, $riders, $query, 'open parcels') as $id => $rows) {
                 foreach ($rows as $row) {
                     if (in_array(RiderCodGroup::forStatus($row->status), RiderCodGroup::OPEN_GROUPS, true)) {
-                        $records[] = $row->forRider($riders[$id]);
+                        $found[] = $row->forRider($riders[$id]);
+                    }
+                }
+            }
+
+            // The rows carry no date the status was set, and a rider's list
+            // without one shows every parcel still out under every day. The
+            // panel can say which day each was last changed: search day by
+            // day, newest first, until every parcel found has its day.
+            $days = $this->lastChangedDays($client, $path, $config, $statuses,
+                array_map(fn ($r) => $r->packageNumber, $found));
+
+            foreach ($found as $row) {
+                $records[] = isset($days[$row->packageNumber]) ? $row->statusChangedOn($days[$row->packageNumber]) : $row;
+            }
+        }
+
+        return $records;
+    }
+
+    /**
+     * The day the panel last changed each of the given parcels, from a COD
+     * search by modified date one day at a time, four days at once.
+     *
+     * @param  string[]  $statuses
+     * @param  string[]  $packages
+     * @return array<string, string> package number => Y-m-d
+     */
+    private function lastChangedDays(PendingRequest $client, string $path, DmsSyncConfig $config, array $statuses, array $packages): array
+    {
+        $wanted = array_fill_keys($packages, true);
+        $days = [];
+        $options = $client->getOptions();
+
+        $dates = [];
+        for ($d = CarbonImmutable::now(); count($dates) <= 60; $d = $d->subDay()) {
+            $dates[] = $d->toDateString();
+        }
+
+        foreach (array_chunk($dates, 4) as $chunk) {
+            if (array_diff_key($wanted, $days) === []) {
+                break;
+            }
+            $this->checkBudget('reading the day each open parcel was last changed');
+
+            $query = fn (string $date) => [
+                'action' => 'search',
+                'payment_status' => self::PAYMENT_STATUS_COD,
+                'match_with' => 'modified',
+                'from_date' => $date,
+                'to_date' => $date,
+                'package_status' => $statuses,
+                'limit' => self::PAGE_SIZE,
+            ];
+
+            $responses = Http::pool(fn ($pool) => array_map(
+                fn ($date) => $pool->as($date)->withOptions($options)->get($path, $query($date) + ['page' => 1]),
+                $chunk,
+            ));
+
+            foreach ($chunk as $date) {
+                $res = $responses[$date] ?? null;
+                if (! $res instanceof Response || ! $res->successful()) {
+                    throw new RuntimeException('The panel did not answer the search for parcels changed on '.$date.'.');
+                }
+
+                $parsed = $this->parseTable($res->body(), $config);
+                if ($parsed === null) {
+                    throw new RuntimeException('Could not find the packages table when reading parcels changed on '.$date.'.');
+                }
+
+                $rows = $parsed['records'];
+                if ($parsed['rowCount'] >= self::PAGE_SIZE) {
+                    $dropped = [];
+                    $seen = 0;
+                    $vendorColumn = null;
+                    $q = $query($date);
+                    unset($q['limit']);
+                    $rows = $this->search($client, $path, $config, $q, null, null, $dropped, $seen, $vendorColumn);
+                }
+
+                foreach ($rows as $row) {
+                    // Newest day first: a later day is never overwritten.
+                    if (isset($wanted[$row->packageNumber]) && ! isset($days[$row->packageNumber])) {
+                        $days[$row->packageNumber] = $date;
                     }
                 }
             }
         }
 
-        return $records;
+        return $days;
     }
 
     /**

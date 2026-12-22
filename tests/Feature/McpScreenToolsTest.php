@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Mcp\PrivateDetails;
 use App\Mcp\ToolRegistry;
 use App\Models\Category;
 use App\Models\CodCashout;
@@ -217,10 +218,7 @@ class McpScreenToolsTest extends TestCase
     /** Whatever a reused screen nests, the private parts do not leave. */
     public function test_a_reused_screens_people_lose_their_private_details(): void
     {
-        $strip = new \ReflectionMethod(ToolRegistry::class, 'withoutPrivateDetails');
-        $strip->setAccessible(true);
-
-        $clean = $strip->invoke(new ToolRegistry, [
+        $clean = PrivateDetails::without([
             'data' => [[
                 'amount' => 5000,
                 'staff' => ['name' => 'Hari', 'phone' => '9800000001', 'bank_account' => '1', 'salary' => 31000],

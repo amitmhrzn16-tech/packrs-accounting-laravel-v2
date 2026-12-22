@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { ensureCsrf, isTokenMode, setAuthToken } from '@/lib/api';
+import { forgetTracking } from '@/lib/riderTracking';
 
 // Native builds authenticate with a Bearer token instead of the SPA cookie;
 // the backend mints one only when login is sent a `device_name`.
@@ -112,6 +113,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = () => {
     const path = user?.is_staff_account ? '/auth/staff/logout' : '/auth/logout';
+    // A rider's phone stops sharing their location the moment they sign out,
+    // and keeps nothing of theirs for the next person to sign in on it.
+    if (user?.is_staff_account) void forgetTracking();
     api.post(path).catch(() => {});
     if (isTokenMode) setAuthToken(null);
     localStorage.removeItem('user');

@@ -1,0 +1,58 @@
+name: Android app
+
+# Builds the rider/staff Android app on every pull request that touches the
+# frontend, so a change to the native code (or to anything the app bundles)
+# is known to compile before it is merged. The result is a debug build, kept
+# as a download for a week for testing on a phone. It is not the release that
+# goes to riders: that one is signed with the company key, which is not here.
+
+on:
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+    - uses: actions/checkout@v5
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+        cache-dependency-path: frontend/package-lock.json
+
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+
+    - name: Install
+      run: npm ci
+
+    - name: Unit tests
+      run: npx vitest run
+
+    - name: Build the app's web bundle and copy it into the Android project
+      run: npm run build:mobile && npx cap sync android
+
+    - name: Build debug APK
+      working-directory: frontend/android
+      run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: packrs-accounting-debug-apk
+        path: frontend/android/app/build/outputs/apk/debug/*.apk
+        retention-days: 7

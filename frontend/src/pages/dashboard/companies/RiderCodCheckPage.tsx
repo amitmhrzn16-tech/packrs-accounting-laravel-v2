@@ -294,10 +294,12 @@ export default function RiderCodCheckPage() {
               <GroupLines groups={totals?.groups} order={DAY_GROUPS} />
             </div>
             <div>
-              <p className="font-medium">Still with riders now</p>
+              <p className="font-medium">Put in these statuses on {date}, still in them</p>
               <GroupLines groups={totals?.groups} order={OPEN_GROUPS} />
               <p className="mt-1 text-xs text-muted-foreground">
-                Shown until somebody changes the parcel’s status in the DMS.
+                Each parcel shows on the day the DMS last changed it, until somebody changes its
+                status again. The DMS keeps no record of what was pending on a past day once the
+                status has moved on.
               </p>
             </div>
           </CardContent>
