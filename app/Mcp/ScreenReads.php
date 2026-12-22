@@ -200,7 +200,7 @@ final class ScreenReads
             'The app\'s dashboard and logistics reports.', [
                 new ScreenView('dashboard', 'the company dashboard\'s figures. This month unless from and to are given.',
                     '/dashboard', self::FROM_TO, needs: ['reports'], paged: false),
-                new ScreenView('income_and_expense', 'income and expense by month, category and payment method.',
+                new ScreenView('income_and_expense', 'income and expense entries by month, category and payment method, whatever their status.',
                     '/reports', self::DATES, ['from', 'to'], paged: false),
                 new ScreenView('cod_reconciliation', 'COD collected, charged and paid out, by vendor and by rider.',
                     '/reports/cod-reconciliation', self::DATES, paged: false),
