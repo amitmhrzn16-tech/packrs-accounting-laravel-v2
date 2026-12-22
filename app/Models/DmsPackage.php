@@ -19,6 +19,9 @@ class DmsPackage extends Model
 {
     use HasUuids;
 
+    /** How the DMS's words for a delivered parcel begin. */
+    private const DELIVERED_PREFIXES = ['delivered', 'verified', 'invoiced'];
+
     protected $fillable = [
         'company_id',
         'sync_log_id',
@@ -82,12 +85,17 @@ class DmsPackage extends Model
      * Matched with a wildcard because the panel hangs a reference off it
      * ("Delivered # 24638"), and anchored at the start so "Delivery Return
      * Receive" — a parcel that came back and collected nothing — cannot match.
+     * Verified and Invoiced are what the office turns Delivered into, so they
+     * count the same way.
      */
     public function scopeDelivered(Builder $query): Builder
     {
         return $query->where(function (Builder $q) {
-            $q->whereNotNull('delivery_date')
-                ->orWhere('status', 'like', 'delivered%');
+            $q->whereNotNull('delivery_date');
+
+            foreach (self::DELIVERED_PREFIXES as $word) {
+                $q->orWhere('status', 'like', $word.'%');
+            }
         });
     }
 
@@ -97,7 +105,11 @@ class DmsPackage extends Model
         return $query->whereNull('delivery_date')
             ->where(function (Builder $q) {
                 $q->whereNull('status')
-                    ->orWhere('status', 'not like', 'delivered%');
+                    ->orWhere(function (Builder $q2) {
+                        foreach (self::DELIVERED_PREFIXES as $word) {
+                            $q2->where('status', 'not like', $word.'%');
+                        }
+                    });
             });
     }
 
