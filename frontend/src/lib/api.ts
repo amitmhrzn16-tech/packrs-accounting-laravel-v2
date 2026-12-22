@@ -6,7 +6,7 @@ import axios from 'axios';
 //    X-XSRF-TOKEN. baseURL is relative ('/api'), same-origin.
 //  - token (native/APK, VITE_AUTH_MODE=token): Bearer personal-access-token.
 //    baseURL is the absolute production API (VITE_API_URL), no cookies, no CSRF.
-const API_BASE = import.meta.env.VITE_API_URL ?? '/api';
+export const API_BASE = import.meta.env.VITE_API_URL ?? '/api';
 export const isTokenMode = (import.meta.env.VITE_AUTH_MODE ?? 'cookie') === 'token';
 
 // Backend origin for static files (e.g. /storage/uploads/...). On the web the app
