@@ -219,6 +219,11 @@ Route::middleware('throttle:30,1')
     ->get('/phone/balances', [PhoneBalanceLinkController::class, 'read'])
     ->name('phone.balances');
 
+// Profit, expenses, pending vouchers and advances, by the same link.
+Route::middleware('throttle:30,1')
+    ->get('/phone/money', [PhoneBalanceLinkController::class, 'money'])
+    ->name('phone.money');
+
 // Inbound webhook for a generic company integration. Same reasoning as the NCM
 // one above — the caller is a server with no session, so the per-connection
 // secret in the path identifies it and an HMAC signature (when the connection
