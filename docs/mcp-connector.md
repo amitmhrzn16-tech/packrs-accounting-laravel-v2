@@ -136,14 +136,31 @@ Fifteen, and that is close to the ceiling on purpose. There are 177 reads in
 this API; a model picks badly from a list that long, so these are the
 questions people actually ask rather than one tool per endpoint.
 
-The operational tools call the same controllers the screens call, so they
-return what the screen returns and the arithmetic — `AttendancePay`'s paid
-days, the COD position's running balance — has one implementation. They also
-take the arguments those screens take: `daily_cash` asks for one date because
-its screen has no range, and offering one would look like it worked while
-answering about the wrong days. Rows are capped at 100 because that is what
-every one of those controllers validates `per_page` as — a cap that is not
-the app's cap fails the request rather than trimming the answer.
+`hr_overview`, `attendance_summary` and `advances_outstanding` call the same
+controllers their screens call, so the arithmetic — `AttendancePay`'s paid
+days, for one — has one implementation, and they pass what those screens
+accept (`per_page` at most 100). Whatever such a screen nests, the registry
+strips before it leaves: email, phone, address, bank and citizenship details,
+login IPs and times, and the salary on a nested staff record, which has its
+own grant. A model needs none of these to answer a question about money.
+
+`attendance_summary` gives pay only for exactly one calendar month. Pay is a
+monthly salary spread over the days of the window, so one day would be paid
+as a month and two months as one; other windows keep the counts and say why
+the pay is missing.
+
+`income_entries`, `expense_entries` and `daily_cash` read their own records:
+uncapped totals by status, category and source (or person), then the rows
+with names only, 200 at a time with `offset`. Borrowing the screens sent one
+page of whole rows — too large for a month of COD service charges, and the
+first hundred passed off as the lot. `daily_cash` asks for one date because
+its screen has no range; with none it gives the latest day that has entries.
+
+`cod_position` answers from the side the company is on. A vendor portal gets
+its COD page's card. The courier gets what its pending COD cashouts owe each
+vendor: the vendor-portal sum, asked of the courier, set the parcels the DMS
+feed happens to hold against every cashout ever and came out tens of millions
+below zero.
 
 Dates are parsed strictly. `Carbon::parse` reads "last Tuesday" and "+1 week"
 quite happily, so a tool promising YYYY-MM-DD and parsing loosely would
