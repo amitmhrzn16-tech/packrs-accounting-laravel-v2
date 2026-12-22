@@ -14,10 +14,10 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 
 /**
- * Rider live location tracking. There is no manual check-in/out: the app
- * streams GPS fixes automatically while the rider is logged in, and the first
- * fix of the day auto-opens the attendance row (status = present). Distance
- * accumulates onto that shared row so it shows up in HR unchanged.
+ * Rider live location tracking. A rider's day opens when they open the app
+ * (today()), or on their first fix, or on Check In; the app streams GPS fixes
+ * while the day is open and stops on Check Out. Distance accumulates onto the
+ * shared attendance row so it shows up in HR unchanged.
  */
 class RiderAttendanceController extends Controller
 {
@@ -114,10 +114,38 @@ class RiderAttendanceController extends Controller
             return response()->json(['message' => 'Unauthenticated.'], 401);
         }
 
-        $today = OfficeAttendanceRules::for($staff->company)->now()->toDateString();
+        $rules = OfficeAttendanceRules::for($staff->company);
+        $today = $rules->now()->toDateString();
         $att = Attendance::where('staff_id', $staff->id)->whereDateOn('date', $today)->first();
 
+        // A rider's shift starts when they open the app. Since July tracking
+        // waited for a Check In tap that riders, out on the road, never made:
+        // they used the app every day and nobody appeared on the live map. The
+        // app asks this on every open and starts streaming when the answer is
+        // "checked in", so opening the day here is what turns tracking on, for
+        // the APKs already on riders' phones as much as the web portal.
+        //
+        // Only a day nobody has touched: a row that exists (an admin-marked
+        // leave, a closed shift) is left as it stands, and office staff still
+        // check in at the office, where the pin decides.
+        if (! $att && $this->opensOwnDay($staff, $rules, $today)) {
+            $att = $this->ensureTodayAttendance($staff);
+            if (! $att->check_in) {
+                $att->check_in = $rules->local(Carbon::parse($att->checked_in_at))->format('H:i');
+                $att->paid_factor = AttendanceController::paidFactorFor('present');
+                $att->save();
+            }
+        }
+
         return response()->json($this->summary($att));
+    }
+
+    /** Riders who are working and not held to the office pin open their own day. */
+    private function opensOwnDay(mixed $staff, OfficeAttendanceRules $rules, string $today): bool
+    {
+        return $staff->is_active !== false
+            && ! $rules->appliesTo($staff)
+            && ! $staff->hadLeftBy($today);
     }
 
     /**
