@@ -146,6 +146,7 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
      */
     private const BUCKET_STATUSES = [
         self::STATUS_DELIVERED_BUCKET => ['delivered'],
+        self::STATUS_DELIVERED_DAY_BUCKET => ['delivered', 'verified', 'invoiced'],
         self::STATUS_PENDING_BUCKET => [
             'ready to pick', 'pick up', 'receive', 'warehouse',
             'ready to deliver', 'in transit',
@@ -155,6 +156,23 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
 
     /** Which search a query is for. */
     private const STATUS_DELIVERED_BUCKET = 'delivered';
+
+    /**
+     * Delivered on one particular day, whatever the office has done since.
+     *
+     * A parcel reads Delivered only until the office verifies it, then
+     * Verified, then Invoiced. Its COD was collected all the same, so asking
+     * one day for Delivered alone comes back short: by a tenth on the night
+     * itself, and by more than half two days later (20 Dec 2026: 149
+     * Delivered, 70 Verified, 115 Invoiced). The three cannot be asked for
+     * together, because a code under 100 beside one over it makes the panel's
+     * filter fall open, so the day is asked for with no status at all and each
+     * row's own word decides.
+     *
+     * One day only. Over the rolling window `dms:refresh-open` reads, it would
+     * bring back every parcel of the month, which that refresh does not need.
+     */
+    private const STATUS_DELIVERED_DAY_BUCKET = 'delivered that day';
 
     private const STATUS_PENDING_BUCKET = 'pending';
 
@@ -333,7 +351,9 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
         $this->lastSearches = [];
         $this->knownVendorIds = null;
 
-        $records = array_merge(
+        $deliveredBucket = $from === $to ? self::STATUS_DELIVERED_DAY_BUCKET : self::STATUS_DELIVERED_BUCKET;
+
+        $delivered =
             /*
              * Delivered, dated by when it was delivered — which is when the COD
              * was collected, and so the date the ledger must post against.
@@ -347,13 +367,25 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
                 $client,
                 $path,
                 $config,
-                $this->packageQuery($config, $scopedAtSource ? $vendor : null, $from, $to, self::STATUS_DELIVERED_BUCKET),
+                $this->packageQuery($config, $scopedAtSource ? $vendor : null, $from, $to, $deliveredBucket),
                 $from === $to ? $to : null,
-                self::STATUS_DELIVERED_BUCKET,
+                $deliveredBucket,
                 $dropped,
                 $rowsSeen,
                 $hasVendorColumn,
-            ),
+            );
+
+        // Asked for a whole day, the panel also answers with that day's
+        // cancelled, returned and online-paid parcels. Leaving those out is
+        // the filter working, not a vocabulary this code failed to read, so
+        // they do not count towards the "kept none of them" error below.
+        if ($from === $to && $dropped !== [] && $this->allKnownAside(array_keys($dropped))) {
+            $dropped = [];
+            $rowsSeen = count($delivered);
+        }
+
+        $records = array_merge(
+            $delivered,
 
             // Still moving, dated by when it was created — it has no delivery
             // date yet, which is the point of it.
@@ -582,6 +614,29 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
     }
 
     /**
+     * Whether every one of these statuses is one we know and leave out.
+     *
+     * A word nobody has seen before still counts as a mismatch, so a panel
+     * that renames Delivered is reported rather than read as a quiet day.
+     *
+     * @param  string[]  $statuses
+     */
+    private function allKnownAside(array $statuses): bool
+    {
+        foreach ($statuses as $status) {
+            $label = mb_strtolower((string) $status);
+
+            if (RiderCodGroup::forStatus($label) === null
+                && ! str_contains($label, 'return')
+                && ! str_contains($label, 'rto')) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * The query one of the searches sends.
      *
      * Shared with the diagnostic on purpose. A probe that built its own
@@ -615,6 +670,10 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
             self::STATUS_DELIVERED_BUCKET => $query + [
                 'match_with' => 'delivery_date_time',
                 'package_status' => [self::STATUS_DELIVERED],
+            ],
+            // The same day's deliveries with no status named: see the bucket.
+            self::STATUS_DELIVERED_DAY_BUCKET => $query + [
+                'match_with' => 'delivery_date_time',
             ],
             // Still moving: it has no delivery date yet, which is the point.
             self::STATUS_OUTCOME_BUCKET => $query + [

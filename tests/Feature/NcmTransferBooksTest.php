@@ -458,7 +458,8 @@ class NcmTransferBooksTest extends TestCase
         $this->typedCollection('2026-11-01', 250_000);
         $this->typedCollection('2026-11-03', 247_919);
         $this->typedCharge('2026-11-03', 37_389);
-        $this->typedCharge('2026-11-20', 500);
+        // Beside a transfer that has been read, and fitting nothing.
+        $this->typedCharge('2026-11-06', 500);
 
         $before = $this->getJson("{$this->base}/ncm/cod-transfers/books?from=2026-11-01&to=2026-11-30")->assertOk();
 
@@ -473,6 +474,38 @@ class NcmTransferBooksTest extends TestCase
         $after = $this->getJson("{$this->base}/ncm/cod-transfers/books?from=2026-11-01&to=2026-11-30")->assertOk();
         $this->assertEqualsWithDelta(500.05, $after->json('total.difference.charge'), 0.001);
         $this->assertSame('2026-11', $after->json('months.0.month'));
+    }
+
+    /** The day it went live nothing had been pulled, and every typed entry was listed as unexplained. */
+    public function test_entries_for_days_not_read_yet_are_counted_and_not_accused(): void
+    {
+        $this->typedCollection('2026-11-20', 250_000);
+        $this->typedCharge('2026-11-20', 37_865);
+        $waiting = $this->transfer('COD1', '2026-11-03', 100, 10);
+        $waiting->update(['statement_net' => null, 'statement_cod' => null, 'statement_charge' => null, 'statement_credit' => null]);
+        $this->typedCharge('2026-11-03', 37_389);
+
+        $res = $this->getJson("{$this->base}/ncm/cod-transfers/books?from=2026-11-01&to=2026-11-30")->assertOk();
+
+        $this->assertSame([], $res->json('total.typed_only'));
+        $this->assertSame(3, $res->json('total.not_compared'));
+    }
+
+    /** COD1016916 on the first evening: its charge was also the amount of one a month before. */
+    public function test_an_entry_whose_own_day_is_not_read_yet_holds_a_transfer_only_until_it_is(): void
+    {
+        $new = $this->transfer('COD1016916', '2026-11-28', 267_795, 37_850);
+        $old = $this->transfer('COD979077', '2026-11-03', 249_098, 37_850);
+        $old->update(['statement_net' => null]);
+        $this->typedCollection('2026-11-03', 249_098);
+        $this->typedCharge('2026-11-03', 37_850);
+
+        $this->enter()->assertOk()->assertJson(['transfers' => 0, 'check' => 1, 'waiting' => 1]);
+        $this->assertStringContainsString('may clear by itself', $this->state($new)['note']);
+
+        $old->update(['statement_net' => 211_248]);
+
+        $this->enter()->assertOk()->assertJson(['transfers' => 1, 'entries' => 2, 'in_books' => 1]);
     }
 
     public function test_the_list_says_where_each_transfer_stands_when_asked(): void

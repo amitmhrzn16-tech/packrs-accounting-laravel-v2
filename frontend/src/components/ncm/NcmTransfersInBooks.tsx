@@ -227,6 +227,14 @@ export default function NcmTransfersInBooks({ companyId, canPull, canEnter, canR
           <MonthTable compare={compare} />
         )}
 
+        {compare && (compare.total.not_compared ?? 0) > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {compare.total.not_compared} typed{' '}
+            {compare.total.not_compared === 1 ? 'entry is' : 'entries are'} not compared yet, because
+            NCM has not been read for those days. Pull these dates from NCM to check them.
+          </p>
+        )}
+
         {compare && compare.total.typed_only.length > 0 && (
           <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
             <p className="flex items-center gap-2 font-medium">
