@@ -40,6 +40,12 @@ class DmsPackageRecord
         public readonly ?string $createdDate = null,   // Y-m-d
         public readonly ?string $deliveryDate = null,  // Y-m-d, null until delivered
         public readonly array $raw = [],
+        /**
+         * Y-m-d. For a parcel still out (Ready to Deliver, Postponed and the
+         * like): the day the DMS last changed it, which is the day it was put
+         * into that status unless somebody edited it since.
+         */
+        public readonly ?string $statusDate = null,
     ) {}
 
     /** Statuses that mean the parcel arrived and its COD was collected. */
@@ -121,6 +127,7 @@ class DmsPackageRecord
             createdDate: $this->createdDate,
             deliveryDate: $this->deliveryDate,
             raw: $this->raw,
+            statusDate: $this->statusDate,
         );
     }
 
@@ -182,7 +189,14 @@ class DmsPackageRecord
             createdDate: $this->createdDate,
             deliveryDate: $this->deliveryDate ?? $date,
             raw: $this->raw,
+            statusDate: $this->statusDate,
         );
+    }
+
+    /** The same package, with the day the DMS last changed its status. */
+    public function statusChangedOn(string $date): self
+    {
+        return new self(...array_merge(get_object_vars($this), ['statusDate' => $date]));
     }
 
     /** The date this package belongs to for reconciliation purposes. */

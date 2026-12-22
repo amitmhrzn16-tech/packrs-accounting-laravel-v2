@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\DmsSyncConfig;
+use Carbon\CarbonImmutable;
 use App\Models\DmsVendorAccount;
 use App\Models\User;
 use App\Services\Dms\ScrapingDmsClient;
@@ -358,6 +359,13 @@ class DmsScrapingClientTest extends TestCase
             'dms.example.test/dmsadmin/package*' => function ($request) use ($byRider) {
                 $data = $request->data();
                 $rider = (string) ($data['pickup_rider_id'] ?? '');
+                if ($rider === '' && ($data['match_with'] ?? null) === 'modified') {
+                    // The day each parcel was last changed, all riders at once.
+                    $changed = ['2026-07-26' => [['POSTPONE', 'Naari Nepal', '1,500', 'Postponed']],
+                        '2026-07-27' => [['READYTOD', 'Beta Store', '650', 'Ready to Deliver']]];
+
+                    return Http::response($this->allPackagesPage($changed[$data['from_date']] ?? []), 200);
+                }
                 if ($rider === '') {
                     return Http::response($this->allPackagesPage([], true), 200);
                 }
@@ -371,7 +379,9 @@ class DmsScrapingClientTest extends TestCase
             },
         ]);
 
+        CarbonImmutable::setTestNow('2026-07-27 12:00:00');
         $records = app(ScrapingDmsClient::class)->fetchRiderOpenParcels($this->config);
+        CarbonImmutable::setTestNow();
 
         $this->assertEqualsCanonicalizing(
             ['POSTPONE', 'CALLNOTR', 'READYTOD', 'LOCATION'],
@@ -381,6 +391,9 @@ class DmsScrapingClientTest extends TestCase
         $byPackage = collect($records)->keyBy('packageNumber');
         $this->assertSame('aashish magar', $byPackage['POSTPONE']->riderName);
         $this->assertNull($byPackage['POSTPONE']->deliveryDate, 'An open parcel has no delivery day');
+        $this->assertSame('2026-07-26', $byPackage['POSTPONE']->statusDate, 'Dated by the day the panel last changed it');
+        $this->assertSame('2026-07-27', $byPackage['READYTOD']->statusDate);
+        $this->assertNull($byPackage['CALLNOTR']->statusDate, 'Not found on any day: no date made up');
         $this->assertSame('Bikash Tamang', $byPackage['LOCATION']->riderName);
 
         Http::assertSent(fn ($r) => (string) ($r->data()['pickup_rider_id'] ?? '') === '700'
