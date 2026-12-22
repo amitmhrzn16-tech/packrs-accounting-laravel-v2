@@ -13,6 +13,13 @@ class DailyCashPayment extends Model
 
     public string $entryLogModule = 'daily_cash';
 
+    /**
+     * Categories that are COD coming in, as they are really spelt in the data:
+     * `rider_collection` from the rider app, and "COD collection" from the
+     * daily cash form, which is also where NCM's transfers go.
+     */
+    public const COD_IN_CATEGORIES = ['rider_collection', 'COD collection', 'cod_collection'];
+
     protected $fillable = [
         'company_id',
         'staff_id',

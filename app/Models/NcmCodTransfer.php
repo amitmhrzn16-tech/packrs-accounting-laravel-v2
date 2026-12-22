@@ -20,6 +20,9 @@ class NcmCodTransfer extends Model
         'company_id', 'cod_id', 'transfer_date', 'orders_count',
         'amount', 'match_status', 'cod_cashout_id',
         'details_synced_at', 'orders_matched',
+        'statement_cod', 'statement_charge', 'statement_credit',
+        'statement_net', 'statement_orders',
+        'collection_entry_id', 'charge_entry_id', 'credit_entry_id', 'entered_at',
     ];
 
     protected $casts = [
@@ -28,6 +31,12 @@ class NcmCodTransfer extends Model
         'orders_count' => 'integer',
         'orders_matched' => 'integer',
         'details_synced_at' => 'datetime',
+        'statement_cod' => 'decimal:2',
+        'statement_charge' => 'decimal:2',
+        'statement_credit' => 'decimal:2',
+        'statement_net' => 'decimal:2',
+        'statement_orders' => 'integer',
+        'entered_at' => 'datetime',
     ];
 
     public function company(): BelongsTo

@@ -167,6 +167,8 @@ final class ScreenReads
                 new ScreenView('ncm_summary', 'NCM orders and COD in total.', '/ncm/summary', self::FROM_TO, paged: false),
                 new ScreenView('ncm_against_cashouts', 'NCM\'s COD matched against the vendor cashouts.', '/ncm/reconciliation', self::FROM_TO, paged: false),
                 new ScreenView('ncm_cod_transfers', 'COD NCM has paid over.', '/ncm/cod-transfers', self::FROM_TO + ['search' => 'search']),
+                new ScreenView('ncm_in_the_books', 'NCM\'s transfers against the books, month by month: COD, charges and rebate on both sides, and what differs.',
+                    '/ncm/cod-transfers/books', self::FROM_TO, ['from', 'to'], paged: false),
                 new ScreenView('ncm_cod_transfer', 'one NCM transfer, order by order.', '/ncm/cod-transfers/{id}', ['id' => '{id}'], ['id'], paged: false),
                 new ScreenView('exchange_orders', 'exchange parcels riders logged. status: pending, verified, rejected.', '/exchange-orders',
                     ['status' => 'status', 'vendor_name' => 'vendor', 'staff_id' => 'staff_id', 'search' => 'search'] + self::FROM_TO,

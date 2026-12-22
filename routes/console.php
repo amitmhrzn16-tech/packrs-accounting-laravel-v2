@@ -93,6 +93,15 @@ Schedule::command('ncm:sync')
     ->withoutOverlapping(30)
     ->skip(fn () => ! config('services.ncm.schedule_enabled') || ! config('services.ncm.live_sync'));
 
+// NCM transfers for dates somebody asked for on the NCM page. A month is dozens
+// of statements read a moment apart, which is longer than a web request may
+// take. Nothing asked for means nothing sent to NCM.
+Schedule::command('ncm:pull-transfers')
+    ->everyMinute()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.ncm.live_sync'));
+
 // Pull from every connection that has it switched on. Each connection is a row
 // somebody created in Settings, so there is nothing to gate on env here — a
 // company with no connections makes this a no-op query and nothing else.
