@@ -502,7 +502,6 @@ class NcmTransferBooksTest extends TestCase
 
         $this->enter()->assertOk()->assertJson(['transfers' => 0, 'check' => 1, 'waiting' => 1]);
         $this->assertStringContainsString('may clear by itself', $this->state($new)['note']);
-        $this->assertFalse($this->state($new)['can_force']);
 
         $old->update(['statement_net' => 211_248]);
 

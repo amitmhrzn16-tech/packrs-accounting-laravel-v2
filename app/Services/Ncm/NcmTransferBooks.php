@@ -777,7 +777,6 @@ class NcmTransferBooks
                 // The hourly sync reads old statements a few at a time, and an
                 // entry whose own transfer is still to be read looks spare.
                 if (! $e['read']) {
-                    $state['can_force'] = false;
                     $state['note'] .= ' NCM has not been read for that day yet, so this may clear by itself. Pull that date to settle it now.';
                 }
 
