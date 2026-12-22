@@ -41,6 +41,9 @@ return [
             'advances' => env('SLACK_WEBHOOK_ADVANCES'),
             'general' => env('SLACK_WEBHOOK_GENERAL'),
         ],
+        // Where the DMS status report goes until somebody picks another channel
+        // in Settings: #dms-reporting in the Packrs workspace.
+        'dms_report_channel' => env('SLACK_DMS_REPORT_CHANNEL', 'C04GKNVFP2R'),
     ],
 
     // DMS sync now defaults ON. It was held off while HttpDmsClient had
