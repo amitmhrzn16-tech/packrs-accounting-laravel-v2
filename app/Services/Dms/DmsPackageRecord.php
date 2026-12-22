@@ -48,8 +48,11 @@ class DmsPackageRecord
         public readonly ?string $statusDate = null,
     ) {}
 
-    /** Statuses that mean the parcel arrived and its COD was collected. */
-    private const DELIVERED_STATUSES = ['delivered'];
+    /**
+     * Statuses that mean the parcel arrived and its COD was collected.
+     * Verified and Invoiced are what the office turns Delivered into.
+     */
+    private const DELIVERED_STATUSES = ['delivered', 'verified', 'invoiced'];
 
     /**
      * Whether this package's COD has actually been collected.

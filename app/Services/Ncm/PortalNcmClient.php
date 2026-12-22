@@ -4,6 +4,7 @@ namespace App\Services\Ncm;
 
 use App\Models\NcmConfig;
 use GuzzleHttp\Cookie\CookieJar;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -115,6 +116,8 @@ class PortalNcmClient implements NcmClient
         return $records;
     }
 
+    private const DEFAULT_DASHBOARD = '/accounts/vendor/';
+
     private const DEFAULT_PENDING = '/accounts/vendor/codPending';
 
     private const DEFAULT_TRANSFERS = '/accounts/vendor/codtransfer';
@@ -134,8 +137,69 @@ class PortalNcmClient implements NcmClient
     public function fetchPendingCod(NcmConfig $config): array
     {
         $base = rtrim($config->portal_base_url ?: self::DEFAULT_BASE, '/');
+
+        return $this->readPendingCod($this->login($config, $base), $base);
+    }
+
+    /**
+     * What NCM holds, in one sign-in and two pages: the pending COD, and the
+     * COD still riding on parcels that are not delivered yet.
+     *
+     * The second comes off the dashboard, which has no table to read. Whatever
+     * goes wrong there leaves its two figures null and nothing more: the
+     * pending COD feeds the hourly sync, and an extra page must not fail it.
+     *
+     * @return array{pending: array{orders:int, cod:float, returned:float, charge:float, net:float}, value: ?float, undelivered: ?int}
+     */
+    public function fetchBalance(NcmConfig $config): array
+    {
+        $base = rtrim($config->portal_base_url ?: self::DEFAULT_BASE, '/');
         $client = $this->login($config, $base);
 
+        $pending = $this->readPendingCod($client, $base);
+
+        try {
+            $res = $client->get($base.self::DEFAULT_DASHBOARD);
+            $html = $res->successful() ? $res->body() : '';
+        } catch (ConnectionException) {
+            $html = '';
+        }
+
+        return ['pending' => $pending] + $this->undelivered($html);
+    }
+
+    /**
+     * The dashboard's "Pending Value", and how many parcels it covers: those in
+     * delivery and those on their way back, which is every parcel NCM still has.
+     *
+     * @return array{value: ?float, undelivered: ?int}
+     */
+    private function undelivered(string $html): array
+    {
+        $html = preg_replace('#<(script|style)\b.*?</\1>#is', ' ', $html) ?? '';
+        // A space for every tag, or two neighbouring boxes read as one number.
+        $text = html_entity_decode(preg_replace('/<[^>]*>/', ' ', $html) ?? '', ENT_QUOTES | ENT_HTML5);
+        $text = trim(preg_replace('/[\s\x{00A0}]+/u', ' ', $text) ?? '');
+
+        $value = preg_match('/pending value[ *:]*rs\.? ?(-?[\d,]+(?:\.\d+)?)/i', $text, $m)
+            ? $this->number($m[1])
+            : null;
+
+        $count = fn (string $label) => preg_match('/([\d,]+) '.$label.'\b/i', $text, $m)
+            ? (int) str_replace(',', '', $m[1])
+            : null;
+        $out = $count('in delivery');
+        $back = $count('return process');
+
+        return [
+            'value' => $value,
+            'undelivered' => $out === null || $back === null ? null : $out + $back,
+        ];
+    }
+
+    /** @return array{orders:int, cod:float, returned:float, charge:float, net:float} */
+    private function readPendingCod(PendingRequest $client, string $base): array
+    {
         $res = $client->get($base.self::DEFAULT_PENDING);
         $this->assertNotBlocked($res, $base);
         if (! $res->successful()) {
@@ -210,9 +274,19 @@ class PortalNcmClient implements NcmClient
                     continue;
                 }
                 $codId = $this->clean($cells[0]);
-                $date = $this->date($cells[1]);
-                if ($codId === null || $date === null || isset($seen[$codId])) {
+                if ($codId === null || isset($seen[$codId])) {
                     continue;
+                }
+                $date = $this->date($cells[1]);
+                if ($date === null) {
+                    // Never skipped quietly. A date this could not read used to
+                    // drop the row, and a page of dropped rows looked like the
+                    // end of the list: every transfer from August 2026 on was
+                    // lost that way, with nothing on screen to say so.
+                    throw new RuntimeException(
+                        "NCM transfer {$codId} has a date this app cannot read: \"{$cells[1]}\". "
+                        .'Nothing was skipped; the date format on the NCM portal has changed.'
+                    );
                 }
                 $seen[$codId] = true;
                 $new++;
@@ -320,15 +394,20 @@ class PortalNcmClient implements NcmClient
 
         // A session lapse redirects to an HTML login page with a 200.
         if ($body === '' || preg_match('/^\s*<(!doctype|html)/i', $body)) {
+            $this->sessions = [];
+
             throw new RuntimeException(
                 "NCM COD export for {$codId} returned a page rather than CSV — the session may have lapsed."
             );
         }
 
-        $lines = preg_split('/\r?\n/', $body);
+        // Read as CSV, not split on line ends: a parcel description may hold a
+        // line break inside its quotes, and splitting there cut that order in
+        // two and lost its COD and charge.
+        $records = $this->csvRecords($body);
         $header = array_map(
-            fn ($h) => mb_strtolower(trim($h, " \"'")),
-            str_getcsv(array_shift($lines) ?? '')
+            fn ($h) => mb_strtolower(trim((string) $h, " \"'\u{FEFF}")),
+            array_shift($records) ?? []
         );
 
         $col = function (string $needle) use ($header) {
@@ -355,14 +434,10 @@ class PortalNcmClient implements NcmClient
         }
 
         $rows = [];
-        foreach ($lines as $line) {
-            if (trim($line) === '') {
-                continue;
-            }
-            $cells = str_getcsv($line);
-
+        foreach ($records as $cells) {
             // '#23948982' -> '23948982', matching the id the order list carries.
-            $orderId = ltrim(trim($cells[$iOrder] ?? ''), '#');
+            // The last row is NCM's own total and has no order id.
+            $orderId = ltrim(trim((string) ($cells[$iOrder] ?? '')), '#');
             if ($orderId === '') {
                 continue;
             }
@@ -378,6 +453,24 @@ class PortalNcmClient implements NcmClient
         }
 
         return $rows;
+    }
+
+    /** @return array<int, array<int, string|null>> */
+    private function csvRecords(string $body): array
+    {
+        $stream = fopen('php://temp', 'r+');
+        fwrite($stream, $body);
+        rewind($stream);
+
+        $records = [];
+        while (($cells = fgetcsv($stream, null, ',', '"', '')) !== false) {
+            if ($cells !== [null]) {
+                $records[] = $cells;
+            }
+        }
+        fclose($stream);
+
+        return $records;
     }
 
     /** Per-id reads work on the API; the portal list can't answer them. */
@@ -404,7 +497,8 @@ class PortalNcmClient implements NcmClient
         if (filled($config->getRawOriginal('portal_password')) && $config->portal_email) {
             try {
                 $base = rtrim($config->portal_base_url ?: self::DEFAULT_BASE, '/');
-                $this->login($config, $base);
+                // Always a fresh sign-in: this is the test of the password.
+                $this->signIn($config, $base);
                 $ok = true;
                 $parts[] = 'Portal: signed in, order history available.';
             } catch (\Throwable $e) {
@@ -422,12 +516,40 @@ class PortalNcmClient implements NcmClient
         ];
     }
 
+    /** @var array<string, array{client: PendingRequest, at: int}> */
+    private array $sessions = [];
+
+    /** How long one signed-in session is used before signing in again. */
+    private const SESSION_SECONDS = 600;
+
+    /**
+     * A signed-in client, reused for the run.
+     *
+     * Reading a month of transfers is one request per statement. Signing in
+     * again before each one tripled that for no gain, on a portal whose bot
+     * protection is watching.
+     */
     private function login(NcmConfig $config, string $base): PendingRequest
     {
         if (! $config->portal_email || ! $config->portal_password) {
             throw new RuntimeException('NCM portal credentials are not configured.');
         }
 
+        $key = $base.'|'.$config->portal_email.'|'.sha1((string) $config->portal_password);
+        $held = $this->sessions[$key] ?? null;
+
+        if ($held !== null && time() - $held['at'] < self::SESSION_SECONDS) {
+            return $held['client'];
+        }
+
+        $client = $this->signIn($config, $base);
+        $this->sessions[$key] = ['client' => $client, 'at' => time()];
+
+        return $client;
+    }
+
+    private function signIn(NcmConfig $config, string $base): PendingRequest
+    {
         $loginPath = '/'.ltrim($config->portal_login_path ?: self::DEFAULT_LOGIN, '/');
         $loginUrl = $base.$loginPath;
 
@@ -609,6 +731,11 @@ class PortalNcmClient implements NcmClient
         if ($v === '') {
             return null;
         }
+        // The transfers report writes dates the way Django does by default:
+        // "July 26, 2026", but "Aug. 2, 2026" and "Sept. 5, 2026", with a dot
+        // on every month it shortens. PHP reads "Aug" and "Sep".
+        $v = preg_replace('/^Sept\b/i', 'Sep', str_replace('.', '', $v));
+
         // Portal renders d/m/Y.
         foreach (['d/m/Y', 'Y-m-d', 'd-m-Y', 'F j, Y', 'M j, Y'] as $format) {
             $parsed = \DateTimeImmutable::createFromFormat($format, $v);

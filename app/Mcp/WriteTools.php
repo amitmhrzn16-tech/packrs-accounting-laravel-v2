@@ -5,12 +5,15 @@ namespace App\Mcp;
 use App\Models\AdvancePayment;
 use App\Models\Attendance;
 use App\Models\AttendanceChangeRequest;
+use App\Models\BankAccount;
+use App\Models\BankSort;
 use App\Models\Category;
 use App\Models\Company;
 use App\Models\DailyCashPayment;
 use App\Models\DailyCollection;
 use App\Models\ExchangeOrder;
 use App\Models\ExpenseVoucher;
+use App\Models\ImportBatch;
 use App\Models\LeaveRequest;
 use App\Models\McpConnection;
 use App\Models\PaymentMethod;
@@ -51,6 +54,11 @@ use Illuminate\Support\Facades\Cache;
  * money as having left: paying a salary, completing a COD cashout, transfers
  * between accounts, loan repayments and bank matching are for the app.
  *
+ * A person's own books are the exception, in `personal()`. They start from the
+ * bank, with nobody to pay and nothing entered beforehand to match, so there a
+ * connector may add bank lines, say what they were, and take that back. No
+ * other kind of company is offered those, or can call them.
+ *
  * One company's writes run one at a time, so the same request sent twice — a
  * client that timed out and tried again — finds the first one's entry.
  */
@@ -63,14 +71,14 @@ class WriteTools
     public function forUser(User $user, string $companyId): array
     {
         return array_values(array_filter(
-            $this->all(),
+            [...$this->all(), ...$this->personal()],
             fn (McpTool $tool) => $tool->allows($user, $companyId),
         ));
     }
 
     public function find(string $name): ?McpTool
     {
-        foreach ($this->all() as $tool) {
+        foreach ([...$this->all(), ...$this->personal()] as $tool) {
             if ($tool->name === $name) {
                 return $tool;
             }
@@ -116,6 +124,12 @@ class WriteTools
             $this->decideOvertime(),
             $this->decideExchangeOrder(),
         ];
+    }
+
+    /** Only for a company that is somebody's personal finances. @return list<McpTool> */
+    public function personal(): array
+    {
+        return [$this->addBankLines(), $this->sortBankLines(), $this->undoBankLines()];
     }
 
     // ── Expense vouchers ────────────────────────────────────────────────────
@@ -859,6 +873,172 @@ class WriteTools
         );
     }
 
+    // ── Bank lines, for books that start from the bank ──────────────────────
+
+    private function addBankLines(): McpTool
+    {
+        return $this->tool(
+            'add_bank_lines',
+            'Add bank statement lines',
+            'Puts lines on a bank account as the bank reported them, up to 200 a call. A line already there is'
+                .' skipped, so the same days can be sent again. Give the balance after each line where the bank does.'
+                .' It adds no income or expense: sort_bank_lines does that.',
+            'bank_recon', 'add',
+            [
+                'bank_account' => self::text('The bank account, by name or id.'),
+                'name' => self::text('Optional. Where the lines came from, e.g. Bank mails, December.'),
+                'lines' => [
+                    'type' => 'array', 'minItems' => 1, 'maxItems' => 200,
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'date' => self::DATE,
+                            'description' => ['type' => 'string', 'description' => 'As the bank wrote it.'],
+                            'out' => ['type' => 'number', 'minimum' => 0, 'description' => 'What left the account.'],
+                            'in' => ['type' => 'number', 'minimum' => 0, 'description' => 'What came into it.'],
+                            'balance' => ['type' => 'number', 'description' => 'Optional. The balance after it.'],
+                        ],
+                        'required' => ['date', 'description'],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
+            ['bank_account', 'lines'],
+            function (array $args) {
+                $account = $this->bankAccount($this->needed($args, 'bank_account'));
+                $lines = (array) ($args['lines'] ?? []);
+                if (count($lines) > 200) {
+                    throw new \InvalidArgumentException('At most 200 lines at a time. Nothing was added.');
+                }
+
+                $made = AppRoute::call('POST', '/bank-reconciliation/lines', [], [
+                    'bank_account_id' => $account->id,
+                    'name' => $args['name'] ?? 'Added through a connector',
+                    'lines' => array_map(fn ($line) => [
+                        'date' => $this->pastDay((array) $line),
+                        'description' => $this->needed((array) $line, 'description'),
+                        'debit' => $line['out'] ?? null,
+                        'credit' => $line['in'] ?? null,
+                        'balance' => $line['balance'] ?? null,
+                    ], array_values($lines)),
+                ]);
+
+                return [
+                    'done' => "{$made['added']} added, {$made['already_there']} were already there.",
+                    'import' => $made['import_batch_id'],
+                ];
+            },
+            personal: true,
+        );
+    }
+
+    private function sortBankLines(): McpTool
+    {
+        return $this->tool(
+            'sort_bank_lines',
+            'Say what bank lines were for',
+            'Turns every open line on one bank account that fits into income or expense under one category, or into'
+                .' transfers with another account of the same owner. Call it first without `lines` and `total`: it'
+                .' changes nothing and answers how many fit, what they add up to, and examples. Show the person those,'
+                .' and call again with both figures. Lines that look like an entry typed in by hand are left open and'
+                .' listed apart, so that nothing counts twice.',
+            'bank_recon', 'edit',
+            [
+                'bank_account' => self::text('The bank account, by name or id.'),
+                'direction' => ['type' => 'string', 'enum' => ['in', 'out'], 'description' => 'Money coming in, or going out.'],
+                'contains' => self::text('Words in the line, e.g. a shop\'s name as the bank writes it. Leave out for every line of those days.'),
+                'from' => self::text('Optional. First day, YYYY-MM-DD.'),
+                'to' => self::text('Optional. Last day, YYYY-MM-DD.'),
+                'category' => self::text('The income or expense category, by name or id.'),
+                'transfer_with' => self::text('Instead of a category: the account at the other end, by payment method.'),
+                'lines' => ['type' => 'integer', 'minimum' => 1, 'description' => 'How many lines the person was shown.'],
+                'total' => ['type' => 'number', 'description' => 'What they add up to, in NPR, as the person was shown.'],
+                'approve' => ['type' => 'boolean', 'description' => 'Enter them as approved rather than pending, when the person asked for that.'],
+            ],
+            ['bank_account', 'direction'],
+            function (array $args) {
+                $direction = $this->choice($args, 'direction', ['in', 'out']);
+                $which = [
+                    'bank_account_id' => $this->bankAccount($this->needed($args, 'bank_account'))->id,
+                    'direction' => $direction,
+                    'contains' => $args['contains'] ?? null,
+                    'from' => isset($args['from']) ? $this->day($args, 'from') : null,
+                    'to' => isset($args['to']) ? $this->day($args, 'to') : null,
+                ];
+                if (isset($args['category'], $args['transfer_with'])) {
+                    throw new \InvalidArgumentException('A line is either under a category or a transfer, not both.');
+                }
+
+                if (! isset($args['lines'], $args['total'])) {
+                    return ['done' => 'Nothing was changed. These are the open lines that fit.']
+                        + AppRoute::call('GET', '/bank-reconciliation/sort-preview', [], $which);
+                }
+
+                $as = isset($args['transfer_with'])
+                    ? ['other_method' => $this->method($args['transfer_with'])->key]
+                    : ['category_id' => $this->category($this->needed($args, 'category'), $direction === 'in' ? 'income' : 'expense')->id];
+
+                $sort = AppRoute::call('POST', '/bank-reconciliation/sort', [], $which + $as + [
+                    'lines' => $args['lines'], 'total' => $args['total'], 'approve' => $args['approve'] ?? null,
+                ]);
+
+                return [
+                    'done' => "{$sort['line_count']} lines sorted. undo_bank_lines with this id takes them back.",
+                    'sort' => $sort['id'], 'kind' => $sort['kind'], 'total' => (float) $sort['total'],
+                ];
+            },
+            personal: true,
+        );
+    }
+
+    /**
+     * The one thing here that removes anything, and only what the two above
+     * put there: a sort's own entries, or lines nobody has used yet.
+     */
+    private function undoBankLines(): McpTool
+    {
+        return $this->tool(
+            'undo_bank_lines',
+            'Take back sorted or added bank lines',
+            'Takes back one sort_bank_lines (its entries go and its lines are open again) or one add_bank_lines or'
+                .' statement upload (its lines go, as long as none is sorted or matched). It takes nothing else back.',
+            'bank_recon', 'delete',
+            [
+                'sort' => self::text('The id sort_bank_lines gave.'),
+                'import' => self::text('Or the id add_bank_lines gave.'),
+                'lines' => ['type' => 'integer', 'description' => 'How many lines it covers. Refused if it is another number.'],
+            ],
+            ['lines'],
+            function (array $args) {
+                if (isset($args['sort']) === isset($args['import'])) {
+                    throw new \InvalidArgumentException('Give either "sort" or "import".');
+                }
+                $isSort = isset($args['sort']);
+                $batch = $isSort
+                    ? $this->record(BankSort::class, ['id' => $args['sort']])
+                    : $this->record(ImportBatch::class, ['id' => $args['import']]);
+                $covers = $isSort ? $batch->line_count : $batch->bankTransactions()->count();
+                if ((int) ($args['lines'] ?? 0) !== $covers) {
+                    throw new \InvalidArgumentException("This covers {$covers} lines. Nothing was changed; look again.");
+                }
+
+                $isSort
+                    ? AppRoute::call('DELETE', '/bank-reconciliation/sorts/{sortId}', ['sortId' => $batch->id])
+                    : AppRoute::call('DELETE', '/bank-reconciliation/imports/{batchId}', ['batchId' => $batch->id]);
+
+                return ['done' => $isSort ? "Taken back. {$covers} lines are open again." : "Taken back. {$covers} lines are gone."];
+            },
+            final: true,
+            personal: true,
+        );
+    }
+
+    private function bankAccount(string $which): BankAccount
+    {
+        return $this->oneOf(BankAccount::where('company_id', $this->company()->id)->get(), $which, 'bank account',
+            fn (BankAccount $a) => [$a->id, $a->account_name, $a->bank_name], fn (BankAccount $a) => "{$a->account_name} ({$a->id})");
+    }
+
     // ── Shared pieces ───────────────────────────────────────────────────────
 
     private const DATE = ['type' => 'string', 'description' => 'The day it happened (YYYY-MM-DD). Not in the future.'];
@@ -885,13 +1065,14 @@ class WriteTools
      * @param  Closure(array<string, mixed>): array<string, mixed>  $work
      */
     private function tool(string $name, string $title, string $about, string $module, string $action,
-        array $properties, array $required, Closure $work, bool $final = false): McpTool
+        array $properties, array $required, Closure $work, bool $final = false, bool $personal = false): McpTool
     {
         return new McpTool(
             name: $name,
             title: $title,
-            description: $about.' Amounts are in NPR. One record a call: show the person what will be changed and get'
-                .' their yes for this one before calling. It is recorded in the audit log as done through this connector.',
+            description: $about.' Amounts are in NPR. '.($personal ? 'Show' : 'One record a call: show').' the person what will be'
+                .' changed and get their yes for this one before calling. It is recorded in the audit log as done through'
+                .' this connector.',
             inputSchema: [
                 'type' => 'object',
                 'properties' => $properties,
@@ -910,6 +1091,7 @@ class WriteTools
             }),
             writes: true,
             final: $final,
+            onlyFor: $personal ? 'personal' : null,
         );
     }
 

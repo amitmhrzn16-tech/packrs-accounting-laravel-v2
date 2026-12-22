@@ -9,7 +9,9 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BiometricCollectorController;
 use App\Http\Controllers\Api\BiometricController;
 use App\Http\Controllers\Api\BankAccountController;
+use App\Http\Controllers\Api\BankMatchController;
 use App\Http\Controllers\Api\BankReconciliationController;
+use App\Http\Controllers\Api\BankSortController;
 use App\Http\Controllers\Api\BillController;
 use App\Http\Controllers\Api\CashReconciliationController;
 use App\Http\Controllers\Api\CategoryController;
@@ -62,6 +64,7 @@ use App\Http\Controllers\Api\LiveLocationController;
 use App\Http\Controllers\Api\LogisticsReportController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
 use App\Http\Controllers\Api\MarketingVendorController;
+use App\Http\Controllers\Api\NcmBalanceLinkController;
 use App\Http\Controllers\Api\NcmCodTransferController;
 use App\Http\Controllers\Api\NcmController;
 use App\Http\Controllers\Api\NcmWebhookController;
@@ -195,6 +198,12 @@ Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-write'])
 Route::middleware('throttle:api-write')
     ->post('/ncm/webhook/{secret}', [NcmWebhookController::class, 'handle'])
     ->name('ncm.webhook');
+
+// The NCM balance for a phone widget. A widget cannot sign in, so the secret in
+// the path is the whole proof, and all it opens is the last stored totals.
+Route::middleware('throttle:30,1')
+    ->get('/ncm/balance/{secret}', [NcmBalanceLinkController::class, 'read'])
+    ->name('ncm.balance');
 
 // Inbound webhook for a generic company integration. Same reasoning as the NCM
 // one above — the caller is a server with no session, so the per-connection
@@ -529,6 +538,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/dms-sync/rider-assignments', [DmsRiderController::class, 'assignments'])->middleware('feature:dms_sync,view');
                 // Nepal Can Move vendor API — read-only pull + COD reconciliation.
                 Route::get('/ncm/config', [NcmController::class, 'config'])->middleware('feature:ncm,view');
+                Route::get('/ncm/balance-link', [NcmBalanceLinkController::class, 'show'])->middleware('feature:ncm,view');
                 Route::get('/ncm/logs', [NcmController::class, 'logs'])->middleware('feature:ncm,view');
                 Route::get('/ncm/orders', [NcmController::class, 'orders'])->middleware('feature:ncm,view');
                 Route::get('/ncm/summary', [NcmController::class, 'summary'])->middleware('feature:ncm,view');
@@ -537,6 +547,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // `export` before `{id}` so it is not read as a transfer id.
                 Route::get('/ncm/cod-transfers', [NcmCodTransferController::class, 'index'])->middleware('feature:ncm,view');
                 Route::get('/ncm/cod-transfers/export', [NcmCodTransferController::class, 'export'])->middleware('feature:ncm,view');
+                // The books' own figures sit beside NCM's here, so it takes the
+                // right to see expenses as well.
+                Route::get('/ncm/cod-transfers/books', [NcmCodTransferController::class, 'books'])
+                    ->middleware(['feature:ncm,view', 'feature:expenses,view']);
                 Route::get('/ncm/cod-transfers/{id}', [NcmCodTransferController::class, 'show'])->middleware('feature:ncm,view');
                 // Connections to outside systems. Read side here; writes and
                 // manual pulls sit in the api-write group below.
@@ -604,9 +618,20 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::post('/dms-sync/cod-report/probe', [DmsCodReportController::class, 'probe'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/vendors/discover', [DmsVendorController::class, 'discoverVendors'])->middleware('feature:dms_sync,edit');
                 Route::put('/dms-sync/vendors/{vendorAccountId}', [DmsVendorController::class, 'updateVendor'])->middleware('feature:dms_sync,edit');
+                Route::post('/ncm/balance-link', [NcmBalanceLinkController::class, 'issue'])->middleware('feature:ncm,edit');
+                Route::put('/ncm/balance-link', [NcmBalanceLinkController::class, 'update'])->middleware('feature:ncm,edit');
                 Route::put('/ncm/config', [NcmController::class, 'updateConfig'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/test-connection', [NcmController::class, 'testConnection'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/sync', [NcmController::class, 'runSync'])->middleware('feature:ncm,edit');
+                Route::post('/ncm/cod-transfers/pull', [NcmCodTransferController::class, 'pull'])->middleware('feature:ncm,edit');
+                // These write daily cash and expenses, so they take the right to
+                // add both and not only the right to work the NCM page.
+                Route::middleware(['feature:ncm,edit', 'feature:daily_cash,add', 'feature:expenses,add'])->group(function () {
+                    Route::post('/ncm/cod-transfers/enter', [NcmCodTransferController::class, 'enter']);
+                    Route::put('/ncm/cod-transfers/automatic', [NcmCodTransferController::class, 'automatic']);
+                });
+                Route::post('/ncm/cod-transfers/{id}/keep-typed', [NcmCodTransferController::class, 'keepTyped'])
+                    ->middleware(['feature:ncm,edit', 'feature:daily_cash,delete', 'feature:expenses,delete']);
                 Route::post('/integrations', [IntegrationController::class, 'store'])->middleware('feature:integrations,add');
                 Route::put('/integrations/{id}', [IntegrationController::class, 'update'])->middleware('feature:integrations,edit');
                 Route::post('/integrations/{id}/rotate', [IntegrationController::class, 'rotate'])->middleware('feature:integrations,edit');
@@ -755,6 +780,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/bank-accounts', [BankAccountController::class, 'index'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-accounts/{id}', [BankAccountController::class, 'show'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-reconciliation', [BankReconciliationController::class, 'index'])->middleware('feature:bank_recon,view');
+                    Route::get('/bank-reconciliation/review', [BankMatchController::class, 'review'])->middleware('feature:bank_recon,view');
+                    Route::get('/bank-reconciliation/sort-preview', [BankSortController::class, 'preview'])->middleware('feature:bank_recon,view');
                     Route::get('/cod-cashouts', [CodCashoutController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/cod-flow', [CodCashoutController::class, 'flow'])->middleware('feature:cod_cashout,view');
                     // Who is due to be paid on a given day — weekly vendor
@@ -773,6 +800,12 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::put('/bank-accounts/{id}', [BankAccountController::class, 'update'])->middleware('feature:bank_recon,edit');
                     Route::delete('/bank-accounts/{id}', [BankAccountController::class, 'destroy'])->middleware('feature:bank_recon,delete');
                     Route::post('/bank-reconciliation/import', [BankReconciliationController::class, 'import'])->middleware('feature:bank_recon,add');
+                    Route::post('/bank-reconciliation/lines', [BankSortController::class, 'addLines'])->middleware('feature:bank_recon,add');
+                    Route::delete('/bank-reconciliation/imports/{batchId}', [BankSortController::class, 'removeImport'])->middleware('feature:bank_recon,delete');
+                    Route::post('/bank-reconciliation/sort', [BankSortController::class, 'sort'])->middleware('feature:bank_recon,edit');
+                    Route::delete('/bank-reconciliation/sorts/{sortId}', [BankSortController::class, 'undoSort'])->middleware('feature:bank_recon,edit');
+                    Route::post('/bank-reconciliation/confirm', [BankMatchController::class, 'confirm'])->middleware('feature:bank_recon,edit');
+                    Route::delete('/bank-reconciliation/confirmed/{matchId}', [BankMatchController::class, 'undo'])->middleware('feature:bank_recon,edit');
                     Route::post('/bank-reconciliation/{id}/convert', [BankReconciliationController::class, 'convert'])->middleware('feature:bank_recon,edit');
                     Route::post('/bank-reconciliation/remove-duplicates', [BankReconciliationController::class, 'removeDuplicates'])->middleware('feature:bank_recon,delete');
                     Route::post('/cod-cashouts', [CodCashoutController::class, 'store'])->middleware('feature:cod_cashout,add');

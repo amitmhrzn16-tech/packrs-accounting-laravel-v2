@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\CodCashout;
+use App\Models\DailyCashPayment;
 use App\Models\PaymentMethod;
 use App\Models\ScheduledPayment;
 use App\Models\Transaction;
@@ -318,12 +319,14 @@ class CodCashoutController extends Controller
         $start = $validated['start_date'] ?? null;
         $end = $validated['end_date'] ?? null;
 
-        // Collected — only approved rider collections, since pending /
-        // rejected daily_cash entries haven't actually moved cash into a
-        // method bucket yet.
+        // Collected — approved collections only, since pending / rejected
+        // daily_cash entries haven't actually moved cash into a method bucket
+        // yet. Riders' and NCM's both: NCM's transfers land in the bank as
+        // "COD collection", and leaving them out showed the bank paying
+        // vendors month after month out of nothing collected.
         $collectedRows = DB::table('daily_cash_payments')
             ->where('company_id', $companyId)
-            ->where('category', 'rider_collection')
+            ->whereIn('category', DailyCashPayment::COD_IN_CATEGORIES)
             ->where('status', 'approved')
             ->when($start, fn ($q) => $q->whereDateFrom('date', $start))
             ->when($end, fn ($q) => $q->whereDateUpTo('date', $end))
@@ -335,7 +338,7 @@ class CodCashoutController extends Controller
         // Mixed submissions store the per-method split in the `lines` JSON.
         $linesRows = DB::table('daily_cash_payments')
             ->where('company_id', $companyId)
-            ->where('category', 'rider_collection')
+            ->whereIn('category', DailyCashPayment::COD_IN_CATEGORIES)
             ->where('status', 'approved')
             ->whereNotNull('lines')
             ->when($start, fn ($q) => $q->whereDateFrom('date', $start))

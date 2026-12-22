@@ -5,6 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\NcmCodTransfer;
+use App\Models\NcmConfig;
+use App\Services\Ncm\NcmTransferBooks;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -22,6 +25,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class NcmCodTransferController extends Controller
 {
+    public function __construct(private readonly NcmTransferBooks $books) {}
+
     public function index(Request $request, string $companyId): JsonResponse
     {
         if (! $request->user()->hasCompanyAccess($companyId)) {
@@ -33,6 +38,8 @@ class NcmCodTransferController extends Controller
             'to' => ['nullable', 'date_format:Y-m-d'],
             'search' => ['nullable', 'string', 'max:100'],
             'per_page' => ['nullable', 'integer', 'between:1,200'],
+            // Where each one stands in the books. Asked for by the NCM page.
+            'with_books' => ['nullable', 'boolean'],
         ]);
 
         $query = $this->scoped($companyId, $validated);
@@ -45,11 +52,26 @@ class NcmCodTransferController extends Controller
             ->selectRaw('COUNT(*) as transfers, COALESCE(SUM(amount), 0) as amount, COALESCE(SUM(orders_count), 0) as orders')
             ->first();
 
+        $page = $query->orderByDesc('transfer_date')
+            ->orderByDesc('cod_id')
+            ->paginate($validated['per_page'] ?? 25);
+
+        $rows = $page->toArray();
+
+        if (($validated['with_books'] ?? false)
+            && $page->isNotEmpty()
+            && $request->user()->hasFeatureAccess($companyId, 'expenses', 'view')) {
+            $dates = $page->getCollection()->map(fn (NcmCodTransfer $t) => $t->transfer_date->toDateString());
+            $states = $this->books->state($companyId, $dates->min(), $dates->max());
+
+            foreach ($rows['data'] as &$row) {
+                $row['books'] = $this->presentState($states[$row['id']] ?? null);
+            }
+            unset($row);
+        }
+
         return response()->json(
-            $query->orderByDesc('transfer_date')
-                ->orderByDesc('cod_id')
-                ->paginate($validated['per_page'] ?? 25)
-                ->toArray()
+            $rows
             + ['totals' => [
                 'transfers' => (int) ($totals->transfers ?? 0),
                 'amount' => round((float) ($totals->amount ?? 0), 2),
@@ -142,6 +164,205 @@ class NcmCodTransferController extends Controller
             $rows,
             [3],
         );
+    }
+
+    /** NCM's figures beside the books, month by month. */
+    public function books(Request $request, string $companyId): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $range = $request->validate([
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+        ]);
+
+        $config = NcmConfig::where('company_id', $companyId)->first();
+
+        return response()->json($this->books->compare($companyId, $range['from'], $range['to']) + [
+            'period' => $range,
+            'automatic' => [
+                'on' => (bool) $config?->enter_transfers,
+                'from' => $config?->enter_from?->toDateString(),
+            ],
+            'pull' => [
+                // Still set means the scheduler has not picked it up, or is on it.
+                'waiting' => $config?->transfers_requested_from !== null,
+                'requested_at' => $config?->transfers_requested_at,
+                'finished_at' => $config?->transfers_pulled_at,
+                'error' => $config?->cod_last_error,
+            ],
+        ]);
+    }
+
+    /**
+     * Ask for every transfer in a range, with the statement behind each.
+     *
+     * Noted on the config for the scheduler to pick up within the minute. A
+     * month is dozens of statements, and a web request that long is cut off
+     * half way with nothing to show for it.
+     */
+    public function pull(Request $request, string $companyId): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $range = $request->validate([
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+        ]);
+
+        $config = NcmConfig::where('company_id', $companyId)->first();
+
+        if (! $config || ! $config->portal_email || ! filled($config->getRawOriginal('portal_password'))) {
+            return response()->json([
+                'message' => 'Save the NCM portal email and password first. The transfers are only on the portal.',
+            ], 422);
+        }
+
+        if (! config('services.ncm.live_sync')) {
+            return response()->json([
+                'message' => 'Reading from NCM is switched off on the server (NCM_LIVE_SYNC_ENABLED). Nothing was asked for.',
+            ], 422);
+        }
+
+        if (CarbonImmutable::parse($range['from'])->diffInDays(CarbonImmutable::parse($range['to'])) > 186) {
+            return response()->json(['message' => 'Pick six months or less at a time.'], 422);
+        }
+
+        $config->forceFill([
+            'transfers_requested_from' => $range['from'],
+            'transfers_requested_to' => $range['to'],
+            'transfers_requested_at' => now(),
+        ])->save();
+
+        return response()->json([
+            'queued' => true,
+            'message' => 'Asked NCM for these dates. A month takes about two minutes.',
+        ], 202);
+    }
+
+    /**
+     * Enter transfers in the books, as pending entries.
+     *
+     * A range enters what is ready and leaves the doubtful ones. Naming
+     * transfers with `anyway` enters those too: that is a person who has read
+     * the note and decided.
+     */
+    public function enter(Request $request, string $companyId): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'ids' => ['nullable', 'array', 'min:1', 'max:200'],
+            'ids.*' => ['string'],
+            'anyway' => ['nullable', 'boolean'],
+        ]);
+
+        $anyway = (bool) ($validated['anyway'] ?? false);
+
+        if ($anyway && empty($validated['ids'])) {
+            return response()->json(['message' => 'Name the transfers to enter anyway, one by one.'], 422);
+        }
+
+        $config = NcmConfig::where('company_id', $companyId)->first();
+        if (! $config) {
+            return response()->json(['message' => 'NCM is not configured for this company.'], 422);
+        }
+
+        try {
+            $done = $this->books->enter(
+                $config, $validated['from'], $validated['to'], $request->user()->id,
+                $validated['ids'] ?? null, $anyway,
+            );
+        } catch (\RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($done);
+    }
+
+    /** Switch the automatic entry of new transfers on or off. */
+    public function automatic(Request $request, string $companyId): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'on' => ['required', 'boolean'],
+            'from' => ['required_if:on,true', 'nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $config = NcmConfig::where('company_id', $companyId)->first();
+        if (! $config) {
+            return response()->json(['message' => 'NCM is not configured for this company.'], 422);
+        }
+
+        if ($validated['on']) {
+            $missing = $this->books->setup($companyId)['missing'];
+            if ($missing !== null) {
+                return response()->json(['message' => $missing], 422);
+            }
+        }
+
+        $config->forceFill([
+            'enter_transfers' => $validated['on'],
+            'enter_from' => $validated['from'] ?? $config->enter_from,
+            'enter_set_by' => $request->user()->id,
+        ])->save();
+
+        return response()->json([
+            'on' => (bool) $config->enter_transfers,
+            'from' => $config->enter_from?->toDateString(),
+        ]);
+    }
+
+    /** Typed by hand as well: drop the automatic entry and keep the typed one. */
+    public function keepTyped(Request $request, string $companyId, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $transfer = NcmCodTransfer::where('company_id', $companyId)->findOrFail($id);
+        $removed = $this->books->keepTyped($transfer, 'Typed by hand as well; the typed entry was kept.');
+
+        if ($removed === 0) {
+            return response()->json([
+                'message' => 'Nothing to remove: the automatic entry is approved already, or there is no typed one beside it.',
+            ], 422);
+        }
+
+        return response()->json(['removed' => $removed]);
+    }
+
+    /** @param  array<string, mixed>|null  $state */
+    private function presentState(?array $state): ?array
+    {
+        if ($state === null) {
+            return null;
+        }
+
+        return [
+            'status' => $state['status'],
+            'note' => $state['note'],
+            'can_force' => $state['can_force'],
+            'can_keep_typed' => $state['can_keep_typed'],
+            'parts' => array_map(fn ($p) => [
+                'name' => $p['name'],
+                'amount' => $p['amount'],
+                'by' => $p['by'],
+                'entry_status' => $p['entry_status'],
+                'entry_amount' => $p['entry_amount'],
+            ], array_values($state['parts'])),
+        ];
     }
 
     /** @param array<string, mixed> $filters */

@@ -111,6 +111,10 @@ return [
         // which is the only place NCM lists orders. 'http' uses the API alone —
         // per-id reads only, no history.
         'client' => env('NCM_CLIENT', 'portal'),
+
+        // Wait between two statements, in milliseconds. A month is about
+        // forty-five of them, and NCM's portal is read at a person's pace.
+        'pause_ms' => (int) env('NCM_PAUSE_MS', 700),
     ],
 
 ];

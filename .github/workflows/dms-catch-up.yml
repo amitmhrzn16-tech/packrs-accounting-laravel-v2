@@ -1,0 +1,67 @@
+name: DMS catch-up
+
+# Reads past days from the DMS again on the live server, for days the hourly
+# sync missed. Started by hand only. "trial" lists each day's parcels and COD
+# stored now against the DMS and saves nothing; "write" saves the parcels and
+# the vendor COD built from them. Neither touches the books or the cashouts.
+#
+# It shares the deploy's queue, so a deploy cannot swap the code under a run.
+# Give it ten days or so at a time, or a waiting deploy waits long.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'trial saves nothing'
+        type: choice
+        options: [trial, write]
+        default: trial
+        required: true
+      dates:
+        description: 'Days to read, like 2026-12-04,2026-12-08'
+        type: string
+        required: true
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  catch-up:
+    name: ${{ inputs.mode }}
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 90
+
+    steps:
+      - name: Check the days
+        env:
+          DATES: ${{ inputs.dates }}
+        run: |
+          [[ "$DATES" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(,[0-9]{4}-[0-9]{2}-[0-9]{2})*$ ]] \
+            || { echo "Write the days like 2026-12-04,2026-12-08."; exit 1; }
+
+      - name: Run on the server
+        uses: appleboy/ssh-action@v1
+        env:
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DATES: ${{ inputs.dates }}
+          MODE: ${{ inputs.mode }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT || 22 }}
+          timeout: 60s
+          command_timeout: 85m
+          envs: DEPLOY_PATH,DATES,MODE
+          script: |
+            set -eu
+            cd "$DEPLOY_PATH"
+            if [ "$MODE" = "write" ]; then
+              php artisan dms:catch-up --dates="$DATES" --write
+            else
+              php artisan dms:catch-up --dates="$DATES"
+            fi

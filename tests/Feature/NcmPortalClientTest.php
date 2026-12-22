@@ -258,6 +258,91 @@ class NcmPortalClientTest extends TestCase
         $this->assertSame(78448.0, $rows[0]['amount']);
     }
 
+    /**
+     * The portal shortens most month names and puts a dot on them. The dot was
+     * not read, so every transfer from August 2026 on was dropped in silence.
+     */
+    public function test_shortened_month_names_are_read(): void
+    {
+        $dates = [
+            'July 30, 2026' => '2026-07-30', 'Aug. 2, 2026' => '2026-08-02', 'Sept. 5, 2026' => '2026-09-05',
+            'Oct. 11, 2026' => '2026-10-11', 'Nov. 1, 2026' => '2026-11-01', 'Dec. 22, 2026' => '2026-12-22',
+            'May 3, 2026' => '2026-05-03',
+        ];
+        $rows = '';
+        foreach (array_keys($dates) as $i => $shown) {
+            $rows .= "<tr><td>COD{$i}</td><td>{$shown}</td><td>5</td><td>100.00</td></tr>";
+        }
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/codtransfer*' => Http::response($this->transferPage($rows), 200),
+        ]);
+
+        $read = app(PortalNcmClient::class)->fetchCodTransfers($this->config());
+
+        $this->assertSame(array_values($dates), array_column($read, 'transfer_date'));
+    }
+
+    /** A date nobody taught it is an error with the transfer's name on it. */
+    public function test_a_date_that_cannot_be_read_is_reported_not_skipped(): void
+    {
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/codtransfer*' => Http::response(
+                $this->transferPage('<tr><td>COD9</td><td>7 Poush 2083</td><td>5</td><td>100.00</td></tr>'), 200),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/COD9.*7 Poush 2083/');
+
+        app(PortalNcmClient::class)->fetchCodTransfers($this->config());
+    }
+
+    private function transferPage(string $rows): string
+    {
+        return '<html><body><table><thead><tr>'
+            .'<th>COD ID</th><th>Transfer Date</th><th>Orders Count</th><th>Amount</th>'
+            .'</tr></thead><tbody>'.$rows.'</tbody></table></body></html>';
+    }
+
+    /** Descriptions are typed by vendors and some hold a line break. */
+    public function test_a_line_break_in_a_description_does_not_lose_the_order(): void
+    {
+        $csv = "SN,Order ID,Customer Name,Weight,Description,Reference ID,COD,Charge,Net\r\n"
+            ."1,#101,Asha,1.00,\"two shirts\r\nblue, large\",R1,1300.00,170.00,1130.00\r\n"
+            ."2,#102,Bina,1.00,,R2,0.00,-500.25,500.25\r\n"
+            .",,,,,Total,1300.00,-330.25,1630.25\r\n";
+
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/codExport/*' => Http::response($csv, 200),
+        ]);
+
+        $rows = app(PortalNcmClient::class)->fetchTransferOrders($this->config(), 'COD1');
+
+        $this->assertSame(['101', '102'], array_column($rows, 'order_id'));
+        $this->assertSame([1300.0, 0.0], array_column($rows, 'cod'));
+        $this->assertSame([170.0, -500.25], array_column($rows, 'charge'));
+    }
+
+    /** A month is dozens of statements: one sign-in for them, not one each. */
+    public function test_statements_share_one_sign_in(): void
+    {
+        $csv = "SN,Order ID,Customer Name,Weight,Description,Reference ID,COD,Charge,Net\n"
+            ."1,#101,Asha,1.00,x,R1,1300.00,170.00,1130.00\n";
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/codExport/*' => Http::response($csv, 200),
+        ]);
+
+        $client = app(PortalNcmClient::class);
+        $client->fetchTransferOrders($this->config(), 'COD1');
+        $client->fetchTransferOrders($this->config(), 'COD2');
+
+        // The form and its submission, once.
+        $this->assertCount(2, Http::recorded(fn ($r) => str_contains($r->url(), '/login/')));
+    }
+
     /** Asking past the last page repeats it; that must not loop. */
     public function test_repeated_transfer_pages_stop_the_walk(): void
     {

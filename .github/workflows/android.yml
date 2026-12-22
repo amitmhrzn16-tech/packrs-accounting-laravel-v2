@@ -3,8 +3,11 @@ name: Android app
 # Builds the rider/staff Android app on every pull request that touches the
 # frontend, so a change to the native code (or to anything the app bundles)
 # is known to compile before it is merged. The result is a debug build, kept
-# as a download for a week for testing on a phone. It is not the release that
-# goes to riders: that one is signed with the company key, which is not here.
+# as a download for a week for testing on a phone.
+#
+# Started by hand (Actions > Android app > Run workflow), it also builds the APK
+# that goes to riders, signed with the same key as the one they already have, so
+# it installs as an update. Pull requests never get that key.
 
 on:
   pull_request:
@@ -56,3 +59,56 @@ jobs:
         name: packrs-accounting-debug-apk
         path: frontend/android/app/build/outputs/apk/debug/*.apk
         retention-days: 7
+
+    # Everything below is the riders' APK: manual runs only.
+    - name: Set up the signing key
+      if: github.event_name == 'workflow_dispatch'
+      working-directory: frontend/android
+      env:
+        ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      run: |
+        for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+          test -n "${!name}" || { echo "::error::$name secret is missing."; exit 1; }
+        done
+        umask 077
+        printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/packrs.keystore"
+        {
+          echo "storeFile=$RUNNER_TEMP/packrs.keystore"
+          echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+          echo "keyAlias=$ANDROID_KEY_ALIAS"
+          echo "keyPassword=$ANDROID_KEY_PASSWORD"
+        } > keystore.properties
+
+    - name: Build signed APK
+      if: github.event_name == 'workflow_dispatch'
+      working-directory: frontend/android
+      run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+    # Android refuses an update signed with a different key, so compare with the
+    # APK riders download today rather than find out on their phones.
+    - name: Check it is signed with the same key as the published APK
+      if: github.event_name == 'workflow_dispatch'
+      working-directory: .
+      run: |
+        apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+        fingerprint() { "$apksigner" verify --print-certs "$1" | sed -n 's/.*certificate SHA-256 digest: //p'; }
+        built="$(fingerprint frontend/android/app/build/outputs/apk/release/app-release.apk)"
+        published="$(fingerprint public/downloads/packrs-accounting.apk)"
+        echo "Built:     $built"
+        echo "Published: $published"
+        test -n "$built" && test "$built" = "$published" || { echo "::error::Signed with a different key from the published APK."; exit 1; }
+
+    - uses: actions/upload-artifact@v4
+      if: github.event_name == 'workflow_dispatch'
+      with:
+        name: packrs-accounting-signed-apk
+        path: frontend/android/app/build/outputs/apk/release/app-release.apk
+        retention-days: 30
+
+    - name: Remove the signing key
+      if: always() && github.event_name == 'workflow_dispatch'
+      working-directory: frontend/android
+      run: rm -f keystore.properties "$RUNNER_TEMP/packrs.keystore"

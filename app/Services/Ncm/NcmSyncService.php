@@ -3,11 +3,13 @@
 namespace App\Services\Ncm;
 
 use App\Models\CodCashout;
+use App\Models\NcmBalanceLink;
 use App\Models\NcmCodTransfer;
 use App\Models\NcmCodTransferLine;
 use App\Models\NcmConfig;
 use App\Models\NcmOrder;
 use App\Models\NcmSyncLog;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -428,6 +430,29 @@ class NcmSyncService
     }
 
     /**
+     * NCM's pending figure, and the balance link's figures with it.
+     *
+     * The link has no reads of its own. It is brought up to date here, on the
+     * sign-in this sync makes anyway, at the cost of one more page and only
+     * for a company that has a link switched on.
+     *
+     * @return array{orders:int, cod:float, returned:float, charge:float, net:float}
+     */
+    private function readPending(NcmConfig $config): array
+    {
+        $link = NcmBalanceLink::where('company_id', $config->company_id)->where('enabled', true)->first();
+
+        if (! $link) {
+            return $this->client->fetchPendingCod($config);
+        }
+
+        $balance = $this->client->fetchBalance($config);
+        $link->record($balance);
+
+        return $balance['pending'];
+    }
+
+    /**
      * Pull NCM's own pending figure and its settlement batches.
      *
      * This is the feed the reconciliation was missing. Until it runs, "pending"
@@ -444,13 +469,46 @@ class NcmSyncService
             );
         }
 
-        $pending = $this->client->fetchPendingCod($config);
+        $pending = $this->readPending($config);
 
         $config->forceFill([
             'pending_cod_amount' => $pending['net'],
             'pending_cod_orders' => $pending['orders'],
             'pending_cod_fetched_at' => now(),
         ])->save();
+
+        return ['pending' => $pending] + $this->syncTransfers($config, $from, $to);
+    }
+
+    /**
+     * The transfer list alone, for a range or for what is new.
+     *
+     * With no range it reads from a little before the newest transfer held, so
+     * an hourly run costs a page and not NCM's whole history. The first run
+     * holds nothing and reads all of it. The month behind today is always in
+     * the window, which is where NCM could still correct one.
+     *
+     * @return array{transfers_seen:int, transfers_new:int}
+     */
+    public function syncTransfers(NcmConfig $config, ?string $from = null, ?string $to = null): array
+    {
+        if (! $this->client instanceof PortalNcmClient) {
+            throw new \RuntimeException('COD transfers come from the vendor portal. Set NCM_CLIENT=portal.');
+        }
+
+        if ($from === null && $to === null) {
+            $newest = NcmCodTransfer::where('company_id', $config->company_id)->max('transfer_date');
+
+            if ($newest !== null) {
+                $from = min(
+                    Carbon::parse($newest)->subDays(3)->toDateString(),
+                    now()->subDays(30)->toDateString(),
+                );
+                // Both ends, always: the portal's order list ignores a filter
+                // that is only half filled in.
+                $to = now()->addDay()->toDateString();
+            }
+        }
 
         $transfers = $this->client->fetchCodTransfers($config, $from, $to);
         $new = 0;
@@ -482,7 +540,7 @@ class NcmSyncService
             $new++;
         }
 
-        return ['pending' => $pending, 'transfers_seen' => count($transfers), 'transfers_new' => $new];
+        return ['transfers_seen' => count($transfers), 'transfers_new' => $new];
     }
 
     /**
@@ -499,19 +557,58 @@ class NcmSyncService
      */
     public function syncTransferDetails(NcmConfig $config, int $limit = 25): array
     {
+        return $this->readStatements(
+            $config,
+            NcmCodTransfer::where('company_id', $config->company_id)
+                ->whereNull('details_synced_at')
+                ->orderByDesc('transfer_date')
+                ->limit($limit)
+                ->get(),
+        );
+    }
+
+    /**
+     * Pull a range on somebody's say-so: the transfers in it, and the statement
+     * of every one whose figures are not held yet.
+     *
+     * Unlike the hourly walk this also re-reads transfers detailed before
+     * statements were stored, because their COD and charges were never kept.
+     *
+     * @return array{transfers_seen:int, transfers_new:int, details:array}
+     */
+    public function pullTransfers(NcmConfig $config, string $from, string $to): array
+    {
+        $seen = $this->syncTransfers($config, $from, $to);
+
+        $details = $this->readStatements(
+            $config,
+            NcmCodTransfer::where('company_id', $config->company_id)
+                ->whereDateFrom('transfer_date', $from)
+                ->whereDateUpTo('transfer_date', $to)
+                ->whereNull('statement_net')
+                ->orderBy('transfer_date')
+                ->get(),
+        );
+
+        return $seen + ['details' => $details];
+    }
+
+    /**
+     * @param  iterable<NcmCodTransfer>  $transfers
+     * @return array{transfers:int, orders_released:int, failed:int}
+     */
+    private function readStatements(NcmConfig $config, iterable $transfers): array
+    {
         if (! $this->client instanceof PortalNcmClient) {
             throw new \RuntimeException('Transfer details come from the vendor portal.');
         }
 
         $counts = ['transfers' => 0, 'orders_released' => 0, 'failed' => 0];
 
-        $pending = NcmCodTransfer::where('company_id', $config->company_id)
-            ->whereNull('details_synced_at')
-            ->orderByDesc('transfer_date')
-            ->limit($limit)
-            ->get();
-
-        foreach ($pending as $transfer) {
+        foreach ($transfers as $transfer) {
+            if ($counts['transfers'] > 0) {
+                usleep(max(0, (int) config('services.ncm.pause_ms')) * 1000);
+            }
             $counts['transfers']++;
 
             try {
@@ -527,56 +624,98 @@ class NcmSyncService
                 continue;
             }
 
-            $matched = 0;
-
-            foreach ($rows as $row) {
-                // The statement line, kept whether or not we hold the order.
-                // A settlement may pay for an order older than any history we
-                // ever pulled, and dropping the line because the order is
-                // missing would understate the invoice by exactly the amount
-                // we are least likely to notice.
-                NcmCodTransferLine::updateOrCreate(
-                    [
-                        'ncm_cod_transfer_id' => $transfer->id,
-                        'ncm_order_id' => $row['order_id'],
-                    ],
-                    [
-                        'company_id' => $config->company_id,
-                        'reference' => $row['reference'] ?? null,
-                        'customer_name' => $row['customer_name'] ?? null,
-                        'cod' => $row['cod'] ?? 0,
-                        'charge' => $row['charge'] ?? 0,
-                        'net' => $row['net'] ?? 0,
-                    ],
-                );
-
-                $order = NcmOrder::where('company_id', $config->company_id)
-                    ->where('ncm_order_id', $row['order_id'])
-                    ->first();
-
-                if (! $order) {
-                    // Settled an order we never pulled. Not an error — the
-                    // order history may not reach that far back.
-                    continue;
-                }
-
-                $order->update([
-                    'payment_bucket' => NcmOrder::BUCKET_RELEASED,
-                    // The settlement date is the day the money moved, and it is
-                    // what the COD-cashout reconciliation matches on.
-                    'released_at' => $order->released_at ?? $transfer->transfer_date,
-                ]);
-                $matched++;
-                $counts['orders_released']++;
-            }
-
-            $transfer->update([
-                'details_synced_at' => now(),
-                'orders_matched' => $matched,
-            ]);
+            $counts['orders_released'] += $this->storeStatement($config, $transfer, $rows);
         }
 
         return $counts;
+    }
+
+    /**
+     * Keep one statement: its lines, its totals, and the orders it settled.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     * @return int how many orders we hold were marked released
+     */
+    private function storeStatement(NcmConfig $config, NcmCodTransfer $transfer, array $rows): int
+    {
+        $totals = ['cod' => 0, 'charge' => 0, 'credit' => 0, 'net' => 0];
+        $lines = [];
+
+        // Whole paisa throughout, so two hundred additions cannot drift.
+        $paisa = fn ($v) => (int) round(((float) $v) * 100);
+
+        foreach ($rows as $row) {
+            $cod = $paisa($row['cod'] ?? 0);
+            $charge = $paisa($row['charge'] ?? 0);
+            $net = $paisa($row['net'] ?? 0);
+
+            $totals['cod'] += $cod;
+            $totals[$charge < 0 ? 'credit' : 'charge'] += abs($charge);
+            $totals['net'] += $net;
+
+            // An order listed twice in one statement is one line holding both.
+            $id = (string) $row['order_id'];
+            $lines[$id] ??= $row + ['paisa' => [0, 0, 0]];
+            $lines[$id]['paisa'][0] += $cod;
+            $lines[$id]['paisa'][1] += $charge;
+            $lines[$id]['paisa'][2] += $net;
+        }
+
+        $matched = 0;
+
+        foreach ($lines as $id => $row) {
+            $id = (string) $id;
+
+            // The statement line, kept whether or not we hold the order.
+            // A settlement may pay for an order older than any history we
+            // ever pulled, and dropping the line because the order is
+            // missing would understate the invoice by exactly the amount
+            // we are least likely to notice.
+            NcmCodTransferLine::updateOrCreate(
+                [
+                    'ncm_cod_transfer_id' => $transfer->id,
+                    'ncm_order_id' => $id,
+                ],
+                [
+                    'company_id' => $config->company_id,
+                    'reference' => $row['reference'] ?? null,
+                    'customer_name' => $row['customer_name'] ?? null,
+                    'cod' => $row['paisa'][0] / 100,
+                    'charge' => $row['paisa'][1] / 100,
+                    'net' => $row['paisa'][2] / 100,
+                ],
+            );
+
+            $order = NcmOrder::where('company_id', $config->company_id)
+                ->where('ncm_order_id', $id)
+                ->first();
+
+            if (! $order) {
+                // Settled an order we never pulled. Not an error — the
+                // order history may not reach that far back.
+                continue;
+            }
+
+            $order->update([
+                'payment_bucket' => NcmOrder::BUCKET_RELEASED,
+                // The settlement date is the day the money moved, and it is
+                // what the COD-cashout reconciliation matches on.
+                'released_at' => $order->released_at ?? $transfer->transfer_date,
+            ]);
+            $matched++;
+        }
+
+        $transfer->update([
+            'details_synced_at' => now(),
+            'orders_matched' => $matched,
+            'statement_orders' => count($rows),
+            'statement_cod' => $totals['cod'] / 100,
+            'statement_charge' => $totals['charge'] / 100,
+            'statement_credit' => $totals['credit'] / 100,
+            'statement_net' => $totals['net'] / 100,
+        ]);
+
+        return $matched;
     }
 
     /**

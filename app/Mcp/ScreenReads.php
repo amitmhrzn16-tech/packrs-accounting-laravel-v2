@@ -72,6 +72,11 @@ final class ScreenReads
                     '/bank-reconciliation',
                     ['bank_account_id' => 'bank_account_id', 'matched' => 'is_matched'] + self::DATES,
                     drop: ['import_batch'], maskNumbers: true),
+                new ScreenView('bank_matches', 'what needs a look on a bank statement: likely matches, amounts that differ,'
+                    .' possible double payments, lines with no entry and settlements with no payment. Certain matches are'
+                    .' only counted. The last 31 days of the statement unless dates are given. Confirmed in the app.',
+                    '/bank-reconciliation/review', ['bank_account_id' => 'bank_account_id'] + self::DATES,
+                    paged: false, maskNumbers: true, prepare: fn (array $query) => $query + ['exceptions_only' => 1]),
                 new ScreenView('contra_entries', 'transfers between cash, wallets and banks.', '/contra-entries', self::DATES),
                 new ScreenView('cash_counts', 'daily cash reconciliations: counted against expected.', '/cash-reconciliations', self::DATES),
                 new ScreenView('intercompany', 'entries between the group\'s companies.', '/intercompany', drop: ['company']),
@@ -162,6 +167,8 @@ final class ScreenReads
                 new ScreenView('ncm_summary', 'NCM orders and COD in total.', '/ncm/summary', self::FROM_TO, paged: false),
                 new ScreenView('ncm_against_cashouts', 'NCM\'s COD matched against the vendor cashouts.', '/ncm/reconciliation', self::FROM_TO, paged: false),
                 new ScreenView('ncm_cod_transfers', 'COD NCM has paid over.', '/ncm/cod-transfers', self::FROM_TO + ['search' => 'search']),
+                new ScreenView('ncm_in_the_books', 'NCM\'s transfers against the books, month by month: COD, charges and rebate on both sides, and what differs.',
+                    '/ncm/cod-transfers/books', self::FROM_TO, ['from', 'to'], paged: false),
                 new ScreenView('ncm_cod_transfer', 'one NCM transfer, order by order.', '/ncm/cod-transfers/{id}', ['id' => '{id}'], ['id'], paged: false),
                 new ScreenView('exchange_orders', 'exchange parcels riders logged. status: pending, verified, rejected.', '/exchange-orders',
                     ['status' => 'status', 'vendor_name' => 'vendor', 'staff_id' => 'staff_id', 'search' => 'search'] + self::FROM_TO,

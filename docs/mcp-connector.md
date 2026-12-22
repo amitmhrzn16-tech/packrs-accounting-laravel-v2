@@ -139,10 +139,10 @@ one for each part of the business, with a `view` to choose the list:
 | Tool | Views |
 |---|---|
 | `vendors_and_payables` | vendors, a vendor's statement, dues, scheduled payments, loans and payables |
-| `cash_and_bank` | balances, bank accounts and lines, contra, cash counts, intercompany |
+| `cash_and_bank` | balances, bank accounts and lines, what each line looks to be for, contra, cash counts, intercompany |
 | `cod_and_daily_cash` | rider collections, daily cash, cashouts one by one, payment calendar, COD flow, penalties |
 | `people_and_pay` | attendance, leave, corrections, punches, riders out, performance, salaries, letters, complaints |
-| `dms_and_ncm` | parcels, DMS vendors, rider COD check, sync history, NCM orders and transfers, exchange orders, vendor shops, integrations |
+| `dms_and_ncm` | parcels, DMS vendors, rider COD check, sync history, NCM orders and transfers, NCM against the books, exchange orders, vendor shops, integrations |
 | `ledger_books` | accounts, journal, one account's ledger, fiscal years, sales and purchase books |
 | `management_reports` | dashboard, income and expense, COD reconciliation, delivery profitability, vehicle costs, riders' usual expenses |
 | `billing_stock_assets` | customers, invoices, bills, payments, ageing, items, stock, assets |
@@ -295,12 +295,36 @@ it off there, which is why none of the rules above rely on it.
 The entry log says `via: mcp` and names the connector beside the person, for
 these as for everything else.
 
+### A person's own books
+
+A company whose kind is **Personal finances** (Settings, Company Info) starts
+from the bank: nobody enters a payment beforehand, so there is nothing for a
+line to be matched to. Its connector is offered three more, which no other
+company sees or can call:
+
+| Tool | Needs |
+|---|---|
+| `add_bank_lines` | `bank_recon` add |
+| `sort_bank_lines` | `bank_recon` edit |
+| `undo_bank_lines` | `bank_recon` delete |
+
+`add_bank_lines` skips a line that is there already, by the same test as the
+statement upload (`StatementLines`). `sort_bank_lines` turns every open line
+that fits into income, expense or a transfer. Called without `lines` and
+`total` it only says what fits; with them it does it, and refuses if either
+figure is no longer right. A transfer is written once, whichever of the two
+accounts is sorted first. A line that looks like an entry typed in by hand is
+left open. `undo_bank_lines` takes back one sort or one import whole, reversing
+in the ledger whatever the nightly run had posted.
+
+The bank account needs a payment method linked to it, where its balance is kept.
+
 Slack does not offer these: `/packrs report` reads `ToolRegistry`, and writes
 live in `WriteTools`.
 
 ## Not built, on purpose
 
-- **Deleting and editing.** Neither.
+- **Deleting and editing.** Neither, but for taking back bank lines in a person's own books.
 - **Posting to the ledger.** Journals, invoices, bills and depreciation.
 - **Anything that marks money as gone.** Paying a salary, completing a COD
   cashout, contra transfers, loan repayments, bank matching. Those stay on their

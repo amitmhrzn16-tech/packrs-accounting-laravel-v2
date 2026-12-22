@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Category;
 use App\Models\CodCashout;
+use App\Models\DailyCashPayment;
 use App\Models\Transaction;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -73,12 +74,13 @@ class LogisticsReportController extends Controller
             ->sortByDesc('total_cod_payment')
             ->values();
 
-        // Per-rider: COD collected (approved daily-cash rider collections)
-        // vs the cashouts attributed to that rider.
+        // Per person: COD collected (approved daily cash) vs the cashouts
+        // attributed to them. NCM is one of the people: it collects COD
+        // outside the valley and hands it over like a rider does.
         $collectedByStaff = DB::table('daily_cash_payments')
             ->leftJoin('staff', 'staff.id', '=', 'daily_cash_payments.staff_id')
             ->where('daily_cash_payments.company_id', $companyId)
-            ->where('daily_cash_payments.category', 'rider_collection')
+            ->whereIn('daily_cash_payments.category', DailyCashPayment::COD_IN_CATEGORIES)
             ->where('daily_cash_payments.status', 'approved')
             ->when($start, fn ($q) => $q->whereDateFrom('daily_cash_payments.date', $start))
             ->when($end, fn ($q) => $q->whereDateUpTo('daily_cash_payments.date', $end))
