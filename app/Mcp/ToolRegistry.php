@@ -29,14 +29,11 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * Every tool this connector offers, read-only.
+ * Every tool this connector reads with. None of them changes anything.
  *
- * Read-only on purpose, and not as a staging post on the way to writes. The
- * things this app does that are worth automating — approving a voucher, paying
- * a salary run, posting a journal — are the things that move money, and a
- * mistaken one is a payment somebody has to chase back. Reading is where the
- * value is anyway: the questions people actually ask it ("what is owed to
- * vendors", "what did we spend on petrol last month") are all reads.
+ * The ones that do are in WriteTools, kept apart so that nothing that lists or
+ * runs these — `/packrs report` in Slack, the issue command, a connector that
+ * was never allowed to write — can reach one by accident.
  *
  * Reports come from the same services the HTTP controllers call, not from
  * reimplemented arithmetic. Anything with money in it has exactly one
@@ -119,6 +116,7 @@ class ToolRegistry
             $this->pendingExpenseVouchers(),
             $this->staffDirectory(),
             ...$this->operationalReads(),
+            ...ScreenReads::all(),
         ];
     }
 
@@ -145,7 +143,7 @@ class ToolRegistry
 
         $response = app($controller)->{$method}($request, $this->company()->id, ...$args);
 
-        return $this->withoutPrivateDetails(
+        return PrivateDetails::without(
             $response instanceof JsonResponse ? $response->getData(true) : $response,
         );
     }
@@ -680,6 +678,7 @@ class ToolRegistry
     private function voucherRow(ExpenseVoucher $v): array
     {
         return [
+            'id' => $v->id,
             'voucher_no' => $v->voucher_no,
             'date' => optional($v->date)->toDateString(),
             'staff' => $v->staff?->name,
@@ -1015,49 +1014,6 @@ class ToolRegistry
     // ── Shaping the operational reads ───────────────────────────────────────
 
     /**
-     * What a nested record must never carry out through a connector.
-     *
-     * The screens these tools share eager-load whole user and staff rows:
-     * whoever entered a line, whoever it is for. A screen shows a name and
-     * drops the rest. A connector sends all of it to a model — a person's
-     * email, the IP they last logged in from, a rider's phone, bank account
-     * and citizenship number — none of which any question about money needs.
-     */
-    private const PRIVATE_KEYS = [
-        'email', 'phone', 'address', 'permanent_address', 'emergency_contact',
-        'bank_name', 'bank_account', 'citizenship_no',
-        'password', 'password_hash', 'remember_token', 'can_login',
-        'totp_secret', 'totp_enabled_at', 'failed_login_count', 'locked_until',
-        'must_change_password', 'password_changed_at',
-        'last_login_at', 'last_login_ip', 'slack_user_id', 'current_company_id',
-    ];
-
-    /** Records nested under these keys are people, whose pay has its own grant. */
-    private const PERSON_KEYS = ['staff', 'creator', 'created_by_user', 'approver', 'approved_by_user', 'user'];
-
-    private function withoutPrivateDetails(mixed $data, ?string $parent = null): mixed
-    {
-        if (! is_array($data)) {
-            return $data;
-        }
-
-        $clean = [];
-        foreach ($data as $key => $value) {
-            if (is_string($key) && in_array($key, self::PRIVATE_KEYS, true)) {
-                continue;
-            }
-            // staff_directory shows pay only to someone who may see it. A
-            // staff record riding along on an advance is not the way round.
-            if ($key === 'salary' && in_array($parent, self::PERSON_KEYS, true)) {
-                continue;
-            }
-            $clean[$key] = $this->withoutPrivateDetails($value, is_string($key) ? $key : $parent);
-        }
-
-        return $clean;
-    }
-
-    /**
      * Income or expense entries: uncapped totals, then the entries a page at
      * a time.
      *
@@ -1123,6 +1079,7 @@ class ToolRegistry
             'showing' => $rows->count(),
             'next_offset' => $offset + $rows->count() < $matching ? $offset + $rows->count() : null,
             'entries' => $rows->map(fn (Transaction $t) => [
+                'id' => $t->id,
                 'date' => optional($t->date)->toDateString(),
                 'amount' => round((float) $t->amount, 2),
                 'category' => $t->category?->name,
@@ -1180,6 +1137,7 @@ class ToolRegistry
             'showing' => min($rows->count(), self::ROW_CAP),
             'truncated' => $rows->count() > self::ROW_CAP,
             'entries' => $rows->take(self::ROW_CAP)->map(fn (DailyCashPayment $r) => [
+                'id' => $r->id,
                 'person' => $r->staff?->name,
                 'amount' => round((float) $r->amount, 2),
                 'category' => $r->category,

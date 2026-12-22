@@ -12,11 +12,13 @@ import {
   CircleX,
   History,
   ShieldCheck,
+  TrendingUp,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { actorLabel } from '@/lib/entryLogActor';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { aboveUsualText, type UsualCheck } from '@/lib/riderUsual';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
@@ -41,6 +43,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import RiderUsualAnalysis from '@/components/RiderUsualAnalysis';
 import AttachmentManager from '@/components/AttachmentManager';
 import ExpenseVoucherPrint, { type PrintableVoucher } from '@/components/ExpenseVoucherPrint';
 import {
@@ -54,6 +57,7 @@ interface Voucher extends PrintableVoucher {
   category_id?: string | null;
   transaction_id?: string | null;
   verified_by?: string | null;
+  usual_check?: UsualCheck | null;
 }
 
 /** One line of the voucher's history, as the entry log records it. */
@@ -92,6 +96,17 @@ const LOG_LABELS: Record<string, string> = {
   rejected: 'Rejected',
   deleted: 'Deleted',
 };
+
+/** Shown to whoever checks or decides a voucher above the rider's usual. */
+function AboveUsualNotice({ voucher }: { voucher: Voucher | null }) {
+  const text = aboveUsualText(voucher?.usual_check);
+  if (!text) return null;
+  return (
+    <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+      Above what this rider usually claims: {text}. An admin has to approve it.
+    </div>
+  );
+}
 
 function logStamp(value: string) {
   const d = new Date(value);
@@ -171,6 +186,7 @@ export default function ExpenseVouchersPage() {
   const [people, setPeople] = useState<Person[]>([]);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
+  const [showAnalysis, setShowAnalysis] = useState(false);
 
   // The date range is applied by the server, so changing it changes what is
   // fetched rather than what is hidden — the point of a date filter on a list
@@ -372,7 +388,9 @@ export default function ExpenseVouchersPage() {
   }
 
   const filtered = vouchers.filter((v) => {
-    if (filterStatus !== 'all' && v.status !== filterStatus) return false;
+    if (filterStatus === 'above_usual') {
+      if (v.status !== 'pending' || !v.usual_check?.above_usual) return false;
+    } else if (filterStatus !== 'all' && v.status !== filterStatus) return false;
     if (filterStaff !== 'all' && String(v.staff_id ?? '') !== filterStaff) return false;
     return true;
   });
@@ -394,11 +412,17 @@ export default function ExpenseVouchersPage() {
             Riders request money from their portal; approving one posts the expense
           </p>
         </div>
-        {canAdd && (
-          <Button onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" /> Raise Voucher
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" onClick={() => setShowAnalysis((shown) => !shown)}>
+            <TrendingUp className="mr-2 h-4 w-4" />
+            {showAnalysis ? 'Hide rider analysis' : 'Rider analysis'}
           </Button>
-        )}
+          {canAdd && (
+            <Button onClick={openCreate}>
+              <Plus className="mr-2 h-4 w-4" /> Raise Voucher
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
@@ -422,6 +446,15 @@ export default function ExpenseVouchersPage() {
         />
       </div>
 
+      {showAnalysis && (
+        <RiderUsualAnalysis
+          companyId={companyId}
+          fromDate={fromDate}
+          toDate={toDate}
+          staffId={filterStaff}
+        />
+      )}
+
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle className="flex items-center gap-2 text-base">
@@ -435,6 +468,7 @@ export default function ExpenseVouchersPage() {
               <SelectContent>
                 <SelectItem value="all">All status</SelectItem>
                 <SelectItem value="pending">Pending</SelectItem>
+                <SelectItem value="above_usual">Above usual</SelectItem>
                 <SelectItem value="approved">Approved</SelectItem>
                 <SelectItem value="rejected">Rejected</SelectItem>
               </SelectContent>
@@ -566,6 +600,15 @@ export default function ExpenseVouchersPage() {
                                 title={v.verification_note ?? undefined}
                               >
                                 {VERIFICATION_LABELS[v.verification_status ?? 'pending']}
+                              </Badge>
+                            )}
+                            {v.status === 'pending' && v.usual_check?.above_usual && (
+                              <Badge
+                                variant="outline"
+                                className="border-orange-200 bg-orange-100 text-orange-800"
+                                title={aboveUsualText(v.usual_check) ?? undefined}
+                              >
+                                Above usual: needs an admin
                               </Badge>
                             )}
                           </div>
@@ -778,6 +821,8 @@ export default function ExpenseVouchersPage() {
               {decideFor?.notes && <p className="mt-2 text-xs italic">{decideFor.notes}</p>}
             </div>
 
+            <AboveUsualNotice voucher={decideFor} />
+
             <div className="space-y-2">
               <Label>Category</Label>
               <Select
@@ -861,6 +906,8 @@ export default function ExpenseVouchersPage() {
               </div>
               {verifyFor?.notes && <p className="mt-2 text-xs italic">{verifyFor.notes}</p>}
             </div>
+
+            <AboveUsualNotice voucher={verifyFor} />
 
             {verifyFor && (
               <AttachmentManager entityType="expense_vouchers" entityId={verifyFor.id} />
