@@ -15,6 +15,7 @@ use App\Models\PaymentMethod;
 use App\Models\SlackAction;
 use App\Models\SlackIdentity;
 use App\Models\SlackLinkCode;
+use App\Models\Staff;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
@@ -434,6 +435,38 @@ class SlackTwoWayTest extends TestCase
         $this->press('U_VER', 'voucher_verify', $v->id);
 
         $this->assertFalse($v->fresh()->isVerified());
+    }
+
+    /** Above the rider's usual, the card says so and only an admin gets Approve. */
+    public function test_a_claim_above_usual_offers_approve_to_an_admin_only(): void
+    {
+        $rider = Staff::create([
+            'company_id' => $this->company->id, 'name' => 'Ram', 'position' => 'Rider',
+            'is_active' => true, 'created_by' => $this->admin->id,
+        ]);
+        for ($day = 1; $day <= 5; $day++) {
+            $this->voucher([
+                'staff_id' => $rider->id, 'voucher_no' => "EV-100{$day}",
+                'date' => now()->subDays($day)->toDateString(),
+            ]);
+        }
+        $v = $this->voucher([
+            'staff_id' => $rider->id, 'amount' => 900,
+            'particulars' => [['label' => 'Petrol', 'amount' => 900]],
+            'verification_status' => 'verified', 'verified_by' => $this->verifier->id,
+        ]);
+
+        $manager = $this->member('Manager', 'hr_manager', ['view', 'approve']);
+        $this->link($manager, 'U_MGR');
+        $this->link($this->admin, 'U_AMIT');
+
+        $forManager = $this->slash('U_MGR', 'review EV-0001')->getContent();
+        $this->assertStringContainsString('Petrol Rs 900 against the usual Rs 500', $forManager);
+        $this->assertStringNotContainsString('voucher_approve', $forManager);
+        $this->assertStringContainsString('voucher_approve', $this->slash('U_AMIT', 'review EV-0001')->getContent());
+
+        $this->press('U_MGR', 'voucher_approve', $v->id)->assertOk();
+        $this->assertSame('pending', $v->fresh()->status);
     }
 
     public function test_a_button_for_another_companys_voucher_does_nothing(): void

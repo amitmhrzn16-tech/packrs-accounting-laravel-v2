@@ -14,7 +14,7 @@ verify / approve / reject one — each through their own permissions in the app.
 | `/packrs pl month`, `vouchers`, `cod`, `cash`, `report TOOL …` | Runs the same ToolRegistry tool the Claude connector runs, as the linked person; reply only to them unless they add `share` | Anyone with that report's access in the app |
 | `/packrs voucher 450 Petrol on 2026-12-21` | Raises a **pending** voucher. No money moves. | Expense vouchers "add" grant |
 | `/packrs review EV-0042` → **Verify** | Marks it verified | "verify" grant |
-| → **Approve** (asks "are you sure") | Same controller as the screen: needs verification by someone else, a category, a payment method and funds. Posts the expense. | "approve" grant |
+| → **Approve** (asks "are you sure") | Same controller as the screen: needs verification by someone else, a category, a payment method and funds, and an admin when it is above what the rider usually claims. Posts the expense. | "approve" grant |
 | → **Reject** (asks "are you sure") | Closes it, nothing posted | "approve" grant |
 
 Not possible from Slack: posting journals, paying salaries, COD payouts,
