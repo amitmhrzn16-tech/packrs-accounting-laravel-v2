@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\NcmConfig;
 use App\Services\Ncm\NcmSyncService;
+use App\Services\Ncm\NcmTransferBooks;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -107,6 +108,8 @@ class SyncNcmOrders extends Command
                 $position = $sync->refreshCodPosition($config);
 
                 if ($position['ok']) {
+                    $this->enterTransfers($config);
+
                     $this->info(sprintf(
                         '[%s] COD: pending %s over %d order(s); %d transfer(s) seen, %d new; %d settlement(s) detailed, %d order(s) released',
                         $config->company_id,
@@ -136,5 +139,46 @@ class SyncNcmOrders extends Command
         }
 
         return $failures > 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Put new transfers into the books, for a company that switched it on.
+     *
+     * Its own failure, kept off the sync's: the transfers are stored either
+     * way, and the page shows each one that is not in the books yet.
+     */
+    private function enterTransfers(NcmConfig $config): void
+    {
+        if (! $config->enter_transfers || ! $config->enter_from) {
+            return;
+        }
+
+        $books = app(NcmTransferBooks::class);
+        $userId = $books->actingUser($config);
+
+        if (! $userId) {
+            return;
+        }
+
+        try {
+            // Far enough back to pick up a statement that would not load the
+            // first time, and never before the day somebody chose.
+            $from = max(
+                $config->enter_from->toDateString(),
+                CarbonImmutable::now()->subDays(45)->toDateString(),
+            );
+            $done = $books->enter($config, $from, null, $userId);
+
+            $this->info(sprintf(
+                '[%s] Books: %d transfer(s) entered as %d pending entr(ies), %d to check, %d waiting for a statement',
+                $config->company_id, $done['transfers'], $done['entries'], $done['check'], $done['waiting'],
+            ));
+        } catch (\Throwable $e) {
+            Log::error('NCM transfers could not be entered in the books', [
+                'company_id' => $config->company_id,
+                'error' => $e->getMessage(),
+            ]);
+            $this->warn("[{$config->company_id}] Transfers not entered in the books: {$e->getMessage()}");
+        }
     }
 }

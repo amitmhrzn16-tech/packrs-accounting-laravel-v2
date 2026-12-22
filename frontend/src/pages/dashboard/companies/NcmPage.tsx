@@ -21,6 +21,7 @@ import { useCompanyFeatures } from '@/hooks/use-company-features';
 import NcmCodTransferPrint, {
   type PrintableTransfer,
 } from '@/components/NcmCodTransferPrint';
+import NcmTransfersInBooks from '@/components/ncm/NcmTransfersInBooks';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -630,6 +631,16 @@ export default function NcmPage() {
           </div>
         </CardContent>
       </Card>
+
+      {config.has_portal_password && can('expenses', 'view') && (
+        <NcmTransfersInBooks
+          companyId={companyId}
+          canPull={canEdit}
+          canEnter={canEdit && can('daily_cash', 'add') && can('expenses', 'add')}
+          canRemove={canEdit && can('daily_cash', 'delete') && can('expenses', 'delete')}
+          onChanged={load}
+        />
+      )}
 
       {/* What NCM has actually paid, batch by batch — read from the portal's
           COD Transfers report. The reconciliation card below compares these

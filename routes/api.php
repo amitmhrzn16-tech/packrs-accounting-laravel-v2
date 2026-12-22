@@ -538,6 +538,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // `export` before `{id}` so it is not read as a transfer id.
                 Route::get('/ncm/cod-transfers', [NcmCodTransferController::class, 'index'])->middleware('feature:ncm,view');
                 Route::get('/ncm/cod-transfers/export', [NcmCodTransferController::class, 'export'])->middleware('feature:ncm,view');
+                // The books' own figures sit beside NCM's here, so it takes the
+                // right to see expenses as well.
+                Route::get('/ncm/cod-transfers/books', [NcmCodTransferController::class, 'books'])
+                    ->middleware(['feature:ncm,view', 'feature:expenses,view']);
                 Route::get('/ncm/cod-transfers/{id}', [NcmCodTransferController::class, 'show'])->middleware('feature:ncm,view');
                 // Connections to outside systems. Read side here; writes and
                 // manual pulls sit in the api-write group below.
@@ -608,6 +612,15 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/ncm/config', [NcmController::class, 'updateConfig'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/test-connection', [NcmController::class, 'testConnection'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/sync', [NcmController::class, 'runSync'])->middleware('feature:ncm,edit');
+                Route::post('/ncm/cod-transfers/pull', [NcmCodTransferController::class, 'pull'])->middleware('feature:ncm,edit');
+                // These write daily cash and expenses, so they take the right to
+                // add both and not only the right to work the NCM page.
+                Route::middleware(['feature:ncm,edit', 'feature:daily_cash,add', 'feature:expenses,add'])->group(function () {
+                    Route::post('/ncm/cod-transfers/enter', [NcmCodTransferController::class, 'enter']);
+                    Route::put('/ncm/cod-transfers/automatic', [NcmCodTransferController::class, 'automatic']);
+                });
+                Route::post('/ncm/cod-transfers/{id}/keep-typed', [NcmCodTransferController::class, 'keepTyped'])
+                    ->middleware(['feature:ncm,edit', 'feature:daily_cash,delete', 'feature:expenses,delete']);
                 Route::post('/integrations', [IntegrationController::class, 'store'])->middleware('feature:integrations,add');
                 Route::put('/integrations/{id}', [IntegrationController::class, 'update'])->middleware('feature:integrations,edit');
                 Route::post('/integrations/{id}/rotate', [IntegrationController::class, 'rotate'])->middleware('feature:integrations,edit');

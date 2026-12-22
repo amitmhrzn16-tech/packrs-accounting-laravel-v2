@@ -142,7 +142,7 @@ one for each part of the business, with a `view` to choose the list:
 | `cash_and_bank` | balances, bank accounts and lines, what each line looks to be for, contra, cash counts, intercompany |
 | `cod_and_daily_cash` | rider collections, daily cash, cashouts one by one, payment calendar, COD flow, penalties |
 | `people_and_pay` | attendance, leave, corrections, punches, riders out, performance, salaries, letters, complaints |
-| `dms_and_ncm` | parcels, DMS vendors, rider COD check, sync history, NCM orders and transfers, exchange orders, vendor shops, integrations |
+| `dms_and_ncm` | parcels, DMS vendors, rider COD check, sync history, NCM orders and transfers, NCM against the books, exchange orders, vendor shops, integrations |
 | `ledger_books` | accounts, journal, one account's ledger, fiscal years, sales and purchase books |
 | `management_reports` | dashboard, income and expense, COD reconciliation, delivery profitability, vehicle costs, riders' usual expenses |
 | `billing_stock_assets` | customers, invoices, bills, payments, ageing, items, stock, assets |

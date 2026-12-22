@@ -11,6 +11,7 @@ use App\Models\DailyCashPayment;
 use App\Models\DmsRiderSettlement;
 use App\Models\DmsSyncConfig;
 use App\Models\JournalEntry;
+use App\Models\NcmCodTransfer;
 use App\Models\SalaryPayment;
 use App\Models\Transaction;
 use App\Models\User;
@@ -281,6 +282,12 @@ class BackfillService
         DailyCashPayment::withoutGlobalScope('company')
             ->where('company_id', $company->id)
             ->where('status', 'approved')
+            // NCM's transfers, entered automatically. What follows would post
+            // vendors' COD as a miscellaneous expense. They wait here, unposted,
+            // for the rule that posts collections to what is owed to vendors.
+            ->whereNotIn('id', NcmCodTransfer::where('company_id', $company->id)
+                ->whereNotNull('collection_entry_id')
+                ->select('collection_entry_id'))
             ->orderBy('date')
             ->chunkById(200, function ($rows) use ($company, $by, $ridersSettleFrom, &$migrated, &$skipped, &$errors) {
                 foreach ($rows as $dc) {
