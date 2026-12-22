@@ -10,17 +10,20 @@ use App\Models\PhoneBalanceLink;
 use App\Models\User;
 use App\Models\UserPin;
 use App\Services\PaymentBalanceService;
+use App\Services\PhoneMoneyFigures;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 
 /**
- * A super admin's account balances on their phone.
+ * A super admin's account balances, and profit, expenses, waiting vouchers and
+ * advances, on their phone.
  *
- * `read` is what the link opens and has no sign-in: the secret, which comes in a
- * header so that no log keeps it, proves the caller. It answers for one company at a
- * time, and asks each time whether the owner may still see it. It changes
- * nothing but the time it was last read.
+ * `read` and `money` are what the link opens and have no sign-in: the secret, which comes in a
+ * header so that no log keeps it, proves the caller. They answer for one company at a
+ * time, and ask each time whether the owner may still see it. They change
+ * nothing but the time the link was last read.
  */
 class PhoneBalanceLinkController extends Controller
 {
@@ -30,12 +33,39 @@ class PhoneBalanceLinkController extends Controller
 
     public function read(Request $request, PaymentBalanceService $balances): JsonResponse
     {
+        return $this->answer($request, fn (?string $company) => $this->example($company), fn (?Company $company) => [
+            'accounts' => $company ? $this->accounts($company, $balances) : [],
+            'transfers' => $company ? $this->transfers($company) : [],
+        ]);
+    }
+
+    /** Profit this month, expenses, vouchers that wait, and advances still owed. */
+    public function money(Request $request, PhoneMoneyFigures $figures): JsonResponse
+    {
+        return $this->answer(
+            $request,
+            fn (?string $company) => [...$this->exampleHead($company), ...$figures->example($company === 'two' ? 7.3 : 1)],
+            // With no company there is nothing to show, and null says so.
+            fn (?Company $company) => $company
+                ? $figures->for($company)
+                : ['profit' => null, 'expenses' => null, 'vouchers' => null, 'advances' => null],
+        );
+    }
+
+    /**
+     * What both addresses share: who asks, for which company, and the headers.
+     *
+     * @param  Closure(?string): array  $example
+     * @param  Closure(?Company): array  $figures
+     */
+    private function answer(Request $request, Closure $example, Closure $figures): JsonResponse
+    {
         // One address for everybody's link: no cache on the way may keep an answer.
         $headers = ['Cache-Control' => 'no-store, private', 'Vary' => self::HEADER, 'X-Robots-Tag' => 'noindex, nofollow'];
 
         $secret = $request->header(self::HEADER);
         if ($secret === null) {
-            return response()->json($this->example($request->query('company')), 200, $headers);
+            return response()->json($example($request->query('company')), 200, $headers);
         }
 
         $link = PhoneBalanceLink::bySecret((string) $secret);
@@ -53,13 +83,13 @@ class PhoneBalanceLinkController extends Controller
 
         $link->forceFill(['last_read_at' => now()])->saveQuietly();
 
-        // Named one by one: no account number, person or note can end up here.
+        // Named one by one, here and in the figures: no account number or note
+        // can end up here, and a person only by name, where `money` needs one.
         return response()->json([
             'at' => now()->utc()->format('Y-m-d\TH:i:s\Z'),
             'companies' => $companies->map(fn (Company $c) => ['id' => $c->id, 'name' => $c->name])->values(),
             'company' => $company?->id,
-            'accounts' => $company ? $this->accounts($company, $balances) : [],
-            'transfers' => $company ? $this->transfers($company) : [],
+            ...$figures($company),
         ], 200, $headers);
     }
 
@@ -80,9 +110,7 @@ class PhoneBalanceLinkController extends Controller
         ];
 
         return [
-            'at' => now()->utc()->format('Y-m-d\TH:i:s\Z'),
-            'companies' => [['id' => 'one', 'name' => 'Example'], ['id' => 'two', 'name' => 'Example Traders Pvt. Ltd.']],
-            'company' => $company === 'two' ? 'two' : 'one',
+            ...$this->exampleHead($company),
             'accounts' => [
                 $account('River Bank', 84250.5, 91030.75), $account('Savings', 60000), $account('Hill Bank', 18420, 18420),
                 $account('Cash', 7350), $account('Phone wallet', 1280), $account('Card', -640),
@@ -91,6 +119,15 @@ class PhoneBalanceLinkController extends Controller
                 $transfer('t1', 'River Bank', 'Cash', 15000, 1), $transfer('t2', 'River Bank', 'Phone wallet', 2000, 3),
                 $transfer('t3', 'Hill Bank', 'Savings', 25000, 9),
             ],
+        ];
+    }
+
+    private function exampleHead(?string $company): array
+    {
+        return [
+            'at' => now()->utc()->format('Y-m-d\TH:i:s\Z'),
+            'companies' => [['id' => 'one', 'name' => 'Example'], ['id' => 'two', 'name' => 'Example Traders Pvt. Ltd.']],
+            'company' => $company === 'two' ? 'two' : 'one',
         ];
     }
 
@@ -104,7 +141,7 @@ class PhoneBalanceLinkController extends Controller
     /**
      * Make the link, or replace it. The only time the full link is returned.
      *
-     * The link shows balances without the PIN, so the PIN is asked for here:
+     * The link shows its figures without the PIN, so the PIN is asked for here:
      * a session left open is not enough to make one.
      */
     public function issue(Request $request): JsonResponse

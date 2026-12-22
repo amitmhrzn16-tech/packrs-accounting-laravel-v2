@@ -8,7 +8,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
 
 /**
- * The private link a person's phone widget reads their companies' balances from.
+ * The private link a person's phone widgets read their companies' figures from:
+ * /phone/balances, and with the same secret /phone/money.
  *
  * Whoever holds the link sees them, with no sign-in and no PIN, because a widget
  * has nowhere to ask for either. So the link is random, kept only as a hash, can

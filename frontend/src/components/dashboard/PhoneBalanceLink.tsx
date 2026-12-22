@@ -15,7 +15,7 @@ interface PhoneLink {
 }
 
 /**
- * The private link a phone widget reads the account balances from.
+ * The private link a phone widget reads its figures from.
  *
  * It is on screen only right after it is made: the server keeps a hash of it,
  * so there is nothing to show again.
@@ -65,14 +65,15 @@ export default function PhoneBalanceLink() {
     <Card>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-          <Smartphone className="h-4 w-4" /> Balances on your phone
+          <Smartphone className="h-4 w-4" /> Your figures on your phone
           <Badge variant={link?.enabled ? 'default' : 'secondary'}>
             {!link ? 'Not set up' : link.enabled ? 'On' : 'Off'}
           </Badge>
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          A private link for a phone widget. It shows each of your companies&rsquo; account balances,
-          what the bank last said, and the latest transfers. It cannot change anything.
+          A private link for your phone widgets. It shows each of your companies&rsquo; account balances,
+          what the bank last said, the latest transfers, profit and loss, expenses, pending expense
+          vouchers and staff advances with names. It cannot change anything.
         </p>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
@@ -98,7 +99,7 @@ export default function PhoneBalanceLink() {
           </div>
         )}
         <p className="text-xs text-muted-foreground">
-          Anyone who has the link sees these balances without your password or PIN. If it gets out,
+          Anyone who has the link sees all of this without your password or PIN. If it gets out,
           replace it here.
           {link?.last_read_at && ` Last read ${nepalTime(link.last_read_at)}.`}
         </p>
