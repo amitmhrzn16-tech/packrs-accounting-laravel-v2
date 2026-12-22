@@ -8,6 +8,7 @@ import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { usePaymentMethods } from '@/hooks/usePaymentMethods';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
+import AccountBalancesCard from '@/components/dashboard/AccountBalancesCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -126,6 +127,7 @@ export default function ContraEntriesPage() {
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
   const [balances, setBalances] = useState<Record<string, { label: string; balance: number; approved_balance: number; pending_out: number }>>({});
+  const [companyKind, setCompanyKind] = useState<string | null>(null);
   const [bankModalOpen, setBankModalOpen] = useState(false);
   const [bankSaving, setBankSaving] = useState(false);
   const [bankForm, setBankForm] = useState(emptyBankForm);
@@ -158,6 +160,7 @@ export default function ContraEntriesPage() {
           };
         }
         setBalances(map);
+        setCompanyKind(res.data?.company_kind ?? null);
       } catch {
         if (!cancelled) setBalances({});
       }
@@ -469,7 +472,12 @@ export default function ContraEntriesPage() {
         </CardContent>
       </Card>
 
-      {Object.keys(balances).length > 0 && (
+      {/* A person has no COD to hold back, so their accounts are shown plainly. */}
+      {companyKind === 'personal' && companyId && (
+        <AccountBalancesCard companyId={companyId} changed={entries} />
+      )}
+
+      {companyKind !== 'personal' && Object.keys(balances).length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Available to Transfer</CardTitle>

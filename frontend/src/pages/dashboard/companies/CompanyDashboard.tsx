@@ -32,6 +32,7 @@ import {
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import AccountBalancesCard from '@/components/dashboard/AccountBalancesCard';
 import api from '@/lib/api';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -408,6 +409,10 @@ export default function CompanyDashboard() {
           </Badge>
         )}
       </div>
+
+      {shape?.profile === 'personal' && companyId && can('contra', 'view') && (
+        <AccountBalancesCard companyId={companyId} showTransfers />
+      )}
 
       {/* ── Accounting panels: profit & loss, receivables, payables ───────── */}
       {show('profit_loss') && financials?.profit_loss && (

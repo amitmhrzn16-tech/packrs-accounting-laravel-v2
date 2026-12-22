@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Models\BankAccount;
+use App\Models\BankTransaction;
 use App\Models\Company;
 use App\Models\CompanyUser;
 use App\Models\Currency;
+use App\Models\PaymentMethod;
 use App\Models\User;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
@@ -104,5 +106,44 @@ class PaymentMethodBankLinkTest extends TestCase
             'label' => 'Sneaky',
             'bank_account_id' => $foreignBank->id,
         ])->assertStatus(422)->assertJsonValidationErrors('bank_account_id');
+    }
+
+    public function test_balances_say_what_the_bank_last_reported_when_asked(): void
+    {
+        $bank = $this->bankFor($this->company);
+        $this->company->forceFill(['profile' => 'personal'])->save();
+        foreach (['main' => $bank->id, 'cash' => null] as $key => $linked) {
+            PaymentMethod::create([
+                'company_id' => $this->company->id, 'key' => $key, 'label' => ucfirst($key),
+                'bank_account_id' => $linked, 'opening_balance' => 100, 'is_active' => true,
+            ]);
+        }
+        // The newest line came without a balance, as some banks' alerts do.
+        foreach ([['2026-12-02', 700], ['2026-12-01', 900], ['2026-12-03', 0]] as [$date, $balance]) {
+            BankTransaction::create([
+                'company_id' => $this->company->id, 'bank_account_id' => $bank->id, 'date' => $date,
+                'description' => 'Made up', 'debit' => 1, 'credit' => 0, 'balance' => $balance,
+            ]);
+        }
+
+        $url = "/api/companies/{$this->company->id}/payment-methods/balances";
+        $rows = fn (string $query = '') => collect($this->getJson($url.$query)->assertOk()
+            ->assertJsonPath('company_kind', 'personal')->json('data'))->keyBy('key');
+
+        $this->actingAs($this->admin);
+        $asked = $rows('?bank=1');
+        $this->assertEquals(['balance' => 700, 'date' => '2026-12-02'], $asked['main']['bank']);
+        $this->assertEquals(100, $asked['main']['balance']);
+        $this->assertNull($asked['cash']['bank']);
+        $this->assertArrayNotHasKey('bank', $rows()['main']);
+
+        // Somebody who may not see the bank's lines is not told by this either.
+        $member = User::create([
+            'name' => 'Member', 'email' => 'member@example.test', 'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'user', 'password_changed_at' => now(),
+        ]);
+        CompanyUser::create(['company_id' => $this->company->id, 'user_id' => $member->id, 'role' => 'viewer']);
+        $this->actingAs($member);
+        $this->assertArrayNotHasKey('bank', $rows('?bank=1')['main']);
     }
 }
