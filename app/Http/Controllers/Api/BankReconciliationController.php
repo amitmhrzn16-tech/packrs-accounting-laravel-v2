@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\BankAccount;
 use App\Models\BankTransaction;
 use App\Models\ImportBatch;
 use App\Models\Transaction;
+use App\Services\Banking\CorporatePayStatement;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Carbon\Carbon;
@@ -35,7 +37,7 @@ class BankReconciliationController extends Controller
         ]);
 
         $query = BankTransaction::where('company_id', $companyId)
-            ->with('importBatch', 'matchedTransaction');
+            ->with('importBatch', 'matchedTransaction', 'bankMatch');
 
         if (! empty($validated['bank_account_id'])) {
             $query->where('bank_account_id', $validated['bank_account_id']);
@@ -61,7 +63,10 @@ class BankReconciliationController extends Controller
     }
 
     /**
-     * Import bank transactions from CSV/Excel file.
+     * Import bank transactions from a CSV or Excel file, or a CorporatePay PDF.
+     *
+     * Statements get downloaded for overlapping dates, so a line already on the
+     * account is skipped rather than added again.
      */
     public function import(Request $request, $companyId)
     {
@@ -70,9 +75,11 @@ class BankReconciliationController extends Controller
         }
 
         $validated = $request->validate([
-            'file' => 'required|file|mimes:csv,xlsx,xls|max:10240',
+            'file' => 'required|file|mimes:csv,xlsx,xls,pdf|max:10240',
             'bank_account_id' => 'required|string|exists:bank_accounts,id',
         ]);
+
+        $account = BankAccount::where('company_id', $companyId)->findOrFail($validated['bank_account_id']);
 
         $file = $request->file('file');
         $filePath = $file->store('imports', 'local');
@@ -104,9 +111,11 @@ class BankReconciliationController extends Controller
         ]);
 
         try {
-            $parsed = strtolower($fileType) === 'csv'
-                ? $this->parseCsv($fullPath)
-                : $this->parseSpreadsheet($fullPath);
+            $parsed = match (strtolower($fileType)) {
+                'csv' => $this->parseCsv($fullPath),
+                'pdf' => $this->parsePdf($fullPath, $account),
+                default => $this->parseSpreadsheet($fullPath),
+            };
         } catch (\Throwable $e) {
             $importBatch->delete();
             Storage::disk('local')->delete($filePath);
@@ -129,7 +138,9 @@ class BankReconciliationController extends Controller
         }
 
         $transactionCount = 0;
+        $alreadyThere = 0;
         $errors = $parsed['errors'];
+        $known = $this->knownLines($account, $parsed['rows']);
 
         foreach ($parsed['rows'] as $row) {
             $date = $this->parseDate($row['date'] ?? null);
@@ -142,17 +153,27 @@ class BankReconciliationController extends Controller
                 continue;
             }
 
-            BankTransaction::create([
-                'company_id' => $companyId,
-                'import_batch_id' => $importBatch->id,
-                'bank_account_id' => $validated['bank_account_id'],
+            $line = [
                 'date' => $date,
                 'description' => $row['description'] ?? null,
                 'debit' => $this->parseAmount($row['debit'] ?? null),
                 'credit' => $this->parseAmount($row['credit'] ?? null),
                 'balance' => $this->parseAmount($row['balance'] ?? null),
+            ];
+            $key = $this->lineKey($line);
+            if (($known[$key] ?? 0) > 0) {
+                $known[$key]--;
+                $alreadyThere++;
+
+                continue;
+            }
+
+            BankTransaction::create([
+                'company_id' => $companyId,
+                'import_batch_id' => $importBatch->id,
+                'bank_account_id' => $account->id,
                 'is_matched' => false,
-            ]);
+            ] + $line);
             $transactionCount++;
         }
 
@@ -160,9 +181,11 @@ class BankReconciliationController extends Controller
 
         return response()->json([
             'message' => "Imported {$transactionCount} transactions"
+                .($alreadyThere ? ", {$alreadyThere} were already here" : '')
                 .(count($errors) ? ' ('.count($errors).' rows skipped)' : ''),
             'import_batch' => $importBatch,
             'transaction_count' => $transactionCount,
+            'already_there' => $alreadyThere,
             'header_row' => $parsed['header_row'] + 1, // 1-based for humans
             'errors' => $errors,
         ], 201);
@@ -540,6 +563,68 @@ class BankReconciliationController extends Controller
     private function parseCsv(string $path): array
     {
         return $this->parseRaw($this->readRawCsv($path));
+    }
+
+    /**
+     * The PDF names its own account, so it can be told apart from a statement
+     * of another one, which a spreadsheet cannot.
+     */
+    private function parsePdf(string $path, BankAccount $account): array
+    {
+        $statement = app(CorporatePayStatement::class)->read($path);
+
+        $theirs = (string) $statement['account'];
+        $ours = preg_replace('/\D/', '', (string) $account->account_number);
+        if (strlen($theirs) >= 4 && strlen($ours) >= 4 && substr($theirs, -4) !== substr($ours, -4)) {
+            throw new \RuntimeException('it is for the account ending '.substr($theirs, -4)
+                .', and the one you chose ends '.substr($ours, -4).'.');
+        }
+
+        return [
+            'rows' => array_map(fn (array $row, int $i) => $row + ['__row_number' => $i + 1], $statement['rows'], array_keys($statement['rows'])),
+            'header_row' => 0,
+            'errors' => [],
+            'sample_rows' => [],
+        ];
+    }
+
+    /**
+     * How many times each line of the uploaded days is on the account already.
+     *
+     * Counted rather than flagged: two equal payments on one day are two lines,
+     * and uploading them again must find both.
+     *
+     * @return array<string, int>
+     */
+    private function knownLines(BankAccount $account, array $rows): array
+    {
+        $days = array_filter(array_map(fn (array $row) => $this->parseDate($row['date'] ?? null), $rows));
+        if ($days === []) {
+            return [];
+        }
+
+        return BankTransaction::where('company_id', $account->company_id)
+            ->where('bank_account_id', $account->id)
+            ->whereDateFrom('date', min($days))
+            ->whereDateUpTo('date', max($days))
+            ->get(['date', 'description', 'debit', 'credit', 'balance'])
+            ->countBy(fn (BankTransaction $line) => $this->lineKey([
+                'date' => $line->date->toDateString(), 'description' => $line->description,
+                'debit' => $line->debit, 'credit' => $line->credit, 'balance' => $line->balance,
+            ]))->all();
+    }
+
+    /**
+     * What makes a line itself. The balance after it does, when the statement
+     * gives one; the wording does not, since the same line reads differently
+     * as PDF and as Excel.
+     */
+    private function lineKey(array $line): string
+    {
+        $money = array_map(fn ($side) => number_format((float) $line[$side], 2, '.', ''), ['debit', 'credit', 'balance']);
+
+        return implode('|', [$line['date'], ...$money,
+            $money[2] === '0.00' ? preg_replace('/\s+/', '', strtolower((string) $line['description'])) : '']);
     }
 
     private function parseSpreadsheet(string $path): array
