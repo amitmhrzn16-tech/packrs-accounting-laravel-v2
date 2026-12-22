@@ -67,7 +67,7 @@ class NcmSyncService
                         'other_charges' => $record->otherCharges,
                         'payable_amount' => $record->payableAmount(),
                         'ncm_status' => $record->status,
-                        'payment_bucket' => $this->classify($record->status, $config->statusMap()),
+                        'payment_bucket' => $this->bucketFor($record->orderId, $record->status, $config->statusMap()),
                         'order_date' => $record->orderDate,
                         'delivered_at' => $record->deliveredAt,
                         'released_at' => $record->releasedAt,
@@ -183,7 +183,7 @@ class NcmSyncService
                 'other_charges' => $record->otherCharges,
                 'payable_amount' => $record->payableAmount(),
                 'ncm_status' => $record->status ?? $order->ncm_status,
-                'payment_bucket' => $this->classify($record->status ?? $order->ncm_status, $config->statusMap()),
+                'payment_bucket' => $this->bucketFor($order->ncm_order_id, $record->status ?? $order->ncm_status, $config->statusMap()),
                 'order_date' => $record->orderDate ?? $order->order_date,
                 // Settlement dates are stamped once — reconciliation matches on
                 // them, so a later read must not move them.
@@ -235,6 +235,10 @@ class NcmSyncService
             return NcmOrder::BUCKET_UNKNOWN;
         }
 
+        if (in_array($needle, NcmConfig::STILL_WITH_NCM, true)) {
+            return NcmOrder::BUCKET_IN_TRANSIT;
+        }
+
         foreach ($map as $bucket => $keywords) {
             foreach ((array) $keywords as $keyword) {
                 $keyword = strtolower(trim((string) $keyword));
@@ -245,6 +249,191 @@ class NcmSyncService
         }
 
         return NcmOrder::BUCKET_UNKNOWN;
+    }
+
+    /**
+     * The bucket for one order. A number ending in "-RTV" is a parcel on its
+     * way back, so its "Delivered" means back with the vendor: no COD was
+     * collected and none is owed.
+     *
+     * @param  array<string, string[]>  $map
+     */
+    public function bucketFor(string $orderId, ?string $status, array $map): string
+    {
+        $bucket = $this->classify($status, $map);
+
+        return $bucket === NcmOrder::BUCKET_COD_PENDING && self::isReturn($orderId)
+            ? NcmOrder::BUCKET_CANCELLED
+            : $bucket;
+    }
+
+    private static function isReturn(string $orderId): bool
+    {
+        return (bool) preg_match('/-RTV$/i', $orderId);
+    }
+
+    /** After this many failures in a row NCM is not answering: stop asking. */
+    private const RECHECK_GIVE_UP = 3;
+
+    /** An order is looked up once in this many hours, not on every run. */
+    private const RECHECK_EVERY_HOURS = 3;
+
+    /**
+     * Ask NCM about orders held as in transit that its list no longer shows.
+     *
+     * The hourly pull only updates what is in the list, and an order can leave
+     * it without a last word: a cancelled order is dropped, a return moves it
+     * to a new number, and after the look-back window it is not asked for at
+     * all. Each of those kept its last status for good. On the live account
+     * that was 1,090 of 1,629 orders "in transit" on 22 Dec 2026.
+     *
+     * Every order is looked up; none is closed for being missing. So a pull
+     * that was cut short changes nothing here.
+     *
+     * Bounded per run and longest-unread first, so a backlog is walked over a
+     * few hours and orders that really are slow take their turn.
+     *
+     * @param  string  $syncLogId  the pull just finished; what it saw is left alone
+     * @return array{checked:int, settled:int, failed:int}
+     */
+    public function recheckLeftBehind(NcmConfig $config, string $syncLogId, ?int $limit = null): array
+    {
+        $counts = ['checked' => 0, 'settled' => 0, 'failed' => 0];
+
+        if (! $this->client instanceof PortalNcmClient) {
+            return $counts;
+        }
+
+        $orders = NcmOrder::where('company_id', $config->company_id)
+            ->where('payment_bucket', NcmOrder::BUCKET_IN_TRANSIT)
+            ->where(fn ($q) => $q->whereNull('sync_log_id')->orWhere('sync_log_id', '!=', $syncLogId))
+            ->where('updated_at', '<=', now()->subHours(self::RECHECK_EVERY_HOURS))
+            ->orderBy('updated_at')
+            ->limit($limit ?? max(0, (int) config('services.ncm.recheck_per_run', 150)))
+            ->get();
+
+        $inARow = 0;
+
+        foreach ($orders as $order) {
+            if ($counts['checked'] > 0) {
+                usleep(max(0, (int) config('services.ncm.pause_ms')) * 1000);
+            }
+            $counts['checked']++;
+
+            try {
+                $found = $this->client->fetchOrderState($config, $order->ncm_order_id);
+                $inARow = 0;
+            } catch (\Throwable $e) {
+                $counts['failed']++;
+                Log::warning('NCM order could not be rechecked', [
+                    'company_id' => $config->company_id,
+                    'ncm_order_id' => $order->ncm_order_id,
+                    'error' => $e->getMessage(),
+                ]);
+
+                if (++$inARow >= self::RECHECK_GIVE_UP) {
+                    break;
+                }
+
+                continue;
+            }
+
+            $change = $found === null ? [] : $this->settle($order, $found, $config->statusMap());
+
+            // Stamped even when nothing changed, or the same orders would be
+            // first in line on every run.
+            $order->forceFill($change + ['updated_at' => now()])->save();
+
+            if ($order->payment_bucket !== NcmOrder::BUCKET_IN_TRANSIT) {
+                $counts['settled']++;
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
+     * What NCM's page for an order means for the row held here.
+     *
+     * One parcel can have two rows, the plain number and the "-RTV" one, and
+     * only one of them may count. Anything not recognised changes nothing.
+     *
+     * @param  array{state:string, status:?string}  $found
+     * @param  array<string, string[]>  $map
+     * @return array<string, mixed>
+     */
+    private function settle(NcmOrder $order, array $found, array $map): array
+    {
+        $closed = fn (string $status) => [
+            'ncm_status' => $status,
+            'payment_bucket' => NcmOrder::BUCKET_CANCELLED,
+        ];
+        $delivered = $found['status'] === 'Delivered';
+        $state = strtolower($found['state']);
+
+        if ($state === 'cancelled') {
+            return $closed('Cancelled');
+        }
+
+        if ($state === 'returned') {
+            // Finished, or carried on by the row with the return's number.
+            $carried = ! self::isReturn($order->ncm_order_id)
+                && NcmOrder::where('company_id', $order->company_id)
+                    ->where('ncm_order_id', $order->ncm_order_id.'-RTV')
+                    ->exists();
+
+            return $delivered || $carried ? $closed('Returned') : $this->moved($order, $found['status'], $map);
+        }
+
+        if ($state === 'active') {
+            // No longer a return, so the plain number carries the parcel, and
+            // is opened again if the return had closed it.
+            if (self::isReturn($order->ncm_order_id)) {
+                $plain = NcmOrder::where('company_id', $order->company_id)
+                    ->where('ncm_order_id', preg_replace('/-RTV$/i', '', $order->ncm_order_id))
+                    ->first();
+
+                if ($plain === null) {
+                    return $this->moved($order, $found['status'], $map);
+                }
+
+                if ($plain->payment_bucket === NcmOrder::BUCKET_CANCELLED) {
+                    $plain->forceFill($this->settle($plain, $found, $map))->save();
+                }
+
+                return $closed('Return stopped');
+            }
+
+            if ($delivered) {
+                $paid = NcmCodTransfer::where('company_id', $order->company_id)
+                    ->whereIn('id', NcmCodTransferLine::where('company_id', $order->company_id)
+                        ->where('ncm_order_id', $order->ncm_order_id)
+                        ->select('ncm_cod_transfer_id'))
+                    ->min('transfer_date');
+
+                // Paid out before this order was known to be delivered.
+                if ($paid !== null) {
+                    return [
+                        'ncm_status' => 'Delivered',
+                        'payment_bucket' => NcmOrder::BUCKET_RELEASED,
+                        'released_at' => $order->released_at ?? $paid,
+                    ];
+                }
+            }
+
+            return $this->moved($order, $found['status'], $map);
+        }
+
+        return [];
+    }
+
+    /** @return array<string, mixed> */
+    private function moved(NcmOrder $order, ?string $status, array $map): array
+    {
+        return $status === null ? [] : [
+            'ncm_status' => $status,
+            'payment_bucket' => $this->bucketFor($order->ncm_order_id, $status, $map),
+        ];
     }
 
     /**

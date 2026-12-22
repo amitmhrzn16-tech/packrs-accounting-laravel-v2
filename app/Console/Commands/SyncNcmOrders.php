@@ -126,6 +126,18 @@ class SyncNcmOrders extends Command
                     // somebody will be wondering why there are no settlements.
                     $this->warn("[{$config->company_id}] COD position not refreshed: {$position['error']}");
                 }
+
+                // Last, so the slow part holds nothing else up. Not after a
+                // refused COD read either: NCM is not answering, and this would
+                // be a hundred more requests at it.
+                if ($position['ok']) {
+                    $rechecked = $sync->recheckLeftBehind($config, $log->id);
+
+                    $this->info(sprintf(
+                        '[%s] In transit: %d order(s) gone from NCM\'s list looked up, %d no longer in transit, %d not read',
+                        $config->company_id, $rechecked['checked'], $rechecked['settled'], $rechecked['failed'],
+                    ));
+                }
             } catch (\Throwable $e) {
                 // sync() records its own failures; this catches anything that
                 // escapes it so one company can't stop the rest.
