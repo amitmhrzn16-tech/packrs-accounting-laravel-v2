@@ -21,11 +21,13 @@ use Closure;
  * adding a tool without saying what it costs is not something you can forget
  * to do: the constructor will not let you.
  */
-final class McpTool
+class McpTool
 {
     /**
      * @param  Closure(array<string,mixed>): mixed  $handler  arguments → result
      * @param  array<string,mixed>  $inputSchema  JSON Schema for the arguments
+     * @param  bool  $writes  it changes something in the books
+     * @param  bool  $final  and the change cannot be undone from here
      */
     public function __construct(
         public readonly string $name,
@@ -36,6 +38,10 @@ final class McpTool
         public readonly string $action,
         public readonly ?string $permission,
         public readonly Closure $handler,
+        // Whether calling it changes anything, and whether what it changes can
+        // be taken back. Both go to the client, which asks before a write.
+        public readonly bool $writes = false,
+        public readonly bool $final = false,
     ) {}
 
     /**
@@ -87,6 +93,12 @@ final class McpTool
         return null;
     }
 
+    /** As this person sees it. Most tools are the same for everybody. */
+    public function describeFor(User $user, string $companyId): array
+    {
+        return $this->describe();
+    }
+
     /** The shape `tools/list` wants. */
     public function describe(): array
     {
@@ -95,6 +107,15 @@ final class McpTool
             'title' => $this->title,
             'description' => $this->description,
             'inputSchema' => $this->inputSchema,
+            // MCP's own hints. Claude sorts tools by `readOnlyHint` and asks
+            // the person before one that is not.
+            'annotations' => [
+                'title' => $this->title,
+                'readOnlyHint' => ! $this->writes,
+                'destructiveHint' => $this->final,
+                'idempotentHint' => ! $this->writes,
+                'openWorldHint' => false,
+            ],
         ];
     }
 }

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Mcp\McpTool;
 use App\Mcp\ToolRegistry;
 use App\Models\Company;
+use App\Models\EntryLog;
 use App\Models\McpConnection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,6 +49,7 @@ class McpConnectionController extends Controller
                 'id' => $c->id,
                 'name' => $c->name,
                 'is_active' => $c->is_active,
+                'can_write' => $c->can_write,
                 'last_used_at' => $c->last_used_at?->toDateTimeString(),
                 'created_at' => $c->created_at?->toDateTimeString(),
                 'is_mine' => $c->user_id === $user->id,
@@ -56,6 +58,7 @@ class McpConnectionController extends Controller
                 'owner' => $all ? $c->user?->name ?? $c->user?->email : null,
             ])->values(),
             'sees_everyone' => $all,
+            'can_allow_writing' => $all,
             'url' => url('/api/mcp'),
         ]);
     }
@@ -117,9 +120,66 @@ class McpConnectionController extends Controller
         // Not deleted. The row stays so the list can still show it, and when
         // it was last used — which is the question somebody asks after
         // revoking one in a hurry.
-        $connection->update(['is_active' => false]);
+        $connection->update(['is_active' => false, 'can_write' => false]);
 
         return response()->json(['message' => 'Connector revoked. It stops working on its next request.']);
+    }
+
+    /**
+     * Let a connector add and approve entries, or take that back.
+     *
+     * Turning it on is an admin's to do, and is done to one connector at a
+     * time: a connector reads with its owner's access from the day it is
+     * issued, and writing with it is a second decision, made by whoever runs
+     * the company. It still never does more than its owner could in the app.
+     * Turning it off is anybody's who could revoke it.
+     *
+     * The token does not change, so nothing has to be set up again in Claude.
+     */
+    public function writing(Request $request, string $companyId, string $id): JsonResponse
+    {
+        $validated = $request->validate(['enabled' => ['required', 'boolean']]);
+        $enabled = (bool) $validated['enabled'];
+        $admin = $this->isAdmin($request, $companyId);
+
+        $connection = McpConnection::where('company_id', $companyId)->findOrFail($id);
+
+        if ($connection->user_id !== $request->user()->id && ! $admin) {
+            abort(404);
+        }
+        if ($enabled && ! $admin) {
+            abort(403, 'Only a company admin can let a connector make changes.');
+        }
+        if ($enabled && ! $connection->is_active) {
+            return response()->json(['message' => 'This connector has been revoked.'], 422);
+        }
+
+        if ($connection->can_write !== $enabled) {
+            $connection->update([
+                'can_write' => $enabled,
+                'write_changed_by' => $request->user()->id,
+                'write_changed_at' => now(),
+            ]);
+
+            EntryLog::create([
+                'company_id' => $companyId,
+                'module' => 'mcp_connections',
+                'entry_id' => $connection->id,
+                'action' => $enabled ? 'writing_allowed' : 'writing_stopped',
+                'performed_by' => $request->user()->id,
+                'performed_by_type' => 'user',
+                'performed_by_name' => $request->user()->name,
+                'notes' => "Claude connector \"{$connection->name}\"",
+                'created_at' => now(),
+            ]);
+        }
+
+        return response()->json([
+            'can_write' => $enabled,
+            'message' => $enabled
+                ? 'This connector can now add and approve entries.'
+                : 'This connector only reads now.',
+        ]);
     }
 
     private function isAdmin(Request $request, string $companyId): bool

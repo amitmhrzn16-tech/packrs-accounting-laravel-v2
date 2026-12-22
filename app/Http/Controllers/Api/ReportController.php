@@ -237,11 +237,12 @@ class ReportController extends Controller
         $totalExpense = (clone $query)->where('type', 'expense')->sum('amount');
         $netTotal = $totalIncome - $totalExpense;
 
-        // Monthly breakdown (portable across MySQL/PostgreSQL).
-        $driver = DB::connection()->getDriverName();
-        $monthExpr = $driver === 'pgsql'
-            ? "to_char(date, 'YYYY-MM')"
-            : "DATE_FORMAT(date, '%Y-%m')";
+        // Monthly breakdown (portable across MySQL/PostgreSQL, and the SQLite the tests run on).
+        $monthExpr = match (DB::connection()->getDriverName()) {
+            'pgsql' => "to_char(date, 'YYYY-MM')",
+            'sqlite' => "strftime('%Y-%m', date)",
+            default => "DATE_FORMAT(date, '%Y-%m')",
+        };
 
         $monthlyBreakdown = (clone $query)
             ->selectRaw("$monthExpr as month, type, SUM(amount) as total")

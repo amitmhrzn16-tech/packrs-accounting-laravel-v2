@@ -109,7 +109,8 @@ Route::middleware('throttle:auth')->group(function () {
 // One JSON-RPC endpoint Claude connects to as a custom connector. Auth is a
 // per-connection token that names a User and a Company; every tool then re-asks
 // the ordinary permission questions about that person, so a connector can never
-// reach past what its owner can open in the app. Read-only — see ToolRegistry.
+// reach past what its owner can open in the app. It reads (ToolRegistry) and,
+// once an admin allows that connector to, adds and approves (WriteTools).
 //
 // Outside Sanctum by necessity: Claude's servers hold no session, and the
 // sanctum group ends in a 2FA check that reads one.
@@ -427,6 +428,12 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 ->withoutMiddleware('role.cap')
                 ->middleware('throttle:api-write');
             Route::post('/mcp-connections/{id}/revoke', [McpConnectionController::class, 'revoke'])
+                ->withoutMiddleware('role.cap')
+                ->middleware('throttle:api-write');
+            // Turning writing on is refused to anybody but an admin in the
+            // controller; turning it off on your own connector is not a write
+            // of the company's data, so the cap is lifted here too.
+            Route::post('/mcp-connections/{id}/writing', [McpConnectionController::class, 'writing'])
                 ->withoutMiddleware('role.cap')
                 ->middleware('throttle:api-write');
 
