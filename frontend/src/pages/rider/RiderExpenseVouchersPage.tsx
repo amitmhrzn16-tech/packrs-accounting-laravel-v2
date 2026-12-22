@@ -3,6 +3,7 @@ import { Plus, ReceiptText, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { aboveUsualText, type UsualCheck } from '@/lib/riderUsual';
 import { useAuth } from '@/contexts/AuthContext';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import {
@@ -22,6 +23,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 
 interface Voucher extends PrintableVoucher {
   id: string;
+  usual_check?: UsualCheck | null;
 }
 
 const today = () => new Date().toISOString().split('T')[0];
@@ -132,7 +134,12 @@ export default function RiderExpenseVouchersPage() {
           toast.error('Submitted, but the receipt failed to upload');
         }
       }
-      toast.success('Voucher sent for approval');
+      const above = aboveUsualText(res.data?.usual_check);
+      if (above) {
+        toast.warning(`Sent. This is above your usual (${above}), so an admin has to approve it.`);
+      } else {
+        toast.success('Voucher sent for approval');
+      }
       setOpen(false);
       setPage(1);
       await load();
@@ -212,6 +219,11 @@ export default function RiderExpenseVouchersPage() {
                             <p className={`mt-1 text-xs ${note.tone}`}>{note.text}</p>
                           ) : null;
                         })()}
+                        {v.status === 'pending' && v.usual_check?.above_usual && (
+                          <p className="mt-1 text-xs text-amber-800">
+                            Above your usual: {aboveUsualText(v.usual_check)}. An admin has to approve it.
+                          </p>
+                        )}
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         <span className="font-semibold tabular-nums">

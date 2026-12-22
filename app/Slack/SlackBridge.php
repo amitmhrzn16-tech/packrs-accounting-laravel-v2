@@ -12,6 +12,7 @@ use App\Models\SlackAction;
 use App\Models\SlackIdentity;
 use App\Models\SlackLinkCode;
 use App\Models\User;
+use App\Services\RiderUsualExpense;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Http;
@@ -448,6 +449,13 @@ class SlackBridge
                 .($v->verifier ? ' (by '.SlackFormatter::escape($v->verifier->name).')' : ''),
         ];
 
+        $aboveUsual = $v->isPending()
+            ? RiderUsualExpense::describe(app(RiderUsualExpense::class)->checkOne($v))
+            : null;
+        if ($aboveUsual) {
+            $lines[] = 'Above usual: '.SlackFormatter::escape($aboveUsual).'. An admin has to approve it.';
+        }
+
         $blocks = [['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => implode("\n", $lines)]]];
 
         if ($note) {
@@ -466,7 +474,8 @@ class SlackBridge
         }
 
         if ($user->hasFeatureAccess($company, 'expense_vouchers', 'approve')) {
-            if ($v->isVerified() && (string) $v->verified_by !== (string) $user->id) {
+            if ($v->isVerified() && (string) $v->verified_by !== (string) $user->id
+                && (! $aboveUsual || $user->administers($company))) {
                 $buttons[] = $this->button('Approve', 'voucher_approve', $v->id, 'primary', [
                     'title' => 'Approve and post?',
                     'text' => "This posts {$amount} as an expense in the books.",

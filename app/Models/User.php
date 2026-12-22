@@ -153,6 +153,12 @@ class User extends Authenticatable
         return $role === 'company_admin';
     }
 
+    /** An admin of this company: the super admin, or its company_admin. */
+    public function administers(string $companyId): bool
+    {
+        return $this->role === 'super_admin' || $this->companyRole($companyId) === 'company_admin';
+    }
+
     public function hasCompanyAccess(string $companyId): bool
     {
         return $this->companyUsers()->where('company_id', $companyId)->exists();
