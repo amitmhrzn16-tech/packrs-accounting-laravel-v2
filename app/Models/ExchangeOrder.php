@@ -34,10 +34,12 @@ class ExchangeOrder extends Model
         'company_id', 'staff_id', 'rider_name', 'code',
         'customer_name', 'customer_phone', 'customer_address', 'vendor_name', 'vendor_id',
         'notes', 'status', 'review_comment', 'verified_by', 'verified_at',
+        'photos_deleted_at',
     ];
 
     protected $casts = [
         'verified_at' => 'datetime',
+        'photos_deleted_at' => 'datetime',
     ];
 
     /**

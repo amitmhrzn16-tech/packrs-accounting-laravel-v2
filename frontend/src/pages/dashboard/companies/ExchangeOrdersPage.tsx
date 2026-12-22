@@ -31,6 +31,8 @@ interface ExchangeOrder {
   status: 'pending' | 'verified' | 'rejected';
   review_comment?: string | null;
   verified_at?: string | null;
+  /** Set when the photo was deleted, 7 days after the entry. */
+  photos_deleted_at?: string | null;
   created_at: string;
   vendor_id?: string | null;
   vendor?: { id: string; name: string; phone?: string | null; contact_person?: string | null } | null;
@@ -350,12 +352,21 @@ export default function ExchangeOrdersPage() {
                     </div>
 
                     <div className="mt-3 border-t pt-2">
-                      {(o.attachments?.length ?? 0) === 0 ? (
+                      {(o.attachments?.length ?? 0) > 0 ? (
+                        <AttachmentsList
+                          entityType="exchange_orders"
+                          entityId={o.id}
+                          emptyText="The photo has been deleted"
+                        />
+                      ) : o.photos_deleted_at ? (
+                        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                          <Paperclip className="h-3 w-3" /> Photo deleted on{' '}
+                          {formatDate(o.photos_deleted_at)}. Photos are kept for 7 days
+                        </p>
+                      ) : (
                         <p className="flex items-center gap-1 text-xs text-amber-600">
                           <Paperclip className="h-3 w-3" /> No photo attached — verify with care
                         </p>
-                      ) : (
-                        <AttachmentsList entityType="exchange_orders" entityId={o.id} />
                       )}
                     </div>
                   </div>

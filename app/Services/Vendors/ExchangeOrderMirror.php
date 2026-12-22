@@ -78,6 +78,9 @@ class ExchangeOrderMirror
                     'status' => $order->status,
                     'review_comment' => $order->review_comment,
                     'verified_at' => $order->verified_at,
+                    // Verified after the photo was cleaned up: the shop is told
+                    // it is gone, rather than that there never was one.
+                    'photos_deleted_at' => $order->photos_deleted_at,
                 ],
             );
 

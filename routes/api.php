@@ -230,7 +230,11 @@ Route::middleware('throttle:api-write')
 // the way it swallows /storage paths.
 Route::middleware('signed')
     ->get('/files/{attachment}', [UploadController::class, 'download'])
-    ->name('attachments.download');
+    ->name('attachments.download')
+    // A page left open can hold a link to a file deleted since, such as an
+    // exchange photo past its seven days.
+    ->missing(fn () => response('This file has been deleted. Refresh the page to see what is still there.', 404)
+        ->header('Content-Type', 'text/plain; charset=utf-8'));
 
 // ===== FINGERPRINT PUNCH COLLECTOR =====
 // The office punch collector, authenticated by its own device token (added in
