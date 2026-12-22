@@ -7,6 +7,7 @@ use App\Models\Attachment;
 use App\Models\Company;
 use App\Models\ExchangeOrder;
 use App\Models\Vendor;
+use App\Services\ExchangeOrders\ExchangePhotoCleanup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -186,6 +187,44 @@ class ExchangeOrderController extends Controller
             'vendors' => $vendors,
             'riders' => $riders,
             'reviewers' => $reviewers,
+        ]);
+    }
+
+    /**
+     * How many photos the seven-day clean-up would delete, for the admin who
+     * decides whether to switch it on. Shown only while it is off.
+     *
+     * The clean-up covers every company, so a super admin is also told how many
+     * photos are elsewhere. A company's own admin sees their own company only.
+     */
+    public function photoCount(Request $request, string $companyId, ExchangePhotoCleanup $cleanup): JsonResponse
+    {
+        Company::findOrFail($companyId);
+
+        $user = $request->user();
+        abort_unless(
+            $user->isSuperAdmin() || $user->companyRole($companyId) === 'company_admin',
+            403, 'Only a company admin can see the photo count.',
+        );
+
+        $count = $cleanup->lastCount();
+        $mine = $count['companies'][$companyId] ?? [];
+        $none = ['entries' => 0, 'photos' => 0, 'bytes' => 0];
+        $photos = (int) collect($mine)->sum('photos');
+
+        return response()->json([
+            'auto_delete' => (bool) config('services.exchange_photos.auto_delete'),
+            'days' => ExchangePhotoCleanup::DAYS,
+            'counted_at' => $count['counted_at'] ?? null,
+            'statuses' => [
+                'verified' => $mine['verified'] ?? $none,
+                'pending' => $mine['pending'] ?? $none,
+                'rejected' => $mine['rejected'] ?? $none,
+            ],
+            'photos' => $photos,
+            'bytes' => (int) collect($mine)->sum('bytes'),
+            'other_companies_photos' => $user->isSuperAdmin() ? ($count['photos'] ?? 0) - $photos : null,
+            'can_delete' => ($count['locked_folders'] ?? []) === [],
         ]);
     }
 

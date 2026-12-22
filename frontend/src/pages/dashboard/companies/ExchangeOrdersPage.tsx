@@ -18,6 +18,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import EntryLogDialog from '@/components/EntryLogDialog';
+import ExchangePhotoCount from '@/components/dashboard/ExchangePhotoCount';
 import ExchangeOrderLog from './ExchangeOrderLog';
 
 interface ExchangeOrder {
@@ -65,7 +66,7 @@ function statusBadge(s: ExchangeOrder['status']) {
  */
 export default function ExchangeOrdersPage() {
   const { companyId } = useParams<{ companyId: string }>();
-  const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
+  const { can, isSuperAdmin, companyRole, loading: featuresLoading } = useCompanyFeatures(companyId);
   const canApprove = can('exchange_orders', 'approve');
 
   const [orders, setOrders] = useState<ExchangeOrder[]>([]);
@@ -187,6 +188,10 @@ export default function ExchangeOrdersPage() {
           Exchanges logged by riders in the field, with the photo they took
         </p>
       </div>
+
+      {companyId && !featuresLoading && (isSuperAdmin || companyRole === 'company_admin') && (
+        <ExchangePhotoCount companyId={companyId} />
+      )}
 
       <Tabs defaultValue="entries" className="space-y-4">
         <TabsList>
