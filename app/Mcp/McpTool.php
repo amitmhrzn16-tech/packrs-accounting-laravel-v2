@@ -3,6 +3,7 @@
 namespace App\Mcp;
 
 use App\Models\User;
+use App\Support\CompanyProfile;
 use Closure;
 
 /**
@@ -42,6 +43,8 @@ class McpTool
         // be taken back. Both go to the client, which asks before a write.
         public readonly bool $writes = false,
         public readonly bool $final = false,
+        // The one kind of company it is for (CompanyProfile), or any.
+        public readonly ?string $onlyFor = null,
     ) {}
 
     /**
@@ -77,6 +80,10 @@ class McpTool
      */
     public function deniedReason(User $user, string $companyId): ?string
     {
+        if ($this->onlyFor !== null && app('currentCompany')->profile !== $this->onlyFor) {
+            return 'this is not a "'.CompanyProfile::LABELS[$this->onlyFor].'" company (Settings, Company Info)';
+        }
+
         if (! ToolRegistry::moduleEnabledForCompany($this->module)) {
             return "the \"{$this->module}\" module is switched off for this company";
         }
