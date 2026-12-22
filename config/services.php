@@ -82,6 +82,13 @@ return [
         'schedule_enabled' => env('DMS_SCHEDULE_ENABLED', true),
     ],
 
+    // Delete exchange order photos 7 days after the entry. Off until the owner
+    // has seen what the first run would remove: a deleted photo cannot be
+    // brought back.
+    'exchange_photos' => [
+        'auto_delete' => env('EXCHANGE_PHOTOS_AUTO_DELETE', false),
+    ],
+
     // Nepal Can Move vendor API. Read-only: the sync pulls orders and COD
     // status, and never writes back to NCM.
     //
