@@ -7,7 +7,11 @@ import {
   checkIn as trackCheckIn,
   checkOut as trackCheckOut,
   fixFailureMessage,
+  nativeTrackingStatus,
+  allowBackgroundLocation,
+  allowUnrestrictedBattery,
   type FixFailure,
+  type NativeTrackingStatus,
 } from '@/lib/riderTracking';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -51,6 +55,22 @@ export default function RiderAttendancePage() {
   const [todayKm, setTodayKm] = useState(0);
   const [today, setToday] = useState<TodayStatus>({});
   const [busy, setBusy] = useState(false);
+  // What the phone allows: null on the web, where tracking stops with the tab.
+  const [phone, setPhone] = useState<NativeTrackingStatus | null>(null);
+
+  async function refreshPhone() {
+    setPhone(await nativeTrackingStatus());
+  }
+
+  useEffect(() => {
+    void refreshPhone();
+    // Coming back from a settings page is when the answer changes.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshPhone();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
 
   async function refreshToday() {
     try {
@@ -87,6 +107,7 @@ export default function RiderAttendancePage() {
       });
       toast.success('Checked in — location tracking started');
       await refreshToday();
+      await refreshPhone();
     } catch (err: any) {
       // When the office geofence turned somebody away for sending no location,
       // the useful half of the message is why their phone gave none. Held on
@@ -131,7 +152,7 @@ export default function RiderAttendancePage() {
       <div>
         <h1 className="text-2xl font-bold">My Attendance</h1>
         <p className="text-sm text-muted-foreground">
-          Check in to start your shift — your route is then tracked until you check out.
+          Your shift starts when you open the app, and your route is shared until you check out.
         </p>
       </div>
 
@@ -188,6 +209,45 @@ export default function RiderAttendancePage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Whether the phone lets sharing carry on with the app closed. */}
+      {phone && today.tracking && (
+        <Card>
+          <CardContent className="p-4 sm:p-6 space-y-3">
+            <p className="font-semibold">
+              {phone.active
+                ? 'Location sharing keeps running when you close the app'
+                : 'Location sharing is off on this phone'}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              You will see a &ldquo;Packrs — location on&rdquo; notification until you check out.
+              {phone.queued > 0 && ` ${phone.queued} position${phone.queued === 1 ? '' : 's'} waiting for signal, sent automatically.`}
+            </p>
+            {(!phone.batteryUnrestricted || !phone.background) && (
+              <div className="flex flex-wrap gap-2">
+                {!phone.batteryUnrestricted && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={async () => setPhone(await allowUnrestrictedBattery())}
+                  >
+                    Stop battery saver closing Packrs
+                  </Button>
+                )}
+                {!phone.background && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={async () => setPhone(await allowBackgroundLocation())}
+                  >
+                    Allow location all the time
+                  </Button>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard

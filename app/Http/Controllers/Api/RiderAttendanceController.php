@@ -366,6 +366,14 @@ class RiderAttendanceController extends Controller
         $now = now();
         $lastRecordedAt = $att->last_location_at;
 
+        // The phone keeps fixes through a dead zone and sends them later, so a
+        // batch can arrive after midnight carrying the previous day's route.
+        // Those belong to that day, not to the one this row is for; and a fix
+        // stamped far in the future is a phone with the wrong clock.
+        $rules = OfficeAttendanceRules::for($staff->company);
+        $day = Carbon::parse($att->date)->toDateString();
+        $latest = $now->copy()->addMinutes(10);
+
         foreach ($points as $p) {
             $lat = (float) $p['lat'];
             $lng = (float) $p['lng'];
@@ -381,6 +389,12 @@ class RiderAttendanceController extends Controller
             }
 
             $recordedAt = ! empty($p['recorded_at']) ? Carbon::parse($p['recorded_at']) : $now;
+            if ($recordedAt->greaterThan($latest)) {
+                $recordedAt = $now;
+            }
+            if ($rules->local($recordedAt)->toDateString() !== $day) {
+                continue;
+            }
 
             $seg = 0.0;
             if ($lastLat !== null && $lastLng !== null) {
