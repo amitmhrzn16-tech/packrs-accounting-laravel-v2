@@ -3,8 +3,9 @@ name: Android app (signed)
 # Builds the Packrs Accounting Android app signed with the same key as the app
 # already on phones, so it installs over it and everyone stays signed in.
 #
-# Run it by hand: Actions > "Android app (signed)" > Run workflow. The APK is
-# kept as a download on the run for 14 days. Nothing here publishes it to
+# It runs on every push to the android-signed-build branch (and by hand from
+# the Actions tab once this file is on main). The APK is kept as a download on
+# the run for 14 days. Nothing here publishes it to
 # riders; that stays a separate step.
 #
 # The key comes from repository secrets, added once by the owner:
@@ -17,6 +18,8 @@ name: Android app (signed)
 # other key will not install over it.
 
 on:
+  push:
+    branches: [ "android-signed-build" ]
   workflow_dispatch:
 
 permissions:
