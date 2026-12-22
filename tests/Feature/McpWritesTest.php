@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Http\Controllers\Api\ExpenseVoucherController;
 use App\Mcp\ToolRegistry;
 use App\Mcp\WriteTools;
 use App\Models\AdvancePayment;
@@ -24,11 +23,10 @@ use App\Models\Staff;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
+use App\Support\ExpenseVoucherNumber;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -381,25 +379,33 @@ class McpWritesTest extends TestCase
         $this->assertSame(0, Transaction::count());
     }
 
-    /** The rule itself is the voucher route's; this is being told of it first. */
-    public function test_an_approver_is_told_when_a_claim_is_above_usual(): void
+    /**
+     * The app's rule for a claim above the rider's usual, held through here:
+     * an approver who is not an admin is refused, whatever they say, and an
+     * admin is told before approving rather than after.
+     */
+    public function test_a_claim_above_the_riders_usual_needs_an_admin_who_was_told(): void
     {
-        $this->app->bind(ExpenseVoucherController::class, fn () => new class extends ExpenseVoucherController
-        {
-            public function show(Request $request, string $companyId, string $id): JsonResponse
-            {
-                return response()->json(['usual_check' => ['above_usual' => true, 'lines' => [
-                    ['label' => 'Petrol', 'day_total' => 350, 'usual' => 200, 'above' => true],
-                ]]]);
-            }
-        });
+        foreach (range(1, 6) as $day) {
+            $past = ExpenseVoucher::create([
+                'company_id' => $this->company->id, 'staff_id' => $this->ram->id, 'date' => "2026-12-0{$day}",
+                'particulars' => [['label' => 'Petrol', 'amount' => 200]], 'amount' => 200, 'status' => 'approved',
+            ]);
+            ExpenseVoucherNumber::assign($past);
+        }
+        $manager = $this->person('Manager');
+        $this->join($manager, 'hr_manager', ['view', 'approve']);
 
         $no = $this->raised();
         $this->does('check_expense_voucher', ['voucher_no' => $no, 'amount' => 350, 'result' => 'verified'], $this->verifier);
         $approve = ['voucher_no' => $no, 'amount' => 350, 'decision' => 'approve'];
 
+        $this->refused('decide_expense_voucher', $approve + ['above_usual' => true], 'an admin has to approve', $manager);
         $this->refused('decide_expense_voucher', $approve, 'Petrol Rs 350.00 against the usual Rs 200.00');
+        $this->assertSame(0, Transaction::count());
+
         $this->does('decide_expense_voucher', $approve + ['above_usual' => true]);
+        $this->assertSame(1, Transaction::count());
     }
 
     // ── No way round the voucher ────────────────────────────────────────────

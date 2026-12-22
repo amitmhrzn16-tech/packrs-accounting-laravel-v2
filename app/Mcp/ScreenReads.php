@@ -206,6 +206,8 @@ final class ScreenReads
                     '/reports/cod-reconciliation', self::DATES, paged: false),
                 new ScreenView('delivery_profitability', 'delivery income against delivery costs over time.',
                     '/reports/delivery-profitability', self::DATES + ['period' => 'period'], ['from', 'to'], paged: false),
+                new ScreenView('rider_usual_expenses', 'what each rider usually claims a day, by kind of expense, and how often they went above it. The last 90 days unless from and to are given.',
+                    '/expense-vouchers/rider-usual', ['from' => 'from_date', 'to' => 'to_date'], paged: false),
                 new ScreenView('vehicle_costs', 'what each vehicle has cost.', '/reports/vehicle-costs', self::DATES, paged: false),
             ]);
     }

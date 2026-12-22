@@ -144,7 +144,7 @@ one for each part of the business, with a `view` to choose the list:
 | `people_and_pay` | attendance, leave, corrections, punches, riders out, performance, salaries, letters, complaints |
 | `dms_and_ncm` | parcels, DMS vendors, rider COD check, sync history, NCM orders and transfers, exchange orders, vendor shops, integrations |
 | `ledger_books` | accounts, journal, one account's ledger, fiscal years, sales and purchase books |
-| `management_reports` | dashboard, income and expense, COD reconciliation, delivery profitability, vehicle costs |
+| `management_reports` | dashboard, income and expense, COD reconciliation, delivery profitability, vehicle costs, riders' usual expenses |
 | `billing_stock_assets` | customers, invoices, bills, payments, ageing, items, stock, assets |
 | `records_and_history` | categories, a voucher's history, audit log, deleted entries |
 
