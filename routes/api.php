@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BiometricCollectorController;
 use App\Http\Controllers\Api\BiometricController;
 use App\Http\Controllers\Api\BankAccountController;
+use App\Http\Controllers\Api\BankMatchController;
 use App\Http\Controllers\Api\BankReconciliationController;
 use App\Http\Controllers\Api\BillController;
 use App\Http\Controllers\Api\CashReconciliationController;
@@ -755,6 +756,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/bank-accounts', [BankAccountController::class, 'index'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-accounts/{id}', [BankAccountController::class, 'show'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-reconciliation', [BankReconciliationController::class, 'index'])->middleware('feature:bank_recon,view');
+                    Route::get('/bank-reconciliation/review', [BankMatchController::class, 'review'])->middleware('feature:bank_recon,view');
                     Route::get('/cod-cashouts', [CodCashoutController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/cod-flow', [CodCashoutController::class, 'flow'])->middleware('feature:cod_cashout,view');
                     // Who is due to be paid on a given day — weekly vendor
@@ -773,6 +775,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::put('/bank-accounts/{id}', [BankAccountController::class, 'update'])->middleware('feature:bank_recon,edit');
                     Route::delete('/bank-accounts/{id}', [BankAccountController::class, 'destroy'])->middleware('feature:bank_recon,delete');
                     Route::post('/bank-reconciliation/import', [BankReconciliationController::class, 'import'])->middleware('feature:bank_recon,add');
+                    Route::post('/bank-reconciliation/confirm', [BankMatchController::class, 'confirm'])->middleware('feature:bank_recon,edit');
+                    Route::delete('/bank-reconciliation/confirmed/{matchId}', [BankMatchController::class, 'undo'])->middleware('feature:bank_recon,edit');
                     Route::post('/bank-reconciliation/{id}/convert', [BankReconciliationController::class, 'convert'])->middleware('feature:bank_recon,edit');
                     Route::post('/bank-reconciliation/remove-duplicates', [BankReconciliationController::class, 'removeDuplicates'])->middleware('feature:bank_recon,delete');
                     Route::post('/cod-cashouts', [CodCashoutController::class, 'store'])->middleware('feature:cod_cashout,add');

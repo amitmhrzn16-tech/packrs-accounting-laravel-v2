@@ -17,6 +17,7 @@ import api, { fetchAllPages } from '@/lib/api';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
+import BankSuggestedMatches from './BankSuggestedMatches';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -54,6 +55,7 @@ interface BankTransaction {
   credit: number;
   balance: number;
   is_matched: boolean;
+  bank_match?: { id: string; label: string; note?: string | null } | null;
 }
 
 interface Category {
@@ -124,6 +126,7 @@ export default function BankReconciliationPage() {
   const canConvert = can('bank_recon', 'edit');
   const canDelete = can('bank_recon', 'delete');
   const [dedupRunning, setDedupRunning] = useState(false);
+  const [tab, setTab] = useState('import');
 
   useEffect(() => {
     if (featuresLoading) return;
@@ -188,7 +191,7 @@ export default function BankReconciliationPage() {
 
   async function handleUpload() {
     if (!file) {
-      toast.error('Please choose a CSV or Excel file');
+      toast.error('Please choose a PDF, Excel or CSV file');
       return;
     }
     if (!uploadAccountId) {
@@ -206,9 +209,10 @@ export default function BankReconciliationPage() {
         { headers: { 'Content-Type': 'multipart/form-data' } }
       );
       const count = res.data?.transaction_count ?? 0;
-      toast.success(`Imported ${count} transactions`);
+      const already = res.data?.already_there ?? 0;
+      toast.success(`Imported ${count} transactions${already ? `, ${already} were already here` : ''}`);
       setFile(null);
-      setUploadAccountId('');
+      setTab('suggested');
       setPage(1);
       await loadTransactions();
     } catch (err: any) {
@@ -342,6 +346,18 @@ export default function BankReconciliationPage() {
     }
   }
 
+  async function handleUndo(row: BankTransaction) {
+    if (!row.bank_match) return;
+    if (!window.confirm(`Take back the match with "${row.bank_match.label}"? The entry itself is not changed.`)) return;
+    try {
+      await api.delete(`/companies/${companyId}/bank-reconciliation/confirmed/${row.bank_match.id}`);
+      toast.success('Match taken back');
+      await loadTransactions();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not take the match back');
+    }
+  }
+
   const filteredCategories = useMemo(
     () => categories.filter((c) => c.type === convertForm.type),
     [categories, convertForm.type],
@@ -372,9 +388,10 @@ export default function BankReconciliationPage() {
         <StatCard title="Unmatched" value={String(unmatched)} icon={<CircleDashed className="h-4 w-4 text-orange-500" />} />
       </div>
 
-      <Tabs defaultValue="import">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="import">Import Statement</TabsTrigger>
+          <TabsTrigger value="suggested">Suggested Matches</TabsTrigger>
           <TabsTrigger value="reconciliation">Reconciliation</TabsTrigger>
         </TabsList>
 
@@ -398,7 +415,7 @@ export default function BankReconciliationPage() {
                 <FileUp className="h-10 w-10 text-muted-foreground mb-3" />
                 <p className="text-sm font-medium">Drop your file here or click to browse</p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Supported formats: .xlsx, .xls, .csv, .pdf
+                  CorporatePay statement as PDF, or any bank statement as Excel or CSV. Lines already here are skipped.
                 </p>
                 <Input
                   type="file"
@@ -462,6 +479,10 @@ export default function BankReconciliationPage() {
               </div>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="suggested">
+          <BankSuggestedMatches companyId={companyId} accounts={accounts} preferred={uploadAccountId} canEdit={canConvert} onChanged={loadTransactions} />
         </TabsContent>
 
         <TabsContent value="reconciliation">
@@ -608,7 +629,16 @@ export default function BankReconciliationPage() {
                           </td>
                           <td className="py-3 px-3 text-right">
                             {t.is_matched ? (
-                              <span className="text-xs text-muted-foreground">—</span>
+                              t.bank_match ? (
+                                <div className="flex items-center justify-end gap-2">
+                                  <span className="text-xs text-muted-foreground" title={t.bank_match.note ?? undefined}>{t.bank_match.label}</span>
+                                  {canConvert && (
+                                    <Button type="button" size="sm" variant="ghost" className="h-8 px-2" onClick={() => handleUndo(t)}>Undo</Button>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">—</span>
+                              )
                             ) : (
                               <div className="flex justify-end gap-2">
                                 <Button
@@ -681,6 +711,14 @@ export default function BankReconciliationPage() {
                           )}
                         </span>
                       </div>
+                      {t.bank_match && (
+                        <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
+                          <span className="min-w-0 break-words">{t.bank_match.label}</span>
+                          {canConvert && (
+                            <Button type="button" size="sm" variant="ghost" className="h-8 px-2" onClick={() => handleUndo(t)}>Undo</Button>
+                          )}
+                        </div>
+                      )}
                       {!t.is_matched && (
                         <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
                           <Button
