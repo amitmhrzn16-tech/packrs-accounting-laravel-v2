@@ -25,7 +25,9 @@ use App\Services\Dms\DmsClient;
 use App\Services\Dms\DmsPackageRecord;
 use App\Services\Dms\DmsRiderAssignmentClient;
 use App\Services\Dms\DmsRiderAssignmentSyncService;
+use App\Services\Dms\DmsRiderOpenParcelsClient;
 use App\Services\Dms\DmsVendorClient;
+use App\Services\Dms\RiderCodGroup;
 use App\Services\Dms\RiderSettlementService;
 use Carbon\CarbonImmutable;
 use Database\Seeders\CurrencySeeder;
@@ -55,6 +57,9 @@ class DmsRiderAssignmentSyncTest extends TestCase
 
     /** What the fake DMS returns, changed between runs by a test. */
     private array $rows = [];
+
+    /** The parcels the fake DMS shows riders holding now, as Postponed and the like. */
+    private array $openRows = [];
 
     protected function setUp(): void
     {
@@ -92,13 +97,18 @@ class DmsRiderAssignmentSyncTest extends TestCase
         ]);
 
         $test = $this;
-        $this->app->instance(DmsClient::class, new class($test) implements DmsRiderAssignmentClient, DmsVendorClient
+        $this->app->instance(DmsClient::class, new class($test) implements DmsRiderAssignmentClient, DmsRiderOpenParcelsClient, DmsVendorClient
         {
             public function __construct(private DmsRiderAssignmentSyncTest $test) {}
 
             public function fetchRiderAssignments(DmsSyncConfig $config, string $from, string $to): array
             {
                 return $this->test->dmsRows();
+            }
+
+            public function fetchRiderOpenParcels(DmsSyncConfig $config): array
+            {
+                return $this->test->openDmsRows();
             }
 
             public function fetchDeliveries(DmsSyncConfig $config, string $date): array
@@ -122,6 +132,20 @@ class DmsRiderAssignmentSyncTest extends TestCase
     public function dmsRows(): array
     {
         return $this->rows;
+    }
+
+    /** @return DmsPackageRecord[] */
+    public function openDmsRows(): array
+    {
+        return $this->openRows;
+    }
+
+    private function withStatus(string $number, string $rider, float $cod, string $status, bool $onTheDay = true): DmsPackageRecord
+    {
+        return new DmsPackageRecord(
+            packageNumber: $number, vendorName: 'Girliyapa', status: $status, codAmount: $cod,
+            riderName: $rider, createdDate: '2026-12-10', deliveryDate: $onTheDay ? $this->date : null,
+        );
     }
 
     private function parcel(string $number, string $rider, float $cod, bool $delivered = true, string $vendor = 'Girliyapa'): DmsPackageRecord
@@ -342,6 +366,159 @@ class DmsRiderAssignmentSyncTest extends TestCase
         $this->assertSame(1, DmsRiderSettlement::where('company_id', $this->company->id)->count(),
             'The cash-only row under the staff name is gone once the parcels are theirs');
         $this->assertSame($roshan->id, DmsRiderAssignment::where('package_number', 'P-1')->value('staff_id'));
+    }
+
+    public function test_the_customer_and_package_details_are_kept_for_the_drop_down(): void
+    {
+        $this->rider('Ravi');
+        $this->rows = [new DmsPackageRecord(
+            packageNumber: 'P-1', vendorName: 'Girliyapa', status: 'Invoiced # 27596', codAmount: 6850,
+            riderName: 'Ravi', customerName: 'Sita Rai', customerPhone: '9800000000',
+            customerAddress: 'Chabahil, Kathmandu', packageType: 'Inside Valley',
+            createdDate: '2026-12-14', deliveryDate: $this->date,
+        )];
+        $this->sync();
+
+        $p = DmsRiderAssignment::where('package_number', 'P-1')->first();
+        $this->assertSame('Sita Rai', $p->customer_name);
+        $this->assertSame('9800000000', $p->customer_phone);
+        $this->assertSame('Chabahil, Kathmandu', $p->customer_address);
+        $this->assertSame('Inside Valley', $p->package_type);
+
+        // A later read with blank cells keeps what was read before.
+        $this->rows = [$this->parcel('P-1', 'Ravi', 6850)];
+        $this->sync();
+        $this->assertSame('Sita Rai', $p->fresh()->customer_name);
+    }
+
+    /**
+     * 20 Dec 2026, rider Dil diyali, from the live panel: six parcels still
+     * Delivered (Rs 14,750), two Verified and six Invoiced. All fourteen are
+     * the rider's delivered COD for the day, Rs 28,526.
+     */
+    public function test_verified_and_invoiced_parcels_count_toward_the_riders_day(): void
+    {
+        $dil = $this->rider('Dil bahadur dyali');
+        $this->rows = [
+            $this->parcel('D-1', 'Dil diyali', 14750),
+            new DmsPackageRecord(packageNumber: 'V-1', vendorName: 'X', status: 'Verified', codAmount: 3726,
+                riderName: 'Dil diyali', deliveryDate: $this->date),
+            new DmsPackageRecord(packageNumber: 'I-1', vendorName: 'X', status: 'Invoiced # 27610', codAmount: 10050,
+                riderName: 'Dil diyali', deliveryDate: $this->date),
+        ];
+        $this->sync();
+
+        $s = $this->settlement('Dil diyali');
+        $this->assertSame($dil->id, $s->staff_id);
+        $this->assertSame(3, $s->delivered_count);
+        $this->assertEquals(28526, (float) $s->delivered_cod);
+    }
+
+    public function test_cancelled_and_online_pay_are_kept_apart_and_not_counted_as_cash(): void
+    {
+        $this->rider('Ravi');
+        $this->rows = [
+            $this->parcel('D-1', 'Ravi', 1000),
+            $this->withStatus('C-1', 'Ravi', 700, 'Cancelled'),
+            $this->withStatus('O-1', 'Ravi', 500, 'Online Pay'),
+            $this->withStatus('V-1', 'Ravi', 300, 'Online Pay (Vendor)'),
+        ];
+        $this->sync();
+
+        $s = $this->settlement('Ravi');
+        $this->assertSame(1, $s->delivered_count);
+        $this->assertSame(1, $s->assigned_count, 'Only the cash parcels are on the rider\'s day');
+        $this->assertEquals(1000, (float) $s->delivered_cod);
+
+        $groups = DmsRiderAssignment::pluck('cod_group', 'package_number');
+        $this->assertSame(RiderCodGroup::CASH, $groups['D-1']);
+        $this->assertSame(RiderCodGroup::CANCELLED, $groups['C-1']);
+        $this->assertSame(RiderCodGroup::ONLINE_PAY, $groups['O-1']);
+        $this->assertSame(RiderCodGroup::ONLINE_PAY_VENDOR, $groups['V-1']);
+        $this->assertFalse(DmsRiderAssignment::where('package_number', 'C-1')->value('is_delivered'));
+    }
+
+    public function test_an_open_parcel_shows_until_its_status_changes(): void
+    {
+        $this->rider('Ravi');
+        $this->openRows = [
+            $this->withStatus('P-1', 'Ravi', 1500, 'Postponed', false),
+            $this->withStatus('L-1', 'Ravi', 800, 'Location Change', false),
+        ];
+        $result = $this->sync();
+
+        $this->assertSame(2, $result['open_parcels']);
+        $this->assertNull($result['open_error']);
+        $this->assertSame(RiderCodGroup::POSTPONED, DmsRiderAssignment::where('package_number', 'P-1')->value('cod_group'));
+        $this->assertSame(0, DmsRiderSettlement::count(), 'A parcel still out is not money the rider owes');
+
+        // Somebody changed L-1's status in the DMS: it is no longer open.
+        $this->openRows = [$this->withStatus('P-1', 'Ravi', 1500, 'Postponed', false)];
+        $this->sync();
+
+        $this->assertSame(RiderCodGroup::POSTPONED, DmsRiderAssignment::where('package_number', 'P-1')->value('cod_group'));
+        $this->assertSame(RiderCodGroup::MOVED_ON, DmsRiderAssignment::where('package_number', 'L-1')->value('cod_group'));
+    }
+
+    public function test_a_parcel_delivered_then_moved_back_is_taken_off_the_day_and_listed(): void
+    {
+        $this->rider('Ravi');
+        $this->rows = [$this->parcel('D-1', 'Ravi', 1000), $this->parcel('D-2', 'Ravi', 400)];
+        $this->sync();
+        $this->assertEquals(1400, (float) $this->settlement('Ravi')->delivered_cod);
+
+        // Later somebody put D-2 back to Postponed. A day fetch for another
+        // day does not see it; the open list does.
+        $this->rows = [];
+        $this->openRows = [$this->withStatus('D-2', 'Ravi', 400, 'Postponed', false)];
+        app(DmsRiderAssignmentSyncService::class)->sync($this->config->fresh(), '2026-12-16', '2026-12-16');
+
+        $d2 = DmsRiderAssignment::where('package_number', 'D-2')->first();
+        $this->assertFalse($d2->is_delivered);
+        $this->assertSame(RiderCodGroup::POSTPONED, $d2->cod_group);
+        $this->assertSame($this->date, $d2->taken_back_on->toDateString());
+
+        $s = $this->settlement('Ravi');
+        $this->assertSame(1, $s->delivered_count, 'The day it was counted on is rebuilt without it');
+        $this->assertEquals(1000, (float) $s->delivered_cod);
+    }
+
+    public function test_a_failed_open_read_leaves_the_days_cash_in_place(): void
+    {
+        $this->rider('Ravi');
+        $this->app->instance(DmsClient::class, new class implements DmsRiderAssignmentClient, DmsRiderOpenParcelsClient, DmsVendorClient
+        {
+            public function fetchRiderAssignments(DmsSyncConfig $config, string $from, string $to): array
+            {
+                return [new DmsPackageRecord(packageNumber: 'D-1', vendorName: 'X', status: 'Delivered',
+                    codAmount: 1000, riderName: 'Ravi', deliveryDate: '2026-12-15')];
+            }
+
+            public function fetchRiderOpenParcels(DmsSyncConfig $config): array
+            {
+                throw new \RuntimeException('The panel did not answer');
+            }
+
+            public function fetchDeliveries(DmsSyncConfig $config, string $date): array
+            {
+                return [];
+            }
+
+            public function fetchPackages(DmsSyncConfig $config, string $from, string $to, ?DmsVendorAccount $vendor = null): array
+            {
+                return [];
+            }
+
+            public function fetchVendors(DmsSyncConfig $config): array
+            {
+                return [];
+            }
+        });
+
+        $result = $this->sync();
+
+        $this->assertSame('The panel did not answer', $result['open_error']);
+        $this->assertEquals(1000, (float) $this->settlement('Ravi')->delivered_cod);
     }
 
     // ── The ledger ──────────────────────────────────────────────────────────

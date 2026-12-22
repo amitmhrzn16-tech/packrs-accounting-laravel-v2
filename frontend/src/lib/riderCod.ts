@@ -29,6 +29,41 @@ export interface RiderSettlement {
   match_how?: string | null;
   /** For a name nobody fits: the staff who might be meant. */
   candidates?: Array<{ id: string; name: string }>;
+  /**
+   * Parcels shown apart from the cash: the day's Cancelled, Online Pay and
+   * Online Pay (Vendor), and the Ready to Deliver, Postponed, Call Not
+   * Received and Location Change parcels the rider holds now.
+   */
+  groups?: Record<string, GroupSum>;
+  /** Counted as delivered on the day, then moved back by somebody. */
+  taken_back?: TakenBack[];
+}
+
+export interface GroupSum {
+  count: number;
+  amount: number;
+}
+
+export interface TakenBack {
+  package_number: string;
+  status: string | null;
+  cod_amount: number;
+  delivered_on: string;
+}
+
+/** A rider with parcels in a group and no cash for the day. */
+export interface OtherRider {
+  rider_name: string;
+  rider_key: string;
+  staff_id: string | null;
+  staff_name: string | null;
+  groups: Record<string, GroupSum>;
+  taken_back: TakenBack[];
+}
+
+/** The groups with a parcel in them, in the order given. */
+export function groupsWithParcels(groups: Record<string, GroupSum> | undefined, order: string[]): string[] {
+  return order.filter((g) => (groups?.[g]?.count ?? 0) > 0);
 }
 
 const LABELS: Record<string, string> = {

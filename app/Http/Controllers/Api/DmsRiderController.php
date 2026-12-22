@@ -10,6 +10,7 @@ use App\Models\DmsRiderSettlement;
 use App\Models\DmsSyncConfig;
 use App\Models\Staff;
 use App\Services\Dms\DmsRiderAssignmentSyncService;
+use App\Services\Dms\RiderCodGroup;
 use App\Services\Dms\RiderSettlementService;
 use App\Services\Dms\RiderStaffMatcher;
 use Carbon\CarbonImmutable;
@@ -89,9 +90,18 @@ class DmsRiderController extends Controller
                 ->values()
             : collect();
 
+        [$groupsByPerson, $others, $groupTotals] = $this->groups((string) $companyId, $from, $to, $rows, $matcher, $staffNames);
+
         return response()->json([
             'from' => $from,
             'to' => $to,
+            'group_labels' => RiderCodGroup::LABELS,
+            'day_groups' => RiderCodGroup::DAY_GROUPS,
+            'open_groups' => RiderCodGroup::OPEN_GROUPS,
+            // Riders with no cash for the day but parcels in one of the
+            // groups below: Cancelled or Online Pay only, or still holding
+            // Postponed parcels and the like.
+            'others' => $others,
             'riders_without_row' => $ridersWithoutRow,
             'staff_choices' => $activeStaff
                 ->sortBy(fn ($s) => ($isRider($s) ? '0' : '1').mb_strtolower($s->name))
@@ -109,9 +119,123 @@ class DmsRiderController extends Controller
                 'riders_without_row' => $ridersWithoutRow->count(),
                 'drafts_waiting' => $rows->where('posting_status', DmsRiderSettlement::POSTING_DRAFT)->count(),
                 'needs_review' => $rows->where('posting_status', DmsRiderSettlement::POSTING_NEEDS_REVIEW)->count(),
+                'groups' => $groupTotals,
             ],
             'data' => $rows,
         ]);
+    }
+
+    /**
+     * The parcels shown apart from the rider's cash, per person.
+     *
+     * Cancelled, Online Pay and Online Pay (Vendor) for the days asked, by
+     * delivery day. Ready to Deliver, Postponed, Call Not Received and
+     * Location Change as they stand now, whatever the days: they stay with
+     * the rider until somebody changes the status. Parcels counted as
+     * delivered on one of the days and since moved back are listed too.
+     * Each settlement row gets its person's groups; anyone with groups and
+     * no settlement row comes back in $others.
+     *
+     * @return array{0: array<string, mixed>, 1: array<int, array<string, mixed>>, 2: array<string, array{count: int, amount: float}>}
+     */
+    private function groups(string $companyId, string $from, string $to, $rows, RiderStaffMatcher $matcher, $staffNames): array
+    {
+        $parcels = DmsRiderAssignment::where('company_id', $companyId)
+            ->where(fn ($q) => $q
+                ->where(fn ($q) => $q->whereIn('cod_group', RiderCodGroup::DAY_GROUPS)
+                    ->whereDateFrom('assigned_date', $from)
+                    ->whereDateUpTo('assigned_date', $to))
+                ->orWhereIn('cod_group', RiderCodGroup::OPEN_GROUPS)
+                ->orWhere(fn ($q) => $q->whereNotNull('taken_back_on')
+                    ->whereDateFrom('taken_back_on', $from)
+                    ->whereDateUpTo('taken_back_on', $to)))
+            ->get(['package_number', 'rider_name', 'rider_key', 'status', 'cod_group', 'cod_amount', 'assigned_date', 'taken_back_on']);
+
+        // The person each DMS name is now, the same way the settlements are
+        // built, so a link set since applies here too.
+        $staffFor = [];
+        foreach ($parcels->unique('rider_key') as $p) {
+            $staffFor[$p->rider_key] = $matcher->staffIdFor($p->rider_name);
+        }
+        $person = fn ($key, $staffId) => $staffId ? 'staff:'.$staffId : 'name:'.$key;
+
+        $empty = fn () => array_fill_keys(
+            array_merge(RiderCodGroup::DAY_GROUPS, RiderCodGroup::OPEN_GROUPS),
+            ['count' => 0, 'amount' => 0.0],
+        );
+        $totals = $empty();
+        $byPerson = [];
+
+        foreach ($parcels as $p) {
+            $k = $person($p->rider_key, $staffFor[$p->rider_key]);
+            $byPerson[$k] ??= [
+                'rider_name' => $p->rider_name,
+                'rider_key' => $p->rider_key,
+                'staff_id' => $staffFor[$p->rider_key],
+                'groups' => $empty(),
+                'taken_back' => [],
+            ];
+
+            $inRange = $p->taken_back_on
+                && $p->taken_back_on->toDateString() >= $from
+                && $p->taken_back_on->toDateString() <= $to;
+            if ($inRange) {
+                $byPerson[$k]['taken_back'][] = [
+                    'package_number' => $p->package_number,
+                    'status' => $p->status,
+                    'cod_amount' => round((float) $p->cod_amount, 2),
+                    'delivered_on' => $p->taken_back_on->toDateString(),
+                ];
+            }
+
+            $isDay = in_array($p->cod_group, RiderCodGroup::DAY_GROUPS, true)
+                && $p->assigned_date
+                && $p->assigned_date->toDateString() >= $from
+                && $p->assigned_date->toDateString() <= $to;
+            if ($isDay || in_array($p->cod_group, RiderCodGroup::OPEN_GROUPS, true)) {
+                $amount = (float) $p->cod_amount;
+                $byPerson[$k]['groups'][$p->cod_group]['count']++;
+                $byPerson[$k]['groups'][$p->cod_group]['amount'] += $amount;
+                $totals[$p->cod_group]['count']++;
+                $totals[$p->cod_group]['amount'] += $amount;
+            }
+        }
+
+        $round = fn (array $groups) => array_map(
+            fn ($g) => ['count' => $g['count'], 'amount' => round($g['amount'], 2)],
+            $groups,
+        );
+
+        $claimed = [];
+        foreach ($rows as $row) {
+            $k = $person($row->rider_key, $row->staff_id);
+            $mine = $byPerson[$k] ?? null;
+            // A settlement keyed one way can still be the person another DMS
+            // spelling's parcels belong to.
+            if (! $mine && ! $row->staff_id) {
+                $mine = $byPerson['name:'.$row->rider_key] ?? null;
+                $k = 'name:'.$row->rider_key;
+            }
+            $row->setAttribute('groups', $round($mine['groups'] ?? $empty()));
+            $row->setAttribute('taken_back', $mine['taken_back'] ?? []);
+            if ($mine) {
+                $claimed[$k] = true;
+            }
+        }
+
+        $extraNames = Staff::where('company_id', $companyId)
+            ->whereIn('id', collect($byPerson)->pluck('staff_id')->filter()->unique()->values())
+            ->pluck('name', 'id');
+
+        $others = collect($byPerson)
+            ->reject(fn ($v, $k) => isset($claimed[$k]))
+            ->map(fn ($v) => $v + ['staff_name' => $v['staff_id'] ? ($staffNames[$v['staff_id']] ?? $extraNames[$v['staff_id']] ?? null) : null])
+            ->map(fn ($v) => array_merge($v, ['groups' => $round($v['groups'])]))
+            ->sortBy(fn ($v) => mb_strtolower($v['staff_name'] ?? $v['rider_name']))
+            ->values()
+            ->all();
+
+        return [$byPerson, $others, $round($totals)];
     }
 
     /** The parcels behind a rider's day, or every assignment for a day. */
@@ -130,8 +254,15 @@ class DmsRiderController extends Controller
             'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
         ]);
 
+        // A day's list is the parcels put against it, and the parcels the
+        // rider still holds as Postponed and the like, whatever their day.
+        // A parcel whose open status somebody has since changed is not shown.
         $query = DmsRiderAssignment::where('company_id', $companyId)
-            ->when($filters['date'] ?? null, fn ($q, $d) => $q->whereDateOn('assigned_date', $d))
+            ->where(fn ($q) => $q->whereNull('cod_group')->orWhere('cod_group', '!=', RiderCodGroup::MOVED_ON))
+            ->when($filters['date'] ?? null, fn ($q, $d) => $q->where(fn ($q) => $q
+                ->whereDateOn('assigned_date', $d)
+                ->when($filters['staff_id'] ?? $filters['rider_key'] ?? $filters['rider'] ?? null,
+                    fn ($q) => $q->orWhereIn('cod_group', RiderCodGroup::OPEN_GROUPS))))
             ->when($filters['rider'] ?? null, fn ($q, $r) => $q->where('rider_name', $r))
             ->when(
                 $filters['staff_id'] ?? null,
@@ -142,7 +273,13 @@ class DmsRiderController extends Controller
             ->orderBy('rider_name')
             ->orderBy('package_number');
 
-        return response()->json($query->paginate($filters['per_page'] ?? 50));
+        $page = $query->paginate($filters['per_page'] ?? 50);
+        $page->getCollection()->each(fn (DmsRiderAssignment $a) => $a->setAttribute(
+            'group_label',
+            RiderCodGroup::LABELS[$a->cod_group ?? RiderCodGroup::CASH] ?? $a->status,
+        ));
+
+        return response()->json($page);
     }
 
     /**

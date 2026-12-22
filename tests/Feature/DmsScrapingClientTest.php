@@ -292,7 +292,14 @@ class DmsScrapingClientTest extends TestCase
     public function test_rider_assignments_come_from_a_search_per_rider(): void
     {
         $byRider = [
-            '700' => [['ZVE2XNPU', 'Naari Nepal', '2,200', 'Delivered'], ['STRAY001', 'Beta Store', '900', 'In Transit']],
+            '700' => [
+                ['ZVE2XNPU', 'Naari Nepal', '2,200', 'Delivered'],
+                ['STRAY001', 'Beta Store', '900', 'In Transit'],
+                ['VERIFIED', 'Beta Store', '300', 'Verified'],
+                ['INVOICED', 'Beta Store', '400', 'Invoiced # 27596'],
+                ['CANCELED', 'Beta Store', '500', 'Cancelled'],
+                ['ONLINEPA', 'Beta Store', '600', 'Online Pay'],
+            ],
             '701' => [['9LRPHNOF', 'Beta Store', '1700', 'Delivered']],
         ];
 
@@ -310,21 +317,78 @@ class DmsScrapingClientTest extends TestCase
 
         $records = app(ScrapingDmsClient::class)->fetchRiderAssignments($this->config, $this->date, $this->date);
 
-        $this->assertCount(2, $records, 'Only delivered parcels count, the stray in-transit row does not');
+        $this->assertEqualsCanonicalizing(
+            ['ZVE2XNPU', 'VERIFIED', 'INVOICED', 'CANCELED', 'ONLINEPA', '9LRPHNOF'],
+            array_map(fn ($r) => $r->packageNumber, $records),
+            'Delivered (also verified or invoiced), and the day\'s cancelled and online pay to show apart; not in transit',
+        );
         $byPackage = collect($records)->keyBy('packageNumber');
         $this->assertSame('aashish magar', $byPackage['ZVE2XNPU']->riderName, 'The branch after the name is dropped');
         $this->assertSame('2026-07-27', $byPackage['ZVE2XNPU']->deliveryDate);
         $this->assertTrue($byPackage['ZVE2XNPU']->isDelivered());
+        $this->assertTrue($byPackage['INVOICED']->isDelivered(), 'An invoiced parcel is stamped delivered on the day');
+        $this->assertSame('2026-07-27', $byPackage['VERIFIED']->deliveryDate);
         $this->assertSame('Bikash Tamang', $byPackage['9LRPHNOF']->riderName);
 
         Http::assertSent(fn ($r) => (string) ($r->data()['pickup_rider_id'] ?? '') === '700'
             && ($r->data()['match_with'] ?? null) === 'delivery_date_time'
             && ($r->data()['from_date'] ?? null) === '2026-07-27'
-            && in_array('101', array_map('strval', (array) ($r->data()['package_status'] ?? [])), true)
+            && ! array_key_exists('package_status', $r->data())
             && (string) ($r->data()['payment_status'] ?? '') === '2');
         Http::assertSent(fn ($r) => (string) ($r->data()['pickup_rider_id'] ?? '') === '701'
             && ($r->data()['match_with'] ?? null) === 'delivery_date_time');
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/package/deliveries'));
+    }
+
+    public function test_open_parcels_are_read_per_rider_as_they_stand_now(): void
+    {
+        $byRider = [
+            '700' => [
+                ['POSTPONE', 'Naari Nepal', '1,500', 'Postponed'],
+                ['CALLNOTR', 'Beta Store', '800', 'Call Not Received'],
+                ['READYTOD', 'Beta Store', '650', 'Ready to Deliver'],
+                ['DELIVERD', 'Beta Store', '400', 'Delivered'],
+            ],
+            '701' => [['LOCATION', 'Beta Store', '1700', 'Location Change']],
+        ];
+
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => function ($request) use ($byRider) {
+                $data = $request->data();
+                $rider = (string) ($data['pickup_rider_id'] ?? '');
+                if ($rider === '') {
+                    return Http::response($this->allPackagesPage([], true), 200);
+                }
+                // The panel answers each family of status on its own search.
+                $wanted = array_map('strval', (array) ($data['package_status'] ?? []));
+                $rows = array_values(array_filter($byRider[$rider] ?? [], fn ($row) => $wanted === ['6']
+                    ? $row[3] === 'Ready to Deliver'
+                    : $row[3] !== 'Ready to Deliver'));
+
+                return Http::response($this->allPackagesPage($rows), 200);
+            },
+        ]);
+
+        $records = app(ScrapingDmsClient::class)->fetchRiderOpenParcels($this->config);
+
+        $this->assertEqualsCanonicalizing(
+            ['POSTPONE', 'CALLNOTR', 'READYTOD', 'LOCATION'],
+            array_map(fn ($r) => $r->packageNumber, $records),
+            'A row of another status the panel let through is not an open parcel',
+        );
+        $byPackage = collect($records)->keyBy('packageNumber');
+        $this->assertSame('aashish magar', $byPackage['POSTPONE']->riderName);
+        $this->assertNull($byPackage['POSTPONE']->deliveryDate, 'An open parcel has no delivery day');
+        $this->assertSame('Bikash Tamang', $byPackage['LOCATION']->riderName);
+
+        Http::assertSent(fn ($r) => (string) ($r->data()['pickup_rider_id'] ?? '') === '700'
+            && ($r->data()['match_with'] ?? null) === 'modified'
+            && array_map('strval', (array) ($r->data()['package_status'] ?? [])) === ['103', '104', '111']
+            && (string) ($r->data()['payment_status'] ?? '') === '2');
+        Http::assertSent(fn ($r) => (string) ($r->data()['pickup_rider_id'] ?? '') === '701'
+            && array_map('strval', (array) ($r->data()['package_status'] ?? [])) === ['6']);
     }
 
     public function test_no_rider_list_to_search_by_is_an_error_not_a_quiet_day(): void

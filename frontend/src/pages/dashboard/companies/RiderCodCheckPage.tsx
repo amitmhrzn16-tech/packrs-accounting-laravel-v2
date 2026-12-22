@@ -11,7 +11,16 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { StatCard } from '@/components/dashboard/StatCard';
-import { type RiderSettlement, sortForChecking, statusLabel, statusTone } from '@/lib/riderCod';
+import {
+  type GroupSum,
+  type OtherRider,
+  type RiderSettlement,
+  type TakenBack,
+  groupsWithParcels,
+  sortForChecking,
+  statusLabel,
+  statusTone,
+} from '@/lib/riderCod';
 
 interface Totals {
   riders: number;
@@ -23,6 +32,7 @@ interface Totals {
   not_handed_in: number;
   unknown_rider: number;
   riders_without_row?: number;
+  groups?: Record<string, GroupSum>;
 }
 
 interface StaffChoice {
@@ -35,11 +45,61 @@ interface Parcel {
   id: string;
   package_number: string;
   vendor_name: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  customer_address: string | null;
+  package_type: string | null;
+  branch: string | null;
   status: string | null;
   cod_amount: number | string;
   is_delivered: boolean;
+  created_date: string | null;
   delivery_date: string | null;
   previous_rider_name: string | null;
+  cod_group: string | null;
+  group_label?: string;
+  taken_back_on: string | null;
+}
+
+const DAY_GROUPS = ['cancelled', 'online_pay', 'online_pay_vendor'];
+const OPEN_GROUPS = ['ready_to_deliver', 'postponed', 'call_not_received', 'location_change'];
+const GROUP_LABELS: Record<string, string> = {
+  cash: 'Delivered',
+  cancelled: 'Cancelled',
+  online_pay: 'Online Pay',
+  online_pay_vendor: 'Online Pay (Vendor)',
+  ready_to_deliver: 'Ready to Deliver',
+  postponed: 'Postponed',
+  call_not_received: 'Call Not Received',
+  location_change: 'Location Change',
+};
+
+/** One line per group with parcels in it: "Postponed 2 · Rs 1,500". */
+function GroupLines({ groups, order }: { groups?: Record<string, GroupSum>; order: string[] }) {
+  const shown = groupsWithParcels(groups, order);
+  if (shown.length === 0) return <span className="text-muted-foreground">—</span>;
+  return (
+    <div className="space-y-0.5 text-xs">
+      {shown.map((g) => (
+        <div key={g} className="whitespace-nowrap">
+          {GROUP_LABELS[g] ?? g} {groups![g].count} · {amount(groups![g].amount)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TakenBackNote({ items }: { items?: TakenBack[] }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <div className="mt-1 text-xs text-amber-700">
+      Delivered, then moved back: {items.map((t) => `${t.package_number} (${t.status ?? '—'}, ${amount(t.cod_amount)})`).join(', ')}
+    </div>
+  );
+}
+
+function day(value?: string | null) {
+  return value ? String(value).slice(0, 10) : '—';
 }
 
 function today(): string {
@@ -73,6 +133,7 @@ export default function RiderCodCheckPage() {
   const [open, setOpen] = useState<string | null>(null);
   const [parcels, setParcels] = useState<Record<string, Parcel[] | 'loading'>>({});
   const [withoutRow, setWithoutRow] = useState<Array<{ staff_id: string; name: string }>>([]);
+  const [others, setOthers] = useState<OtherRider[]>([]);
   const [staffChoices, setStaffChoices] = useState<StaffChoice[]>([]);
   const [linking, setLinking] = useState<string | null>(null);
 
@@ -93,6 +154,7 @@ export default function RiderCodCheckPage() {
       setRows(res.data?.data ?? []);
       setTotals(res.data?.totals ?? null);
       setWithoutRow(res.data?.riders_without_row ?? []);
+      setOthers(res.data?.others ?? []);
       setStaffChoices(res.data?.staff_choices ?? []);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Could not load the rider COD check');
@@ -224,6 +286,24 @@ export default function RiderCodCheckPage() {
         />
       </div>
 
+      {groupsWithParcels(totals?.groups, [...DAY_GROUPS, ...OPEN_GROUPS]).length > 0 && (
+        <Card>
+          <CardContent className="grid gap-4 pt-6 text-sm md:grid-cols-2">
+            <div>
+              <p className="font-medium">Not counted as cash on {date}</p>
+              <GroupLines groups={totals?.groups} order={DAY_GROUPS} />
+            </div>
+            <div>
+              <p className="font-medium">Still with riders now</p>
+              <GroupLines groups={totals?.groups} order={OPEN_GROUPS} />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Shown until somebody changes the parcel’s status in the DMS.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Riders on {date}</CardTitle>
@@ -255,6 +335,8 @@ export default function RiderCodCheckPage() {
                     <th className="px-3 py-2 text-right font-semibold">Fonepay</th>
                     <th className="px-3 py-2 text-right font-semibold">Difference</th>
                     <th className="px-3 py-2 text-left font-semibold">Status</th>
+                    <th className="px-3 py-2 text-left font-semibold">Not cash</th>
+                    <th className="px-3 py-2 text-left font-semibold">Still out</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -339,39 +421,77 @@ export default function RiderCodCheckPage() {
                           <td className="px-3 py-2">
                             <Badge variant={statusTone(r.status)}>{statusLabel(r.status)}</Badge>
                           </td>
+                          <td className="px-3 py-2">
+                            <GroupLines groups={r.groups} order={DAY_GROUPS} />
+                            <TakenBackNote items={r.taken_back} />
+                          </td>
+                          <td className="px-3 py-2">
+                            <GroupLines groups={r.groups} order={OPEN_GROUPS} />
+                          </td>
                         </tr>
                         {open === r.id && (
                           <tr className="border-b bg-muted/20">
                             <td />
-                            <td colSpan={8} className="px-3 py-3">
+                            <td colSpan={10} className="px-3 py-3">
                               {list === 'loading' || list === undefined ? (
                                 <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                               ) : list.length === 0 ? (
                                 <p className="text-xs text-muted-foreground">No parcels stored for this rider on this day.</p>
                               ) : (
-                                <table className="w-full text-xs">
-                                  <thead>
-                                    <tr className="text-muted-foreground">
-                                      <th className="py-1 text-left font-medium">Package</th>
-                                      <th className="py-1 text-left font-medium">Vendor</th>
-                                      <th className="py-1 text-left font-medium">Status</th>
-                                      <th className="py-1 text-right font-medium">COD</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {list.map((p) => (
-                                      <tr key={p.id} className={p.is_delivered ? '' : 'text-muted-foreground'}>
-                                        <td className="py-1 font-mono">
-                                          {p.package_number}
-                                          {p.previous_rider_name ? ` (was ${p.previous_rider_name})` : ''}
-                                        </td>
-                                        <td className="py-1">{p.vendor_name || '—'}</td>
-                                        <td className="py-1">{p.status || '—'}</td>
-                                        <td className="py-1 text-right tabular-nums">{amount(p.cod_amount)}</td>
+                                <div className="overflow-x-auto">
+                                  <table className="w-full text-xs">
+                                    <thead>
+                                      <tr className="text-muted-foreground">
+                                        <th className="py-1 pr-3 text-left font-medium">Package</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Vendor</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Customer</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Phone</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Address</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Type</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Status</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Created</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Delivered</th>
+                                        <th className="py-1 text-right font-medium">COD</th>
                                       </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
+                                    </thead>
+                                    <tbody>
+                                      {list.map((p) => (
+                                        <tr key={p.id} className={`align-top ${p.is_delivered ? '' : 'text-muted-foreground'}`}>
+                                          <td className="py-1 pr-3 font-mono whitespace-nowrap">
+                                            {p.package_number}
+                                            {p.previous_rider_name ? ` (was ${p.previous_rider_name})` : ''}
+                                          </td>
+                                          <td className="py-1 pr-3">{p.vendor_name || '—'}</td>
+                                          <td className="py-1 pr-3">{p.customer_name || '—'}</td>
+                                          <td className="py-1 pr-3 whitespace-nowrap">
+                                            {p.customer_phone ? <a href={`tel:${p.customer_phone}`} className="underline">{p.customer_phone}</a> : '—'}
+                                          </td>
+                                          <td className="max-w-64 py-1 pr-3">{p.customer_address || '—'}</td>
+                                          <td className="py-1 pr-3 whitespace-nowrap">{p.package_type || '—'}</td>
+                                          <td className="py-1 pr-3 whitespace-nowrap">
+                                            {p.status || '—'}
+                                            {p.cod_group && p.cod_group !== 'cash' && (
+                                              <Badge variant="outline" className="ml-1">
+                                                {OPEN_GROUPS.includes(p.cod_group) ? 'Still out' : 'Not cash'}
+                                              </Badge>
+                                            )}
+                                            {p.taken_back_on && (
+                                              <span className="ml-1 text-amber-700">delivered {day(p.taken_back_on)}, moved back</span>
+                                            )}
+                                          </td>
+                                          <td className="py-1 pr-3 whitespace-nowrap">{day(p.created_date)}</td>
+                                          <td className="py-1 pr-3 whitespace-nowrap">{day(p.delivery_date)}</td>
+                                          <td className="py-1 text-right tabular-nums">{amount(p.cod_amount)}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                  {list.some((p) => !p.customer_name && !p.customer_phone) && (
+                                    <p className="mt-1 text-xs text-muted-foreground">
+                                      Customer details show once the day is read from the DMS again (Fetch from DMS).
+                                    </p>
+                                  )}
+                                </div>
                               )}
                             </td>
                           </tr>
@@ -382,11 +502,48 @@ export default function RiderCodCheckPage() {
                 </tbody>
               </table>
               <p className="px-3 py-2 text-xs text-muted-foreground">
-                Only delivered parcels count as COD the rider holds. Cash and Fonepay come from the
+                Delivered parcels count as COD the rider holds, also once the office has verified or
+                invoiced them. Cancelled, Online Pay and Online Pay (Vendor) are shown apart and are not
+                cash the rider owes. Cash and Fonepay come from the
                 rider’s daily collection for the day. “No staff match” means the DMS name fits no
                 staff record, or fits more than one: pick the person with “Link to staff”, once, and
                 every day for that name follows.
               </p>
+            </div>
+          )}
+          {!isLoading && others.length > 0 && (
+            <div className="mt-4 overflow-x-auto rounded-md border">
+              <p className="px-3 pt-3 text-sm font-medium">
+                {others.length} rider(s) with no cash for {date} but parcels shown apart
+              </p>
+              <table className="mt-2 w-full text-sm">
+                <thead>
+                  <tr className="border-b bg-muted/40">
+                    <th className="px-3 py-2 text-left font-semibold">Rider</th>
+                    <th className="px-3 py-2 text-left font-semibold">Not cash</th>
+                    <th className="px-3 py-2 text-left font-semibold">Still out</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {others.map((o) => (
+                    <tr key={o.staff_id ?? o.rider_key} className="border-b align-top">
+                      <td className="px-3 py-2">
+                        <div className="font-medium">{o.staff_name ?? o.rider_name}</div>
+                        {o.staff_name && o.staff_name.toLowerCase() !== o.rider_name.toLowerCase() && (
+                          <div className="text-xs text-muted-foreground">DMS: {o.rider_name}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2">
+                        <GroupLines groups={o.groups} order={DAY_GROUPS} />
+                        <TakenBackNote items={o.taken_back} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <GroupLines groups={o.groups} order={OPEN_GROUPS} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
           {!isLoading && withoutRow.length > 0 && (
