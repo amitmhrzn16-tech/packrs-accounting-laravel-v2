@@ -154,4 +154,23 @@ class PhoneBalanceLinkTest extends TestCase
         $this->putJson('/api/user/phone-link', ['enabled' => true])->assertForbidden();
         $this->getJson('/api/phone/balances/not-a-link')->assertNotFound();
     }
+
+    public function test_the_example_link_shows_made_up_figures_in_the_same_shape(): void
+    {
+        $this->account($this->own, 'cash', 'Cash', 50);
+        $this->account($this->own, 'first', 'First Bank', 10);
+        ContraEntry::create([
+            'company_id' => $this->own->id, 'date' => '2026-12-02', 'from_method' => 'first', 'to_method' => 'cash',
+            'amount' => 5, 'created_by' => $this->owner->id,
+        ]);
+        $real = $this->getJson($this->makeLink())->json();
+        $example = $this->getJson('/api/phone/balances/demo?company=two')->assertOk()->assertJsonPath('company', 'two')->json();
+
+        $this->assertSame(array_keys($real), array_keys($example));
+        foreach (['companies', 'accounts', 'transfers'] as $list) {
+            $this->assertEqualsCanonicalizing(array_keys($real[$list][0]), array_keys($example[$list][0]));
+        }
+        $this->getJson('/api/phone/balances/demo')->assertOk()->assertJsonPath('company', 'one')
+            ->assertDontSee('Own money');
+    }
 }

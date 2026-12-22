@@ -28,6 +28,10 @@ class PhoneBalanceLinkController extends Controller
     {
         $headers = ['Cache-Control' => 'no-store, private', 'X-Robots-Tag' => 'noindex, nofollow'];
 
+        if ($secret === 'demo') {
+            return response()->json($this->example($request->query('company')), 200, $headers);
+        }
+
         $link = PhoneBalanceLink::bySecret($secret);
         $owner = $link?->user;
         if (! $owner?->isSuperAdmin()) {
@@ -51,6 +55,37 @@ class PhoneBalanceLinkController extends Controller
             'accounts' => $company ? $this->accounts($company, $balances) : [],
             'transfers' => $company ? $this->transfers($company) : [],
         ], 200, $headers);
+    }
+
+    /**
+     * Made-up figures at a link everybody may know, so that the widget can be
+     * tried before a real link is made. It reads nothing from the database.
+     */
+    private function example(?string $company): array
+    {
+        $size = ['one' => 1, 'two' => 7.3][$company] ?? 1;
+        $on = fn (int $daysAgo) => now('Asia/Kathmandu')->subDays($daysAgo)->toDateString();
+        $account = fn (string $name, float $balance, ?float $bank = null) => [
+            'name' => $name, 'balance' => round($balance * $size, 2),
+            'bank' => $bank === null ? null : round($bank * $size, 2), 'bankOn' => $bank === null ? null : $on(1),
+        ];
+        $transfer = fn (string $id, string $from, string $to, float $amount, int $daysAgo) => [
+            'id' => $id, 'on' => $on($daysAgo), 'from' => $from, 'to' => $to, 'amount' => round($amount * $size, 2),
+        ];
+
+        return [
+            'at' => now()->utc()->format('Y-m-d\TH:i:s\Z'),
+            'companies' => [['id' => 'one', 'name' => 'Example'], ['id' => 'two', 'name' => 'Example Traders Pvt. Ltd.']],
+            'company' => $company === 'two' ? 'two' : 'one',
+            'accounts' => [
+                $account('River Bank', 84250.5, 91030.75), $account('Savings', 60000), $account('Hill Bank', 18420, 18420),
+                $account('Cash', 7350), $account('Phone wallet', 1280), $account('Card', -640),
+            ],
+            'transfers' => [
+                $transfer('t1', 'River Bank', 'Cash', 15000, 1), $transfer('t2', 'River Bank', 'Phone wallet', 2000, 3),
+                $transfer('t3', 'Hill Bank', 'Savings', 25000, 9),
+            ],
+        ];
     }
 
     public function show(Request $request): JsonResponse
