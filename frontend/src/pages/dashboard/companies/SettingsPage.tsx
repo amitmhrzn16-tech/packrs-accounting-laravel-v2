@@ -53,10 +53,22 @@ import { FEATURE_LABELS } from '@/lib/company-features';
 import { BankAccountsManager } from '@/components/dashboard/BankAccountsManager';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 
+/** The same names as CompanyProfile::LABELS, which the dashboard prints. */
+const COMPANY_KINDS = [
+  ['logistics', 'Courier / Logistics'],
+  ['retail', 'Retail'],
+  ['clothing', 'Clothing'],
+  ['manufacturing', 'Manufacturing'],
+  ['service', 'Service business'],
+  ['personal', 'Personal finances'],
+  ['blank', 'General'],
+] as const;
+
 interface CompanySettings {
   id: number;
   name: string;
   legal_name?: string;
+  profile?: string | null;
   currency: string;
   pan?: string;
   vat_number?: string;
@@ -230,6 +242,7 @@ export default function SettingsPage() {
   const [form, setForm] = useState({
     name: '',
     legal_name: '',
+    profile: 'blank',
     currency: 'NPR',
     pan: '',
     vat_number: '',
@@ -299,6 +312,7 @@ export default function SettingsPage() {
       setForm({
         name: data.name || '',
         legal_name: data.legal_name || '',
+        profile: data.profile || 'blank',
         currency: data.currency || 'NPR',
         pan: data.pan || '',
         vat_number: data.vat_number || '',
@@ -376,6 +390,8 @@ export default function SettingsPage() {
       await api.put(`/companies/${companyId}`, {
         name: form.name,
         legal_name: form.legal_name || null,
+        // Only when it was changed here, on a tab only a super admin sees.
+        ...(isSuperAdmin && company && form.profile !== (company.profile || 'blank') ? { profile: form.profile } : {}),
         currency: form.currency,
         pan: form.pan || null,
         vat_number: form.vat_number || null,
@@ -541,6 +557,21 @@ export default function SettingsPage() {
                     <p className="text-xs text-muted-foreground">
                       What to call the vendors area for this company (e.g. "Suppliers" for retail,
                       "Clients" for courier). Drives the sidebar menu and page title. Blank = default.
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="company-kind">Kind of company</Label>
+                    <Select value={form.profile} onValueChange={(v) => setForm({ ...form, profile: v })}>
+                      <SelectTrigger id="company-kind"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {COMPANY_KINDS.map(([key, label]) => (
+                          <SelectItem key={key} value={key}>{label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">
+                      Decides what the dashboard shows. Accounts, categories and entries stay as they are.
+                      Personal finances also lets a Claude connector sort bank lines into income and expenses.
                     </p>
                   </div>
                 </div>
