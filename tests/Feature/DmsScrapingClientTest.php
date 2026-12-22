@@ -1251,6 +1251,51 @@ class DmsScrapingClientTest extends TestCase
         $this->assertSame('2026-09-04', $records[0]->deliveryDate);
     }
 
+    /**
+     * One day counts every parcel delivered on it, verified and invoiced too.
+     *
+     * The office turns Delivered into Verified and then Invoiced, some of them
+     * the same evening. Asked for Delivered alone, 20 Dec 2026 came back with
+     * 301 parcels that night and 149 two days later, out of 334.
+     */
+    public function test_one_day_counts_verified_and_invoiced_parcels(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
+                ['Chabahil', 'PKG-NEW', 'AMORELLE', '1,000', '', 'Ram', 'Delivered'],
+                ['Chabahil', 'PKG-CHECKED', 'AMORELLE', '2,000', '', 'Ram', 'Verified'],
+                ['Chabahil', 'PKG-BILLED', 'AMORELLE', '4,000', '', 'Ram', 'Invoiced # 24638'],
+                ['Chabahil', 'PKG-DEAD', 'AMORELLE', '8,000', '', 'Ram', 'Cancelled'],
+                ['Chabahil', 'PKG-PAID', 'AMORELLE', '16,000', '', 'Ram', 'Online Pay'],
+            ])),
+        ]);
+
+        $records = app(ScrapingDmsClient::class)->fetchPackages($this->config, '2026-07-27', '2026-07-27');
+
+        $this->assertSame(['PKG-NEW', 'PKG-CHECKED', 'PKG-BILLED'], array_map(fn ($r) => $r->packageNumber, $records));
+        $this->assertSame(['2026-07-27'], array_values(array_unique(array_map(fn ($r) => $r->deliveryDate, $records))));
+
+        // No status is named: the panel cannot be asked for the three together.
+        Http::assertSent(fn ($r) => ($r->data()['match_with'] ?? null) === 'delivery_date_time'
+            && ! isset($r->data()['package_status']));
+    }
+
+    /** A day with only cancelled parcels delivered nothing, and that is no error. */
+    public function test_a_day_of_only_cancelled_parcels_is_a_quiet_day(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => $this->deliveredOnly($this->deliveriesPage([
+                ['Chabahil', 'PKG-DEAD', 'AMORELLE', '8,000', '', 'Ram', 'Cancelled'],
+            ])),
+        ]);
+
+        $this->assertSame([], app(ScrapingDmsClient::class)->fetchPackages($this->config, '2026-07-27', '2026-07-27'));
+    }
+
     /** Over a range, the delivery date is not knowable and is not invented. */
     public function test_a_range_does_not_invent_a_delivery_date(): void
     {

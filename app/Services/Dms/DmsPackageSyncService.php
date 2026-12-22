@@ -254,6 +254,86 @@ class DmsPackageSyncService
         ];
     }
 
+    /**
+     * One past day, as stored here against what the DMS says now.
+     *
+     * "Stored" is the day's COD rows on the vendor ledger, because those are
+     * what a vendor's balance adds up.
+     *
+     * With $write false nothing is saved. With it true, the day's parcels and
+     * the vendor COD rows built from them are written, and nothing else: no
+     * income, no cashout drafts, whatever the company's DMS settings say, and
+     * no message to a vendor's own shop about a parcel delivered weeks ago.
+     *
+     * Two days are left alone even then. One whose DMS total is lower than
+     * what is stored, because a catch-up exists to add what was missed and a
+     * lower figure is a question for a person. And one whose rows are already
+     * tied to an entry in the books, because rewriting them would cut that tie.
+     *
+     * @return array{date: string, stored_parcels: int, stored_cod: float, dms_parcels: int, dms_cod: float, vendors: int, outcome: string}
+     */
+    public function catchUpDay(DmsSyncConfig $config, string $date, bool $write = false): array
+    {
+        $accounts = $this->vendorAccounts($config);
+        $packages = $this->fetch($config, $date, $date, $accounts);
+        $dms = $this->deliveredByVendor($packages, $date);
+
+        // Read after the DMS, not before: the DMS takes minutes to answer.
+        $ledger = DmsVendorLedgerEntry::where('company_id', $config->company_id)
+            ->whereDateOn('date', $date)
+            ->where('source', 'dms_sync');
+        $collected = (clone $ledger)->where('entry_type', DmsVendorLedgerEntry::TYPE_COD_COLLECTED);
+
+        $day = [
+            'date' => $date,
+            'stored_parcels' => (int) (clone $collected)->sum('package_count'),
+            'stored_cod' => round((float) (clone $collected)->sum('amount'), 2),
+            'dms_parcels' => array_sum(array_column($dms, 'count')),
+            'dms_cod' => round(array_sum(array_column($dms, 'total')), 2),
+            'vendors' => count($dms),
+        ];
+
+        $outcome = match (true) {
+            (clone $ledger)->whereNotNull('transaction_id')->exists() => 'in the books, left alone',
+            $day['dms_parcels'] < $day['stored_parcels'],
+            $day['dms_cod'] < $day['stored_cod'] - 0.01 => 'lower in the DMS, left alone',
+            $day['dms_parcels'] === $day['stored_parcels']
+                && abs($day['dms_cod'] - $day['stored_cod']) < 0.01 => 'same',
+            default => $write ? 'saved' : 'would add',
+        };
+
+        if ($outcome === 'saved') {
+            DB::transaction(function () use ($config, $date, $packages, $accounts) {
+                DmsPackage::withoutEvents(fn () => $this->storePackages($config, $packages, $accounts, null, keepRiders: true));
+                $this->buildLedger($config, $date, $packages, $accounts);
+            });
+        }
+
+        return $day + ['outcome' => $outcome];
+    }
+
+    /**
+     * What was delivered on a date, per vendor.
+     *
+     * @param  DmsPackageRecord[]  $packages
+     * @return array<string, array{name: string, total: float, count: int}>
+     */
+    private function deliveredByVendor(array $packages, string $date): array
+    {
+        $totals = [];
+        foreach ($packages as $package) {
+            if (! $package->isDelivered() || $package->deliveryDate !== $date) {
+                continue;
+            }
+            $key = $this->key($package->vendorName);
+            $totals[$key] ??= ['name' => $package->vendorName, 'total' => 0.0, 'count' => 0];
+            $totals[$key]['total'] += $package->codAmount;
+            $totals[$key]['count']++;
+        }
+
+        return $totals;
+    }
+
     private function vendorAccounts(DmsSyncConfig $config): array
     {
         return $config->vendorAccounts()->where('is_active', true)->get()->all();
@@ -268,8 +348,11 @@ class DmsPackageSyncService
      *
      * @param  DmsPackageRecord[]  $packages
      * @param  DmsVendorAccount[]  $accounts
+     * @param  bool  $keepRiders  leave a stored rider alone when the DMS row
+     *                            names none. For a past day only: today's is
+     *                            filled again within the hour by the rider sync.
      */
-    private function storePackages(DmsSyncConfig $config, array $packages, array $accounts, ?string $syncLogId): int
+    private function storePackages(DmsSyncConfig $config, array $packages, array $accounts, ?string $syncLogId, bool $keepRiders = false): int
     {
         $byRef = [];
         $byName = [];
@@ -282,31 +365,45 @@ class DmsPackageSyncService
         foreach ($packages as $package) {
             $accountId = $byRef[$package->vendorRef ?? ''] ?? $byName[$this->key($package->vendorName)] ?? null;
 
+            $values = [
+                'sync_log_id' => $syncLogId,
+                'order_ref' => $package->orderRef,
+                'vendor_name' => $package->vendorName,
+                'vendor_ref' => $package->vendorRef,
+                'dms_vendor_account_id' => $accountId,
+                'customer_name' => $package->customerName,
+                'customer_phone' => $package->customerPhone,
+                'customer_address' => $package->customerAddress,
+                'branch' => $package->branch,
+                'package_type' => $package->packageType,
+                'status' => $package->status,
+                'cod_amount' => $package->codAmount,
+                'delivery_charge' => $package->deliveryCharge,
+                'rider_name' => $package->riderName,
+                'rider_ref' => $package->riderRef,
+                'created_date' => $package->createdDate,
+                'delivery_date' => $package->deliveryDate,
+                'raw' => $package->raw,
+            ];
+
+            // A read over a range knows a parcel was delivered but not when.
+            // Writing that as null wiped the date the day's own sync had
+            // stored, so a past day's parcels dropped off its list within the
+            // hour. Not knowing the date is no reason to forget it.
+            if ($package->deliveryDate === null && $package->isDelivered()) {
+                unset($values['delivery_date']);
+            }
+
+            if ($keepRiders && $package->riderName === null) {
+                unset($values['rider_name'], $values['rider_ref']);
+            }
+
             DmsPackage::updateOrCreate(
                 [
                     'company_id' => $config->company_id,
                     'package_number' => $package->packageNumber,
                 ],
-                [
-                    'sync_log_id' => $syncLogId,
-                    'order_ref' => $package->orderRef,
-                    'vendor_name' => $package->vendorName,
-                    'vendor_ref' => $package->vendorRef,
-                    'dms_vendor_account_id' => $accountId,
-                    'customer_name' => $package->customerName,
-                    'customer_phone' => $package->customerPhone,
-                    'customer_address' => $package->customerAddress,
-                    'branch' => $package->branch,
-                    'package_type' => $package->packageType,
-                    'status' => $package->status,
-                    'cod_amount' => $package->codAmount,
-                    'delivery_charge' => $package->deliveryCharge,
-                    'rider_name' => $package->riderName,
-                    'rider_ref' => $package->riderRef,
-                    'created_date' => $package->createdDate,
-                    'delivery_date' => $package->deliveryDate,
-                    'raw' => $package->raw,
-                ],
+                $values,
             );
             $stored++;
         }
@@ -338,17 +435,7 @@ class DmsPackageSyncService
             $accountByName[$this->key($account->vendor_name)] = $account;
         }
 
-        /** @var array<string, array{name: string, total: float, count: int}> $totals */
-        $totals = [];
-        foreach ($packages as $package) {
-            if (! $package->isDelivered() || $package->deliveryDate !== $date) {
-                continue;
-            }
-            $key = $this->key($package->vendorName);
-            $totals[$key] ??= ['name' => $package->vendorName, 'total' => 0.0, 'count' => 0];
-            $totals[$key]['total'] += $package->codAmount;
-            $totals[$key]['count']++;
-        }
+        $totals = $this->deliveredByVendor($packages, $date);
 
         // Anything previously recorded for this date that the re-fetch no
         // longer supports. Cashouts and manual adjustments are left alone —
