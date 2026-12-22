@@ -47,6 +47,7 @@ const MODULE_LABELS: Record<string, string> = {
   daily_collections: 'Rider Collections',
   cod_cashouts: 'COD Cashout',
   contra_entries: 'Contra Entries',
+  liability_entries: 'Loans & Payables',
   fixed_assets: 'Assets',
   fixed_asset_categories: 'Asset Categories',
   vendors: 'Vendors',

@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\Accounting\PostingException;
 use App\Http\Controllers\Controller;
 use App\Models\Account;
 use App\Models\Company;
+use App\Models\JournalEntry;
 use App\Models\LiabilityEntry;
 use App\Models\LiabilityRepayment;
 use App\Services\Accounting\JournalLineDraft;
@@ -13,6 +15,7 @@ use App\Services\Accounting\PostingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -275,15 +278,58 @@ class LiabilityController extends Controller
         }
     }
 
+    /**
+     * Take a loan or payable out of the books, with everything it moved.
+     *
+     * The entry's balance effect goes with its row (and its repayment rows).
+     * The ledger keeps history, so what it posted there is reversed rather
+     * than removed. If the ledger cannot take the reversal, nothing is
+     * deleted: a loan gone from one book and not the other is worse than one
+     * that is still there.
+     */
     public function destroy(Request $request, string $companyId, string $id): JsonResponse
     {
         if (! $request->user()->hasCompanyAccess($companyId)) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
+        $data = $request->validate(['reason' => 'nullable|string|max:1000']);
+
         $entry = LiabilityEntry::where('company_id', $companyId)->findOrFail($id);
-        $entry->delete();
+
+        try {
+            DB::transaction(function () use ($entry, $companyId, $data, $request) {
+                $this->reversePostings($entry, $companyId, $request->user());
+                $entry->deletionReason = $data['reason'] ?? null;
+                $entry->delete();
+            });
+        } catch (PostingException $e) {
+            return response()->json([
+                'message' => "Not deleted: the ledger could not reverse it. {$e->getMessage()}",
+            ], 422);
+        }
 
         return response()->json(['message' => 'Deleted']);
+    }
+
+    /** Reverses, on their own dates, the borrow and every repayment that reached the ledger. */
+    private function reversePostings(LiabilityEntry $entry, string $companyId, $user): void
+    {
+        $ids = $entry->repayments()->pluck('journal_entry_id')
+            ->push($entry->repay_journal_entry_id, $entry->journal_entry_id)
+            ->filter()->unique();
+
+        JournalEntry::withoutGlobalScope('company')
+            ->where('company_id', $companyId)
+            ->whereIn('id', $ids)
+            ->where('is_posted', true)
+            ->where('is_reversed', false)
+            ->get()
+            ->each(fn (JournalEntry $je) => $this->posting->reverse(
+                $je,
+                Carbon::parse($je->entry_date),
+                "Deleted: {$entry->counterparty}",
+                $user,
+            ));
     }
 }
