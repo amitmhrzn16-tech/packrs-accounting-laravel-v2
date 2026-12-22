@@ -23,6 +23,7 @@ class BankTransaction extends Model
         'matched_txn_id',
         'match_confidence',
         'bank_match_id',
+        'bank_sort_id',
     ];
 
     protected $casts = [

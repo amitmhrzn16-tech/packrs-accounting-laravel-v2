@@ -627,6 +627,17 @@ class BackfillService
             ->all();
     }
 
+    /** The ledger entry this income or expense was posted as, if it was. */
+    public function postedEntryFor(Transaction $txn): ?JournalEntry
+    {
+        return JournalEntry::withoutGlobalScope('company')
+            ->where('company_id', $txn->company_id)
+            ->where('source_type', 'Transaction')
+            ->where('source_id', $this->legacyToSourceId($txn->id))
+            ->whereNull('reverses_id')
+            ->first();
+    }
+
     private function alreadyPosted(string $sourceType, string $legacyUuid): bool
     {
         return JournalEntry::withoutGlobalScope('company')

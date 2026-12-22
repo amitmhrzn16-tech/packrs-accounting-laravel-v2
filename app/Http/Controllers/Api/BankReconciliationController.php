@@ -8,6 +8,7 @@ use App\Models\BankTransaction;
 use App\Models\ImportBatch;
 use App\Models\Transaction;
 use App\Services\Banking\CorporatePayStatement;
+use App\Services\Banking\StatementLines;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Carbon\Carbon;
@@ -137,10 +138,8 @@ class BankReconciliationController extends Controller
             ], 422);
         }
 
-        $transactionCount = 0;
-        $alreadyThere = 0;
         $errors = $parsed['errors'];
-        $known = $this->knownLines($account, $parsed['rows']);
+        $lines = [];
 
         foreach ($parsed['rows'] as $row) {
             $date = $this->parseDate($row['date'] ?? null);
@@ -153,31 +152,17 @@ class BankReconciliationController extends Controller
                 continue;
             }
 
-            $line = [
+            $lines[] = [
                 'date' => $date,
                 'description' => $row['description'] ?? null,
                 'debit' => $this->parseAmount($row['debit'] ?? null),
                 'credit' => $this->parseAmount($row['credit'] ?? null),
                 'balance' => $this->parseAmount($row['balance'] ?? null),
             ];
-            $key = $this->lineKey($line);
-            if (($known[$key] ?? 0) > 0) {
-                $known[$key]--;
-                $alreadyThere++;
-
-                continue;
-            }
-
-            BankTransaction::create([
-                'company_id' => $companyId,
-                'import_batch_id' => $importBatch->id,
-                'bank_account_id' => $account->id,
-                'is_matched' => false,
-            ] + $line);
-            $transactionCount++;
         }
 
-        $importBatch->update(['row_count' => $transactionCount]);
+        ['added' => $transactionCount, 'already_there' => $alreadyThere] = app(StatementLines::class)
+            ->add($account, $importBatch, $lines);
 
         return response()->json([
             'message' => "Imported {$transactionCount} transactions"
@@ -586,45 +571,6 @@ class BankReconciliationController extends Controller
             'errors' => [],
             'sample_rows' => [],
         ];
-    }
-
-    /**
-     * How many times each line of the uploaded days is on the account already.
-     *
-     * Counted rather than flagged: two equal payments on one day are two lines,
-     * and uploading them again must find both.
-     *
-     * @return array<string, int>
-     */
-    private function knownLines(BankAccount $account, array $rows): array
-    {
-        $days = array_filter(array_map(fn (array $row) => $this->parseDate($row['date'] ?? null), $rows));
-        if ($days === []) {
-            return [];
-        }
-
-        return BankTransaction::where('company_id', $account->company_id)
-            ->where('bank_account_id', $account->id)
-            ->whereDateFrom('date', min($days))
-            ->whereDateUpTo('date', max($days))
-            ->get(['date', 'description', 'debit', 'credit', 'balance'])
-            ->countBy(fn (BankTransaction $line) => $this->lineKey([
-                'date' => $line->date->toDateString(), 'description' => $line->description,
-                'debit' => $line->debit, 'credit' => $line->credit, 'balance' => $line->balance,
-            ]))->all();
-    }
-
-    /**
-     * What makes a line itself. The balance after it does, when the statement
-     * gives one; the wording does not, since the same line reads differently
-     * as PDF and as Excel.
-     */
-    private function lineKey(array $line): string
-    {
-        $money = array_map(fn ($side) => number_format((float) $line[$side], 2, '.', ''), ['debit', 'credit', 'balance']);
-
-        return implode('|', [$line['date'], ...$money,
-            $money[2] === '0.00' ? preg_replace('/\s+/', '', strtolower((string) $line['description'])) : '']);
     }
 
     private function parseSpreadsheet(string $path): array
