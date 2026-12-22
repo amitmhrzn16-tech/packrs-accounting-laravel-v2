@@ -121,6 +121,12 @@ Route::middleware('throttle:auth')->group(function () {
 Route::middleware([AuthenticateMcpConnection::class, 'throttle:mcp'])
     ->post('/mcp', McpController::class)
     ->name('mcp');
+// The same endpoint under a company's own address, because Claude adds one
+// address only once. The name in it is a label: the token says whose books.
+Route::middleware([AuthenticateMcpConnection::class, 'throttle:mcp'])
+    ->post('/mcp/{books}', McpController::class)
+    ->where('books', '[a-z0-9-]+')
+    ->name('mcp.books');
 
 // ===== SLACK (IN) =====
 // The slash command and button presses. Signed by Slack with the app's

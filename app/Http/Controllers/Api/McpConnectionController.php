@@ -59,7 +59,7 @@ class McpConnectionController extends Controller
             ])->values(),
             'sees_everyone' => $all,
             'can_allow_writing' => $all,
-            'url' => url('/api/mcp'),
+            'url' => McpConnection::addressFor(Company::findOrFail($companyId)),
         ]);
     }
 
@@ -100,7 +100,7 @@ class McpConnectionController extends Controller
             'name' => $connection->name,
             // The only time it is ever returned. Only a hash is stored.
             'token' => $token,
-            'url' => url('/api/mcp'),
+            'url' => McpConnection::addressFor($company),
             'tools' => $tools,
             'allowed_count' => $tools->where('allowed', true)->count(),
         ], 201);
