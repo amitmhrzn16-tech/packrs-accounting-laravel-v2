@@ -1,23 +1,50 @@
 import { registerPlugin, Capacitor } from '@capacitor/core';
-import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation';
-import api from '@/lib/api';
+import api, { API_BASE, getAuthToken } from '@/lib/api';
 
 /**
  * Rider shift location tracking.
  *
- * On the native (APK) build this uses the community background-geolocation
- * plugin, which keeps delivering fixes with the app backgrounded/screen off
- * (Android shows a persistent notification). On the web build the plugin is a
- * type-only import — at runtime we fall back to the browser Geolocation API,
- * which only tracks while the tab is open/foreground.
+ * On the native (APK) build a native foreground service (RiderTrackingService,
+ * reached through the RiderTracking plugin) does the work. It reads the phone's
+ * location and posts it to POST /rider/attendance/location with the rider's own
+ * token, so it keeps going with the app closed or swiped away; it shows a
+ * "location on" notification the whole time, keeps fixes on the phone through a
+ * dead zone and sends them once there is signal, and stops when the rider
+ * checks out (or the day ends). The web view cannot do that: the JavaScript that
+ * used to send fixes died with the app, and riders went quiet on the map a few
+ * minutes into every shift.
  *
- * Fixes are buffered and flushed in batches to POST /rider/attendance/location,
- * which accumulates the haversine distance server-side. Module-level state is
- * deliberate: tracking must survive the rider navigating between portal pages —
- * it stops only on explicit check-out.
+ * On the web build we fall back to the browser Geolocation API, which only
+ * tracks while the tab is open and in the foreground.
+ *
+ * Module-level state is deliberate: tracking must survive the rider navigating
+ * between portal pages — it stops only on explicit check-out.
  */
 
-const BackgroundGeolocation = registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation');
+export interface NativeTrackingStatus {
+  active: boolean;
+  queued: number;
+  location: boolean;
+  background: boolean;
+  batteryUnrestricted: boolean;
+  notifications: boolean;
+}
+
+interface RiderTrackingPlugin {
+  start(options: { apiUrl: string; token: string }): Promise<NativeTrackingStatus>;
+  stop(options?: { forget?: boolean }): Promise<NativeTrackingStatus>;
+  status(): Promise<NativeTrackingStatus>;
+  requestBackgroundLocation(): Promise<NativeTrackingStatus>;
+  requestUnrestrictedBattery(): Promise<NativeTrackingStatus>;
+  openSettings(): Promise<void>;
+}
+
+const RiderTracking = registerPlugin<RiderTrackingPlugin>('RiderTracking');
+
+/** True on the installed Android app, where tracking can run with the app closed. */
+export function hasNativeTracking(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.isPluginAvailable('RiderTracking');
+}
 
 export interface TrackingSummary {
   checked_in?: boolean;
@@ -43,7 +70,7 @@ const FLUSH_MS = 30_000; // backstop flush
 const DEBOUNCE_MS = 1_500; // coalesce a burst of fixes, then send promptly
 const HEARTBEAT_MS = 45_000; // force a fix even when stationary so the trail stays fresh
 
-let nativeWatcherId: string | null = null;
+let nativeOn = false;
 let webWatchId: number | null = null;
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 let flushDebounce: ReturnType<typeof setTimeout> | null = null;
@@ -89,7 +116,7 @@ async function flush(): Promise<void> {
 }
 
 export function isTracking(): boolean {
-  return nativeWatcherId !== null || webWatchId !== null;
+  return nativeOn || webWatchId !== null;
 }
 
 /**
@@ -209,44 +236,72 @@ export async function startTracking(callbacks: Callbacks = {}): Promise<void> {
   cbs = callbacks;
   buffer = [];
 
-  if (Capacitor.isNativePlatform()) {
-    try {
-      nativeWatcherId = await BackgroundGeolocation.addWatcher(
-        {
-          backgroundTitle: 'Packrs — location on',
-          backgroundMessage: 'Sharing your location with dispatch while you are logged in.',
-          requestPermissions: true,
-          stale: false,
-          distanceFilter: 15,
-        },
-        (location, error) => {
-          if (error) {
-            cbs.onError?.(error.message || 'Location error');
-            return;
-          }
-          if (location) {
-            pushFix(location.latitude, location.longitude, location.accuracy, location.time ?? undefined);
-          }
-        },
-      );
-    } catch (e: unknown) {
-      cbs.onError?.(e instanceof Error ? e.message : 'Could not start background tracking.');
-      startWebWatch();
+  if (hasNativeTracking()) {
+    const token = getAuthToken();
+    if (token) {
+      try {
+        await RiderTracking.start({ apiUrl: absoluteApiBase(), token });
+        nativeOn = true;
+        // The service sends by itself; nothing more to run in the web view.
+        return;
+      } catch (e: unknown) {
+        cbs.onError?.(e instanceof Error ? e.message : 'Could not start location sharing.');
+        // Fall through to foreground tracking, so the rider is at least seen
+        // while the app is open.
+      }
     }
-  } else {
-    startWebWatch();
   }
+
+  startWebWatch();
 
   flushTimer = setInterval(() => void flush(), FLUSH_MS);
 
-  // Heartbeat: the native watcher only fires on movement (distanceFilter) and a
-  // web watch can go quiet indoors, so a stationary rider would drop off the
-  // map. Force a foreground fix on a timer to keep the position fresh.
+  // Heartbeat: a web watch can go quiet indoors, so a stationary rider would
+  // drop off the map. Force a foreground fix on a timer to keep it fresh.
   heartbeatTimer = setInterval(() => void primeFirstFix(), HEARTBEAT_MS);
 
   // Prime an immediate fix so the rider appears on the admin map within a couple
   // of seconds, rather than waiting for the first watch callback / flush tick.
   void primeFirstFix();
+}
+
+/** The API address the native service posts to; it has no page origin to be relative to. */
+function absoluteApiBase(): string {
+  return new URL(API_BASE, window.location.origin).toString().replace(/\/+$/, '');
+}
+
+/** What the phone allows, for the rider screen. Null off the native app. */
+export async function nativeTrackingStatus(): Promise<NativeTrackingStatus | null> {
+  if (!hasNativeTracking()) return null;
+  try {
+    return await RiderTracking.status();
+  } catch {
+    return null;
+  }
+}
+
+/** Ask for "Allow all the time", so tracking resumes after the phone restarts. */
+export async function allowBackgroundLocation(): Promise<NativeTrackingStatus | null> {
+  if (!hasNativeTracking()) return null;
+  return RiderTracking.requestBackgroundLocation();
+}
+
+/** Ask to be left out of battery saving, so the phone does not stop tracking to save power. */
+export async function allowUnrestrictedBattery(): Promise<NativeTrackingStatus | null> {
+  if (!hasNativeTracking()) return null;
+  return RiderTracking.requestUnrestrictedBattery();
+}
+
+/** Signing out: stop, and keep nothing of this rider's on the phone. */
+export async function forgetTracking(): Promise<void> {
+  await stopTracking({ endShift: true });
+  if (hasNativeTracking()) {
+    try {
+      await RiderTracking.stop({ forget: true });
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 async function primeFirstFix(): Promise<void> {
@@ -257,15 +312,20 @@ async function primeFirstFix(): Promise<void> {
   }
 }
 
-export async function stopTracking(): Promise<void> {
-  if (nativeWatcherId) {
+/**
+ * Stop the tracking this web view runs. The native service is a shift-long
+ * thing and is only ended with {@code endShift} (check-out, sign-out); leaving
+ * a page or the app closing must not end it, which is the whole point of it.
+ */
+export async function stopTracking(options: { endShift?: boolean } = {}): Promise<void> {
+  if (nativeOn && options.endShift) {
     try {
-      await BackgroundGeolocation.removeWatcher({ id: nativeWatcherId });
+      await RiderTracking.stop();
     } catch {
       /* ignore */
     }
-    nativeWatcherId = null;
   }
+  nativeOn = false;
   if (webWatchId !== null) {
     navigator.geolocation.clearWatch(webWatchId);
     webWatchId = null;
@@ -337,7 +397,16 @@ function isMissingLocationRefusal(err: unknown): boolean {
  */
 export async function checkOut(): Promise<TrackingSummary | null> {
   const fix = await getCurrentFix();
-  await stopTracking();
+  await stopTracking({ endShift: true });
+  if (hasNativeTracking()) {
+    // Ended even if this web view never started it (it was running from an
+    // earlier open of the app).
+    try {
+      await RiderTracking.stop();
+    } catch {
+      /* ignore */
+    }
+  }
   const res = await api.post('/rider/attendance/check-out', {
     lat: fix?.lat ?? null,
     lng: fix?.lng ?? null,
