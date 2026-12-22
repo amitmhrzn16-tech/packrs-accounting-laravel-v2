@@ -155,3 +155,17 @@ Schedule::command('attendance:mark-missing')
 Schedule::command('accounting:backfill')
     ->dailyAt('03:00')
     ->withoutOverlapping(60);
+
+// The DMS status report to Slack, 10:00 and 18:00 on the company's clock.
+//
+// Every minute because the times are the company's, not the server's, and a
+// failed report is tried again a few minutes later. With nothing due it is one
+// query. Nothing to gate on env: it is off until an admin switches it on under
+// Settings → Integrations.
+//
+// A report reads the DMS page by page for several minutes, so it runs in the
+// background, and never two at once.
+Schedule::command('dms:status-report')
+    ->everyMinute()
+    ->withoutOverlapping(45)
+    ->runInBackground();

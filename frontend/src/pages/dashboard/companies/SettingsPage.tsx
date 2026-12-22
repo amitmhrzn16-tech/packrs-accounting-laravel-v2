@@ -32,6 +32,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import ClaudeConnectorCard from '@/components/dashboard/ClaudeConnectorCard';
+import DmsStatusReportCard from '@/components/dashboard/DmsStatusReportCard';
 import SlackLinkCard from '@/components/dashboard/SlackLinkCard';
 import {
   Dialog,
@@ -1349,6 +1350,8 @@ export default function SettingsPage() {
                 </div>
 
                 {companyId && <SlackLinkCard companyId={companyId} />}
+
+                {companyId && <DmsStatusReportCard companyId={companyId} />}
 
                 <div className="space-y-2">
                   <Label>Notification Email</Label>
