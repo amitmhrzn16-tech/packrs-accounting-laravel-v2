@@ -341,6 +341,9 @@ class NcmSyncTest extends TestCase
 
         $this->assertSame(['checked' => 3, 'settled' => 0, 'failed' => 3], $this->recheck());
         $this->assertCount(3, $client->asked);
+        // The next run starts with the other three.
+        $this->recheck();
+        $this->assertCount(6, array_unique($client->asked));
         $this->assertSame(6, NcmOrder::where('payment_bucket', NcmOrder::BUCKET_IN_TRANSIT)->count());
     }
 

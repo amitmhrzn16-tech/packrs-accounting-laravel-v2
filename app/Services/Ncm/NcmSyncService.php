@@ -325,6 +325,9 @@ class NcmSyncService
                 $inARow = 0;
             } catch (\Throwable $e) {
                 $counts['failed']++;
+                // To the back of the line, or a few pages that can never be
+                // read would hold up every order behind them.
+                $order->forceFill(['updated_at' => now()])->save();
                 Log::warning('NCM order could not be rechecked', [
                     'company_id' => $config->company_id,
                     'ncm_order_id' => $order->ncm_order_id,
