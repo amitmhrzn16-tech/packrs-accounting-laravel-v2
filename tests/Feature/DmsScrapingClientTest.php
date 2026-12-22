@@ -292,7 +292,14 @@ class DmsScrapingClientTest extends TestCase
     public function test_rider_assignments_come_from_a_search_per_rider(): void
     {
         $byRider = [
-            '700' => [['ZVE2XNPU', 'Naari Nepal', '2,200', 'Delivered'], ['STRAY001', 'Beta Store', '900', 'In Transit']],
+            '700' => [
+                ['ZVE2XNPU', 'Naari Nepal', '2,200', 'Delivered'],
+                ['STRAY001', 'Beta Store', '900', 'In Transit'],
+                ['VERIFIED', 'Beta Store', '300', 'Verified'],
+                ['INVOICED', 'Beta Store', '400', 'Invoiced # 27596'],
+                ['CANCELED', 'Beta Store', '500', 'Cancelled'],
+                ['ONLINEPA', 'Beta Store', '600', 'Online Pay'],
+            ],
             '701' => [['9LRPHNOF', 'Beta Store', '1700', 'Delivered']],
         ];
 
@@ -310,17 +317,23 @@ class DmsScrapingClientTest extends TestCase
 
         $records = app(ScrapingDmsClient::class)->fetchRiderAssignments($this->config, $this->date, $this->date);
 
-        $this->assertCount(2, $records, 'Only delivered parcels count, the stray in-transit row does not');
+        $this->assertEqualsCanonicalizing(
+            ['ZVE2XNPU', 'VERIFIED', 'INVOICED', '9LRPHNOF'],
+            array_map(fn ($r) => $r->packageNumber, $records),
+            'Delivered, and delivered then verified or invoiced, count; in transit, cancelled and online pay do not',
+        );
         $byPackage = collect($records)->keyBy('packageNumber');
         $this->assertSame('aashish magar', $byPackage['ZVE2XNPU']->riderName, 'The branch after the name is dropped');
         $this->assertSame('2026-07-27', $byPackage['ZVE2XNPU']->deliveryDate);
         $this->assertTrue($byPackage['ZVE2XNPU']->isDelivered());
+        $this->assertTrue($byPackage['INVOICED']->isDelivered(), 'An invoiced parcel is stamped delivered on the day');
+        $this->assertSame('2026-07-27', $byPackage['VERIFIED']->deliveryDate);
         $this->assertSame('Bikash Tamang', $byPackage['9LRPHNOF']->riderName);
 
         Http::assertSent(fn ($r) => (string) ($r->data()['pickup_rider_id'] ?? '') === '700'
             && ($r->data()['match_with'] ?? null) === 'delivery_date_time'
             && ($r->data()['from_date'] ?? null) === '2026-07-27'
-            && in_array('101', array_map('strval', (array) ($r->data()['package_status'] ?? [])), true)
+            && ! array_key_exists('package_status', $r->data())
             && (string) ($r->data()['payment_status'] ?? '') === '2');
         Http::assertSent(fn ($r) => (string) ($r->data()['pickup_rider_id'] ?? '') === '701'
             && ($r->data()['match_with'] ?? null) === 'delivery_date_time');

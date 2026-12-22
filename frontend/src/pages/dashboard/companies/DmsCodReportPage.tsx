@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Banknote, Download, Loader2, RefreshCcw, ScanSearch, Truck, Wallet } from 'lucide-react';
+import { Banknote, Download, Loader2, Receipt, RefreshCcw, ScanSearch, Truck, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
@@ -302,7 +302,7 @@ export default function DmsCodReportPage() {
         </Card>
       )}
 
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
         <StatCard
           title="Packages"
           value={count(totals?.total_packages)}
@@ -317,6 +317,11 @@ export default function DmsCodReportPage() {
           title="Ongoing COD"
           value={amount(totals?.total_ongoing_cod_amount)}
           icon={<Banknote className="h-4 w-4 text-amber-500" />}
+        />
+        <StatCard
+          title="Ready to bill"
+          value={amount(totals?.total_ready_to_bill_amount)}
+          icon={<Receipt className="h-4 w-4 text-sky-500" />}
         />
         <StatCard
           title="To be collected"

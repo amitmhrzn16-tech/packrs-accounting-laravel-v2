@@ -112,6 +112,12 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
     private const STATUS_DELIVERED = '101';
 
     /**
+     * Statuses a parcel moves through after it is delivered, while the cash
+     * it was delivered for is still the rider's to account for that day.
+     */
+    private const RIDER_CASH_STATUSES = ['delivered', 'verified', 'invoiced'];
+
+    /**
      * package_status: still in flight, in the panel's two families.
      *
      * Asked together they do not narrow, they widen. Verified against the live
@@ -878,11 +884,17 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
 
         for ($day = CarbonImmutable::parse($from); $day->lte(CarbonImmutable::parse($to)); $day = $day->addDay()) {
             $date = $day->toDateString();
+            // No status filter. A parcel delivered on this day reads
+            // Delivered only until the office verifies it, then Verified, then
+            // Invoiced; asking for Delivered alone lost more than half of a
+            // day once it was a day old (20 Dec: 149 Delivered, 70 Verified,
+            // 115 Invoiced). The three cannot be asked for together either:
+            // a code under 100 with one over it makes the panel's filter fall
+            // open. So every status comes back and the row's own word decides.
             $query = [
                 'action' => 'search',
                 'payment_status' => self::PAYMENT_STATUS_COD,
                 'match_with' => 'delivery_date_time',
-                'package_status' => [self::STATUS_DELIVERED],
                 'from_date' => $date,
                 'to_date' => $date,
                 'limit' => self::PAGE_SIZE,
@@ -928,13 +940,20 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
                         $dropped = [];
                         $seen = 0;
                         $vendorColumn = null;
+                        // Unfiltered and undated: the statuses are sorted
+                        // below, the same as on the first page.
                         $rows = $this->search($client, $path, $config, $query + ['pickup_rider_id' => $id],
-                            $date, self::STATUS_DELIVERED_BUCKET, $dropped, $seen, $vendorColumn);
+                            null, null, $dropped, $seen, $vendorColumn);
                     }
 
                     foreach ($rows as $row) {
-                        if (! $row->isDelivered()) {
-                            continue; // the panel's filter falling open, as it can
+                        // Cash the rider collected: delivered, and the same
+                        // parcel after the office verified or invoiced it.
+                        // Not cancelled or returned, and not Online Pay, where
+                        // the customer paid without handing the rider cash.
+                        if (! $row->isDelivered()
+                            && ! in_array($row->statusLabel(), self::RIDER_CASH_STATUSES, true)) {
+                            continue;
                         }
 
                         $records[] = $row->forRider($name)->deliveredOn($date);
