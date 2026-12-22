@@ -546,7 +546,9 @@ export default function NcmPage() {
         </Card>
       )}
 
-      {config.has_portal_password && <NcmBalanceLink companyId={companyId} canEdit={canEdit} />}
+      {config.has_portal_password && (
+        <NcmBalanceLink companyId={companyId} canEdit={canEdit} syncedAt={config.cod_last_attempted_at} />
+      )}
 
       {summary?.release_feed && !summary.release_feed.active && (
         <Card className="border-red-300 bg-red-50/40">

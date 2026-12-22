@@ -3,6 +3,7 @@
 namespace App\Services\Ncm;
 
 use App\Models\CodCashout;
+use App\Models\NcmBalanceLink;
 use App\Models\NcmCodTransfer;
 use App\Models\NcmCodTransferLine;
 use App\Models\NcmConfig;
@@ -428,6 +429,29 @@ class NcmSyncService
     }
 
     /**
+     * NCM's pending figure, and the balance link's figures with it.
+     *
+     * The link has no reads of its own. It is brought up to date here, on the
+     * sign-in this sync makes anyway, at the cost of one more page and only
+     * for a company that has a link switched on.
+     *
+     * @return array{orders:int, cod:float, returned:float, charge:float, net:float}
+     */
+    private function readPending(NcmConfig $config): array
+    {
+        $link = NcmBalanceLink::where('company_id', $config->company_id)->where('enabled', true)->first();
+
+        if (! $link) {
+            return $this->client->fetchPendingCod($config);
+        }
+
+        $balance = $this->client->fetchBalance($config);
+        $link->record($balance);
+
+        return $balance['pending'];
+    }
+
+    /**
      * Pull NCM's own pending figure and its settlement batches.
      *
      * This is the feed the reconciliation was missing. Until it runs, "pending"
@@ -444,7 +468,7 @@ class NcmSyncService
             );
         }
 
-        $pending = $this->client->fetchPendingCod($config);
+        $pending = $this->readPending($config);
 
         $config->forceFill([
             'pending_cod_amount' => $pending['net'],

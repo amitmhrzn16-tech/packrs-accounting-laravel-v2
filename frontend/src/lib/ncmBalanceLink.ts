@@ -7,25 +7,21 @@ export interface BalanceLink {
   pending_value: number | null;
   pending_value_parcels: number | null;
   read_at: string | null;
-  last_attempted_at: string | null;
-  last_error: string | null;
-  /** Set once NCM has turned the sign-in away three times in a row. */
-  stopped_at: string | null;
   issued_at: string;
+  last_payout: { amount: number; on: string } | null;
 }
 
-export type BalanceLinkState = 'none' | 'off' | 'stopped' | 'failing' | 'waiting' | 'on';
+export type BalanceLinkState = 'none' | 'off' | 'waiting' | 'late' | 'on';
 
-/**
- * One word for where the link stands. Off comes first: somebody who switched it
- * off does not need to hear that it had been failing.
- */
-export function balanceLinkState(link: BalanceLink | null): BalanceLinkState {
+/** The sync is hourly, so by now two runs in a row have brought nothing. */
+export const LATE_AFTER_MS = 2.5 * 60 * 60 * 1000;
+
+/** One word for where the link stands. */
+export function balanceLinkState(link: BalanceLink | null, now = Date.now()): BalanceLinkState {
   if (!link) return 'none';
   if (!link.enabled) return 'off';
-  if (link.stopped_at) return 'stopped';
-  if (link.last_error) return 'failing';
-  return link.read_at ? 'on' : 'waiting';
+  if (!link.read_at) return 'waiting';
+  return now - Date.parse(link.read_at) > LATE_AFTER_MS ? 'late' : 'on';
 }
 
 /** A read's time on Nepal's clock, whatever clock the browser is set to. */

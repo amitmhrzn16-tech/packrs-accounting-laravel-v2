@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -14,23 +13,13 @@ use Illuminate\Support\Str;
  * Whoever holds the link sees the figures, with no sign-in, because a phone
  * widget has nowhere to keep one. So the link is random, kept only as a hash,
  * and can be replaced or switched off.
+ *
+ * The figures are written by the NCM sync as it runs (NcmSyncService), never
+ * by opening the link.
  */
 class NcmBalanceLink extends Model
 {
     use HasUuids;
-
-    /** Minutes between two reads of NCM. */
-    public const EVERY_MINUTES = 30;
-
-    /** The hours it reads in, on Nepal's clock. Nothing is delivered at night. */
-    public const FROM = '08:00';
-
-    public const UNTIL = '22:00';
-
-    public const ZONE = 'Asia/Kathmandu';
-
-    /** Refusals in a row before it stops, so NCM does not lock the account. */
-    public const STOP_AFTER = 3;
 
     protected $fillable = ['company_id', 'enabled', 'goal'];
 
@@ -43,10 +32,7 @@ class NcmBalanceLink extends Model
         'pending_cod_parcels' => 'integer',
         'pending_value' => 'float',
         'pending_value_parcels' => 'integer',
-        'refusals' => 'integer',
         'read_at' => 'datetime',
-        'last_attempted_at' => 'datetime',
-        'stopped_at' => 'datetime',
         'issued_at' => 'datetime',
     ];
 
@@ -67,23 +53,10 @@ class NcmBalanceLink extends Model
         $this->forceFill([
             'secret_hash' => self::hash($secret),
             'issued_at' => now(),
-        ]);
-        $this->startAgain();
-        $this->save();
+            'enabled' => true,
+        ])->save();
 
         return url("/api/ncm/balance/{$secret}");
-    }
-
-    /** Switch on, forget past refusals, and read at the next minute. */
-    public function startAgain(): void
-    {
-        $this->forceFill([
-            'enabled' => true,
-            'refusals' => 0,
-            'stopped_at' => null,
-            'last_error' => null,
-            'last_attempted_at' => null,
-        ]);
     }
 
     public static function bySecret(string $secret): ?self
@@ -97,25 +70,61 @@ class NcmBalanceLink extends Model
     }
 
     /**
-     * Whether to read NCM now. A link that was just made or switched on is read
-     * at once, at any hour, so whoever did it sees whether it works.
+     * Keep one read of NCM. All of it is replaced together, so what the link
+     * shows is always one moment and never one page from now and one from then.
+     *
+     * @param  array{pending: array{orders:int, net:float}, value: ?float, undelivered: ?int}  $balance
      */
-    public function due(CarbonInterface $now): bool
+    public function record(array $balance): void
     {
-        if (! $this->enabled || $this->stopped_at) {
-            return false;
+        $this->forceFill([
+            'pending_cod' => $balance['pending']['net'],
+            'pending_cod_parcels' => $balance['pending']['orders'],
+            'pending_value' => $balance['value'],
+            'pending_value_parcels' => $balance['undelivered'],
+            'read_at' => now(),
+        ])->save();
+    }
+
+    /**
+     * Start from the figure the sync already holds, so a new link has something
+     * to show before the next sync. Only when it is newer than what is here.
+     */
+    public function startFrom(NcmConfig $config): void
+    {
+        $held = $config->pending_cod_fetched_at;
+
+        if (! $held || ($this->read_at && $this->read_at->gte($held))) {
+            return;
         }
 
-        if (! $this->last_attempted_at) {
-            return true;
+        $this->forceFill([
+            'pending_cod' => (float) $config->pending_cod_amount,
+            'pending_cod_parcels' => $config->pending_cod_orders,
+            'pending_value' => null,
+            'pending_value_parcels' => null,
+            'read_at' => $held,
+        ]);
+    }
+
+    /**
+     * What NCM paid on the last day it paid anything. It pays in batches of up
+     * to 200 orders, so one payout is several transfers with the same date.
+     *
+     * @return array{amount: float, on: string}|null
+     */
+    public function lastPayout(): ?array
+    {
+        $on = NcmCodTransfer::where('company_id', $this->company_id)->max('transfer_date');
+
+        if (! $on) {
+            return null;
         }
 
-        $clock = $now->copy()->setTimezone(self::ZONE)->format('H:i');
-
-        // Compared to the minute: a run that starts a few seconds earlier than
-        // the last one did must not wait a whole minute more.
-        return $clock >= self::FROM
-            && $clock <= self::UNTIL
-            && $this->last_attempted_at->copy()->startOfMinute()->addMinutes(self::EVERY_MINUTES)->lte($now);
+        return [
+            'amount' => round((float) NcmCodTransfer::where('company_id', $this->company_id)
+                ->where('transfer_date', $on)->sum('amount'), 2),
+            'on' => substr((string) $on, 0, 10),
+        ];
     }
 }

@@ -32,6 +32,8 @@ class NcmBalanceLinkController extends Controller
             return response()->json(['message' => 'Not found.'], 404, $headers);
         }
 
+        $payout = $link->lastPayout();
+
         // Named one by one: nothing added to the table later can end up here
         // by accident.
         return response()->json([
@@ -41,6 +43,8 @@ class NcmBalanceLinkController extends Controller
             'codParcels' => $link->pending_cod_parcels,
             'pendingValue' => $link->pending_value,
             'valueParcels' => $link->pending_value_parcels,
+            'lastPayout' => $payout['amount'] ?? null,
+            'lastPayoutOn' => $payout['on'] ?? null,
         ], 200, $headers);
     }
 
@@ -63,7 +67,7 @@ class NcmBalanceLinkController extends Controller
         $config = NcmConfig::where('company_id', $companyId)->first();
         if (! $config || blank($config->portal_email) || blank($config->getRawOriginal('portal_password'))) {
             return response()->json([
-                'message' => 'Save the NCM portal email and password first. The figures are read with that login.',
+                'message' => 'Save the NCM portal email and password first. The figures come from the hourly sync, which uses that login.',
             ], 422);
         }
 
@@ -71,6 +75,7 @@ class NcmBalanceLinkController extends Controller
         if (isset($validated['goal'])) {
             $link->goal = $validated['goal'];
         }
+        $link->startFrom($config);
         $url = $link->issue();
 
         return response()->json(['link' => $this->present($link->fresh()), 'url' => $url]);
@@ -88,15 +93,7 @@ class NcmBalanceLinkController extends Controller
 
         $link = NcmBalanceLink::where('company_id', $companyId)->firstOrFail();
 
-        if (isset($validated['goal'])) {
-            $link->goal = $validated['goal'];
-        }
-
-        if (array_key_exists('enabled', $validated)) {
-            $request->boolean('enabled') ? $link->startAgain() : $link->enabled = false;
-        }
-
-        $link->save();
+        $link->fill($validated)->save();
 
         return response()->json(['link' => $this->present($link->fresh())]);
     }
@@ -106,8 +103,7 @@ class NcmBalanceLinkController extends Controller
     {
         return $link->only([
             'enabled', 'goal', 'pending_cod', 'pending_cod_parcels', 'pending_value',
-            'pending_value_parcels', 'read_at', 'last_attempted_at', 'last_error',
-            'stopped_at', 'issued_at',
-        ]);
+            'pending_value_parcels', 'read_at', 'issued_at',
+        ]) + ['last_payout' => $link->lastPayout()];
     }
 }

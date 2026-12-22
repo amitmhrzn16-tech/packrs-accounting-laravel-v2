@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Loader2, Smartphone } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, formatDate } from '@/lib/utils';
 import { balanceLinkState, nepalTime, type BalanceLink } from '@/lib/ncmBalanceLink';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,9 +13,8 @@ import { Label } from '@/components/ui/label';
 const STATE_LABEL = {
   none: 'Not set up',
   off: 'Off',
-  stopped: 'Stopped',
-  failing: 'Last read failed',
-  waiting: 'First read within a minute or two',
+  waiting: 'Fills in at the next sync',
+  late: 'Not updating',
   on: 'On',
 } as const;
 
@@ -28,9 +27,12 @@ const STATE_LABEL = {
 export default function NcmBalanceLink({
   companyId,
   canEdit,
+  syncedAt,
 }: {
   companyId?: string;
   canEdit: boolean;
+  /** When the page last knew of an NCM sync. A new time means new figures. */
+  syncedAt?: string | null;
 }) {
   const [link, setLink] = useState<BalanceLink | null>(null);
   const [url, setUrl] = useState('');
@@ -45,10 +47,14 @@ export default function NcmBalanceLink({
     if (next) setGoal(String(next.goal));
   }
 
+  // Another company's page: nothing of the last one may stay, its link least.
   useEffect(() => {
-    let live = true;
     setUrl('');
     setLoaded(false);
+  }, [path]);
+
+  useEffect(() => {
+    let live = true;
     api
       .get(path)
       .then(({ data }) => {
@@ -62,7 +68,7 @@ export default function NcmBalanceLink({
     return () => {
       live = false;
     };
-  }, [path]);
+  }, [path, syncedAt]);
 
   async function send(work: () => Promise<{ data: { link: BalanceLink; url?: string } }>, done: string) {
     setBusy(true);
@@ -96,9 +102,9 @@ export default function NcmBalanceLink({
           <Badge variant={state === 'on' ? 'default' : 'secondary'}>{STATE_LABEL[state]}</Badge>
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          A private link for the phone widget. The app reads NCM every 30 minutes from 8 AM to 10 PM
-          and the link shows the last totals: pending COD, pending value, parcel counts, your target
-          and the time read. No orders, customers or bank details.
+          A private link for the phone widget. It is updated by the hourly NCM sync and shows the
+          last totals: pending COD, pending value, parcel counts, the last payout, your target and the
+          time read. No orders, customers or bank details.
         </p>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
@@ -131,18 +137,21 @@ export default function NcmBalanceLink({
             {formatCurrency(link.pending_cod)} pending on {link.pending_cod_parcels} parcel(s)
             {link.pending_value !== null && <>, {formatCurrency(link.pending_value)} not delivered yet</>}.
             Read {nepalTime(link.read_at)}.
+            {link.last_payout && (
+              <>
+                {' '}
+                Last payout {formatCurrency(link.last_payout.amount)} on {formatDate(link.last_payout.on)}.
+              </>
+            )}
           </p>
         )}
 
-        {link?.enabled && link.last_error && (
-          <div className="rounded-md border border-red-200 bg-red-50 p-3 text-red-900">
-            <p className="font-medium">
-              {link.stopped_at
-                ? 'Stopped after NCM refused the sign-in three times, so the account is not locked'
-                : 'The last read failed. The link still shows the figures before it.'}
-            </p>
-            <p className="mt-1 text-xs">{link.last_error}</p>
-          </div>
+        {state === 'late' && (
+          <p className="rounded-md border border-red-200 bg-red-50 p-3 text-red-900">
+            The NCM sync has not brought new figures for more than two hours. The link still shows the
+            ones above, with their time. If the sync failed, the reason is under &ldquo;COD settlements
+            from NCM&rdquo; on this page.
+          </p>
         )}
 
         {canEdit && (
@@ -175,9 +184,9 @@ export default function NcmBalanceLink({
               {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {link ? 'Replace link' : 'Make link'}
             </Button>
-            {link && (state === 'off' || state === 'stopped') && (
+            {state === 'off' && (
               <Button disabled={busy} onClick={() => send(() => api.put(path, { enabled: true }), 'Switched on')}>
-                {state === 'off' ? 'Switch on' : 'Try again'}
+                Switch on
               </Button>
             )}
             {link?.enabled && (

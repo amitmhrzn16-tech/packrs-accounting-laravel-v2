@@ -11,8 +11,8 @@ use Illuminate\Support\Facades\Schema;
  * order or customer. The link itself is not kept: only its hash is, so it is
  * shown once when it is made and replaced if it is lost.
  *
- * No row until somebody makes a link, so deploying this reads nothing and
- * opens nothing.
+ * No row until somebody makes a link, so deploying this opens nothing and
+ * changes nothing about how NCM is read.
  */
 return new class extends Migration
 {
@@ -33,13 +33,6 @@ return new class extends Migration
             // dateTime, not timestamp: MySQL gives the first timestamp column
             // of a table a mind of its own.
             $table->dateTime('read_at')->nullable();
-
-            $table->dateTime('last_attempted_at')->nullable();
-            $table->text('last_error')->nullable();
-            // Times in a row NCM turned the sign-in away, and when that was
-            // enough to stop asking.
-            $table->unsignedTinyInteger('refusals')->default(0);
-            $table->dateTime('stopped_at')->nullable();
 
             $table->dateTime('issued_at');
             $table->timestamps();

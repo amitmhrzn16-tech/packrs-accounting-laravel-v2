@@ -4,6 +4,7 @@ namespace App\Services\Ncm;
 
 use App\Models\NcmConfig;
 use GuzzleHttp\Cookie\CookieJar;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -144,9 +145,9 @@ class PortalNcmClient implements NcmClient
      * What NCM holds, in one sign-in and two pages: the pending COD, and the
      * COD still riding on parcels that are not delivered yet.
      *
-     * The second comes off the dashboard, which has no table to read, so its
-     * figures are null when the page fails or its wording has changed. That
-     * does not lose the pending COD, which is what this is read for.
+     * The second comes off the dashboard, which has no table to read. Whatever
+     * goes wrong there leaves its two figures null and nothing more: the
+     * pending COD feeds the hourly sync, and an extra page must not fail it.
      *
      * @return array{pending: array{orders:int, cod:float, returned:float, charge:float, net:float}, value: ?float, undelivered: ?int}
      */
@@ -157,10 +158,14 @@ class PortalNcmClient implements NcmClient
 
         $pending = $this->readPendingCod($client, $base);
 
-        $res = $client->get($base.self::DEFAULT_DASHBOARD);
-        $this->assertNotBlocked($res, $base);
+        try {
+            $res = $client->get($base.self::DEFAULT_DASHBOARD);
+            $html = $res->successful() ? $res->body() : '';
+        } catch (ConnectionException) {
+            $html = '';
+        }
 
-        return ['pending' => $pending] + $this->undelivered($res->successful() ? $res->body() : '');
+        return ['pending' => $pending] + $this->undelivered($html);
     }
 
     /**
@@ -520,7 +525,7 @@ class PortalNcmClient implements NcmClient
 
         // Django re-renders the form on bad credentials rather than erroring.
         if (str_contains($res->body(), 'name="password"')) {
-            throw new NcmRefused('NCM portal login was rejected — check the email and password.');
+            throw new RuntimeException('NCM portal login was rejected — check the email and password.');
         }
 
         return $client;
@@ -551,7 +556,7 @@ class PortalNcmClient implements NcmClient
             return;
         }
 
-        throw new NcmRefused(
+        throw new RuntimeException(
             "Blocked by bot protection (Imunify360) at {$base} — HTTP {$res->status()}. "
             .'This is not a credential, path or token problem, and retrying will not clear it: '
             ."the outbound IP of this server has to be allowed by whoever runs {$base}. "

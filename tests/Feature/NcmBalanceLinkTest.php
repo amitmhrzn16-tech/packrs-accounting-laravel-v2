@@ -10,6 +10,7 @@ use App\Models\NcmBalanceLink;
 use App\Models\NcmConfig;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
+use App\Services\Ncm\NcmSyncService;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -20,8 +21,8 @@ use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
- * The private NCM balance link: what it shows, who can open it, when NCM is
- * read, and when that stops.
+ * The private NCM balance link: what it shows, who can open it, and that it
+ * rides on the NCM sync without costing a sign-in.
  */
 class NcmBalanceLinkTest extends TestCase
 {
@@ -101,7 +102,7 @@ class NcmBalanceLinkTest extends TestCase
         .'<input name="email"><input type="password" name="password"></form>';
 
     /** The portal, answering a sign-in and the two pages. */
-    private function portal(?string $dashboard = null): void
+    private function portal(string|\Closure|null $dashboard = null): void
     {
         // The way the live dashboard is laid out: number then label in the
         // boxes at the top, label then rupees further down, and a chart script
@@ -123,20 +124,42 @@ class NcmBalanceLinkTest extends TestCase
                 .'<tr><td>#2</td><td>2,350.00</td><td>0</td><td>165.50</td><td>2,184.50</td></tr>'
                 .'<tr><td>#3-RTV</td><td>0.00</td><td>0</td><td>144.50</td><td>-144.50</td></tr></tbody></table>',
             ),
-            'portal.nepalcanmove.com/accounts/vendor/' => Http::response($dashboard),
+            'portal.nepalcanmove.com/accounts/vendor/codtransfer*' => Http::response(
+                '<table><thead><tr><th>COD ID</th><th>Transfer Date</th><th>Orders Count</th><th>Amount</th></tr></thead><tbody>'
+                .'<tr><td>COD3</td><td>July 26, 2026</td><td>2</td><td>300.50</td></tr>'
+                .'<tr><td>COD2</td><td>July 26, 2026</td><td>1</td><td>200.00</td></tr>'
+                .'<tr><td>COD1</td><td>July 23, 2026</td><td>9</td><td>9,999.00</td></tr></tbody></table>',
+            ),
+            'portal.nepalcanmove.com/accounts/vendor/codExport/*' => Http::response(
+                "Order Id,COD,Delivery Charge,Net\n",
+            ),
+            'portal.nepalcanmove.com/accounts/vendor/' => is_string($dashboard) ? Http::response($dashboard) : $dashboard,
         ]);
     }
 
-    public function test_the_link_shows_the_totals_read_from_ncm_and_nothing_else(): void
+    /** The part of the hourly sync, and of the Sync Now button, that reads the COD. */
+    private function sync(): array
+    {
+        return app(NcmSyncService::class)->refreshCodPosition(
+            NcmConfig::where('company_id', $this->company->id)->firstOrFail(),
+        );
+    }
+
+    private function signIns(): int
+    {
+        return Http::recorded(fn ($r) => $r->method() === 'POST' && str_ends_with($r->url(), '/login/'))->count();
+    }
+
+    public function test_the_link_shows_the_totals_from_the_sync_and_nothing_else(): void
     {
         $this->saveLogin();
         $this->portal();
         $open = $this->makeLink();
 
         // Nothing has been read yet, and the link says so rather than failing.
-        $this->getJson($open)->assertOk()->assertJson(['at' => null, 'pendingCod' => null]);
+        $this->getJson($open)->assertOk()->assertJson(['at' => null, 'pendingCod' => null, 'lastPayout' => null]);
 
-        $this->artisan('ncm:read-balance')->assertSuccessful();
+        $this->assertTrue($this->sync()['ok']);
 
         $res = $this->getJson($open)->assertOk();
         $this->assertEquals([
@@ -146,8 +169,38 @@ class NcmBalanceLinkTest extends TestCase
             'codParcels' => 3,
             'pendingValue' => 747675,
             'valueParcels' => 555,
+            // Two batches on the last day, and not the one before it.
+            'lastPayout' => 500.5,
+            'lastPayoutOn' => '2026-07-26',
         ], $res->json());
         $this->assertStringContainsString('no-store', $res->headers->get('Cache-Control'));
+    }
+
+    public function test_the_link_costs_no_extra_sign_in(): void
+    {
+        $this->saveLogin();
+        $this->portal();
+        $dashboards = fn () => Http::recorded(fn ($r) => str_ends_with($r->url(), '/accounts/vendor/'))->count();
+
+        // Once to get the transfers' statements out of the way, which are read
+        // a single time each, then once to count an ordinary hour.
+        $this->sync();
+        $before = $this->signIns();
+        $this->sync();
+        $ordinary = $this->signIns() - $before;
+        // Without a link the sync asks for nothing it did not ask for before.
+        $this->assertSame(0, $dashboards());
+
+        $this->makeLink();
+        $before = $this->signIns();
+        $this->sync();
+        $this->assertSame($ordinary, $this->signIns() - $before);
+        $this->assertSame(1, $dashboards());
+
+        // Switched off is the same as no link.
+        $this->putJson($this->path, ['enabled' => false])->assertOk();
+        $this->sync();
+        $this->assertSame(1, $dashboards());
     }
 
     public function test_opening_the_link_never_contacts_ncm(): void
@@ -159,6 +212,19 @@ class NcmBalanceLinkTest extends TestCase
         $this->getJson($open)->assertOk();
 
         Http::assertNothingSent();
+    }
+
+    public function test_a_new_link_starts_from_the_figure_the_sync_already_holds(): void
+    {
+        $this->saveLogin();
+        NcmConfig::where('company_id', $this->company->id)->firstOrFail()->forceFill([
+            'pending_cod_amount' => 18279, 'pending_cod_orders' => 17,
+            'pending_cod_fetched_at' => now()->subMinutes(20),
+        ])->save();
+
+        $this->getJson($this->makeLink())->assertOk()->assertJson([
+            'at' => '2026-12-22T11:23:00Z', 'pendingCod' => 18279, 'codParcels' => 17, 'pendingValue' => null,
+        ]);
     }
 
     public function test_the_link_is_given_once_and_kept_only_as_a_hash(): void
@@ -179,27 +245,23 @@ class NcmBalanceLinkTest extends TestCase
         $this->saveLogin();
         $this->portal();
         $old = $this->makeLink();
-        $this->artisan('ncm:read-balance');
+        $this->sync();
 
         $new = $this->makeLink();
 
         $this->getJson($old)->assertNotFound();
-        $this->getJson($new)->assertOk()->assertJson(['pendingCod' => 2820]);
+        $this->getJson($new)->assertOk()->assertJson(['pendingCod' => 2820, 'pendingValue' => 747675]);
         $this->assertSame(1, NcmBalanceLink::count());
     }
 
-    public function test_switching_off_closes_the_link_and_stops_the_reads(): void
+    public function test_switching_off_closes_the_link_until_it_is_switched_on(): void
     {
         $this->saveLogin();
         $open = $this->makeLink();
+
         $this->putJson($this->path, ['enabled' => false])->assertOk()->assertJsonPath('link.enabled', false);
-        Http::fake();
-
         $this->getJson($open)->assertNotFound();
-        $this->artisan('ncm:read-balance')->assertSuccessful();
-        Http::assertNothingSent();
 
-        // The same link works again once it is switched back on.
         $this->putJson($this->path, ['enabled' => true])->assertOk();
         $this->getJson($open)->assertOk();
     }
@@ -209,100 +271,41 @@ class NcmBalanceLinkTest extends TestCase
         $this->getJson('/api/ncm/balance/'.str_repeat('a', 48))->assertNotFound();
     }
 
-    public function test_ncm_is_read_every_half_hour_of_the_day_only(): void
-    {
-        $this->saveLogin();
-        $this->portal();
-        $this->makeLink();
-        $reads = fn () => Http::recorded(fn ($r) => str_ends_with($r->url(), '/codPending'))->count();
-
-        $this->artisan('ncm:read-balance');
-        $this->assertSame(1, $reads());
-
-        $this->travel(29)->minutes();
-        $this->artisan('ncm:read-balance');
-        $this->assertSame(1, $reads());
-
-        $this->travel(1)->minutes();
-        $this->artisan('ncm:read-balance');
-        $this->assertSame(2, $reads());
-
-        // 22:30 in Kathmandu, then 08:00 the next morning.
-        $this->travelTo(Carbon::parse('2026-12-22 16:45:00', 'UTC'));
-        $this->artisan('ncm:read-balance');
-        $this->assertSame(2, $reads());
-
-        $this->travelTo(Carbon::parse('2026-12-23 02:15:00', 'UTC'));
-        $this->artisan('ncm:read-balance');
-        $this->assertSame(3, $reads());
-    }
-
-    public function test_three_refused_sign_ins_stop_it_until_somebody_starts_it_again(): void
+    public function test_a_failed_sync_leaves_the_last_figures_up_with_their_own_time(): void
     {
         $this->saveLogin();
         $open = $this->makeLink();
         $this->link()->forceFill(['pending_cod' => 500, 'pending_cod_parcels' => 2, 'read_at' => now()])->save();
         // The form again after the POST is how the portal says no.
         Http::fake(['*' => Http::response(self::FORM)]);
+        $this->travel(1)->hours();
 
-        foreach (range(1, 3) as $time) {
-            $this->artisan('ncm:read-balance')->assertFailed();
-            $this->assertSame($time, $this->link()->refusals);
-            $this->travel(30)->minutes();
-        }
-        $this->assertNotNull($this->link()->stopped_at);
+        $this->assertFalse($this->sync()['ok']);
 
-        $sent = Http::recorded()->count();
-        $this->artisan('ncm:read-balance')->assertSuccessful();
-        $this->assertSame($sent, Http::recorded()->count());
-
-        // The last figures stay up, with their own time.
-        $this->getJson($open)->assertOk()
-            ->assertJson(['pendingCod' => 500, 'at' => '2026-12-22T11:43:00Z']);
-
-        $this->putJson($this->path, ['enabled' => true])->assertOk()
-            ->assertJsonPath('link.stopped_at', null)
-            ->assertJsonPath('link.last_error', null);
-        $this->assertTrue($this->link()->due(now()));
+        $this->getJson($open)->assertOk()->assertJson(['pendingCod' => 500, 'at' => '2026-12-22T11:43:00Z']);
     }
 
-    public function test_a_failure_that_is_not_a_refusal_is_shown_and_tried_again(): void
-    {
-        $this->saveLogin();
-        $this->makeLink();
-        Http::fake(['*' => Http::response('Bad gateway', 502)]);
-
-        foreach (range(1, 4) as $_) {
-            $this->artisan('ncm:read-balance')->assertFailed();
-            $this->travel(30)->minutes();
-        }
-
-        $this->assertNull($this->link()->stopped_at);
-        $this->assertStringContainsString('502', $this->link()->last_error);
-    }
-
-    public function test_a_changed_dashboard_loses_the_pending_value_and_not_the_pending_cod(): void
+    public function test_a_changed_dashboard_loses_the_pending_value_and_nothing_else(): void
     {
         $this->saveLogin();
         $this->portal('<html><body>A new design</body></html>');
         $open = $this->makeLink();
 
-        $this->artisan('ncm:read-balance')->assertSuccessful();
+        $this->assertTrue($this->sync()['ok']);
 
         $this->getJson($open)->assertOk()
             ->assertJson(['pendingCod' => 2820, 'pendingValue' => null, 'valueParcels' => null]);
     }
 
-    public function test_the_switch_for_all_ncm_traffic_stops_it_too(): void
+    public function test_a_dashboard_that_fails_does_not_fail_the_sync(): void
     {
         $this->saveLogin();
-        $this->makeLink();
-        config(['services.ncm.live_sync' => false]);
-        Http::fake();
+        $this->portal(fn () => Http::response('Bad gateway', 502));
+        $open = $this->makeLink();
 
-        $this->artisan('ncm:read-balance')->assertSuccessful();
+        $this->assertTrue($this->sync()['ok']);
 
-        Http::assertNothingSent();
+        $this->getJson($open)->assertJson(['pendingCod' => 2820, 'pendingValue' => null]);
     }
 
     public function test_a_link_needs_a_saved_ncm_login(): void

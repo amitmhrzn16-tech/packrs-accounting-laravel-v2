@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { balanceLinkState, nepalTime, type BalanceLink } from '../ncmBalanceLink';
+import { balanceLinkState, LATE_AFTER_MS, nepalTime, type BalanceLink } from '../ncmBalanceLink';
+
+const READ = '2026-12-22T11:43:00Z';
+const NOW = Date.parse(READ) + 60_000;
 
 const link = (over: Partial<BalanceLink> = {}): BalanceLink => ({
   enabled: true,
@@ -8,31 +11,29 @@ const link = (over: Partial<BalanceLink> = {}): BalanceLink => ({
   pending_cod_parcels: 623,
   pending_value: 747675,
   pending_value_parcels: 555,
-  read_at: '2026-12-22T11:43:00Z',
-  last_attempted_at: '2026-12-22T11:43:00Z',
-  last_error: null,
-  stopped_at: null,
+  read_at: READ,
   issued_at: '2026-12-22T10:00:00Z',
+  last_payout: null,
   ...over,
 });
 
 describe('balanceLinkState', () => {
   it('names each state', () => {
-    expect(balanceLinkState(null)).toBe('none');
-    expect(balanceLinkState(link())).toBe('on');
-    expect(balanceLinkState(link({ read_at: null }))).toBe('waiting');
-    expect(balanceLinkState(link({ last_error: 'timeout' }))).toBe('failing');
+    expect(balanceLinkState(null, NOW)).toBe('none');
+    expect(balanceLinkState(link(), NOW)).toBe('on');
+    expect(balanceLinkState(link({ read_at: null }), NOW)).toBe('waiting');
+    expect(balanceLinkState(link({ enabled: false }), NOW)).toBe('off');
   });
 
-  it('says stopped rather than failing, and off before either', () => {
-    const stopped = { last_error: 'rejected', stopped_at: '2026-12-22T12:00:00Z' };
-    expect(balanceLinkState(link(stopped))).toBe('stopped');
-    expect(balanceLinkState(link({ ...stopped, enabled: false }))).toBe('off');
+  it('is late only once two hourly syncs brought nothing', () => {
+    const at = Date.parse(READ);
+    expect(balanceLinkState(link(), at + LATE_AFTER_MS)).toBe('on');
+    expect(balanceLinkState(link(), at + LATE_AFTER_MS + 1)).toBe('late');
   });
 });
 
 describe('nepalTime', () => {
   it("uses Nepal's clock", () => {
-    expect(nepalTime('2026-12-22T11:43:00Z')).toContain('5:28');
+    expect(nepalTime(READ)).toContain('5:28');
   });
 });
