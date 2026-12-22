@@ -400,6 +400,54 @@ class NcmPortalClientTest extends TestCase
         $this->assertSame('23949203', $rows[1]['order_id']);
     }
 
+    private function orderPage(string $id, string $state, string $steps): string
+    {
+        return "<html><head><style>.x{}</style></head><body><h4>#{$id} <span>{$state}</span></h4>"
+            .'<small>Nov. 27, 2026, 3:56 p.m.</small> &bull; CHABAHIL &rarr; LAHAN'
+            .'<table><tr><th>COD Charge</th><td>Rs. 1,290.00</td></tr></table>'
+            ."<h5>Order Status</h5><ul>{$steps}</ul></body></html>";
+    }
+
+    /**
+     * The state at the top of the page is what matters: a cancelled order's
+     * last step still reads "Sent for Pickup".
+     */
+    public function test_an_order_page_gives_its_state_and_last_step(): void
+    {
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/order/28360215' => Http::response(
+                $this->orderPage('28360215', 'Cancelled', '<li>Sent for Pickup <i>Nov. 23, 2026</i></li>'), 200),
+            'portal.nepalcanmove.com/accounts/vendor/order/28513714' => Http::response(
+                $this->orderPage('28513714', 'Returned', '<li>Delivered <i>Dec. 11, 2026</i></li><li>Sent to Vendor</li>'), 200),
+            'portal.nepalcanmove.com/accounts/vendor/order/1' => Http::response('Not found', 404),
+        ]);
+
+        $client = app(PortalNcmClient::class);
+        $config = $this->config();
+
+        $this->assertSame(['state' => 'Cancelled', 'status' => 'Sent for Pickup'],
+            $client->fetchOrderState($config, '28360215'));
+        // A return is read on the page of the number it started with.
+        $this->assertSame(['state' => 'Returned', 'status' => 'Delivered'],
+            $client->fetchOrderState($config, '28513714-RTV'));
+        $this->assertNull($client->fetchOrderState($config, '1'));
+    }
+
+    /** The login page of a lapsed session says nothing about the order. */
+    public function test_an_order_page_without_a_state_is_an_error(): void
+    {
+        Http::fake([
+            'portal.nepalcanmove.com/login/' => $this->loginSequence(),
+            'portal.nepalcanmove.com/accounts/vendor/order/*' => Http::response($this->loginPage(), 200),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/does not show its state/i');
+
+        app(PortalNcmClient::class)->fetchOrderState($this->config(), '28360215');
+    }
+
     /** A lapsed session returns the login page with a 200 and text/html. */
     public function test_html_instead_of_csv_is_reported_not_parsed(): void
     {
