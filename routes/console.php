@@ -169,3 +169,14 @@ Schedule::command('dms:status-report')
     ->everyMinute()
     ->withoutOverlapping(45)
     ->runInBackground();
+
+// The NCM balance behind each private balance link, for a phone widget.
+//
+// Every minute because each link keeps its own half hours. Nothing is sent to
+// NCM unless one is due, and there is none until somebody makes a link on the
+// NCM page. Stopped by the same two settings as ncm:sync.
+Schedule::command('ncm:read-balance')
+    ->everyMinute()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.ncm.schedule_enabled') || ! config('services.ncm.live_sync'));

@@ -115,6 +115,8 @@ class PortalNcmClient implements NcmClient
         return $records;
     }
 
+    private const DEFAULT_DASHBOARD = '/accounts/vendor/';
+
     private const DEFAULT_PENDING = '/accounts/vendor/codPending';
 
     private const DEFAULT_TRANSFERS = '/accounts/vendor/codtransfer';
@@ -134,8 +136,65 @@ class PortalNcmClient implements NcmClient
     public function fetchPendingCod(NcmConfig $config): array
     {
         $base = rtrim($config->portal_base_url ?: self::DEFAULT_BASE, '/');
+
+        return $this->readPendingCod($this->login($config, $base), $base);
+    }
+
+    /**
+     * What NCM holds, in one sign-in and two pages: the pending COD, and the
+     * COD still riding on parcels that are not delivered yet.
+     *
+     * The second comes off the dashboard, which has no table to read, so its
+     * figures are null when the page fails or its wording has changed. That
+     * does not lose the pending COD, which is what this is read for.
+     *
+     * @return array{pending: array{orders:int, cod:float, returned:float, charge:float, net:float}, value: ?float, undelivered: ?int}
+     */
+    public function fetchBalance(NcmConfig $config): array
+    {
+        $base = rtrim($config->portal_base_url ?: self::DEFAULT_BASE, '/');
         $client = $this->login($config, $base);
 
+        $pending = $this->readPendingCod($client, $base);
+
+        $res = $client->get($base.self::DEFAULT_DASHBOARD);
+        $this->assertNotBlocked($res, $base);
+
+        return ['pending' => $pending] + $this->undelivered($res->successful() ? $res->body() : '');
+    }
+
+    /**
+     * The dashboard's "Pending Value", and how many parcels it covers: those in
+     * delivery and those on their way back, which is every parcel NCM still has.
+     *
+     * @return array{value: ?float, undelivered: ?int}
+     */
+    private function undelivered(string $html): array
+    {
+        $html = preg_replace('#<(script|style)\b.*?</\1>#is', ' ', $html) ?? '';
+        // A space for every tag, or two neighbouring boxes read as one number.
+        $text = html_entity_decode(preg_replace('/<[^>]*>/', ' ', $html) ?? '', ENT_QUOTES | ENT_HTML5);
+        $text = trim(preg_replace('/[\s\x{00A0}]+/u', ' ', $text) ?? '');
+
+        $value = preg_match('/pending value[ *:]*rs\.? ?(-?[\d,]+(?:\.\d+)?)/i', $text, $m)
+            ? $this->number($m[1])
+            : null;
+
+        $count = fn (string $label) => preg_match('/([\d,]+) '.$label.'\b/i', $text, $m)
+            ? (int) str_replace(',', '', $m[1])
+            : null;
+        $out = $count('in delivery');
+        $back = $count('return process');
+
+        return [
+            'value' => $value,
+            'undelivered' => $out === null || $back === null ? null : $out + $back,
+        ];
+    }
+
+    /** @return array{orders:int, cod:float, returned:float, charge:float, net:float} */
+    private function readPendingCod(PendingRequest $client, string $base): array
+    {
         $res = $client->get($base.self::DEFAULT_PENDING);
         $this->assertNotBlocked($res, $base);
         if (! $res->successful()) {
@@ -461,7 +520,7 @@ class PortalNcmClient implements NcmClient
 
         // Django re-renders the form on bad credentials rather than erroring.
         if (str_contains($res->body(), 'name="password"')) {
-            throw new RuntimeException('NCM portal login was rejected — check the email and password.');
+            throw new NcmRefused('NCM portal login was rejected — check the email and password.');
         }
 
         return $client;
@@ -492,7 +551,7 @@ class PortalNcmClient implements NcmClient
             return;
         }
 
-        throw new RuntimeException(
+        throw new NcmRefused(
             "Blocked by bot protection (Imunify360) at {$base} — HTTP {$res->status()}. "
             .'This is not a credential, path or token problem, and retrying will not clear it: '
             ."the outbound IP of this server has to be allowed by whoever runs {$base}. "
