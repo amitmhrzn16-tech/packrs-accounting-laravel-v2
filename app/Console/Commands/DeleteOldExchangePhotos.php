@@ -14,14 +14,16 @@ use Illuminate\Console\Command;
 class DeleteOldExchangePhotos extends Command
 {
     protected $signature = 'exchange-orders:delete-old-photos
-                            {--write : Delete the photos. Without this it only counts them}';
+                            {--write : Delete the photos. Without this it only counts them}
+                            {--keep : Keep the count for the Exchange Orders page. Never deletes, even with --write}';
 
     protected $description = 'Delete exchange order photos 7 days after the entry (counts only, unless --write)';
 
     public function handle(ExchangePhotoCleanup $cleanup): int
     {
-        $write = (bool) $this->option('write');
-        $r = $cleanup->run($write);
+        $keep = (bool) $this->option('keep');
+        $write = $this->option('write') && ! $keep;
+        $r = $keep ? $cleanup->countAndKeep() : $cleanup->run($write);
 
         $this->line($write
             ? 'Photos deleted from exchange orders older than '.ExchangePhotoCleanup::DAYS.' days.'

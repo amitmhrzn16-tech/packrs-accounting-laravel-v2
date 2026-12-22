@@ -188,3 +188,10 @@ Schedule::command('exchange-orders:delete-old-photos', ['--write'])
     ->dailyAt('02:30')
     ->withoutOverlapping(60)
     ->skip(fn () => ! config('services.exchange_photos.auto_delete'));
+
+// Until that is switched on: count what it would delete, for the card admins
+// see on the Exchange Orders page. Reads only.
+Schedule::command('exchange-orders:delete-old-photos', ['--keep'])
+    ->everyTenMinutes()
+    ->withoutOverlapping(30)
+    ->skip(fn () => (bool) config('services.exchange_photos.auto_delete'));

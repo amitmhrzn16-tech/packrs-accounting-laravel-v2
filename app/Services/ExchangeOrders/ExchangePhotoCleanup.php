@@ -6,6 +6,7 @@ use App\Models\Attachment;
 use App\Models\ExchangeOrder;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
@@ -23,7 +24,10 @@ use Illuminate\Support\Facades\Storage;
  * let go of it together. Otherwise the vendor would keep a link to nothing.
  *
  * A deleted file cannot be brought back, so nothing is deleted unless asked:
- * `run(false)` counts, `run(true)` deletes.
+ * `run(false)` counts, `run(true)` deletes. While the daily clean-up is off the
+ * scheduler keeps a fresh count for the Exchange Orders page. It is made there
+ * and not by the page, because whether the files can be deleted is a question
+ * about the user the scheduler runs as.
  */
 class ExchangePhotoCleanup
 {
@@ -31,9 +35,12 @@ class ExchangePhotoCleanup
 
     private const ENTITY = 'exchange_orders';
 
+    private const LAST_COUNT = 'exchange-photos:last-count';
+
     /**
      * @return array{
      *     statuses: array<string, array{entries: int, photos: int, bytes: int}>,
+     *     companies: array<string, array<string, array{entries: int, photos: int, bytes: int}>>,
      *     entries: int, photos: int, bytes: int,
      *     vendor_copies: int, not_pictures: int, already_missing: int,
      *     kept_shared: int, no_entry: int, failed: int,
@@ -47,7 +54,7 @@ class ExchangePhotoCleanup
         $entries = [];
         $folders = [];
         $out = [
-            'statuses' => [], 'entries' => 0, 'photos' => 0, 'bytes' => 0,
+            'statuses' => [], 'companies' => [], 'entries' => 0, 'photos' => 0, 'bytes' => 0,
             'vendor_copies' => 0, 'not_pictures' => 0, 'already_missing' => 0,
             'kept_shared' => 0, 'no_entry' => 0, 'failed' => 0,
             'oldest' => null, 'newest' => null, 'locked_folders' => [],
@@ -104,13 +111,11 @@ class ExchangePhotoCleanup
 
                     $status = (string) $entry->status;
                     $bytes = $missing || $file === null ? 0 : (int) $row->file_size;
-                    $out['statuses'][$status] ??= ['entries' => 0, 'photos' => 0, 'bytes' => 0];
-                    $out['statuses'][$status]['photos']++;
-                    $out['statuses'][$status]['bytes'] += $bytes;
-                    if (! isset($entries[$entry->id])) {
-                        $entries[$entry->id] = true;
-                        $out['statuses'][$status]['entries']++;
-                    }
+                    $first = ! isset($entries[$entry->id]);
+                    $entries[$entry->id] = true;
+                    $this->tally($out['statuses'], $status, $bytes, $first);
+                    $out['companies'][$entry->company_id] ??= [];
+                    $this->tally($out['companies'][$entry->company_id], $status, $bytes, $first);
 
                     $out['photos']++;
                     $out['bytes'] += $bytes;
@@ -128,6 +133,30 @@ class ExchangePhotoCleanup
         $out['locked_folders'] = array_keys(array_filter($folders, fn (bool $writable) => ! $writable));
 
         return $out;
+    }
+
+    /** Count, delete nothing, and keep the answer for the page. */
+    public function countAndKeep(): array
+    {
+        $count = $this->run(false);
+        Cache::forever(self::LAST_COUNT, $count + ['counted_at' => now()->toIso8601String()]);
+
+        return $count;
+    }
+
+    /** The last count the scheduler kept, or null when none has been made. */
+    public function lastCount(): ?array
+    {
+        return Cache::get(self::LAST_COUNT);
+    }
+
+    /** @param array<string, array{entries: int, photos: int, bytes: int}> $statuses */
+    private function tally(array &$statuses, string $status, int $bytes, bool $firstOfEntry): void
+    {
+        $statuses[$status] ??= ['entries' => 0, 'photos' => 0, 'bytes' => 0];
+        $statuses[$status]['entries'] += $firstOfEntry ? 1 : 0;
+        $statuses[$status]['photos']++;
+        $statuses[$status]['bytes'] += $bytes;
     }
 
     /** Every attachment row, in any company, that points at this row's file. */

@@ -478,6 +478,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     ->middleware('feature:exchange_orders,view');
                 Route::get('/exchange-orders/filters', [ExchangeOrderController::class, 'filterOptions'])
                     ->middleware('feature:exchange_orders,view');
+                Route::get('/exchange-orders/photo-count', [ExchangeOrderController::class, 'photoCount'])
+                    ->middleware('feature:exchange_orders,view');
                 // Verify/reject history. Registered above any /{id} route so
                 // "log" is never swallowed as an entry id.
                 Route::get('/exchange-orders/log', [ExchangeOrderController::class, 'decisionLog'])

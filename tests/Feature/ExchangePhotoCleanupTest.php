@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\Attachment;
 use App\Models\Company;
+use App\Models\CompanyModule;
 use App\Models\CompanyUser;
+use App\Models\CompanyUserModule;
 use App\Models\Currency;
 use App\Models\EntryLog;
 use App\Models\ExchangeOrder;
@@ -264,7 +266,8 @@ class ExchangePhotoCleanupTest extends TestCase
         $this->assertFalse(config('services.exchange_photos.auto_delete'));
 
         $event = collect(app(Schedule::class)->events())
-            ->sole(fn ($e) => str_contains((string) $e->command, 'exchange-orders:delete-old-photos'));
+            ->sole(fn ($e) => str_contains((string) $e->command, 'exchange-orders:delete-old-photos')
+                && str_contains((string) $e->command, '--write'));
 
         $this->assertStringContainsString('--write', $event->command);
         $this->assertSame('30 2 * * *', $event->expression);
@@ -272,5 +275,75 @@ class ExchangePhotoCleanupTest extends TestCase
 
         config(['services.exchange_photos.auto_delete' => true]);
         $this->assertTrue($event->filtersPass(app()));
+    }
+
+    /** The card an admin decides from. The scheduler counts; the page reads. */
+    public function test_the_page_shows_the_kept_count_to_admins_only(): void
+    {
+        $other = $this->company('Other Co');
+        $old = $this->entry('verified', '2026-12-01 10:00:00');
+        $file = $this->photo($old->id);
+        $this->photo($old->id);
+        $this->photo($this->entry('pending', '2026-12-02 10:00:00')->id);
+        $this->photo($this->entry('verified', '2026-12-02 10:00:00', ['company_id' => $other->id])->id);
+        CompanyModule::updateOrCreate(
+            ['company_id' => $this->courier->id, 'module_key' => 'exchange_orders'], ['enabled' => true],
+        );
+        $url = "/api/companies/{$this->courier->id}/exchange-orders/photo-count";
+
+        Sanctum::actingAs($this->admin);
+        $this->getJson($url)->assertOk()->assertJsonPath('counted_at', null)->assertJsonPath('photos', 0);
+
+        // Asked for both ways at once, keeping a count still deletes nothing.
+        $this->assertSame(0, Artisan::call('exchange-orders:delete-old-photos', ['--keep' => true, '--write' => true]));
+        Storage::disk('local')->assertExists($file->path);
+        $this->assertSame(4, Attachment::count());
+
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('auto_delete', false)
+            ->assertJsonPath('photos', 3)
+            ->assertJsonPath('bytes', 3145728)
+            ->assertJsonPath('statuses.verified', ['entries' => 1, 'photos' => 2, 'bytes' => 2097152])
+            ->assertJsonPath('statuses.pending.photos', 1)
+            ->assertJsonPath('statuses.rejected.photos', 0)
+            ->assertJsonPath('other_companies_photos', 1)
+            ->assertJsonPath('can_delete', true);
+
+        // This company's own admin is not told about the others, and somebody
+        // who is no admin is told nothing.
+        foreach (['company_admin' => 200, 'accountant' => 403] as $role => $status) {
+            $user = User::create([
+                'name' => $role, 'email' => "{$role}@example.test",
+                'password_hash' => Hash::make('StrongPass!234'),
+                'role' => $role, 'password_changed_at' => now(),
+            ]);
+            CompanyUser::create(['company_id' => $this->courier->id, 'user_id' => $user->id, 'role' => $role]);
+            // Both may open the page, so the refusal is the count's own.
+            CompanyUserModule::create([
+                'company_id' => $this->courier->id, 'user_id' => $user->id,
+                'module_key' => 'exchange_orders', 'action' => 'view',
+            ]);
+            Sanctum::actingAs($user);
+            $res = $this->getJson($url)->assertStatus($status);
+            if ($status === 200) {
+                $this->assertNull($res->json('other_companies_photos'));
+                $this->assertSame(3, $res->json('photos'));
+            } else {
+                $res->assertJsonPath('message', 'Only a company admin can see the photo count.');
+            }
+        }
+    }
+
+    public function test_counting_for_the_page_stops_once_deleting_is_on(): void
+    {
+        $event = collect(app(Schedule::class)->events())
+            ->sole(fn ($e) => str_contains((string) $e->command, 'exchange-orders:delete-old-photos')
+                && str_contains((string) $e->command, '--keep'));
+
+        $this->assertStringNotContainsString('--write', $event->command);
+        $this->assertTrue($event->filtersPass(app()));
+
+        config(['services.exchange_photos.auto_delete' => true]);
+        $this->assertFalse($event->filtersPass(app()));
     }
 }
