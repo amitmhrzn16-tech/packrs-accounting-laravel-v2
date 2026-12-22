@@ -216,7 +216,7 @@ class NcmTransferBooks
             $months[$m]['books'][$e['part']] += $e['paisa'];
 
             if (! $e['auto'] && ! $e['used']) {
-                if (! $this->canBeJudged($e, $work['transfers_all'])) {
+                if (! $e['read']) {
                     $months[$m]['not_compared']++;
 
                     continue;
@@ -345,7 +345,7 @@ class NcmTransferBooks
     // ── Working out where things stand ──────────────────────────────────────
 
     /**
-     * @return array{transfers: array<string, array<string, mixed>>, transfers_all: array<string, array<string, mixed>>, entries: array<string, array<string, mixed>>}
+     * @return array{transfers: array<string, array<string, mixed>>, entries: array<string, array<string, mixed>>}
      */
     private function work(string $companyId, ?string $from, ?string $to): array
     {
@@ -379,18 +379,22 @@ class NcmTransferBooks
         $this->claimTyped($states, $entries);
         $this->claimTwice($states, $entries);
 
+        foreach ($entries as &$entry) {
+            $entry['read'] = $entry['used'] || $this->canBeJudged($entry, $states);
+        }
+        unset($entry);
+
         foreach ($states as $id => &$state) {
             $this->conclude($state, $entries);
         }
         unset($state);
 
-        $all = $states;
         $states = array_filter(
             $states,
             fn ($s) => (! $from || $s['date'] >= $from) && (! $to || $s['date'] <= $to),
         );
 
-        return ['transfers' => $states, 'transfers_all' => $all, 'entries' => $entries];
+        return ['transfers' => $states, 'entries' => $entries];
     }
 
     private function blankState(NcmCodTransfer $t): array
@@ -518,6 +522,7 @@ class NcmTransferBooks
             'reference' => strtoupper(trim((string) $row->reference_no)),
             'auto' => $auto,
             'used' => false,
+            'read' => false,
         ];
     }
 
@@ -768,6 +773,13 @@ class NcmTransferBooks
                     ucfirst(self::LABELS[$name]), number_format($part['amount'], 2),
                     number_format($e['paisa'] / 100, 2), $e['date'], $typedAs,
                 ));
+
+                // The hourly sync reads old statements a few at a time, and an
+                // entry whose own transfer is still to be read looks spare.
+                if (! $e['read']) {
+                    $state['can_force'] = false;
+                    $state['note'] .= ' NCM has not been read for that day yet, so this may clear by itself. Pull that date to settle it now.';
+                }
 
                 return;
             }

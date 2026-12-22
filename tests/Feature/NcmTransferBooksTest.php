@@ -491,6 +491,24 @@ class NcmTransferBooksTest extends TestCase
         $this->assertSame(3, $res->json('total.not_compared'));
     }
 
+    /** COD1016916 on the first evening: its charge was also the amount of one a month before. */
+    public function test_an_entry_whose_own_day_is_not_read_yet_holds_a_transfer_only_until_it_is(): void
+    {
+        $new = $this->transfer('COD1016916', '2026-11-28', 267_795, 37_850);
+        $old = $this->transfer('COD979077', '2026-11-03', 249_098, 37_850);
+        $old->update(['statement_net' => null]);
+        $this->typedCollection('2026-11-03', 249_098);
+        $this->typedCharge('2026-11-03', 37_850);
+
+        $this->enter()->assertOk()->assertJson(['transfers' => 0, 'check' => 1, 'waiting' => 1]);
+        $this->assertStringContainsString('may clear by itself', $this->state($new)['note']);
+        $this->assertFalse($this->state($new)['can_force']);
+
+        $old->update(['statement_net' => 211_248]);
+
+        $this->enter()->assertOk()->assertJson(['transfers' => 1, 'entries' => 2, 'in_books' => 1]);
+    }
+
     public function test_the_list_says_where_each_transfer_stands_when_asked(): void
     {
         $this->transfer('COD945978', '2026-11-01', 250_000, 37_865);
