@@ -6,6 +6,7 @@ use App\Models\Attachment;
 use App\Models\Company;
 use App\Models\CompanyModule;
 use App\Models\CompanyUser;
+use App\Models\CompanyUserModule;
 use App\Models\Currency;
 use App\Models\EntryLog;
 use App\Models\ExchangeOrder;
@@ -317,11 +318,18 @@ class ExchangePhotoCleanupTest extends TestCase
                 'role' => $role, 'password_changed_at' => now(),
             ]);
             CompanyUser::create(['company_id' => $this->courier->id, 'user_id' => $user->id, 'role' => $role]);
+            // Both may open the page, so the refusal is the count's own.
+            CompanyUserModule::create([
+                'company_id' => $this->courier->id, 'user_id' => $user->id,
+                'module_key' => 'exchange_orders', 'action' => 'view',
+            ]);
             Sanctum::actingAs($user);
             $res = $this->getJson($url)->assertStatus($status);
             if ($status === 200) {
                 $this->assertNull($res->json('other_companies_photos'));
                 $this->assertSame(3, $res->json('photos'));
+            } else {
+                $res->assertJsonPath('message', 'Only a company admin can see the photo count.');
             }
         }
     }
