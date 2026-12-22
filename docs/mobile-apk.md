@@ -89,6 +89,17 @@ Install it on a phone: enable "Install unknown apps" for your file manager,
 copy the APK over (USB, Drive, etc.), and tap it. Or run on an emulator/device
 from Android Studio with `npm run cap:open`.
 
+### Signed APK for riders (GitHub Actions)
+
+Run the **Android app** workflow by hand (Actions > Android app > Run workflow)
+and download `packrs-accounting-signed-apk`. It is signed with the key in the
+`ANDROID_KEYSTORE_*` / `ANDROID_KEY_*` secrets, the same one as
+`public/downloads/packrs-accounting.apk`, so it installs over the app riders
+already have. That is **not** `packrs-release.jks` below: an APK signed with that
+one will not install as an update to the downloaded app.
+
+To publish it, replace `public/downloads/packrs-accounting.apk`.
+
 ### Release (signed) APK / Play Store
 
 Release signing is already wired up. `android/app/build.gradle` reads a
