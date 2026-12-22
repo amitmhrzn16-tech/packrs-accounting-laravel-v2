@@ -23,6 +23,7 @@ import NcmCodTransferPrint, {
 } from '@/components/NcmCodTransferPrint';
 import NcmTransfersInBooks from '@/components/ncm/NcmTransfersInBooks';
 import { StatCard } from '@/components/dashboard/StatCard';
+import NcmBalanceLink from '@/components/ncm/NcmBalanceLink';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -544,6 +545,10 @@ export default function NcmPage() {
             </p>
           </CardContent>
         </Card>
+      )}
+
+      {config.has_portal_password && (
+        <NcmBalanceLink companyId={companyId} canEdit={canEdit} syncedAt={config.cod_last_attempted_at} />
       )}
 
       {summary?.release_feed && !summary.release_feed.active && (

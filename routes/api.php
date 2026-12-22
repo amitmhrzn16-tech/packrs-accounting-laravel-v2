@@ -63,6 +63,7 @@ use App\Http\Controllers\Api\LiveLocationController;
 use App\Http\Controllers\Api\LogisticsReportController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
 use App\Http\Controllers\Api\MarketingVendorController;
+use App\Http\Controllers\Api\NcmBalanceLinkController;
 use App\Http\Controllers\Api\NcmCodTransferController;
 use App\Http\Controllers\Api\NcmController;
 use App\Http\Controllers\Api\NcmWebhookController;
@@ -196,6 +197,12 @@ Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-write'])
 Route::middleware('throttle:api-write')
     ->post('/ncm/webhook/{secret}', [NcmWebhookController::class, 'handle'])
     ->name('ncm.webhook');
+
+// The NCM balance for a phone widget. A widget cannot sign in, so the secret in
+// the path is the whole proof, and all it opens is the last stored totals.
+Route::middleware('throttle:30,1')
+    ->get('/ncm/balance/{secret}', [NcmBalanceLinkController::class, 'read'])
+    ->name('ncm.balance');
 
 // Inbound webhook for a generic company integration. Same reasoning as the NCM
 // one above — the caller is a server with no session, so the per-connection
@@ -530,6 +537,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/dms-sync/rider-assignments', [DmsRiderController::class, 'assignments'])->middleware('feature:dms_sync,view');
                 // Nepal Can Move vendor API — read-only pull + COD reconciliation.
                 Route::get('/ncm/config', [NcmController::class, 'config'])->middleware('feature:ncm,view');
+                Route::get('/ncm/balance-link', [NcmBalanceLinkController::class, 'show'])->middleware('feature:ncm,view');
                 Route::get('/ncm/logs', [NcmController::class, 'logs'])->middleware('feature:ncm,view');
                 Route::get('/ncm/orders', [NcmController::class, 'orders'])->middleware('feature:ncm,view');
                 Route::get('/ncm/summary', [NcmController::class, 'summary'])->middleware('feature:ncm,view');
@@ -609,6 +617,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::post('/dms-sync/cod-report/probe', [DmsCodReportController::class, 'probe'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/vendors/discover', [DmsVendorController::class, 'discoverVendors'])->middleware('feature:dms_sync,edit');
                 Route::put('/dms-sync/vendors/{vendorAccountId}', [DmsVendorController::class, 'updateVendor'])->middleware('feature:dms_sync,edit');
+                Route::post('/ncm/balance-link', [NcmBalanceLinkController::class, 'issue'])->middleware('feature:ncm,edit');
+                Route::put('/ncm/balance-link', [NcmBalanceLinkController::class, 'update'])->middleware('feature:ncm,edit');
                 Route::put('/ncm/config', [NcmController::class, 'updateConfig'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/test-connection', [NcmController::class, 'testConnection'])->middleware('feature:ncm,edit');
                 Route::post('/ncm/sync', [NcmController::class, 'runSync'])->middleware('feature:ncm,edit');
