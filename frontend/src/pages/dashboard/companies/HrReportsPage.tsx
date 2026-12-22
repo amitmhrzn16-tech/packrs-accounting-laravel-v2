@@ -77,14 +77,18 @@ interface RiderPerfRow {
   name: string;
   delivered: number;
   earnings: number;
+  /** Approved, and what net takes off. */
   expenses: number;
+  /** Claimed and not decided yet. Not taken off net. */
+  expenses_pending: number;
   salary: number;
   net: number;
+  net_after_pending: number;
 }
 interface RiderPerf {
   data: RiderPerfRow[];
   rate: number;
-  totals: { delivered: number; earnings: number; expenses: number; salary: number; net: number };
+  totals: Omit<RiderPerfRow, 'staff_id' | 'name'>;
 }
 
 /** Late days and overtime, said only when there are some. */
@@ -166,9 +170,9 @@ export default function HrReportsPage() {
   }
 
   function exportPerformanceCSV() {
-    const header = ['Rank', 'Rider', 'Delivered', 'Earnings', 'Expenses', 'Salary', 'Net'];
+    const header = ['Rank', 'Rider', 'Delivered', 'Earnings', 'Approved expenses', 'Pending expenses', 'Salary', 'Net', 'Net if pending is approved'];
     const lines = (perf?.data ?? []).map((r, i) =>
-      [i + 1, r.name, r.delivered, r.earnings, r.expenses, r.salary, r.net]
+      [i + 1, r.name, r.delivered, r.earnings, r.expenses, r.expenses_pending, r.salary, r.net, r.net_after_pending]
         .map((v) => `"${String(v).replace(/"/g, '""')}"`)
         .join(','),
     );
@@ -402,16 +406,18 @@ export default function HrReportsPage() {
             </Button>
             {perf && (
               <span className="text-xs text-gray-500">
-                Net = (delivered × {formatCurrency(perf.rate)}) − rider expenses − rider salary
+                Net = (delivered × {formatCurrency(perf.rate)}) − approved expenses − rider salary. Pending
+                expenses are not taken off until they are approved.
               </span>
             )}
           </div>
 
           {perf && perf.totals && (
-            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               <OverallCard label="Delivered" value={perf.totals.delivered} />
               <OverallCard label="Earnings" value={formatCurrency(perf.totals.earnings)} />
-              <OverallCard label="Expenses" value={formatCurrency(perf.totals.expenses)} />
+              <OverallCard label="Approved expenses" value={formatCurrency(perf.totals.expenses)} />
+              <OverallCard label="Pending expenses" value={formatCurrency(perf.totals.expenses_pending)} />
               <OverallCard label="Salary" value={formatCurrency(perf.totals.salary)} />
               <OverallCard label="Net" value={formatCurrency(perf.totals.net)} highlight />
             </div>
@@ -426,7 +432,8 @@ export default function HrReportsPage() {
                     <th className="px-4 py-3">Rider</th>
                     <th className="px-4 py-3 text-right">Delivered</th>
                     <th className="px-4 py-3 text-right">Earnings</th>
-                    <th className="px-4 py-3 text-right">Expenses</th>
+                    <th className="px-4 py-3 text-right">Approved expenses</th>
+                    <th className="px-4 py-3 text-right">Pending expenses</th>
                     <th className="px-4 py-3 text-right">Salary</th>
                     <th className="px-4 py-3 text-right">Net</th>
                   </tr>
@@ -443,6 +450,9 @@ export default function HrReportsPage() {
                       <td className="px-4 py-3 text-right tabular-nums text-red-600">
                         {formatCurrency(r.expenses)}
                       </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-amber-700">
+                        {formatCurrency(r.expenses_pending)}
+                      </td>
                       <td className="px-4 py-3 text-right tabular-nums text-red-600">
                         {formatCurrency(r.salary)}
                       </td>
@@ -452,12 +462,17 @@ export default function HrReportsPage() {
                         }`}
                       >
                         {formatCurrency(r.net)}
+                        {r.expenses_pending > 0 && (
+                          <span className="block text-xs font-normal text-gray-500">
+                            {formatCurrency(r.net_after_pending)} if pending is approved
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}
                   {(!perf || perf.data.length === 0) && (
                     <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-sm text-gray-500">
+                      <td colSpan={8} className="px-4 py-8 text-center text-sm text-gray-500">
                         No rider performance data for {rangeLabel}
                       </td>
                     </tr>
