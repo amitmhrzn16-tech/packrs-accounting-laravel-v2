@@ -85,4 +85,13 @@ class McpConnection extends Model
     {
         return hash('sha256', $token);
     }
+
+    /**
+     * Where Claude reaches this company's books. Claude takes an address once,
+     * so somebody with two companies needs one for each.
+     */
+    public static function addressFor(Company $company): string
+    {
+        return url('/api/mcp/'.(Str::slug($company->name) ?: substr($company->id, 0, 8)));
+    }
 }
