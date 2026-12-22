@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\PaymentMethod;
+use App\Services\Ncm\NcmTransferBooks;
 use Illuminate\Support\Facades\DB;
 
 class PaymentBalanceService
@@ -71,6 +72,7 @@ class PaymentBalanceService
             ->where(function ($q) {
                 $q->whereNull('source')->orWhere('source', '!=', 'cod_cashout');
             })
+            ->where($this->ncmEntryApproved(...))
             ->sum('amount');
 
         // Rider COD collections — custodial cash physically held in this
@@ -92,6 +94,7 @@ class PaymentBalanceService
             ->where(function ($q) {
                 $q->whereNull('source')->orWhere('source', '!=', 'cod_cashout');
             })
+            ->where($this->ncmEntryApproved(...))
             ->sum('amount');
 
         // Daily cash entries split two ways by category (see
@@ -241,6 +244,21 @@ class PaymentBalanceService
                 'loan_repayments' => round(-$liabilityRepaid, 2),
             ],
         ];
+    }
+
+    /**
+     * An NCM transfer entered automatically is two halves of one bank credit:
+     * the COD as daily cash, which counts once approved, and NCM's charges as
+     * an expense, which would count at once. Counted at different moments the
+     * bank reads low by the charges of every transfer still waiting, and a
+     * vendor's cashout is refused for money that is there. So both halves wait
+     * for approval.
+     */
+    private function ncmEntryApproved($q): void
+    {
+        $q->whereNull('source')
+            ->orWhere('source', '!=', NcmTransferBooks::SOURCE)
+            ->orWhere('status', 'approved');
     }
 
     /**

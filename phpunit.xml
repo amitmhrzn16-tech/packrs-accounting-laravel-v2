@@ -36,5 +36,7 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- No real portal to be gentle with. -->
+        <env name="NCM_PAUSE_MS" value="0"/>
     </php>
 </phpunit>
