@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\BankTransaction;
 use App\Models\PaymentMethod;
 use App\Services\Ncm\NcmTransferBooks;
 use Illuminate\Support\Facades\DB;
@@ -369,5 +370,22 @@ class PaymentBalanceService
                 ], 422)
             );
         }
+    }
+
+    /**
+     * The balance on the newest statement line that carries one. Some banks'
+     * alerts do not, and those lines are stored with a balance of nought.
+     *
+     * @return array{balance: float, date: string}|null
+     */
+    public function bankSays(string $companyId, ?string $bankAccountId): ?array
+    {
+        $line = $bankAccountId === null ? null : BankTransaction::where('company_id', $companyId)
+            ->where('bank_account_id', $bankAccountId)
+            ->where('balance', '!=', 0)
+            ->orderByDesc('date')->orderByDesc('created_at')->orderByDesc('id')
+            ->first(['date', 'balance']);
+
+        return $line ? ['balance' => (float) $line->balance, 'date' => $line->date->toDateString()] : null;
     }
 }
