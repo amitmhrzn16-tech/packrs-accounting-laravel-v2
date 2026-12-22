@@ -152,7 +152,7 @@ class DmsRiderApiTest extends TestCase
         $this->settlement('Ravi', 1500, 1500, DmsRiderSettlement::STATUS_MATCHED);
         $this->grouped('C-1', 'Ravi', 'cancelled', 700, $this->date);
         $this->grouped('C-OLD', 'Ravi', 'cancelled', 999, '2026-12-01');      // another day
-        $this->grouped('P-1', 'Ravi', 'postponed', 1200, '2026-12-01');       // still out, any day
+        $this->grouped('P-1', 'Ravi', 'postponed', 1200, '2026-12-01');       // postponed on another day
         $this->grouped('P-2', 'Ravi', 'postponed', 300, $this->date, $this->date); // delivered, then moved back
         $this->grouped('M-1', 'Ravi', 'moved_on', 5000, '2026-12-01');        // status changed: gone
         $this->grouped('O-1', 'Hari', 'online_pay', 450, $this->date);        // no cash that day
@@ -162,8 +162,8 @@ class DmsRiderApiTest extends TestCase
         $ravi = collect($res->json('data'))->firstWhere('rider_name', 'Ravi');
         $this->assertSame(1, $ravi['groups']['cancelled']['count'], 'The other day\'s cancelled parcel is not this day\'s');
         $this->assertEquals(700, $ravi['groups']['cancelled']['amount']);
-        $this->assertSame(2, $ravi['groups']['postponed']['count']);
-        $this->assertEquals(1500, $ravi['groups']['postponed']['amount']);
+        $this->assertSame(1, $ravi['groups']['postponed']['count'], 'Only the parcel put in that status on this day');
+        $this->assertEquals(300, $ravi['groups']['postponed']['amount']);
         $this->assertSame(['P-2'], collect($ravi['taken_back'])->pluck('package_number')->all());
 
         $this->assertSame(['Hari'], collect($res->json('others'))->pluck('rider_name')->all());
@@ -171,10 +171,13 @@ class DmsRiderApiTest extends TestCase
         $this->assertEquals(700, $res->json('totals.groups.cancelled.amount'));
         $this->assertSame(0, $res->json('totals.groups.ready_to_deliver.count'));
 
-        // The drop-down: the day's parcels and the ones still out, not the
-        // one whose status has since changed.
+        // The drop-down: that day's parcels only. Not one postponed on
+        // another day, and not one whose status has since changed.
         $list = $this->getJson($this->url('rider-assignments').'?date='.$this->date.'&rider_key=ravi')->assertOk();
-        $this->assertEqualsCanonicalizing(['C-1', 'P-1', 'P-2'], collect($list->json('data'))->pluck('package_number')->all());
+        $this->assertEqualsCanonicalizing(['C-1', 'P-2'], collect($list->json('data'))->pluck('package_number')->all());
+
+        $earlier = $this->getJson($this->url('rider-settlements').'?from=2026-12-01&to=2026-12-01')->assertOk();
+        $this->assertEquals(1200, $earlier->json('totals.groups.postponed.amount'), 'It shows on its own day');
         $this->assertSame('Cancelled', collect($list->json('data'))->firstWhere('package_number', 'C-1')['group_label']);
     }
 

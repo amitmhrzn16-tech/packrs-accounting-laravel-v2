@@ -148,9 +148,11 @@ class DmsRiderAssignmentSyncService
                 $rebuild[] = $existing->assigned_date->toDateString();
             }
 
-            // An open parcel has no delivery day: it sits on the day it was
-            // first put against the rider, or the day it was taken back from.
+            // An open parcel has no delivery day: it sits on the day the DMS
+            // last changed it (the day it was put into that status), so a
+            // date's page shows that date's parcels only.
             $assigned = $record->deliveryDate
+                ?? $record->statusDate
                 ?? $takenBackOn
                 ?? $existing?->assigned_date?->toDateString()
                 ?? $record->createdDate;

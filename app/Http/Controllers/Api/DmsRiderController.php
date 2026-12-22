@@ -130,8 +130,8 @@ class DmsRiderController extends Controller
      *
      * Cancelled, Online Pay and Online Pay (Vendor) for the days asked, by
      * delivery day. Ready to Deliver, Postponed, Call Not Received and
-     * Location Change as they stand now, whatever the days: they stay with
-     * the rider until somebody changes the status. Parcels counted as
+     * Location Change by the day the DMS last changed them, and only while
+     * they still have that status: once somebody changes it they leave. Parcels counted as
      * delivered on one of the days and since moved back are listed too.
      * Each settlement row gets its person's groups; anyone with groups and
      * no settlement row comes back in $others.
@@ -142,10 +142,9 @@ class DmsRiderController extends Controller
     {
         $parcels = DmsRiderAssignment::where('company_id', $companyId)
             ->where(fn ($q) => $q
-                ->where(fn ($q) => $q->whereIn('cod_group', RiderCodGroup::DAY_GROUPS)
+                ->where(fn ($q) => $q->whereIn('cod_group', array_merge(RiderCodGroup::DAY_GROUPS, RiderCodGroup::OPEN_GROUPS))
                     ->whereDateFrom('assigned_date', $from)
                     ->whereDateUpTo('assigned_date', $to))
-                ->orWhereIn('cod_group', RiderCodGroup::OPEN_GROUPS)
                 ->orWhere(fn ($q) => $q->whereNotNull('taken_back_on')
                     ->whereDateFrom('taken_back_on', $from)
                     ->whereDateUpTo('taken_back_on', $to)))
@@ -188,11 +187,11 @@ class DmsRiderController extends Controller
                 ];
             }
 
-            $isDay = in_array($p->cod_group, RiderCodGroup::DAY_GROUPS, true)
+            $onTheDays = in_array($p->cod_group, array_merge(RiderCodGroup::DAY_GROUPS, RiderCodGroup::OPEN_GROUPS), true)
                 && $p->assigned_date
                 && $p->assigned_date->toDateString() >= $from
                 && $p->assigned_date->toDateString() <= $to;
-            if ($isDay || in_array($p->cod_group, RiderCodGroup::OPEN_GROUPS, true)) {
+            if ($onTheDays) {
                 $amount = (float) $p->cod_amount;
                 $byPerson[$k]['groups'][$p->cod_group]['count']++;
                 $byPerson[$k]['groups'][$p->cod_group]['amount'] += $amount;
@@ -254,15 +253,12 @@ class DmsRiderController extends Controller
             'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
         ]);
 
-        // A day's list is the parcels put against it, and the parcels the
-        // rider still holds as Postponed and the like, whatever their day.
-        // A parcel whose open status somebody has since changed is not shown.
+        // A day's list is that day's parcels only. A parcel still out sits on
+        // the day it was put into its status; one whose open status somebody
+        // has since changed is not shown.
         $query = DmsRiderAssignment::where('company_id', $companyId)
             ->where(fn ($q) => $q->whereNull('cod_group')->orWhere('cod_group', '!=', RiderCodGroup::MOVED_ON))
-            ->when($filters['date'] ?? null, fn ($q, $d) => $q->where(fn ($q) => $q
-                ->whereDateOn('assigned_date', $d)
-                ->when($filters['staff_id'] ?? $filters['rider_key'] ?? $filters['rider'] ?? null,
-                    fn ($q) => $q->orWhereIn('cod_group', RiderCodGroup::OPEN_GROUPS))))
+            ->when($filters['date'] ?? null, fn ($q, $d) => $q->whereDateOn('assigned_date', $d))
             ->when($filters['rider'] ?? null, fn ($q, $r) => $q->where('rider_name', $r))
             ->when(
                 $filters['staff_id'] ?? null,
