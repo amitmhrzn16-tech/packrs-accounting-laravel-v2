@@ -340,4 +340,37 @@ class RiderAttendanceTrackingTest extends TestCase
 
         $this->assertSame(0, Attendance::where('staff_id', $this->staff->id)->count());
     }
+
+    public function test_fixes_sent_late_from_an_earlier_day_are_not_put_on_today(): void
+    {
+        // The phone held these through a dead zone and sent them after
+        // midnight: the old one is yesterday's route, not today's.
+        $resp = $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => [
+            ['lat' => 27.7000, 'lng' => 85.3000, 'accuracy' => 8, 'recorded_at' => now()->subDays(2)->toIso8601String()],
+            ['lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8, 'recorded_at' => now()->toIso8601String()],
+        ]]);
+
+        $resp->assertOk()->assertJsonPath('accepted', 1);
+        $att = Attendance::where('staff_id', $this->staff->id)->firstOrFail();
+        $this->assertEqualsWithDelta(27.7172, (float) $att->last_lat, 0.0001);
+        $this->assertEqualsWithDelta(0.0, (float) $att->distance_km, 0.001);
+    }
+
+    public function test_a_batch_held_through_a_dead_zone_builds_the_route_in_order(): void
+    {
+        // Sent together once signal returned, out of order on purpose.
+        $t = now()->startOfMinute();
+        $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => [
+            ['lat' => 27.7205, 'lng' => 85.3280, 'accuracy' => 10, 'recorded_at' => $t->copy()->subMinutes(1)->toIso8601String()],
+            ['lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8, 'recorded_at' => $t->copy()->subMinutes(3)->toIso8601String()],
+            ['lat' => 27.7180, 'lng' => 85.3250, 'accuracy' => 9, 'recorded_at' => $t->copy()->subMinutes(2)->toIso8601String()],
+        ]])->assertOk()->assertJsonPath('accepted', 3);
+
+        $att = Attendance::where('staff_id', $this->staff->id)->firstOrFail();
+        // The marker sits on the newest fix, not the last one in the request.
+        $this->assertEqualsWithDelta(27.7205, (float) $att->last_lat, 0.0001);
+        $expected = GeoDistance::haversineKm(27.7172, 85.3240, 27.7180, 85.3250)
+            + GeoDistance::haversineKm(27.7180, 85.3250, 27.7205, 85.3280);
+        $this->assertEqualsWithDelta($expected, (float) $att->distance_km, 0.001);
+    }
 }
