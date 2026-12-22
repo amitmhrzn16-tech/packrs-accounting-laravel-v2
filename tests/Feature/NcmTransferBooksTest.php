@@ -459,7 +459,7 @@ class NcmTransferBooksTest extends TestCase
         $this->typedCollection('2026-11-03', 247_919);
         $this->typedCharge('2026-11-03', 37_389);
         // Beside a transfer that has been read, and fitting nothing.
-        $this->typedCharge('2026-11-04', 500);
+        $this->typedCharge('2026-11-06', 500);
 
         $before = $this->getJson("{$this->base}/ncm/cod-transfers/books?from=2026-11-01&to=2026-11-30")->assertOk();
 
