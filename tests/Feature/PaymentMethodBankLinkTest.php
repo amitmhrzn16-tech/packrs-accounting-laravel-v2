@@ -7,12 +7,14 @@ use App\Models\BankTransaction;
 use App\Models\Company;
 use App\Models\CompanyUser;
 use App\Models\Currency;
+use App\Models\ImportBatch;
 use App\Models\PaymentMethod;
 use App\Models\User;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 /**
@@ -118,10 +120,13 @@ class PaymentMethodBankLinkTest extends TestCase
                 'bank_account_id' => $linked, 'opening_balance' => 100, 'is_active' => true,
             ]);
         }
+        $batch = ImportBatch::create([
+            'company_id' => $this->company->id, 'file_name' => 'made-up.csv', 'file_type' => 'csv', 'imported_by' => $this->admin->id,
+        ]);
         // The newest line came without a balance, as some banks' alerts do.
         foreach ([['2026-12-02', 700], ['2026-12-01', 900], ['2026-12-03', 0]] as [$date, $balance]) {
             BankTransaction::create([
-                'company_id' => $this->company->id, 'bank_account_id' => $bank->id, 'date' => $date,
+                'company_id' => $this->company->id, 'import_batch_id' => $batch->id, 'bank_account_id' => $bank->id, 'date' => $date,
                 'description' => 'Made up', 'debit' => 1, 'credit' => 0, 'balance' => $balance,
             ]);
         }
@@ -130,7 +135,7 @@ class PaymentMethodBankLinkTest extends TestCase
         $rows = fn (string $query = '') => collect($this->getJson($url.$query)->assertOk()
             ->assertJsonPath('company_kind', 'personal')->json('data'))->keyBy('key');
 
-        $this->actingAs($this->admin);
+        Sanctum::actingAs($this->admin);
         $asked = $rows('?bank=1');
         $this->assertEquals(['balance' => 700, 'date' => '2026-12-02'], $asked['main']['bank']);
         $this->assertEquals(100, $asked['main']['balance']);
@@ -143,7 +148,7 @@ class PaymentMethodBankLinkTest extends TestCase
             'role' => 'user', 'password_changed_at' => now(),
         ]);
         CompanyUser::create(['company_id' => $this->company->id, 'user_id' => $member->id, 'role' => 'viewer']);
-        $this->actingAs($member);
+        Sanctum::actingAs($member);
         $this->assertArrayNotHasKey('bank', $rows('?bank=1')['main']);
     }
 }
