@@ -30,27 +30,49 @@ class DmsRiderAssignmentSyncService
     ) {}
 
     /**
-     * @return array{assignments: int, reassigned: int, packages_filled: int, settlements: int, dates: string[]}
+     * @return array{assignments: int, reassigned: int, packages_filled: int, taken_back: int, settlements: int, dates: string[], open_parcels: ?int, open_error: ?string}
      */
     public function sync(DmsSyncConfig $config, string $from, string $to, ?string $syncLogId = null): array
     {
         $records = $this->fetch($config, $from, $to);
 
         $result = DB::transaction(fn () => $this->store($config, $records, $syncLogId));
+        $rebuild = $result['rebuild'];
+        unset($result['rebuild']);
+
+        // The parcels still with a rider as Ready to Deliver, Postponed, Call
+        // Not Received or Location Change, read as they stand now. A failure
+        // here is reported and leaves the day's cash count as it is.
+        $open = null;
+        $openError = null;
+        $client = $this->clients->for($config);
+        if ($client instanceof DmsRiderOpenParcelsClient) {
+            try {
+                $openRecords = $client->fetchRiderOpenParcels($config);
+                $stored = DB::transaction(fn () => $this->store($config, $openRecords, $syncLogId, true));
+                $open = $stored['assignments'];
+                $result['taken_back'] += $stored['taken_back'];
+                $rebuild = array_merge($rebuild, $stored['rebuild']);
+            } catch (\Throwable $e) {
+                $openError = $e->getMessage();
+            }
+        }
 
         // Every day in the range, not only days with rows: a rider whose
         // parcels vanished from a re-fetch must have their day rebuilt to zero.
+        // And any earlier day a parcel was counted on before it was taken
+        // back, so that day stops counting it.
         $dates = [];
         for ($d = CarbonImmutable::parse($from); $d->lte(CarbonImmutable::parse($to)); $d = $d->addDay()) {
             $dates[] = $d->toDateString();
         }
 
         $settled = 0;
-        foreach ($dates as $date) {
+        foreach (array_values(array_unique(array_merge($dates, $rebuild))) as $date) {
             $settled += $this->settlements->rebuild($config, $date);
         }
 
-        return $result + ['settlements' => $settled, 'dates' => $dates];
+        return $result + ['settlements' => $settled, 'dates' => $dates, 'open_parcels' => $open, 'open_error' => $openError];
     }
 
     /** @return DmsPackageRecord[] */
@@ -77,21 +99,29 @@ class DmsRiderAssignmentSyncService
 
     /**
      * @param  DmsPackageRecord[]  $records
-     * @return array{assignments: int, reassigned: int, packages_filled: int}
+     * @param  bool  $openList  the records are every open parcel there is now;
+     *                          an open parcel not among them has moved on
+     * @return array{assignments: int, reassigned: int, packages_filled: int, taken_back: int, rebuild: string[]}
      */
-    private function store(DmsSyncConfig $config, array $records, ?string $syncLogId): array
+    private function store(DmsSyncConfig $config, array $records, ?string $syncLogId, bool $openList = false): array
     {
         $matcher = RiderStaffMatcher::forCompany($config->company_id);
 
         $stored = 0;
         $reassigned = 0;
         $filled = 0;
+        $takenBack = 0;
+        $rebuild = [];
+        $seen = [];
         $now = now();
 
         foreach ($records as $record) {
             $riderName = trim((string) $record->riderName);
             $key = self::riderKey($riderName);
-            $delivered = $record->isDelivered();
+            $group = RiderCodGroup::forStatus($record->status);
+            // Only the rider's cash counts as delivered. A Cancelled or Online
+            // Pay parcel carries the day's delivery date too, and no cash.
+            $delivered = $group === RiderCodGroup::CASH && $record->isDelivered();
 
             $existing = DmsRiderAssignment::where('company_id', $config->company_id)
                 ->where('package_number', $record->packageNumber)
@@ -102,6 +132,28 @@ class DmsRiderAssignmentSyncService
                 $previous = $existing->rider_name;
                 $reassigned++;
             }
+
+            // Counted as delivered before, and somebody has since moved it
+            // back: not counted any more, and listed on the day it was.
+            $wasCash = $existing && $existing->is_delivered
+                && in_array($existing->cod_group, [null, RiderCodGroup::CASH], true);
+            $takenBackOn = $existing?->taken_back_on?->toDateString();
+            if ($wasCash && ! $delivered) {
+                $takenBackOn = ($existing->delivery_date ?? $existing->assigned_date)?->toDateString();
+                $takenBack++;
+            } elseif ($delivered) {
+                $takenBackOn = null;
+            }
+            if ($existing?->assigned_date && ($wasCash || $existing->taken_back_on) && ! $delivered) {
+                $rebuild[] = $existing->assigned_date->toDateString();
+            }
+
+            // An open parcel has no delivery day: it sits on the day it was
+            // first put against the rider, or the day it was taken back from.
+            $assigned = $record->deliveryDate
+                ?? $takenBackOn
+                ?? $existing?->assigned_date?->toDateString()
+                ?? $record->createdDate;
 
             DmsRiderAssignment::updateOrCreate(
                 [
@@ -125,19 +177,27 @@ class DmsRiderAssignmentSyncService
                     'status' => $record->statusText() !== '' ? $record->statusText() : null,
                     'cod_amount' => $record->codAmount,
                     'created_date' => $record->createdDate,
-                    'delivery_date' => $record->deliveryDate,
-                    'assigned_date' => $record->deliveryDate ?? $record->createdDate,
+                    'delivery_date' => $record->deliveryDate ?? $existing?->delivery_date?->toDateString(),
+                    'assigned_date' => $assigned,
                     'is_delivered' => $delivered,
+                    'cod_group' => $group,
+                    'taken_back_on' => $takenBackOn,
                     'raw' => $record->raw,
                     'first_seen_at' => $existing?->first_seen_at ?? $now,
                     'last_seen_at' => $now,
                 ],
             );
             $stored++;
+            $seen[] = $record->packageNumber;
 
             // The package sync stores parcels from a report with no rider
             // column. Fill the rider in, and the delivery date when that report
-            // left it blank, but never overwrite one it did carry.
+            // left it blank, but never overwrite one it did carry. Only for
+            // the rider's cash: an open parcel has not been delivered.
+            if ($group !== RiderCodGroup::CASH) {
+                continue;
+            }
+
             $package = DmsPackage::where('company_id', $config->company_id)
                 ->where('package_number', $record->packageNumber)
                 ->first();
@@ -151,7 +211,23 @@ class DmsRiderAssignmentSyncService
             }
         }
 
-        return ['assignments' => $stored, 'reassigned' => $reassigned, 'packages_filled' => $filled];
+        // Every open parcel the DMS has now was in this list, so one that
+        // was open and is not any more has had its status changed: it leaves
+        // the page. Delivered, it comes back as cash with its day's fetch.
+        if ($openList) {
+            DmsRiderAssignment::where('company_id', $config->company_id)
+                ->whereIn('cod_group', RiderCodGroup::OPEN_GROUPS)
+                ->when($seen !== [], fn ($q) => $q->whereNotIn('package_number', $seen))
+                ->update(['cod_group' => RiderCodGroup::MOVED_ON]);
+        }
+
+        return [
+            'assignments' => $stored,
+            'reassigned' => $reassigned,
+            'packages_filled' => $filled,
+            'taken_back' => $takenBack,
+            'rebuild' => array_values(array_unique($rebuild)),
+        ];
     }
 
     /** One spelling per rider: lower case, single spaces. */

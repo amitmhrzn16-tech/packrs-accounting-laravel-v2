@@ -43,7 +43,7 @@ use RuntimeException;
  * log rather than silently wrong numbers — parsing bails on a short row, and
  * the fetch throws when the table can't be found at all.
  */
-class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
+class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcelsClient, DmsVendorClient
 {
     /** Deliveries page rows per request. */
     /**
@@ -110,12 +110,6 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
 
     /** package_status: the money is collected and owed onward. */
     private const STATUS_DELIVERED = '101';
-
-    /**
-     * Statuses a parcel moves through after it is delivered, while the cash
-     * it was delivered for is still the rider's to account for that day.
-     */
-    private const RIDER_CASH_STATUSES = ['delivered', 'verified', 'invoiced'];
 
     /**
      * package_status: still in flight, in the panel's two families.
@@ -857,30 +851,8 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
      */
     public function fetchRiderAssignments(DmsSyncConfig $config, string $from, string $to): array
     {
-        if (! $config->dms_base_url) {
-            throw new RuntimeException('DMS base URL is not configured.');
-        }
-
-        $this->deadline = microtime(true) + (PHP_SAPI === 'cli'
-            ? max($this->budgetSeconds(), (int) config('services.dms.rider_budget_seconds', 900))
-            : $this->budgetSeconds());
-
-        $base = rtrim($config->dms_base_url, '/');
-        $client = $this->login($config, $base, $this->credentialFallback($config));
-        $path = $base.$this->packagesPath($config);
-
-        $form = $client->get($path);
-        $riders = $this->riderOptions($form->body());
-
-        if ($riders === []) {
-            throw new RuntimeException(
-                'All Packages offered no rider list to search by, so no parcel could be put against a '
-                    .'rider. The panel may have renamed its rider filter, or this login cannot see it.'
-            );
-        }
-
+        [$client, $path, $riders] = $this->riderSession($config);
         $records = [];
-        $options = $client->getOptions();
 
         for ($day = CarbonImmutable::parse($from); $day->lte(CarbonImmutable::parse($to)); $day = $day->addDay()) {
             $date = $day->toDateString();
@@ -897,72 +869,161 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsVendorClient
                 'match_with' => 'delivery_date_time',
                 'from_date' => $date,
                 'to_date' => $date,
-                'limit' => self::PAGE_SIZE,
             ];
 
-            foreach (array_chunk($riders, 4, true) as $chunk) {
-                $this->checkBudget('reading riders\' delivered parcels for '.$date);
-
-                $responses = Http::pool(fn ($pool) => array_map(
-                    fn ($id) => $pool->as((string) $id)
-                        ->withOptions($options)
-                        ->get($path, $query + ['pickup_rider_id' => $id, 'page' => 1]),
-                    array_keys($chunk),
-                ));
-
-                foreach ($chunk as $id => $name) {
-                    $res = $responses[(string) $id] ?? null;
-
-                    if (! $res instanceof Response || ! $res->successful()) {
-                        throw new RuntimeException(
-                            'The panel did not answer the search for '.$name.'\'s parcels on '.$date
-                                .($res instanceof Response ? ' (HTTP '.$res->status().')' : '').'.'
-                        );
+            foreach ($this->searchEachRider($client, $path, $config, $riders, $query, 'parcels on '.$date) as $id => $rows) {
+                foreach ($rows as $row) {
+                    // Cash the rider collected (delivered, also once the
+                    // office verified or invoiced it), and the day's
+                    // Cancelled, Online Pay and Online Pay (Vendor) parcels,
+                    // which are shown apart and never counted as cash.
+                    $group = RiderCodGroup::forStatus($row->status);
+                    if ($group !== RiderCodGroup::CASH && ! in_array($group, RiderCodGroup::DAY_GROUPS, true)) {
+                        continue;
                     }
 
-                    $html = $res->body();
-                    if (str_contains($html, 'name="password"') && ! str_contains($html, '<table')) {
-                        throw new RuntimeException('DMS session was rejected — check the credentials.');
-                    }
+                    $records[] = $row->forRider($riders[$id])->deliveredOn($date);
+                }
+            }
+        }
 
-                    $parsed = $this->parseTable($html, $config);
-                    if ($parsed === null) {
-                        throw new RuntimeException(
-                            'Could not find the packages table when reading '.$name.'\'s parcels — the page layout may have changed.'
-                        );
-                    }
+        return $records;
+    }
 
-                    $rows = $parsed['records'];
+    /**
+     * Every COD parcel a rider holds now as Ready to Deliver, Postponed, Call
+     * Not Received or Location Change.
+     *
+     * Read as it stands, not by day: a postponed parcel stays with the rider
+     * until someone changes its status, and leaves the list the moment they
+     * do. Searched by modified date over the last 60 days, because a search
+     * with no dates quietly covers less. The two families of status are asked
+     * for apart, for the reason fetchRiderAssignments gives.
+     *
+     * @return DmsPackageRecord[]
+     */
+    public function fetchRiderOpenParcels(DmsSyncConfig $config): array
+    {
+        [$client, $path, $riders] = $this->riderSession($config);
+        $records = [];
 
-                    // A rider with a full page has more: walk the rest the way
-                    // every other search does.
-                    if ($parsed['rowCount'] >= self::PAGE_SIZE) {
-                        $dropped = [];
-                        $seen = 0;
-                        $vendorColumn = null;
-                        // Unfiltered and undated: the statuses are sorted
-                        // below, the same as on the first page.
-                        $rows = $this->search($client, $path, $config, $query + ['pickup_rider_id' => $id],
-                            null, null, $dropped, $seen, $vendorColumn);
-                    }
+        $base = [
+            'action' => 'search',
+            'payment_status' => self::PAYMENT_STATUS_COD,
+            'match_with' => 'modified',
+            'from_date' => now()->subDays(60)->toDateString(),
+            'to_date' => now()->toDateString(),
+        ];
 
-                    foreach ($rows as $row) {
-                        // Cash the rider collected: delivered, and the same
-                        // parcel after the office verified or invoiced it.
-                        // Not cancelled or returned, and not Online Pay, where
-                        // the customer paid without handing the rider cash.
-                        if (! $row->isDelivered()
-                            && ! in_array($row->statusLabel(), self::RIDER_CASH_STATUSES, true)) {
-                            continue;
-                        }
+        foreach ([['6'], ['103', '104', '111']] as $statuses) {
+            $query = $base + ['package_status' => $statuses];
 
-                        $records[] = $row->forRider($name)->deliveredOn($date);
+            foreach ($this->searchEachRider($client, $path, $config, $riders, $query, 'open parcels') as $id => $rows) {
+                foreach ($rows as $row) {
+                    if (in_array(RiderCodGroup::forStatus($row->status), RiderCodGroup::OPEN_GROUPS, true)) {
+                        $records[] = $row->forRider($riders[$id]);
                     }
                 }
             }
         }
 
         return $records;
+    }
+
+    /**
+     * Signed in, the All Packages path, and the riders it can be searched by.
+     *
+     * @return array{0: PendingRequest, 1: string, 2: array<string, string>}
+     */
+    private function riderSession(DmsSyncConfig $config): array
+    {
+        if (! $config->dms_base_url) {
+            throw new RuntimeException('DMS base URL is not configured.');
+        }
+
+        $this->deadline = microtime(true) + (PHP_SAPI === 'cli'
+            ? max($this->budgetSeconds(), (int) config('services.dms.rider_budget_seconds', 900))
+            : $this->budgetSeconds());
+
+        $base = rtrim($config->dms_base_url, '/');
+        $client = $this->login($config, $base, $this->credentialFallback($config));
+        $path = $base.$this->packagesPath($config);
+
+        $riders = $this->riderOptions($client->get($path)->body());
+
+        if ($riders === []) {
+            throw new RuntimeException(
+                'All Packages offered no rider list to search by, so no parcel could be put against a '
+                    .'rider. The panel may have renamed its rider filter, or this login cannot see it.'
+            );
+        }
+
+        return [$client, $path, $riders];
+    }
+
+    /**
+     * One search per rider, four at a time, every page of each.
+     *
+     * @param  array<string, string>  $riders
+     * @param  array<string, mixed>  $query
+     * @return array<string, DmsPackageRecord[]> rider id => rows
+     */
+    private function searchEachRider(PendingRequest $client, string $path, DmsSyncConfig $config, array $riders, array $query, string $what): array
+    {
+        $options = $client->getOptions();
+        $query += ['limit' => self::PAGE_SIZE];
+        $out = [];
+
+        foreach (array_chunk($riders, 4, true) as $chunk) {
+            $this->checkBudget('reading riders\' '.$what);
+
+            $responses = Http::pool(fn ($pool) => array_map(
+                fn ($id) => $pool->as((string) $id)
+                    ->withOptions($options)
+                    ->get($path, $query + ['pickup_rider_id' => $id, 'page' => 1]),
+                array_keys($chunk),
+            ));
+
+            foreach ($chunk as $id => $name) {
+                $res = $responses[(string) $id] ?? null;
+
+                if (! $res instanceof Response || ! $res->successful()) {
+                    throw new RuntimeException(
+                        'The panel did not answer the search for '.$name.'\'s '.$what
+                            .($res instanceof Response ? ' (HTTP '.$res->status().')' : '').'.'
+                    );
+                }
+
+                $html = $res->body();
+                if (str_contains($html, 'name="password"') && ! str_contains($html, '<table')) {
+                    throw new RuntimeException('DMS session was rejected — check the credentials.');
+                }
+
+                $parsed = $this->parseTable($html, $config);
+                if ($parsed === null) {
+                    throw new RuntimeException(
+                        'Could not find the packages table when reading '.$name.'\'s '.$what.' — the page layout may have changed.'
+                    );
+                }
+
+                $rows = $parsed['records'];
+
+                // A rider with a full page has more: walk the rest the way
+                // every other search does. Unbucketed and undated, so the
+                // statuses are sorted by the caller, as on the first page.
+                if ($parsed['rowCount'] >= self::PAGE_SIZE) {
+                    $dropped = [];
+                    $seen = 0;
+                    $vendorColumn = null;
+                    $rows = $this->search($client, $path, $config, $query + ['pickup_rider_id' => $id],
+                        null, null, $dropped, $seen, $vendorColumn);
+                }
+
+                $out[(string) $id] = $rows;
+            }
+        }
+
+        return $out;
     }
 
     /**

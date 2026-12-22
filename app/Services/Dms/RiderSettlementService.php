@@ -63,8 +63,13 @@ class RiderSettlementService
         // Each DMS name resolved to a staff member now, not when its parcels
         // were stored: a link set since, or a staff record renamed, applies to
         // every day it is rebuilt for. The parcels are brought up to date too.
+        // The rider's cash only. Cancelled, Online Pay and the parcels still
+        // out (Postponed and the rest) are shown on the page apart, and are
+        // not money the rider owes. Rows from before the groups read null and
+        // were delivered parcels.
         $assignments = DmsRiderAssignment::where('company_id', $config->company_id)
             ->whereDateOn('assigned_date', $date)
+            ->where(fn ($q) => $q->whereNull('cod_group')->orWhere('cod_group', RiderCodGroup::CASH))
             ->get();
 
         foreach ($assignments->groupBy('rider_key') as $rows) {

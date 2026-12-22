@@ -130,6 +130,54 @@ class DmsRiderApiTest extends TestCase
         $this->assertEqualsCanonicalizing(['P-1', 'P-2'], collect($res->json('data'))->pluck('package_number')->all());
     }
 
+    private function grouped(string $number, string $rider, string $group, float $cod, ?string $date, ?string $takenBackOn = null): void
+    {
+        DmsRiderAssignment::create([
+            'company_id' => $this->company->id,
+            'package_number' => $number,
+            'rider_name' => $rider,
+            'rider_key' => mb_strtolower($rider),
+            'vendor_name' => 'Girliyapa',
+            'status' => $group,
+            'cod_amount' => $cod,
+            'assigned_date' => $date,
+            'is_delivered' => false,
+            'cod_group' => $group,
+            'taken_back_on' => $takenBackOn,
+        ]);
+    }
+
+    public function test_a_days_riders_come_back_with_their_parcels_shown_apart(): void
+    {
+        $this->settlement('Ravi', 1500, 1500, DmsRiderSettlement::STATUS_MATCHED);
+        $this->grouped('C-1', 'Ravi', 'cancelled', 700, $this->date);
+        $this->grouped('C-OLD', 'Ravi', 'cancelled', 999, '2026-12-01');      // another day
+        $this->grouped('P-1', 'Ravi', 'postponed', 1200, '2026-12-01');       // still out, any day
+        $this->grouped('P-2', 'Ravi', 'postponed', 300, $this->date, $this->date); // delivered, then moved back
+        $this->grouped('M-1', 'Ravi', 'moved_on', 5000, '2026-12-01');        // status changed: gone
+        $this->grouped('O-1', 'Hari', 'online_pay', 450, $this->date);        // no cash that day
+
+        $res = $this->getJson($this->url('rider-settlements').'?from='.$this->date.'&to='.$this->date)->assertOk();
+
+        $ravi = collect($res->json('data'))->firstWhere('rider_name', 'Ravi');
+        $this->assertSame(1, $ravi['groups']['cancelled']['count'], 'The other day\'s cancelled parcel is not this day\'s');
+        $this->assertEquals(700, $ravi['groups']['cancelled']['amount']);
+        $this->assertSame(2, $ravi['groups']['postponed']['count']);
+        $this->assertEquals(1500, $ravi['groups']['postponed']['amount']);
+        $this->assertSame(['P-2'], collect($ravi['taken_back'])->pluck('package_number')->all());
+
+        $this->assertSame(['Hari'], collect($res->json('others'))->pluck('rider_name')->all());
+        $this->assertEquals(450, $res->json('others.0.groups.online_pay.amount'));
+        $this->assertEquals(700, $res->json('totals.groups.cancelled.amount'));
+        $this->assertSame(0, $res->json('totals.groups.ready_to_deliver.count'));
+
+        // The drop-down: the day's parcels and the ones still out, not the
+        // one whose status has since changed.
+        $list = $this->getJson($this->url('rider-assignments').'?date='.$this->date.'&rider_key=ravi')->assertOk();
+        $this->assertEqualsCanonicalizing(['C-1', 'P-1', 'P-2'], collect($list->json('data'))->pluck('package_number')->all());
+        $this->assertSame('Cancelled', collect($list->json('data'))->firstWhere('package_number', 'C-1')['group_label']);
+    }
+
     public function test_fetching_from_the_dms_refuses_a_long_range_or_live_sync_off(): void
     {
         Http::fake();
