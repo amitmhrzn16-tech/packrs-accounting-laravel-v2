@@ -103,6 +103,16 @@ function inRange(d: string, start: string, end: string): boolean {
   return (!start || day >= start) && (!end || day <= end);
 }
 
+/** Net takes off approved expenses only; pending ones are shown beside them. */
+interface RiderPerf {
+  earnings: number;
+  expenses: number;
+  expensesPending: number;
+  salary: number;
+  net: number;
+  delivered: number;
+}
+
 // Fallback for legacy/non-payment-method keys (transfer sources, etc.) and
 // before the live payment-method list has loaded.
 function fallbackMethodLabel(m: string): string {
@@ -135,7 +145,7 @@ export default function StaffReportPage() {
   // Range-reactive because the endpoint scopes server-side. Degrades quietly
   // to {} if HR isn't enabled / the caller lacks the permission.
   const [riderPerf, setRiderPerf] = useState<
-    Record<string, { earnings: number; expenses: number; salary: number; net: number; delivered: number }>
+    Record<string, RiderPerf>
   >({});
   const [riderRate, setRiderRate] = useState<number | null>(null);
 
@@ -178,11 +188,12 @@ export default function StaffReportPage() {
           params: { start_date: range.start, end_date: range.end },
         });
         if (cancelled) return;
-        const map: Record<string, { earnings: number; expenses: number; salary: number; net: number; delivered: number }> = {};
+        const map: Record<string, RiderPerf> = {};
         for (const row of res.data?.data ?? []) {
           map[String(row.staff_id)] = {
             earnings: Number(row.earnings ?? 0),
             expenses: Number(row.expenses ?? 0),
+            expensesPending: Number(row.expenses_pending ?? 0),
             salary: Number(row.salary ?? 0),
             net: Number(row.net ?? 0),
             delivered: Number(row.delivered ?? 0),
@@ -526,8 +537,8 @@ export default function StaffReportPage() {
           </CardTitle>
           {riderRate != null && (
             <p className="text-xs text-muted-foreground">
-              Earnings = delivered × {formatCurrency(riderRate)}/parcel. Net = earnings − rider
-              expenses − salary (over the selected range).
+              Earnings = delivered × {formatCurrency(riderRate)}/parcel. Net = earnings − approved
+              expenses − salary (over the selected range). Pending expenses are not taken off yet.
             </p>
           )}
         </CardHeader>
@@ -550,7 +561,8 @@ export default function StaffReportPage() {
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Fonepay QR</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Total In</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Earnings</th>
-                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Expenses</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Approved expenses</th>
+                    <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Pending expenses</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Salary</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Net</th>
                     <th className="py-2 px-3 text-right font-semibold text-muted-foreground">Advances</th>
@@ -572,6 +584,7 @@ export default function StaffReportPage() {
                       <td className="py-2 px-3 text-right tabular-nums font-semibold">{formatCurrency(r.totalIn)}</td>
                       <td className="py-2 px-3 text-right tabular-nums text-emerald-700">{formatCurrency(riderPerf[r.staff.id]?.earnings ?? 0)}</td>
                       <td className="py-2 px-3 text-right tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.expenses ?? 0)}</td>
+                      <td className="py-2 px-3 text-right tabular-nums text-amber-700">{formatCurrency(riderPerf[r.staff.id]?.expensesPending ?? 0)}</td>
                       <td className="py-2 px-3 text-right tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.salary ?? 0)}</td>
                       <td className={`py-2 px-3 text-right tabular-nums font-semibold ${(riderPerf[r.staff.id]?.net ?? 0) < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{formatCurrency(riderPerf[r.staff.id]?.net ?? 0)}</td>
                       <td className="py-2 px-3 text-right tabular-nums">{formatCurrency(advancesByStaff.get(r.staff.id)?.given ?? 0)}</td>
@@ -607,7 +620,8 @@ export default function StaffReportPage() {
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-2 text-xs text-muted-foreground">
                     <span>Earnings: <span className="tabular-nums text-emerald-700">{formatCurrency(riderPerf[r.staff.id]?.earnings ?? 0)}</span></span>
-                    <span>Expenses: <span className="tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.expenses ?? 0)}</span></span>
+                    <span>Approved expenses: <span className="tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.expenses ?? 0)}</span></span>
+                    <span>Pending expenses: <span className="tabular-nums text-amber-700">{formatCurrency(riderPerf[r.staff.id]?.expensesPending ?? 0)}</span></span>
                     <span>Salary: <span className="tabular-nums text-red-700">{formatCurrency(riderPerf[r.staff.id]?.salary ?? 0)}</span></span>
                     <span>Net: <span className={`tabular-nums font-semibold ${(riderPerf[r.staff.id]?.net ?? 0) < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{formatCurrency(riderPerf[r.staff.id]?.net ?? 0)}</span></span>
                     <span>Advances: <span className="tabular-nums">{formatCurrency(advancesByStaff.get(r.staff.id)?.given ?? 0)}</span></span>

@@ -9,6 +9,7 @@ use App\Models\LeaveRequest;
 use App\Models\SalaryPayment;
 use App\Models\Staff;
 use App\Services\Hr\AttendancePay;
+use App\Services\Hr\StaffExpenseTotals;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -21,7 +22,12 @@ class HrReportController extends Controller
      *
      * Per rider (position = 'rider', active):
      *   earnings = delivered parcels (approved daily_collections.delivery_count) × rate
-     *   net      = earnings − rider expenses (approved expense txns) − rider salary
+     *   net      = earnings − approved expenses − rider salary
+     *
+     * `expenses` is what has been approved and is what net takes off.
+     * `expenses_pending` is claimed and still undecided: it is shown and not
+     * taken off, and `net_after_pending` says where net lands if all of it is
+     * approved. See StaffExpenseTotals for what counts as which.
      *
      * `rate` defaults to 100/parcel; salary is matched by pay period overlap
      * with the range (month string as a legacy fallback). Rows ranked by net
@@ -64,16 +70,7 @@ class HrReportController extends Controller
             ->groupBy('staff_id')
             ->pluck('delivered', 'staff_id');
 
-        // Rider expenses — approved expense transactions tagged to the rider.
-        $expenses = DB::table('transactions')
-            ->where('company_id', $companyId)
-            ->where('type', 'expense')
-            ->where('status', 'approved')
-            ->whereNotNull('staff_id')
-            ->whereBetween('date', [$start, $end])
-            ->select('staff_id', DB::raw('SUM(amount) as total'))
-            ->groupBy('staff_id')
-            ->pluck('total', 'staff_id');
+        $expenses = app(StaffExpenseTotals::class)->between($companyId, $start, $end);
 
         // Rider salary — non-cancelled runs whose pay PERIOD overlaps the range.
         // Matching only the "YYYY-MM" month string missed (or misdated) any
@@ -103,7 +100,8 @@ class HrReportController extends Controller
         $rows = $riders->map(function ($r) use ($delivered, $expenses, $salaries, $rate) {
             $d = (int) ($delivered[$r->id] ?? 0);
             $earn = round($d * $rate, 2);
-            $exp = round((float) ($expenses[$r->id] ?? 0), 2);
+            $exp = $expenses[$r->id]['approved'] ?? 0.0;
+            $expPending = $expenses[$r->id]['pending'] ?? 0.0;
             $sal = round((float) ($salaries[$r->id] ?? 0), 2);
 
             return [
@@ -112,8 +110,10 @@ class HrReportController extends Controller
                 'delivered' => $d,
                 'earnings' => $earn,
                 'expenses' => $exp,
+                'expenses_pending' => $expPending,
                 'salary' => $sal,
                 'net' => round($earn - $exp - $sal, 2),
+                'net_after_pending' => round($earn - $exp - $expPending - $sal, 2),
             ];
         })->sortByDesc('net')->values();
 
@@ -126,8 +126,10 @@ class HrReportController extends Controller
                 'delivered' => (int) $rows->sum('delivered'),
                 'earnings' => round($rows->sum('earnings'), 2),
                 'expenses' => round($rows->sum('expenses'), 2),
+                'expenses_pending' => round($rows->sum('expenses_pending'), 2),
                 'salary' => round($rows->sum('salary'), 2),
                 'net' => round($rows->sum('net'), 2),
+                'net_after_pending' => round($rows->sum('net_after_pending'), 2),
             ],
         ]);
     }
