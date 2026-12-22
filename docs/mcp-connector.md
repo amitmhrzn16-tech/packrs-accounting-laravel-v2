@@ -1,8 +1,8 @@
 # Claude connector
 
 One endpoint, `POST /api/mcp`, that Claude connects to as a custom connector.
-It is read-only, and it cannot reach past what the person who owns it can open
-in the app.
+It cannot reach past what the person who owns it can open in the app, and it
+only reads until a company admin lets that one connector make changes.
 
 ## How the permissions work
 
@@ -132,9 +132,35 @@ to every access log between Claude and here.
 | `daily_cash` | `daily_cash` |
 | `advances_outstanding` | `advances` |
 
-Fifteen, and that is close to the ceiling on purpose. There are 177 reads in
-this API; a model picks badly from a list that long, so these are the
-questions people actually ask rather than one tool per endpoint.
+These answer the questions people ask most, each with its own arithmetic or
+its own totals. Everything else the app has a screen for is behind nine more,
+one for each part of the business, with a `view` to choose the list:
+
+| Tool | Views |
+|---|---|
+| `vendors_and_payables` | vendors, a vendor's statement, dues, scheduled payments, loans and payables |
+| `cash_and_bank` | balances, bank accounts and lines, contra, cash counts, intercompany |
+| `cod_and_daily_cash` | rider collections, daily cash, cashouts one by one, payment calendar, COD flow, penalties |
+| `people_and_pay` | attendance, leave, corrections, punches, riders out, performance, salaries, letters, complaints |
+| `dms_and_ncm` | parcels, DMS vendors, rider COD check, sync history, NCM orders and transfers, exchange orders, vendor shops, integrations |
+| `ledger_books` | accounts, journal, one account's ledger, fiscal years, sales and purchase books |
+| `management_reports` | dashboard, income and expense, COD reconciliation, delivery profitability, vehicle costs |
+| `billing_stock_assets` | customers, invoices, bills, payments, ageing, items, stock, assets |
+| `records_and_history` | categories, a voucher's history, audit log, deleted entries |
+
+There are 177 reads in this API and a model picks badly from a list that long,
+which is why they are gathered. Each view answers from the screen's own route
+through `AppRoute`, which runs that route's own gates, so a view costs exactly
+what its screen costs and `ScreenView` repeats none of it. A person is told only
+of the views they could open. A new screen needs one `ScreenView` line in
+`ScreenReads`.
+
+Left out on purpose: people's logins, roles and sessions, connector and
+integration secrets, DMS and NCM credentials, chat, uploaded files, the text of
+HR letters and complaints, and where a rider is on the map. `PrivateDetails`
+strips phones, emails, addresses, account and ID numbers, tokens and links from
+whatever is left, by the shape of the key, so a new `customer_phone` column is
+covered the day it is added.
 
 `hr_overview`, `attendance_summary` and `advances_outstanding` call the same
 controllers their screens call, so the arithmetic — `AttendancePay`'s paid
@@ -219,17 +245,63 @@ Lists are capped at 200 rows; totals are not, and `offset` pages the list.
   error — so the model can read it and try something else, rather than the
   client deciding the server is broken.
 
-## Why read-only
+## Adding and approving
 
-The things worth automating here — approving a voucher, paying a salary run,
-posting a journal — are the things that move money, and a mistaken one is a
-payment somebody has to chase back. The value is in the reading anyway: the
-questions people actually ask are "what is owed to vendors", "what did we spend
-on petrol last month".
+Off by default. `mcp_connections.can_write` is false on every connector, old and
+new, until a company admin presses **Allow changes** beside it in Settings →
+Claude. That is one connector at a time, it is written to the audit log, and
+either the admin or the connector's owner can turn it off. The token does not
+change. Claude lists tools when it connects, so it may need the connector
+refreshed, or a new chat, before it offers the new ones.
 
-## Not built yet
+| Tool | Needs |
+|---|---|
+| `add_expense_voucher` | `expense_vouchers` add |
+| `check_expense_voucher` | `expense_vouchers` verify |
+| `decide_expense_voucher` | `expense_vouchers` approve |
+| `add_income_entry`, `add_expense_entry` | `income` / `expenses` add |
+| `decide_income_entry`, `decide_expense_entry` | `income` / `expenses` approve |
+| `add_rider_cash`, `decide_daily_cash`, `decide_rider_collection` | `daily_cash` add / approve |
+| `add_staff_advance`, `decide_staff_advance` | `advances` add / approve |
+| `add_leave_request`, `decide_leave_request` | `attendance` add / approve |
+| `decide_attendance_correction`, `decide_overtime` | `attendance` approve |
+| `decide_exchange_order` | `exchange_orders` approve |
 
-- **Attendance summary.** Its paid-days and per-day-rate arithmetic lives in
-  `AttendanceController::summary`, and a second copy of money maths is how the
-  two drift. It wants extracting to a service first.
-- **Writes.** See above.
+Each one presses the button the screen presses. `AppRoute` runs the same route
+with the same middleware, so the module switch, the grant, the role cap, the
+two-person rule on vouchers, the funds check, the advance limit and any rule
+added to a controller later all still decide. What `WriteTools` adds is only
+ever stricter:
+
+- a new entry is always pending;
+- an approval names the amount (or the person) it is approving, and is refused
+  when the record has changed since, or was already decided;
+- an entry like one already there is refused, naming it. A real second one
+  goes in with `separate_from` set to that reference, so a request sent twice
+  still finds the first one's entry;
+- staff, categories and payment methods are matched whole, never guessed;
+- a payment method has to be one the app knows, because the funds check skips
+  one it does not;
+- a staff member's expense has to be a voucher. A plain expense or a cash entry
+  that names one is refused, so a voucher's checks cannot be stepped round;
+- a voucher marked above what its rider usually claims is refused once, with the
+  figures, before an admin can approve it.
+
+One company's writes run one at a time. Every tool carries MCP's `annotations`:
+reads say `readOnlyHint: true`, these say false, and Claude asks the person
+before each call to one of these. That prompt is Claude's and its owner can turn
+it off there, which is why none of the rules above rely on it.
+
+The entry log says `via: mcp` and names the connector beside the person, for
+these as for everything else.
+
+Slack does not offer these: `/packrs report` reads `ToolRegistry`, and writes
+live in `WriteTools`.
+
+## Not built, on purpose
+
+- **Deleting and editing.** Neither.
+- **Posting to the ledger.** Journals, invoices, bills and depreciation.
+- **Anything that marks money as gone.** Paying a salary, completing a COD
+  cashout, contra transfers, loan repayments, bank matching. Those stay on their
+  screens, where the person doing it can see the whole of it.

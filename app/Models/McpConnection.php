@@ -25,6 +25,7 @@ class McpConnection extends Model
     protected $fillable = [
         'company_id', 'user_id', 'name', 'token_hash',
         'is_active', 'last_used_at', 'created_by',
+        'can_write', 'write_changed_by', 'write_changed_at',
     ];
 
     protected $hidden = ['token_hash'];
@@ -32,6 +33,8 @@ class McpConnection extends Model
     protected $casts = [
         'is_active' => 'boolean',
         'last_used_at' => 'datetime',
+        'can_write' => 'boolean',
+        'write_changed_at' => 'datetime',
     ];
 
     public function company(): BelongsTo

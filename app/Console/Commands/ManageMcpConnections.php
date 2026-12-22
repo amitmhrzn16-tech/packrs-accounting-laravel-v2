@@ -227,13 +227,14 @@ class ManageMcpConnections extends Command
         }
 
         $this->table(
-            ['id', 'name', 'company', 'acts as', 'active', 'last used'],
+            ['id', 'name', 'company', 'acts as', 'active', 'may write', 'last used'],
             $rows->map(fn (McpConnection $c) => [
                 $c->id,
                 $c->name,
                 $c->company?->name ?? '(deleted)',
                 $c->user?->email ?? '(deleted)',
                 $c->is_active ? 'yes' : 'revoked',
+                $c->can_write ? 'yes' : 'no',
                 $c->last_used_at?->toDateTimeString() ?? 'never',
             ])->all(),
         );
@@ -249,7 +250,7 @@ class ManageMcpConnections extends Command
             return $this->refuse('--id must be an existing connection id. See: mcp:connection list');
         }
 
-        $connection->update(['is_active' => false]);
+        $connection->update(['is_active' => false, 'can_write' => false]);
 
         $this->info("Revoked \"{$connection->name}\". It stops working on its next request.");
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bot, Check, Copy, Loader2, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { Bot, Check, Copy, Loader2, PencilLine, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,7 @@ interface Connection {
   id: string;
   name: string;
   is_active: boolean;
+  can_write: boolean;
   last_used_at: string | null;
   created_at: string | null;
   is_mine: boolean;
@@ -46,6 +47,8 @@ interface Issued {
 export default function ClaudeConnectorCard({ companyId }: { companyId: string }) {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [seesEveryone, setSeesEveryone] = useState(false);
+  const [canAllowWriting, setCanAllowWriting] = useState(false);
+  const [switching, setSwitching] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState('');
   const [issuing, setIssuing] = useState(false);
@@ -57,6 +60,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
       const res = await api.get(`/companies/${companyId}/mcp-connections`);
       setConnections(res.data?.data ?? []);
       setSeesEveryone(!!res.data?.sees_everyone);
+      setCanAllowWriting(!!res.data?.can_allow_writing);
     } catch {
       toast.error('Failed to load connectors');
     } finally {
@@ -98,6 +102,27 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
     }
   }
 
+  async function setWriting(c: Connection, enabled: boolean) {
+    if (
+      enabled &&
+      !confirm(
+        `Let "${c.name}" add and approve entries as ${c.is_mine ? 'you' : c.owner ?? 'its owner'}? ` +
+          'Claude asks before each change, and every change is in the audit log.',
+      )
+    )
+      return;
+    try {
+      setSwitching(c.id);
+      const res = await api.post(`/companies/${companyId}/mcp-connections/${c.id}/writing`, { enabled });
+      toast.success(res.data?.message ?? 'Saved');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to change it');
+    } finally {
+      setSwitching(null);
+    }
+  }
+
   function copy(text: string, what: string) {
     navigator.clipboard.writeText(text).then(
       () => {
@@ -122,10 +147,14 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            Lets Claude read this company&rsquo;s figures — the financial statements, the VAT
-            return, the COD report, pending expense vouchers and the staff directory. It is
-            read-only and can never see more than you can see in this app, so a connector you
-            issue carries your own access and nothing more.
+            Lets Claude read this company&rsquo;s books, from the financial statements to
+            vouchers, COD, attendance and stock. It can never see more than you can see in this
+            app, so a connector you issue carries your own access and nothing more.
+          </p>
+          <p className="text-sm text-muted-foreground">
+            A new connector only reads. A company admin can also let one add and approve entries,
+            below. It then follows the same rules as the screens, including two people for a
+            voucher. It cannot delete, post to the ledger or pay anybody.
           </p>
 
           <div className="flex flex-wrap items-end gap-3">
@@ -244,6 +273,11 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
                     <div className="flex items-center gap-2">
                       <span className="truncate font-medium">{c.name}</span>
                       {!c.is_active && <Badge variant="secondary">revoked</Badge>}
+                      {c.is_active && (
+                        <Badge variant={c.can_write ? 'default' : 'secondary'} className="whitespace-nowrap">
+                          {c.can_write ? 'can make changes' : 'reads only'}
+                        </Badge>
+                      )}
                       {c.owner && !c.is_mine && (
                         <Badge variant="outline" className="whitespace-nowrap">{c.owner}</Badge>
                       )}
@@ -252,6 +286,17 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
                       {c.last_used_at ? `Last used ${c.last_used_at}` : 'Never used'}
                     </p>
                   </div>
+                  {c.is_active && (c.can_write || canAllowWriting) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={switching === c.id}
+                      onClick={() => setWriting(c, !c.can_write)}
+                    >
+                      <PencilLine className="mr-1 h-4 w-4" />
+                      {c.can_write ? 'Stop changes' : 'Allow changes'}
+                    </Button>
+                  )}
                   {c.is_active && (
                     <Button
                       variant="ghost"
