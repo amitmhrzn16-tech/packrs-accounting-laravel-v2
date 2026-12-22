@@ -278,6 +278,11 @@ class NcmSyncService
     /** An order is looked up once in this many hours, not on every run. */
     private const RECHECK_EVERY_HOURS = 3;
 
+    /** Rows whose parcel is carried by its other number, so counted nowhere. */
+    private const MOVED_TO_RETURN = 'Moved to return number';
+
+    private const RETURN_STOPPED = 'Return stopped';
+
     /**
      * Ask NCM about orders held as in transit that its list no longer shows.
      *
@@ -379,13 +384,17 @@ class NcmSyncService
         }
 
         if ($state === 'returned') {
-            // Finished, or carried on by the row with the return's number.
+            // Carried on by the row with the return's number, if there is one.
             $carried = ! self::isReturn($order->ncm_order_id)
                 && NcmOrder::where('company_id', $order->company_id)
                     ->where('ncm_order_id', $order->ncm_order_id.'-RTV')
                     ->exists();
 
-            return $delivered || $carried ? $closed('Returned') : $this->moved($order, $found['status'], $map);
+            if ($carried) {
+                return $closed(self::MOVED_TO_RETURN);
+            }
+
+            return $delivered ? $closed('Returned') : $this->moved($order, $found['status'], $map);
         }
 
         if ($state === 'active') {
@@ -404,7 +413,7 @@ class NcmSyncService
                     $plain->forceFill($this->settle($plain, $found, $map))->save();
                 }
 
-                return $closed('Return stopped');
+                return $closed(self::RETURN_STOPPED);
             }
 
             if ($delivered) {
@@ -542,6 +551,21 @@ class NcmSyncService
             'payable_amount' => round((float) ($byBucket[$key]->payable ?? 0), 2),
         ];
 
+        // The cancelled bucket holds every order whose COD will never come. An
+        // order called off and a parcel sent back are different news, though.
+        $closed = $scoped()
+            ->where('payment_bucket', NcmOrder::BUCKET_CANCELLED)
+            ->whereNotIn('ncm_status', [self::MOVED_TO_RETURN, self::RETURN_STOPPED])
+            ->selectRaw("CASE WHEN LOWER(ncm_status) LIKE '%cancel%' THEN 'called_off' ELSE 'returned' END as kind, COUNT(*) as orders, SUM(cod_amount) as cod")
+            ->groupBy('kind')
+            ->get()
+            ->keyBy('kind');
+
+        $kind = fn (string $key) => [
+            'orders' => (int) ($closed[$key]->orders ?? 0),
+            'cod_amount' => round((float) ($closed[$key]->cod ?? 0), 2),
+        ];
+
         $byMatch = $scoped()
             ->where('payment_bucket', NcmOrder::BUCKET_RELEASED)
             ->selectRaw('match_status, COUNT(*) as orders, SUM(payable_amount) as payable')
@@ -554,6 +578,8 @@ class NcmSyncService
             'cod_pending' => $bucket(NcmOrder::BUCKET_COD_PENDING),
             'released' => $bucket(NcmOrder::BUCKET_RELEASED),
             'cancelled' => $bucket(NcmOrder::BUCKET_CANCELLED),
+            'called_off' => $kind('called_off'),
+            'returned' => $kind('returned'),
             'unknown' => $bucket(NcmOrder::BUCKET_UNKNOWN),
             'reconciliation' => [
                 'matched' => [

@@ -290,6 +290,28 @@ class NcmSyncTest extends TestCase
             ->orderBy('ncm_order_id')->pluck('ncm_order_id')->all());
     }
 
+    /** Cancelled orders have a figure of their own, apart from returns. */
+    public function test_cancelled_orders_are_counted_apart_from_returns(): void
+    {
+        foreach (['601', '602', '603-RTV', '604', '604-RTV', '605'] as $id) {
+            $this->movingOrder($id);
+        }
+        $this->fakeOrderPages([
+            '601' => ['Cancelled', 'Sent for Pickup'], '602' => ['Cancelled', 'Order Created'],
+            '603' => ['Returned', 'Delivered'],
+            // One parcel under two numbers is one return.
+            '604' => ['Returned', 'Delivered'],
+            '605' => ['Active', 'Arrived'],
+        ]);
+        $this->recheck();
+
+        $summary = app(NcmSyncService::class)->summary($this->company->id);
+
+        $this->assertSame(['orders' => 2, 'cod_amount' => 2000.0], $summary['called_off']);
+        $this->assertSame(['orders' => 2, 'cod_amount' => 2000.0], $summary['returned']);
+        $this->assertSame(1, $summary['in_transit']['orders']);
+    }
+
     /** Paid out while still held as moving: released, not owed a second time. */
     public function test_a_delivered_order_already_on_a_statement_is_released(): void
     {
