@@ -227,8 +227,9 @@ class BankMatchService
         $booked = $this->notMatched(['income', 'expense'], $within('transactions', 'date', 5, 5))
             ->whereIn('type', ['income', 'expense'])
             ->where('status', '!=', 'rejected')
-            // Written by the app for a settlement, whose own payment is the line.
-            ->where(fn ($q) => $q->whereNull('source')->orWhereNotIn('source', ['cod_cashout', 'courier_cashout', 'bank_reconciliation']))
+            // Written by the app for a settlement or an NCM transfer, which is
+            // what the line pays. These are its charges.
+            ->where(fn ($q) => $q->whereNull('source')->orWhereNotIn('source', ['cod_cashout', 'courier_cashout', 'ncm_cod_transfer', 'bank_reconciliation']))
             ->whereNull('bank_txn_id')
             ->whereNotIn('id', DB::table('bank_transactions')->select('matched_txn_id')
                 ->where('company_id', $account->company_id)->whereNotNull('matched_txn_id'))
