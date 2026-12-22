@@ -68,9 +68,9 @@ class DmsSyncService
             if ($this->client instanceof DmsVendorClient) {
                 // One fetch feeds both halves. The package phase writes its own
                 // rows; the aggregates below are derived from the same records.
-                $packageResult = DB::transaction(
-                    fn () => (new DmsPackageSyncService($this->client))->sync($config, $date, $log->id)
-                );
+                // Not wrapped in a transaction here: it reads the DMS for
+                // minutes first, and opens its own once it has the rows.
+                $packageResult = (new DmsPackageSyncService($this->client))->sync($config, $date, $log->id);
 
                 $records = $this->withAssignedRiders($config->company_id, array_values(array_filter(array_map(
                     DmsDeliveryRecord::fromPackage(...),

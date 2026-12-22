@@ -24,6 +24,7 @@ use App\Services\Dms\VendorName;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -1242,6 +1243,67 @@ class DmsVendorPackageSyncTest extends TestCase
 
         $this->sync();
 
+        $this->assertSame(0, DmsPackage::where('company_id', $this->company->id)->count());
+    }
+
+    /**
+     * The DMS is read with no transaction open.
+     *
+     * Reading takes minutes, and MySQL closes a connection that says nothing
+     * for that long. Outside a transaction Laravel reconnects; inside one it
+     * cannot, and the hourly runs failed with "MySQL server has gone away".
+     */
+    public function test_the_dms_is_read_before_any_transaction_opens(): void
+    {
+        $client = new class($this->package()) implements DmsVendorClient
+        {
+            public ?int $levelWhileReading = null;
+
+            public function __construct(private DmsPackageRecord $package) {}
+
+            public function fetchDeliveries(DmsSyncConfig $config, string $date): array
+            {
+                return [];
+            }
+
+            public function fetchPackages(DmsSyncConfig $config, string $from, string $to, ?DmsVendorAccount $vendor = null): array
+            {
+                $this->levelWhileReading = DB::transactionLevel();
+
+                return [$this->package];
+            }
+
+            public function fetchVendors(DmsSyncConfig $config): array
+            {
+                return [];
+            }
+        };
+        $this->app->instance(DmsClient::class, $client);
+
+        // RefreshDatabase holds a transaction of its own around each test.
+        $outside = DB::transactionLevel();
+
+        $this->sync();
+
+        $this->assertSame($outside, $client->levelWhileReading);
+        $this->assertSame('completed', DmsSyncLog::firstOrFail()->status);
+        $this->assertSame(1, DmsPackage::where('company_id', $this->company->id)->count());
+    }
+
+    /** The writes are still all or nothing: a failure halfway keeps none of them. */
+    public function test_a_failure_while_writing_keeps_none_of_the_packages(): void
+    {
+        $this->fakeVendorDms([$this->package()]);
+
+        DmsVendorLedgerEntry::creating(function () {
+            throw new \RuntimeException('ledger write failed');
+        });
+
+        $this->sync();
+
+        $log = DmsSyncLog::firstOrFail();
+        $this->assertSame('failed', $log->status);
+        $this->assertStringContainsString('ledger write failed', (string) $log->error_message);
         $this->assertSame(0, DmsPackage::where('company_id', $this->company->id)->count());
     }
 }
