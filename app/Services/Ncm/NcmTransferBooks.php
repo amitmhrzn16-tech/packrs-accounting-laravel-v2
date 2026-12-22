@@ -173,7 +173,9 @@ class NcmTransferBooks
      * NCM's figures beside the books, month by month, for the same range.
      *
      * `typed_only` is money in the books under NCM that no transfer accounts
-     * for: a charge typed twice, or one with the wrong amount.
+     * for: a charge typed twice, or one with the wrong amount. `not_compared`
+     * counts the typed entries nothing can be said about yet, because NCM's
+     * side of those days has not been read.
      *
      * @return array{months: array<int, array<string, mixed>>, total: array<string, mixed>, setup: array<string, mixed>}
      */
@@ -187,6 +189,7 @@ class NcmTransferBooks
             'books' => ['collection' => 0, 'charge' => 0, 'credit' => 0, 'net' => 0],
             'counts' => [self::WAITING => 0, self::READY => 0, self::IN_BOOKS => 0, self::CHECK => 0],
             'typed_only' => [],
+            'not_compared' => 0,
         ];
         $months = [];
 
@@ -213,6 +216,12 @@ class NcmTransferBooks
             $months[$m]['books'][$e['part']] += $e['paisa'];
 
             if (! $e['auto'] && ! $e['used']) {
+                if (! $this->canBeJudged($e, $work['transfers_all'])) {
+                    $months[$m]['not_compared']++;
+
+                    continue;
+                }
+
                 $months[$m]['typed_only'][] = [
                     'date' => $e['date'],
                     'kind' => self::LABELS[$e['part']],
@@ -233,6 +242,7 @@ class NcmTransferBooks
                     $total[$group][$k] += $v;
                 }
             }
+            $total['not_compared'] += $m['not_compared'];
             $total['typed_only'] = array_merge($total['typed_only'], $m['typed_only']);
         }
 
@@ -251,6 +261,31 @@ class NcmTransferBooks
                 'missing' => $setup['missing'],
             ],
         ];
+    }
+
+    /**
+     * Whether a typed entry without a transfer means anything yet.
+     *
+     * Before NCM's side of a day is read, every entry typed for it is without a
+     * transfer. Listing them all as unexplained buried the few that are.
+     *
+     * @param  array<string, array<string, mixed>>  $transfers
+     */
+    private function canBeJudged(array $entry, array $transfers): bool
+    {
+        $read = false;
+
+        foreach ($transfers as $t) {
+            if (abs($t['day'] - $entry['day']) > self::DAYS) {
+                continue;
+            }
+            if (! $t['held']) {
+                return false;
+            }
+            $read = true;
+        }
+
+        return $read;
     }
 
     private function rupees(array $m): array
@@ -310,7 +345,7 @@ class NcmTransferBooks
     // ── Working out where things stand ──────────────────────────────────────
 
     /**
-     * @return array{transfers: array<string, array<string, mixed>>, entries: array<string, array<string, mixed>>}
+     * @return array{transfers: array<string, array<string, mixed>>, transfers_all: array<string, array<string, mixed>>, entries: array<string, array<string, mixed>>}
      */
     private function work(string $companyId, ?string $from, ?string $to): array
     {
@@ -349,12 +384,13 @@ class NcmTransferBooks
         }
         unset($state);
 
+        $all = $states;
         $states = array_filter(
             $states,
             fn ($s) => (! $from || $s['date'] >= $from) && (! $to || $s['date'] <= $to),
         );
 
-        return ['transfers' => $states, 'entries' => $entries];
+        return ['transfers' => $states, 'transfers_all' => $all, 'entries' => $entries];
     }
 
     private function blankState(NcmCodTransfer $t): array
