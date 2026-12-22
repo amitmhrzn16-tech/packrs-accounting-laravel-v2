@@ -69,6 +69,12 @@ class NcmTransferBooks
     /** How many days a typed date may be from NCM's transfer date. */
     private const DAYS = 3;
 
+    /**
+     * How far a mistyped date may be. A charge of 20 April was typed as 20 May.
+     * Too far to be taken for the transfer's own, near enough to ask first.
+     */
+    private const FAR_DAYS = 45;
+
     private const LABELS = [
         'collection' => 'COD collection',
         'charge' => 'NCM charges',
@@ -311,13 +317,18 @@ class NcmTransferBooks
         // Matching looks past both ends of the range. An entry typed two days
         // late belongs to a transfer outside it, and judged on the range alone
         // it would look like a spare.
+        $wideFrom = $from ? Carbon::parse($from)->subDays(self::FAR_DAYS)->toDateString() : null;
+        $wideTo = $to ? Carbon::parse($to)->addDays(self::FAR_DAYS)->toDateString() : null;
+
+        // Transfers a little further still, so an entry at the very edge finds
+        // the transfer it belongs to and is not left looking like a spare.
         $pad = self::DAYS * 3;
-        $wideFrom = $from ? Carbon::parse($from)->subDays($pad)->toDateString() : null;
-        $wideTo = $to ? Carbon::parse($to)->addDays($pad)->toDateString() : null;
+        $firstTransfer = $wideFrom ? Carbon::parse($wideFrom)->subDays($pad)->toDateString() : null;
+        $lastTransfer = $wideTo ? Carbon::parse($wideTo)->addDays($pad)->toDateString() : null;
 
         $transfers = NcmCodTransfer::where('company_id', $companyId)
-            ->when($wideFrom, fn ($q, $d) => $q->whereDateFrom('transfer_date', $d))
-            ->when($wideTo, fn ($q, $d) => $q->whereDateUpTo('transfer_date', $d))
+            ->when($firstTransfer, fn ($q, $d) => $q->whereDateFrom('transfer_date', $d))
+            ->when($lastTransfer, fn ($q, $d) => $q->whereDateUpTo('transfer_date', $d))
             ->orderBy('transfer_date')
             ->orderBy('cod_id')
             ->get();
@@ -505,29 +516,69 @@ class NcmTransferBooks
             $this->claim($states[$id]['parts'][$name], $entries[$key], 'typed');
         }
 
-        // A transfer with a rebate in it has been typed as one figure: COD and
-        // rebate together. That entry covers both parts.
+        // What is left may still be a transfer typed in one of the other ways
+        // the office has typed one. Each covers every part it stands for.
         foreach ($states as &$state) {
-            if (! isset($state['parts']['collection'], $state['parts']['credit'])
-                || $state['parts']['collection']['by'] !== null
-                || $state['parts']['credit']['by'] !== null) {
-                continue;
-            }
-
-            $both = $state['parts']['collection']['paisa'] + $state['parts']['credit']['paisa'];
-
-            foreach ($entries as &$e) {
-                if ($e['part'] === 'collection' && ! $e['used'] && ! $e['auto']
-                    && abs($e['paisa'] - $both) <= self::TOLERANCE
-                    && abs($e['day'] - $state['day']) <= self::DAYS) {
-                    $this->claim($state['parts']['collection'], $e, 'typed');
-                    $this->claim($state['parts']['credit'], $e, 'typed');
-                    $state['rebate_inside'] = true;
-                    break;
-                }
-            }
-            unset($e);
+            $this->claimTypedTogether($state, $entries);
         }
+    }
+
+    /**
+     * The transfers that carry a rebate were typed three different ways:
+     *
+     *  - COD and rebate as one collection, the charges on their own;
+     *  - only what reached the bank, as one collection and nothing else;
+     *  - COD as it should be, and the rebate as a second collection.
+     *
+     * All of them are this transfer, so nothing may be entered beside them. A
+     * person is told, because the rebate is then counted as vendors' COD.
+     */
+    private function claimTypedTogether(array &$state, array &$entries): void
+    {
+        $parts = &$state['parts'];
+        // By reference: what one step claims, the next must see as taken.
+        $open = function (string $name) use (&$parts) {
+            return isset($parts[$name]) && $parts[$name]['by'] === null;
+        };
+
+        if ($open('collection')) {
+            $cod = $parts['collection']['paisa'];
+
+            if ($open('credit')
+                && ($key = $this->spareCollection($entries, $cod + $parts['credit']['paisa'], $state['day']))) {
+                $this->claim($parts['collection'], $entries[$key], 'typed');
+                $this->claim($parts['credit'], $entries[$key], 'typed');
+                $state['typed_as'] = 'with_rebate';
+            } elseif ($open('charge')
+                && ($key = $this->spareCollection($entries, $state['paisa']['net'], $state['day']))) {
+                foreach (array_keys($parts) as $name) {
+                    if ($open($name)) {
+                        $this->claim($parts[$name], $entries[$key], 'typed');
+                    }
+                }
+                $state['typed_as'] = 'net';
+            }
+        }
+
+        if ($open('credit')
+            && ($key = $this->spareCollection($entries, $parts['credit']['paisa'], $state['day']))) {
+            $this->claim($parts['credit'], $entries[$key], 'typed');
+            $state['typed_as'] = 'rebate_as_cod';
+        }
+    }
+
+    /** A typed collection nobody has claimed, of this amount, around this day. */
+    private function spareCollection(array $entries, int $paisa, int $day): ?string
+    {
+        foreach ($entries as $key => $e) {
+            if ($e['part'] === 'collection' && ! $e['used'] && ! $e['auto']
+                && abs($e['paisa'] - $paisa) <= self::TOLERANCE
+                && abs($e['day'] - $day) <= self::DAYS) {
+                return $key;
+            }
+        }
+
+        return null;
     }
 
     /** A typed entry that fits a transfer already entered automatically. */
@@ -612,12 +663,18 @@ class NcmTransferBooks
 
         $missing = array_filter($state['parts'], fn ($p) => $p['by'] === null);
         $twice = array_filter($state['parts'], fn ($p) => $p['twice'] !== null);
-        $rebate = ($state['rebate_inside'] ?? false)
-            ? sprintf(
-                'NCM\'s rebate of Rs %s was typed as part of the COD collection. It is not vendors\' money, so it should be its own entry.',
-                number_format($state['parts']['credit']['amount'], 2),
-            )
-            : null;
+        $credit = number_format($state['parts']['credit']['amount'] ?? 0, 2);
+        $typedAs = match ($state['typed_as'] ?? null) {
+            'with_rebate' => "NCM's rebate of Rs {$credit} was typed as part of the COD collection. It is not vendors' money, so it should be its own entry.",
+            'rebate_as_cod' => "NCM's rebate of Rs {$credit} was typed as a COD collection of its own. It is not vendors' money, so it should be income.",
+            'net' => sprintf(
+                'Typed as what reached the bank (Rs %s), so the COD of Rs %s and the charges of Rs %s are not in the books on their own.',
+                number_format($state['paisa']['net'] / 100, 2),
+                number_format($state['paisa']['cod'] / 100, 2),
+                number_format($state['paisa']['charge'] / 100, 2),
+            ),
+            default => null,
+        };
 
         if ($twice !== []) {
             $p = reset($twice);
@@ -634,9 +691,9 @@ class NcmTransferBooks
         if ($missing === []) {
             $state['status'] = self::IN_BOOKS;
 
-            if ($rebate !== null) {
+            if ($typedAs !== null) {
                 $state['status'] = self::CHECK;
-                $state['note'] = $rebate;
+                $state['note'] = $typedAs;
             }
 
             return;
@@ -655,25 +712,35 @@ class NcmTransferBooks
 
         foreach ($missing as $name => $part) {
             foreach ($entries as $e) {
-                if ($e['part'] === $name && ! $e['used'] && ! $e['auto']
-                    && abs($e['day'] - $state['day']) <= self::DAYS) {
-                    $state['status'] = self::CHECK;
-                    $state['can_force'] = true;
-                    $state['note'] = trim(sprintf(
-                        '%s: NCM says Rs %s. Rs %s typed on %s fits no transfer and may be this one. %s',
-                        ucfirst(self::LABELS[$name]), number_format($part['amount'], 2),
-                        number_format($e['paisa'] / 100, 2), $e['date'], $rebate,
-                    ));
-
-                    return;
+                if ($e['part'] !== $name || $e['used'] || $e['auto']) {
+                    continue;
                 }
+
+                $days = abs($e['day'] - $state['day']);
+                $same = abs($e['paisa'] - $part['paisa']) <= self::TOLERANCE;
+
+                if ($days > ($same ? self::FAR_DAYS : self::DAYS)) {
+                    continue;
+                }
+
+                $state['status'] = self::CHECK;
+                $state['can_force'] = true;
+                $state['note'] = trim(sprintf(
+                    $same
+                        ? '%s: NCM says Rs %s. Rs %s was typed on %s, for no transfer of that day, and may be this one with the wrong date. %s'
+                        : '%s: NCM says Rs %s. Rs %s typed on %s fits no transfer and may be this one. %s',
+                    ucfirst(self::LABELS[$name]), number_format($part['amount'], 2),
+                    number_format($e['paisa'] / 100, 2), $e['date'], $typedAs,
+                ));
+
+                return;
             }
         }
 
         // Only the missing part is written, so a rebate typed inside the
         // collection does not stand in the way of the charge beside it.
         $state['status'] = self::READY;
-        $state['note'] = $rebate;
+        $state['note'] = $typedAs;
     }
 
     /** A date as a day number, so nearness is a subtraction. */

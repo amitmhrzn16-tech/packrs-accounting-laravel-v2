@@ -320,6 +320,89 @@ class NcmTransferBooksTest extends TestCase
         $this->assertSame(0, $this->automaticCount());
     }
 
+    /** 30 April: only the Rs 4,02,150 that reached the bank was typed, and nothing else. */
+    public function test_a_transfer_typed_as_what_reached_the_bank_is_not_entered_beside_it(): void
+    {
+        $t = $this->transfer('COD702708', '2026-11-05', 136_588, 23_748, 289_310);
+        $this->typedCollection('2026-11-05', 402_150);
+
+        $this->enter()->assertOk()->assertJson(['transfers' => 0, 'check' => 1]);
+        $this->assertFalse($this->state($t)['can_force']);
+        $this->assertStringContainsString('402,150.00', $this->state($t)['note']);
+
+        $this->enter(more: ['ids' => [$t->id], 'anyway' => true])->assertOk();
+        $this->assertSame(0, $this->automaticCount());
+    }
+
+    /** 6 October: the COD typed as it should be, and the rebate as a second collection. */
+    public function test_a_rebate_typed_as_its_own_collection_is_not_entered_again(): void
+    {
+        $t = $this->transfer('COD913821', '2026-11-06', 96_305, 12_716, 265_987.5);
+        $this->typedCollection('2026-11-06', 96_305);
+        $this->typedCollection('2026-11-06', 265_987);
+        $this->typedCharge('2026-11-06', 12_716);
+
+        $this->enter()->assertOk()->assertJson(['transfers' => 0, 'check' => 1]);
+        $this->assertStringContainsString('265,987.50', $this->state($t)['note']);
+        $this->assertSame(0, $this->automaticCount());
+    }
+
+    /** The charge of 20 April was typed with the date 20 May. */
+    public function test_a_charge_typed_under_the_wrong_month_stops_the_automatic_one(): void
+    {
+        $t = $this->transfer('COD691058', '2026-11-20', 182_435, 37_880);
+        $this->typedCollection('2026-11-20', 182_435);
+        $this->typedCharge('2026-12-20', 37_880, 'approved');
+
+        $this->enter()->assertOk()->assertJson(['transfers' => 0, 'check' => 1]);
+        $this->assertStringContainsString('2026-12-20', $this->state($t)['note']);
+        $this->assertSame(0, $this->automaticCount());
+    }
+
+    /** The same amount typed for a transfer of its own is nobody else's. */
+    public function test_an_entry_that_has_its_own_transfer_does_not_hold_up_another(): void
+    {
+        $this->transfer('COD1', '2026-11-01', 100_000, 37_850);
+        $this->transfer('COD2', '2026-12-22', 120_000, 37_850);
+        $this->typedCollection('2026-12-22', 120_000);
+        $this->typedCharge('2026-12-22', 37_850);
+
+        $this->enter()->assertOk()->assertJson(['transfers' => 1, 'entries' => 2, 'check' => 0]);
+    }
+
+    /**
+     * What is waiting in the live books the day this was written: 8 charges of
+     * 17 and 20 December, typed in whole rupees and still pending.
+     */
+    public function test_the_pending_charges_of_december_are_recognised_one_by_one(): void
+    {
+        $december = [
+            ['COD1008105', '2026-12-17', 282_488, 37_337.75, 37_334],
+            ['COD1008106', '2026-12-17', 280_218, 38_511, 38_511],
+            ['COD1008107', '2026-12-17', 199_951, 31_367, 31_367],
+            ['COD1012979', '2026-12-20', 248_891, 34_839.25, 34_835],
+            ['COD1012980', '2026-12-20', 256_775, 39_775, 39_775],
+            ['COD1012981', '2026-12-20', 262_552, 39_321.5, 39_320],
+            ['COD1012982', '2026-12-20', 244_841, 39_833.55, 39_833],
+            ['COD1012983', '2026-12-20', 83_350, 13_209, 13_209],
+        ];
+        foreach ($december as [$id, $date, $cod, $charge, $typed]) {
+            $this->transfer($id, $date, $cod, $charge);
+            $this->typedCollection($date, $cod);
+            $this->typedCharge($date, $typed);
+        }
+        // Paid on the 22nd and typed by nobody yet.
+        $this->transfer('COD1016917', '2026-12-22', 38_598, 5_879);
+        $before = Transaction::orderBy('id')->get(['id', 'amount', 'status', 'updated_at'])->toArray();
+
+        $this->enter('2026-12-01', '2026-12-31')->assertOk()
+            ->assertJson(['transfers' => 1, 'entries' => 2, 'in_books' => 8, 'check' => 0]);
+
+        $this->assertSame(['COD1016917'], Transaction::where('source', NcmTransferBooks::SOURCE)->pluck('reference_no')->all());
+        $this->assertSame($before, Transaction::where('source', 'manual')->orderBy('id')
+            ->get(['id', 'amount', 'status', 'updated_at'])->toArray());
+    }
+
     public function test_one_typed_after_the_automatic_entry_shows_as_twice_and_the_typed_one_can_be_kept(): void
     {
         $t = $this->transfer('COD950237', '2026-11-03', 247_919, 37_389);
