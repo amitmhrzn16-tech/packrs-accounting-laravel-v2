@@ -35,11 +35,21 @@ interface Parcel {
   id: string;
   package_number: string;
   vendor_name: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  customer_address: string | null;
+  package_type: string | null;
+  branch: string | null;
   status: string | null;
   cod_amount: number | string;
   is_delivered: boolean;
+  created_date: string | null;
   delivery_date: string | null;
   previous_rider_name: string | null;
+}
+
+function day(value?: string | null) {
+  return value ? String(value).slice(0, 10) : '—';
 }
 
 function today(): string {
@@ -349,29 +359,50 @@ export default function RiderCodCheckPage() {
                               ) : list.length === 0 ? (
                                 <p className="text-xs text-muted-foreground">No parcels stored for this rider on this day.</p>
                               ) : (
-                                <table className="w-full text-xs">
-                                  <thead>
-                                    <tr className="text-muted-foreground">
-                                      <th className="py-1 text-left font-medium">Package</th>
-                                      <th className="py-1 text-left font-medium">Vendor</th>
-                                      <th className="py-1 text-left font-medium">Status</th>
-                                      <th className="py-1 text-right font-medium">COD</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {list.map((p) => (
-                                      <tr key={p.id} className={p.is_delivered ? '' : 'text-muted-foreground'}>
-                                        <td className="py-1 font-mono">
-                                          {p.package_number}
-                                          {p.previous_rider_name ? ` (was ${p.previous_rider_name})` : ''}
-                                        </td>
-                                        <td className="py-1">{p.vendor_name || '—'}</td>
-                                        <td className="py-1">{p.status || '—'}</td>
-                                        <td className="py-1 text-right tabular-nums">{amount(p.cod_amount)}</td>
+                                <div className="overflow-x-auto">
+                                  <table className="w-full text-xs">
+                                    <thead>
+                                      <tr className="text-muted-foreground">
+                                        <th className="py-1 pr-3 text-left font-medium">Package</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Vendor</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Customer</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Phone</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Address</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Type</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Status</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Created</th>
+                                        <th className="py-1 pr-3 text-left font-medium">Delivered</th>
+                                        <th className="py-1 text-right font-medium">COD</th>
                                       </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
+                                    </thead>
+                                    <tbody>
+                                      {list.map((p) => (
+                                        <tr key={p.id} className={`align-top ${p.is_delivered ? '' : 'text-muted-foreground'}`}>
+                                          <td className="py-1 pr-3 font-mono whitespace-nowrap">
+                                            {p.package_number}
+                                            {p.previous_rider_name ? ` (was ${p.previous_rider_name})` : ''}
+                                          </td>
+                                          <td className="py-1 pr-3">{p.vendor_name || '—'}</td>
+                                          <td className="py-1 pr-3">{p.customer_name || '—'}</td>
+                                          <td className="py-1 pr-3 whitespace-nowrap">
+                                            {p.customer_phone ? <a href={`tel:${p.customer_phone}`} className="underline">{p.customer_phone}</a> : '—'}
+                                          </td>
+                                          <td className="max-w-64 py-1 pr-3">{p.customer_address || '—'}</td>
+                                          <td className="py-1 pr-3 whitespace-nowrap">{p.package_type || '—'}</td>
+                                          <td className="py-1 pr-3 whitespace-nowrap">{p.status || '—'}</td>
+                                          <td className="py-1 pr-3 whitespace-nowrap">{day(p.created_date)}</td>
+                                          <td className="py-1 pr-3 whitespace-nowrap">{day(p.delivery_date)}</td>
+                                          <td className="py-1 text-right tabular-nums">{amount(p.cod_amount)}</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                  {list.some((p) => !p.customer_name && !p.customer_phone) && (
+                                    <p className="mt-1 text-xs text-muted-foreground">
+                                      Customer details show once the day is read from the DMS again (Fetch from DMS).
+                                    </p>
+                                  )}
+                                </div>
                               )}
                             </td>
                           </tr>

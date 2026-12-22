@@ -344,6 +344,52 @@ class DmsRiderAssignmentSyncTest extends TestCase
         $this->assertSame($roshan->id, DmsRiderAssignment::where('package_number', 'P-1')->value('staff_id'));
     }
 
+    public function test_the_customer_and_package_details_are_kept_for_the_drop_down(): void
+    {
+        $this->rider('Ravi');
+        $this->rows = [new DmsPackageRecord(
+            packageNumber: 'P-1', vendorName: 'Girliyapa', status: 'Invoiced # 27596', codAmount: 6850,
+            riderName: 'Ravi', customerName: 'Sita Rai', customerPhone: '9800000000',
+            customerAddress: 'Chabahil, Kathmandu', packageType: 'Inside Valley',
+            createdDate: '2026-12-14', deliveryDate: $this->date,
+        )];
+        $this->sync();
+
+        $p = DmsRiderAssignment::where('package_number', 'P-1')->first();
+        $this->assertSame('Sita Rai', $p->customer_name);
+        $this->assertSame('9800000000', $p->customer_phone);
+        $this->assertSame('Chabahil, Kathmandu', $p->customer_address);
+        $this->assertSame('Inside Valley', $p->package_type);
+
+        // A later read with blank cells keeps what was read before.
+        $this->rows = [$this->parcel('P-1', 'Ravi', 6850)];
+        $this->sync();
+        $this->assertSame('Sita Rai', $p->fresh()->customer_name);
+    }
+
+    /**
+     * 20 Dec 2026, rider Dil diyali, from the live panel: six parcels still
+     * Delivered (Rs 14,750), two Verified and six Invoiced. All fourteen are
+     * the rider's delivered COD for the day, Rs 28,526.
+     */
+    public function test_verified_and_invoiced_parcels_count_toward_the_riders_day(): void
+    {
+        $dil = $this->rider('Dil bahadur dyali');
+        $this->rows = [
+            $this->parcel('D-1', 'Dil diyali', 14750),
+            new DmsPackageRecord(packageNumber: 'V-1', vendorName: 'X', status: 'Verified', codAmount: 3726,
+                riderName: 'Dil diyali', deliveryDate: $this->date),
+            new DmsPackageRecord(packageNumber: 'I-1', vendorName: 'X', status: 'Invoiced # 27610', codAmount: 10050,
+                riderName: 'Dil diyali', deliveryDate: $this->date),
+        ];
+        $this->sync();
+
+        $s = $this->settlement('Dil diyali');
+        $this->assertSame($dil->id, $s->staff_id);
+        $this->assertSame(3, $s->delivered_count);
+        $this->assertEquals(28526, (float) $s->delivered_cod);
+    }
+
     // ── The ledger ──────────────────────────────────────────────────────────
 
     public function test_with_posting_on_each_riders_day_gets_one_draft_entry(): void

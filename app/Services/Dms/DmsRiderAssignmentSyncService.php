@@ -115,6 +115,12 @@ class DmsRiderAssignmentSyncService
                     'staff_id' => $matcher->staffIdFor($riderName),
                     'previous_rider_name' => $previous,
                     'vendor_name' => $record->vendorName,
+                    // Kept as the DMS gives them, and only overwritten by a
+                    // value: a later read that left a cell blank keeps the old.
+                    'customer_name' => $record->customerName ?? $existing?->customer_name,
+                    'customer_phone' => $record->customerPhone ?? $existing?->customer_phone,
+                    'customer_address' => $record->customerAddress ?? $existing?->customer_address,
+                    'package_type' => $record->packageType ?? $existing?->package_type,
                     'branch' => $record->branch,
                     'status' => $record->statusText() !== '' ? $record->statusText() : null,
                     'cod_amount' => $record->codAmount,
