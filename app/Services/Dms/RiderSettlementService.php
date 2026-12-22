@@ -58,10 +58,31 @@ class RiderSettlementService
             return 0;
         }
 
+        $matcher = RiderStaffMatcher::forCompany($config->company_id);
+
+        // Each DMS name resolved to a staff member now, not when its parcels
+        // were stored: a link set since, or a staff record renamed, applies to
+        // every day it is rebuilt for. The parcels are brought up to date too.
         $assignments = DmsRiderAssignment::where('company_id', $config->company_id)
             ->whereDateOn('assigned_date', $date)
-            ->get()
-            ->groupBy('rider_key');
+            ->get();
+
+        foreach ($assignments->groupBy('rider_key') as $rows) {
+            $staffId = $matcher->staffIdFor($rows->first()->rider_name);
+            $stale = $rows->filter(fn ($a) => $a->staff_id !== $staffId);
+            if ($stale->isNotEmpty()) {
+                DmsRiderAssignment::whereIn('id', $stale->pluck('id'))->update(['staff_id' => $staffId]);
+                $stale->each(fn ($a) => $a->staff_id = $staffId);
+            }
+        }
+
+        // One settlement per person. Two DMS spellings that are the same staff
+        // member are one day's work and one handover; counting the handover
+        // against each would show the money twice. Keyed by the first DMS
+        // spelling, so the page can still find the parcels.
+        $groups = $assignments
+            ->groupBy(fn ($a) => $a->staff_id ? 'staff:'.$a->staff_id : 'name:'.$a->rider_key)
+            ->map(fn ($rows) => $rows->sortBy('rider_key')->values());
 
         $existing = DmsRiderSettlement::where('company_id', $config->company_id)
             ->whereDateOn('date', $date)
@@ -69,26 +90,49 @@ class RiderSettlementService
             ->keyBy('rider_key');
 
         $written = 0;
+        $keysWritten = [];
+        $staffCovered = [];
 
-        foreach ($assignments as $key => $rows) {
-            $this->write($config, $date, (string) $key, $rows->all(), $existing->get($key));
+        foreach ($groups as $rows) {
+            $key = (string) $rows->first()->rider_key;
+            $staffId = $rows->first()->staff_id;
+
+            $this->write($config, $date, $key, $rows->all(), $existing->get($key), null, $staffId, true);
+            $keysWritten[] = $key;
+            if ($staffId) {
+                $staffCovered[] = (string) $staffId;
+            }
             $written++;
         }
 
-        // A rider who had a settlement for the day and no longer has any parcel
-        // on it: rebuilt to zero, not deleted, so a posted entry stays traceable.
+        // A settlement for the day with no parcels behind it any more.
         foreach ($existing as $key => $settlement) {
-            if (! $assignments->has($key)) {
-                $this->write($config, $date, (string) $key, [], $settlement);
-                $written++;
+            if (in_array((string) $key, $keysWritten, true)) {
+                continue;
             }
+
+            // Its person is already settled under another spelling: a row
+            // left over from before the names were matched. Removed when
+            // nothing was posted from it, so the handover is not shown twice.
+            if ($settlement->staff_id && in_array((string) $settlement->staff_id, $staffCovered, true)) {
+                if ($settlement->journal_entry_id === null) {
+                    $settlement->delete();
+                    continue;
+                }
+            }
+
+            // Otherwise rebuilt to zero, not deleted, so a posted entry stays
+            // traceable, and a cash-only day stays visible.
+            $this->write($config, $date, (string) $key, [], $settlement);
+            if ($settlement->staff_id) {
+                $staffCovered[] = (string) $settlement->staff_id;
+            }
+            $written++;
         }
 
         // A rider who handed money in and has no parcel from the DMS that day
         // is a difference too, and the most telling one: cash with no
         // delivery behind it, or deliveries the DMS put against another name.
-        $covered = $assignments->keys()->merge($existing->keys())->map(fn ($k) => (string) $k)->all();
-
         $collections = DailyCollection::where('company_id', $config->company_id)
             ->whereDateOn('date', $date)
             ->where('status', '!=', 'rejected')
@@ -97,17 +141,17 @@ class RiderSettlementService
 
         foreach ($collections->groupBy('staff_id') as $staffId => $rows) {
             $name = $rows->first()->staff?->name;
-            if ($name === null) {
+            if ($name === null || in_array((string) $staffId, $staffCovered, true)) {
                 continue;
             }
 
             $key = DmsRiderAssignmentSyncService::riderKey($name);
-            if ($key === '' || in_array($key, $covered, true)) {
+            if ($key === '' || $existing->has($key) || in_array($key, $keysWritten, true)) {
                 continue;
             }
 
             $this->write($config, $date, $key, [], null, $name, (string) $staffId);
-            $covered[] = $key;
+            $staffCovered[] = (string) $staffId;
             $written++;
         }
 
@@ -123,10 +167,16 @@ class RiderSettlementService
         ?DmsRiderSettlement $settlement,
         ?string $fallbackName = null,
         ?string $fallbackStaffId = null,
+        bool $staffResolved = false,
     ): void {
         $first = $rows[0] ?? null;
         $riderName = $first?->rider_name ?? $settlement?->rider_name ?? $fallbackName ?? $key;
-        $staffId = $first?->staff_id ?? $settlement?->staff_id ?? $fallbackStaffId;
+        // When the caller resolved the person, its answer stands, null
+        // included: an old staff id on the settlement must not outlive a
+        // name that no longer matches anyone.
+        $staffId = $staffResolved
+            ? $fallbackStaffId
+            : ($first?->staff_id ?? $settlement?->staff_id ?? $fallbackStaffId);
 
         $delivered = array_values(array_filter(
             $rows,

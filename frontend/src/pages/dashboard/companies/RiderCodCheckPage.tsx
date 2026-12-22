@@ -22,6 +22,13 @@ interface Totals {
   short: number;
   not_handed_in: number;
   unknown_rider: number;
+  riders_without_row?: number;
+}
+
+interface StaffChoice {
+  id: string;
+  name: string;
+  is_rider: boolean;
 }
 
 interface Parcel {
@@ -65,6 +72,9 @@ export default function RiderCodCheckPage() {
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [parcels, setParcels] = useState<Record<string, Parcel[] | 'loading'>>({});
+  const [withoutRow, setWithoutRow] = useState<Array<{ staff_id: string; name: string }>>([]);
+  const [staffChoices, setStaffChoices] = useState<StaffChoice[]>([]);
+  const [linking, setLinking] = useState<string | null>(null);
 
   useEffect(() => {
     if (!companyId || featuresLoading) return;
@@ -82,6 +92,8 @@ export default function RiderCodCheckPage() {
       });
       setRows(res.data?.data ?? []);
       setTotals(res.data?.totals ?? null);
+      setWithoutRow(res.data?.riders_without_row ?? []);
+      setStaffChoices(res.data?.staff_choices ?? []);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Could not load the rider COD check');
     } finally {
@@ -116,12 +128,37 @@ export default function RiderCodCheckPage() {
     setParcels((p) => ({ ...p, [row.id]: 'loading' }));
     try {
       const res = await api.get(`/companies/${companyId}/dms-sync/rider-assignments`, {
-        params: { date, rider_key: row.rider_key, per_page: 200 },
+        // By person where the name is matched, so a rider the DMS spells two
+        // ways shows every parcel.
+        params: row.staff_id
+          ? { date, staff_id: row.staff_id, per_page: 200 }
+          : { date, rider_key: row.rider_key, per_page: 200 },
       });
       setParcels((p) => ({ ...p, [row.id]: res.data?.data ?? [] }));
     } catch (err: any) {
       setParcels((p) => ({ ...p, [row.id]: [] }));
       toast.error(err?.response?.data?.message || 'Could not load the parcels');
+    }
+  }
+
+  async function link(row: RiderSettlement, staffId: string | null) {
+    try {
+      setLinking(row.id);
+      const res = await api.post(`/companies/${companyId}/dms-sync/rider-links`, {
+        rider_name: row.rider_name,
+        staff_id: staffId,
+      });
+      const days = res.data?.days_rebuilt ?? 0;
+      toast.success(
+        staffId
+          ? `Linked ${row.rider_name}. ${days} day(s) worked out again.`
+          : `Unlinked ${row.rider_name}. ${days} day(s) worked out again.`
+      );
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not save the link');
+    } finally {
+      setLinking(null);
     }
   }
 
@@ -229,7 +266,64 @@ export default function RiderCodCheckPage() {
                           <td className="px-2 py-2 text-muted-foreground">
                             {open === r.id ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                           </td>
-                          <td className="px-3 py-2 font-medium">{r.rider_name}</td>
+                          <td className="px-3 py-2">
+                            <div className="font-medium">{r.rider_name}</div>
+                            {r.staff_id && r.staff_name && r.staff_name.toLowerCase() !== r.rider_name.toLowerCase() && (
+                              <div className="text-xs text-muted-foreground">
+                                Staff: {r.staff_name}
+                                {r.linked ? ' (linked by hand)' : ''}
+                              </div>
+                            )}
+                            {canEdit && r.linked && (
+                              <button
+                                type="button"
+                                className="text-xs text-blue-600 underline"
+                                disabled={linking === r.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  link(r, null);
+                                }}
+                              >
+                                Unlink
+                              </button>
+                            )}
+                            {canEdit && !r.staff_id && (
+                              <select
+                                className="mt-1 w-full max-w-56 rounded border bg-background px-1 py-0.5 text-xs"
+                                value=""
+                                disabled={linking === r.id}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => {
+                                  if (e.target.value) link(r, e.target.value);
+                                }}
+                              >
+                                <option value="">{linking === r.id ? 'Saving…' : 'Link to staff…'}</option>
+                                {(r.candidates ?? []).length > 0 && (
+                                  <optgroup label="Same name">
+                                    {(r.candidates ?? []).map((c) => (
+                                      <option key={`c-${c.id}`} value={c.id}>
+                                        {c.name}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                                <optgroup label="Riders">
+                                  {staffChoices.filter((s) => s.is_rider).map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                <optgroup label="Other staff">
+                                  {staffChoices.filter((s) => !s.is_rider).map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              </select>
+                            )}
+                          </td>
                           <td className="px-3 py-2 text-right tabular-nums">{r.assigned_count}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{r.delivered_count}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{amount(r.delivered_cod)}</td>
@@ -289,8 +383,20 @@ export default function RiderCodCheckPage() {
               </table>
               <p className="px-3 py-2 text-xs text-muted-foreground">
                 Only delivered parcels count as COD the rider holds. Cash and Fonepay come from the
-                rider’s daily collection for the day. “Not a staff member” means the DMS name matches
-                no staff record here.
+                rider’s daily collection for the day. “No staff match” means the DMS name fits no
+                staff record, or fits more than one: pick the person with “Link to staff”, once, and
+                every day for that name follows.
+              </p>
+            </div>
+          )}
+          {!isLoading && withoutRow.length > 0 && (
+            <div className="mt-4 rounded-md border border-dashed p-3 text-sm">
+              <p className="font-medium">
+                {withoutRow.length} active rider(s) with no parcels and nothing handed in on {date}
+              </p>
+              <p className="mt-1 text-muted-foreground">{withoutRow.map((r) => r.name).join(', ')}</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                If one of them did deliver, their DMS name is probably among the “No staff match” rows above.
               </p>
             </div>
           )}
