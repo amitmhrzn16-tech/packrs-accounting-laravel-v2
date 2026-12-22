@@ -9,6 +9,7 @@ use App\Models\ExpenseVoucher;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\PaymentBalanceService;
+use App\Services\RiderUsualExpense;
 use App\Services\SlackNotifier;
 use App\Support\ExpenseVoucherNumber;
 use Illuminate\Http\JsonResponse;
@@ -70,6 +71,7 @@ class ExpenseVoucherController extends Controller
             ->orderByDesc('date')
             ->orderByDesc('created_at')
             ->paginate((int) $request->query('per_page', 20));
+        self::withUsual((string) $staff->company_id, $rows->getCollection());
 
         return response()->json($rows);
     }
@@ -112,17 +114,22 @@ class ExpenseVoucherController extends Controller
         ExpenseVoucherNumber::assign($voucher);
         $voucher->refresh()->load(self::RELATIONS);
         $voucher->writeEntryLog('submitted', [], 'Requested from the rider portal.');
+        self::withUsual((string) $staff->company_id, [$voucher]);
+        $aboveUsual = RiderUsualExpense::describe($voucher->usual_check);
 
         app(SlackNotifier::class)->notifyForCompanyId(
             $staff->company_id,
             SlackNotifier::MODULE_TRANSACTIONS,
-            'Expense voucher requested — awaiting approval',
+            $aboveUsual
+                ? 'Expense voucher above the rider\'s usual — an admin has to approve it'
+                : 'Expense voucher requested — awaiting approval',
             [
                 'Voucher' => $voucher->voucher_no,
                 'Rider' => $staff->name,
                 'Amount' => number_format((float) $voucher->amount, 2),
                 'Date' => $voucher->date?->toDateString(),
                 'Particulars' => $voucher->particularsLine(),
+                ...($aboveUsual ? ['Above usual' => $aboveUsual] : []),
             ],
         );
 
@@ -176,11 +183,40 @@ class ExpenseVoucherController extends Controller
             $query->whereDateUpTo('date', $validated['to_date']);
         }
 
-        return response()->json(
-            $query->orderByDesc('date')
-                ->orderByDesc('created_at')
-                ->paginate($validated['per_page'] ?? 20)
-        );
+        $rows = $query->orderByDesc('date')
+            ->orderByDesc('created_at')
+            ->paginate($validated['per_page'] ?? 20);
+        self::withUsual($companyId, $rows->getCollection());
+
+        return response()->json($rows);
+    }
+
+    /**
+     * What each rider usually claims, by kind of expense, and how often they
+     * went above it. The last 90 days unless a period is asked for.
+     */
+    public function riderUsual(Request $request, string $companyId): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $validated = $request->validate([
+            'from_date' => ['nullable', 'date_format:Y-m-d'],
+            'to_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from_date'],
+        ]);
+
+        $to = $validated['to_date'] ?? now()->toDateString();
+        $from = $validated['from_date']
+            ?? now()->parse($to)->subDays(RiderUsualExpense::WINDOW_DAYS)->toDateString();
+
+        return response()->json([
+            'from_date' => $from,
+            'to_date' => $to,
+            'window_days' => RiderUsualExpense::WINDOW_DAYS,
+            'min_days' => RiderUsualExpense::MIN_DAYS,
+            'data' => app(RiderUsualExpense::class)->analysis($companyId, $from, $to),
+        ]);
     }
 
     /**
@@ -221,9 +257,10 @@ class ExpenseVoucherController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        return response()->json(
-            ExpenseVoucher::where('company_id', $companyId)->with(self::RELATIONS)->findOrFail($id)
-        );
+        $voucher = ExpenseVoucher::where('company_id', $companyId)->with(self::RELATIONS)->findOrFail($id);
+        self::withUsual($companyId, [$voucher]);
+
+        return response()->json($voucher);
     }
 
     /** Admin — raise a voucher, for a rider or for themselves to approve. */
@@ -476,6 +513,17 @@ class ExpenseVoucherController extends Controller
             ], 422);
         }
 
+        // More than this rider usually claims needs an admin, on top of the two
+        // people. Worked out here rather than read off the voucher, so it holds
+        // whatever the screen, or Slack, was showing.
+        $aboveUsual = RiderUsualExpense::describe(app(RiderUsualExpense::class)->checkOne($voucher));
+        if ($aboveUsual && ! $request->user()->administers($companyId)) {
+            return response()->json([
+                'message' => "This is above what the rider usually claims ({$aboveUsual}), so an admin has to approve it.",
+                'above_usual' => true,
+            ], 403);
+        }
+
         $data = $request->validate([
             'category_id' => ['nullable', 'string', Rule::exists('categories', 'id')->where('company_id', $companyId)],
             'payment_method' => ['nullable', 'string', 'max:100'],
@@ -525,8 +573,9 @@ class ExpenseVoucherController extends Controller
 
         $voucher->refresh()->load(self::RELATIONS);
         $voucher->writeEntryLog('approved', [], sprintf(
-            'Verified by %s. Posted as an expense.',
+            'Verified by %s. Posted as an expense.%s',
             optional($voucher->verifier)->name ?: 'somebody no longer on the system',
+            $aboveUsual ? " Above usual, approved by an admin: {$aboveUsual}." : '',
         ));
 
         app(SlackNotifier::class)->notifyForCompanyId(
@@ -604,6 +653,21 @@ class ExpenseVoucherController extends Controller
     }
 
     // ===================== Shared =====================
+
+    /**
+     * Hang each voucher's comparison with its rider's usual amounts on it, for
+     * the reply only. Never save a voucher after this: it is not a column.
+     *
+     * @param  iterable<ExpenseVoucher>  $vouchers
+     */
+    private static function withUsual(string $companyId, iterable $vouchers): void
+    {
+        $checks = app(RiderUsualExpense::class)->check($companyId, $vouchers);
+
+        foreach ($vouchers as $voucher) {
+            $voucher->setAttribute('usual_check', $checks[(string) $voucher->id] ?? null);
+        }
+    }
 
     private static function particularsRules(): array
     {
