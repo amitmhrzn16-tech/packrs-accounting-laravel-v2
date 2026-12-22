@@ -22,6 +22,7 @@ class BankTransaction extends Model
         'is_matched',
         'matched_txn_id',
         'match_confidence',
+        'bank_match_id',
     ];
 
     protected $casts = [
@@ -43,6 +44,12 @@ class BankTransaction extends Model
     public function importBatch(): BelongsTo
     {
         return $this->belongsTo(ImportBatch::class);
+    }
+
+    /** The match a person confirmed for it, when it is more than one income or expense. */
+    public function bankMatch(): BelongsTo
+    {
+        return $this->belongsTo(BankMatch::class);
     }
 
     public function matchedTransaction()

@@ -139,7 +139,7 @@ one for each part of the business, with a `view` to choose the list:
 | Tool | Views |
 |---|---|
 | `vendors_and_payables` | vendors, a vendor's statement, dues, scheduled payments, loans and payables |
-| `cash_and_bank` | balances, bank accounts and lines, contra, cash counts, intercompany |
+| `cash_and_bank` | balances, bank accounts and lines, what each line looks to be for, contra, cash counts, intercompany |
 | `cod_and_daily_cash` | rider collections, daily cash, cashouts one by one, payment calendar, COD flow, penalties |
 | `people_and_pay` | attendance, leave, corrections, punches, riders out, performance, salaries, letters, complaints |
 | `dms_and_ncm` | parcels, DMS vendors, rider COD check, sync history, NCM orders and transfers, NCM against the books, exchange orders, vendor shops, integrations |

@@ -72,6 +72,11 @@ final class ScreenReads
                     '/bank-reconciliation',
                     ['bank_account_id' => 'bank_account_id', 'matched' => 'is_matched'] + self::DATES,
                     drop: ['import_batch'], maskNumbers: true),
+                new ScreenView('bank_matches', 'what needs a look on a bank statement: likely matches, amounts that differ,'
+                    .' possible double payments, lines with no entry and settlements with no payment. Certain matches are'
+                    .' only counted. The last 31 days of the statement unless dates are given. Confirmed in the app.',
+                    '/bank-reconciliation/review', ['bank_account_id' => 'bank_account_id'] + self::DATES,
+                    paged: false, maskNumbers: true, prepare: fn (array $query) => $query + ['exceptions_only' => 1]),
                 new ScreenView('contra_entries', 'transfers between cash, wallets and banks.', '/contra-entries', self::DATES),
                 new ScreenView('cash_counts', 'daily cash reconciliations: counted against expected.', '/cash-reconciliations', self::DATES),
                 new ScreenView('intercompany', 'entries between the group\'s companies.', '/intercompany', drop: ['company']),
