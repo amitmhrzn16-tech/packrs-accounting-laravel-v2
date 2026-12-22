@@ -43,6 +43,8 @@ export interface MonthFigures {
   difference: { collection: number; charge: number; credit: number; net: number };
   counts: Record<BooksStatus, number>;
   typed_only: Array<{ date: string; kind: string; amount: number; status: string }>;
+  /** Typed entries for days NCM has not been read for. */
+  not_compared?: number;
 }
 
 export interface BooksCompare {
