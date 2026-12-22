@@ -72,6 +72,7 @@ use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PaymentBalanceController;
 use App\Http\Controllers\Api\PaymentMethodController;
 use App\Http\Controllers\Api\PayrollRunController;
+use App\Http\Controllers\Api\PhoneBalanceLinkController;
 use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RiderAttendanceController;
@@ -205,6 +206,13 @@ Route::middleware('throttle:30,1')
     ->get('/ncm/balance/{secret}', [NcmBalanceLinkController::class, 'read'])
     ->name('ncm.balance');
 
+// The account balances for a phone widget, on the same terms, but the secret
+// comes in a header, out of the logs. It only reads, and it stops with its
+// owner's own access. With no secret it answers made-up figures.
+Route::middleware('throttle:30,1')
+    ->get('/phone/balances', [PhoneBalanceLinkController::class, 'read'])
+    ->name('phone.balances');
+
 // Inbound webhook for a generic company integration. Same reasoning as the NCM
 // one above — the caller is a server with no session, so the per-connection
 // secret in the path identifies it and an HMAC signature (when the connection
@@ -319,6 +327,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
         Route::post('/user/pin/set', [PinController::class, 'set']);
         Route::post('/user/pin/verify', [PinController::class, 'verify'])->middleware('throttle:pin');
         Route::post('/user/pin/admin-reset', [PinController::class, 'adminReset']);
+
+        // The private link a phone widget reads balances from. One a person.
+        Route::get('/user/phone-link', [PhoneBalanceLinkController::class, 'show'])->middleware('throttle:api-read');
+        Route::post('/user/phone-link', [PhoneBalanceLinkController::class, 'issue'])->middleware('throttle:pin');
+        Route::put('/user/phone-link', [PhoneBalanceLinkController::class, 'update'])->middleware('throttle:pin');
 
         // Notifications
         Route::get('/notifications/comments', [NotificationController::class, 'comments']);

@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\BankTransaction;
 use App\Models\Company;
 use App\Models\PaymentMethod;
 use App\Services\PaymentBalanceService;
@@ -93,30 +92,13 @@ class PaymentMethodController extends Controller
                 'balance' => (float) $b['available'],
                 'approved_balance' => (float) $b['approved_balance'],
                 'pending_out' => (float) $b['pending_out'],
-            ] + ($withBank ? ['bank' => $this->bankSays($companyId, $m->bank_account_id)] : []);
+            ] + ($withBank ? ['bank' => $service->bankSays($companyId, $m->bank_account_id)] : []);
         });
 
         return response()->json([
             'data' => $rows,
             'company_kind' => Company::whereKey($companyId)->value('profile') ?: 'blank',
         ]);
-    }
-
-    /**
-     * The balance on the newest statement line that carries one. Some banks'
-     * alerts do not, and those lines are stored with a balance of nought.
-     *
-     * @return array{balance: float, date: string}|null
-     */
-    private function bankSays(string $companyId, ?string $bankAccountId): ?array
-    {
-        $line = $bankAccountId === null ? null : BankTransaction::where('company_id', $companyId)
-            ->where('bank_account_id', $bankAccountId)
-            ->where('balance', '!=', 0)
-            ->orderByDesc('date')->orderByDesc('created_at')->orderByDesc('id')
-            ->first(['date', 'balance']);
-
-        return $line ? ['balance' => (float) $line->balance, 'date' => $line->date->toDateString()] : null;
     }
 
     private function seedDefaultsFor(string $companyId): void
