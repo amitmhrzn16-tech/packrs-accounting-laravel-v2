@@ -11,7 +11,10 @@ use Illuminate\Support\Carbon;
 /**
  * Turns fingerprint punches into attendance.
  *
- * The first punch of the day is the check-in and the last is the check-out.
+ * The first punch of the day is the check-in. The last is the check-out once it
+ * is at least an hour later: people press two, three or four fingers in a row,
+ * and those repeats are one arrival, not the start and end of a day. Every punch
+ * stays stored; only what the attendance row takes from them changes.
  * The device only ever writes rows it owns (source = 'biometric'), or an absence
  * the nightly sweep assumed before the punches arrived: a day HR marked or
  * corrected by hand, or one the staff member checked into from the app, is left
@@ -27,6 +30,9 @@ class FingerprintAttendance
      * may have been switched off that day, so punches that turn up later win.
      */
     public const ASSUMED_ABSENT = 'auto_absent';
+
+    /** How long after the first punch another one can count as leaving. */
+    public const MINUTES_BEFORE_CHECK_OUT = 60;
 
     /** Rebuild one staff member's attendance for one local date from punches. */
     public static function rebuild(string $staffId, string $date): void
@@ -64,9 +70,9 @@ class FingerprintAttendance
         $zone = $rules->timezone();
         $first = Carbon::parse($times->first()->format('Y-m-d H:i:s'), $zone);
         $last = Carbon::parse($times->last()->format('Y-m-d H:i:s'), $zone);
-        // A second punch within a few minutes is a repeat at the reader, not
-        // the end of the day.
-        $leftAt = $first->diffInMinutes($last) >= 5 ? $last : null;
+        // Anything sooner is a repeat at the reader, so the day stays open: no
+        // check-out and no hours, rather than a day a few seconds long.
+        $leftAt = $first->diffInSeconds($last) >= self::MINUTES_BEFORE_CHECK_OUT * 60 ? $last : null;
 
         if (! $att) {
             $att = new Attendance(['staff_id' => $staffId, 'date' => $date]);

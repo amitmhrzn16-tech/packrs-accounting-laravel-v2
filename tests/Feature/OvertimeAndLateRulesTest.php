@@ -141,6 +141,47 @@ class OvertimeAndLateRulesTest extends TestCase
         $this->assertNull($att->overtime_approved_minutes);
     }
 
+    /** Punches, then the check-in, check-out and hours the day should show. */
+    public static function repeatPunches(): array
+    {
+        return [
+            'one punch' => [['10:00:00'], '10:00', null, null],
+            'four fingers, seconds apart' => [['10:00:00', '10:00:02', '10:00:05', '10:00:09'], '10:00', null, null],
+            'again after a few minutes' => [['10:00:00', '10:12:00'], '10:00', null, null],
+            'a second short of an hour' => [['10:00:00', '10:59:59'], '10:00', null, null],
+            'exactly an hour' => [['10:00:00', '11:00:00'], '10:00', '11:00', 1.0],
+            'repeats on arriving and leaving' => [
+                ['10:00:00', '10:00:03', '18:00:00', '18:00:04'], '10:00', '18:00', 8.0,
+            ],
+            'a break in the middle' => [['10:00:00', '13:00:00', '13:40:00', '18:00:00'], '10:00', '18:00', 8.0],
+            'a second go shortly before leaving' => [['10:00:00', '17:30:00', '18:00:00'], '10:00', '18:00', 8.0],
+        ];
+    }
+
+    #[DataProvider('repeatPunches')]
+    public function test_a_punch_ends_the_day_only_an_hour_after_the_first(
+        array $punches, string $in, ?string $out, ?float $hours,
+    ): void {
+        $att = $this->punch(...$punches);
+
+        $this->assertStringStartsWith($in, (string) $att->check_in);
+        $this->assertSame($out, $att->check_out === null ? null : substr($att->check_out, 0, 5));
+        $this->assertSame($out === null, $att->checked_out_at === null);
+        $this->assertSame($hours, $att->hours === null ? null : (float) $att->hours);
+        $this->assertSame('present', $att->status);
+        $this->assertEquals(1.0, (float) $att->paid_factor);
+        $this->assertSame(count($punches), BiometricPunch::count(), 'every punch stays stored');
+    }
+
+    public function test_the_evening_punch_closes_a_day_that_began_with_repeats(): void
+    {
+        $this->assertNull($this->punch('10:00:00', '10:00:04')->check_out);
+
+        $att = $this->punch('18:05:00');
+        $this->assertStringStartsWith('10:00', (string) $att->check_in);
+        $this->assertStringStartsWith('18:05', (string) $att->check_out);
+    }
+
     public function test_daily_hours_overtime_counts_an_early_start(): void
     {
         $this->rules(['overtime_mode' => 'daily_hours', 'overtime_daily_hours' => 8]);
