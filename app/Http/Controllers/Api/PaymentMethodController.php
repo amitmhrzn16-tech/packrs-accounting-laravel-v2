@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\BankTransaction;
+use App\Models\Company;
 use App\Models\PaymentMethod;
 use App\Services\PaymentBalanceService;
 use Illuminate\Http\JsonResponse;
@@ -52,6 +54,9 @@ class PaymentMethodController extends Controller
      * Returns each active payment method paired with its current available
      * balance — what the Contra Entries page uses to show "you can transfer
      * up to X from this method".
+     *
+     * With `?bank=1` each one tied to a bank account also says what the bank
+     * itself last reported, for whoever may see the bank's lines.
      */
     public function balances(Request $request, string $companyId): JsonResponse
     {
@@ -73,7 +78,8 @@ class PaymentMethodController extends Controller
         }
 
         $service = app(PaymentBalanceService::class);
-        $rows = $methods->map(function ($m) use ($service, $companyId) {
+        $withBank = $request->boolean('bank') && $request->user()->hasFeatureAccess($companyId, 'bank_recon', 'view');
+        $rows = $methods->map(function ($m) use ($service, $companyId, $withBank) {
             $b = $service->breakdownFor($companyId, $m->key) ?? [
                 'approved_balance' => 0.0,
                 'pending_out' => 0.0,
@@ -87,10 +93,30 @@ class PaymentMethodController extends Controller
                 'balance' => (float) $b['available'],
                 'approved_balance' => (float) $b['approved_balance'],
                 'pending_out' => (float) $b['pending_out'],
-            ];
+            ] + ($withBank ? ['bank' => $this->bankSays($companyId, $m->bank_account_id)] : []);
         });
 
-        return response()->json(['data' => $rows]);
+        return response()->json([
+            'data' => $rows,
+            'company_kind' => Company::whereKey($companyId)->value('profile') ?: 'blank',
+        ]);
+    }
+
+    /**
+     * The balance on the newest statement line that carries one. Some banks'
+     * alerts do not, and those lines are stored with a balance of nought.
+     *
+     * @return array{balance: float, date: string}|null
+     */
+    private function bankSays(string $companyId, ?string $bankAccountId): ?array
+    {
+        $line = $bankAccountId === null ? null : BankTransaction::where('company_id', $companyId)
+            ->where('bank_account_id', $bankAccountId)
+            ->where('balance', '!=', 0)
+            ->orderByDesc('date')->orderByDesc('created_at')->orderByDesc('id')
+            ->first(['date', 'balance']);
+
+        return $line ? ['balance' => (float) $line->balance, 'date' => $line->date->toDateString()] : null;
     }
 
     private function seedDefaultsFor(string $companyId): void
