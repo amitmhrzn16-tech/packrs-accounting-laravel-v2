@@ -6,6 +6,7 @@ use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\NcmCodTransfer;
+use App\Models\NcmCodTransferLine;
 use App\Models\NcmConfig;
 use App\Models\NcmOrder;
 use App\Models\NcmSyncLog;
@@ -97,16 +98,34 @@ class NcmSyncTest extends TestCase
     }
 
     /**
-     * "Sent to Vendor" is a return-to-vendor outcome — the parcel came back, so
-     * its COD is never collected. It matched no bucket and sat in `unknown`,
-     * silently excluded from every total.
+     * Parcels NCM still has. The keyword map called the first two cancelled and
+     * the third COD collected, so "In transit" fell short of NCM's Pending
+     * Value by exactly these.
      */
-    public function test_sent_to_vendor_is_classified_as_cancelled(): void
+    public function test_a_parcel_on_its_way_back_is_still_in_transit(): void
     {
-        $this->assertSame(
-            NcmOrder::BUCKET_CANCELLED,
-            app(NcmSyncService::class)->classify('Sent to Vendor', $this->config->statusMap()),
-        );
+        foreach (['Returned to Warehouse', 'Sent to Vendor', 'Drop off Order Collected'] as $status) {
+            $this->assertSame(
+                NcmOrder::BUCKET_IN_TRANSIT,
+                app(NcmSyncService::class)->classify($status, $this->config->statusMap()),
+                $status,
+            );
+        }
+    }
+
+    /** "Delivered" on a return is back with the vendor, so no COD is owed. */
+    public function test_a_finished_return_is_not_cod_pending(): void
+    {
+        $this->fakeNcm([
+            $this->order(['orderId' => '28726161-RTV', 'status' => 'Delivered']),
+            $this->order(['orderId' => '28726162', 'status' => 'Delivered']),
+        ]);
+        $this->sync();
+
+        $this->assertSame(NcmOrder::BUCKET_CANCELLED,
+            NcmOrder::where('ncm_order_id', '28726161-RTV')->value('payment_bucket'));
+        $this->assertSame(NcmOrder::BUCKET_COD_PENDING,
+            NcmOrder::where('ncm_order_id', '28726162')->value('payment_bucket'));
     }
 
     /**
@@ -158,6 +177,196 @@ class NcmSyncTest extends TestCase
             'payment_bucket' => NcmOrder::BUCKET_COD_PENDING,
             'match_status' => 'unmatched', 'order_date' => '2026-07-01',
         ]);
+    }
+
+    /** An order last heard of as moving, some hours ago. */
+    private function movingOrder(string $id, int $hoursAgo = 5): NcmOrder
+    {
+        $order = NcmOrder::create([
+            'company_id' => $this->company->id, 'ncm_order_id' => $id,
+            'cod_amount' => 1000, 'delivery_charge' => 0, 'other_charges' => 0,
+            'payable_amount' => 1000, 'ncm_status' => 'Sent for Delivery',
+            'payment_bucket' => NcmOrder::BUCKET_IN_TRANSIT,
+            'match_status' => 'unmatched', 'order_date' => '2026-07-01',
+        ]);
+        $order->forceFill(['updated_at' => now()->subHours($hoursAgo)])->save();
+
+        return $order;
+    }
+
+    /**
+     * NCM's order pages, by plain number: [state, last step], null for a number
+     * it does not know, or false for a page that cannot be read. Returns the
+     * client, whose `asked` lists the numbers looked up.
+     */
+    private function fakeOrderPages(array $pages): PortalNcmClient
+    {
+        $client = new class($pages) extends PortalNcmClient
+        {
+            public array $asked = [];
+
+            public function __construct(private array $pages) {}
+
+            public function fetchOrderState(NcmConfig $config, string $orderId): ?array
+            {
+                $this->asked[] = $orderId;
+                $page = $this->pages[str_replace('-RTV', '', $orderId)] ?? null;
+
+                if ($page === false) {
+                    throw new \RuntimeException('unreadable');
+                }
+
+                return $page === null ? null : ['state' => $page[0], 'status' => $page[1]];
+            }
+        };
+        $this->app->instance(NcmClient::class, $client);
+
+        return $client;
+    }
+
+    private function recheck(?int $limit = null): array
+    {
+        $log = NcmSyncLog::create([
+            'config_id' => $this->config->id, 'sync_type' => 'orders',
+            'from_date' => '2026-07-01', 'to_date' => '2026-07-31', 'status' => 'completed', 'started_at' => now(),
+        ]);
+
+        return app(NcmSyncService::class)->recheckLeftBehind($this->config, $log->id, $limit);
+    }
+
+    /**
+     * The hourly pull only updates what is in NCM's list. Orders that left it
+     * kept "in transit" for good: 1,090 of 1,629 on the live account.
+     */
+    public function test_orders_gone_from_the_list_are_settled_from_their_own_page(): void
+    {
+        $cases = [
+            // held here => [state, last step], status and bucket afterwards
+            '101' => [['Cancelled', 'Sent for Pickup'], 'Cancelled', NcmOrder::BUCKET_CANCELLED],
+            '102' => [['Returned', 'Delivered'], 'Returned', NcmOrder::BUCKET_CANCELLED],
+            '103-RTV' => [['Returned', 'Delivered'], 'Returned', NcmOrder::BUCKET_CANCELLED],
+            // Still on its way back: NCM counts it, so this does too.
+            '104-RTV' => [['Returned', 'Dispatched'], 'Dispatched', NcmOrder::BUCKET_IN_TRANSIT],
+            '105' => [['Active', 'Delivered'], 'Delivered', NcmOrder::BUCKET_COD_PENDING],
+            '106' => [['Active', 'Arrived'], 'Arrived', NcmOrder::BUCKET_IN_TRANSIT],
+            // Nothing known means nothing changed.
+            '107' => [null, 'Sent for Delivery', NcmOrder::BUCKET_IN_TRANSIT],
+            '108' => [['Hold', 'Arrived'], 'Sent for Delivery', NcmOrder::BUCKET_IN_TRANSIT],
+            '109' => [false, 'Sent for Delivery', NcmOrder::BUCKET_IN_TRANSIT],
+        ];
+
+        $pages = [];
+        foreach ($cases as $id => [$page]) {
+            $this->movingOrder((string) $id);
+            $pages[str_replace('-RTV', '', (string) $id)] = $page;
+        }
+        $this->fakeOrderPages($pages);
+
+        $this->assertSame(['checked' => 9, 'settled' => 4, 'failed' => 1], $this->recheck());
+
+        foreach ($cases as $id => [, $status, $bucket]) {
+            $order = NcmOrder::where('ncm_order_id', (string) $id)->first();
+            $this->assertSame($status, $order->ncm_status, (string) $id);
+            $this->assertSame($bucket, $order->payment_bucket, (string) $id);
+        }
+    }
+
+    /** One parcel with two rows is counted once, whichever way it is going. */
+    public function test_a_parcel_held_under_both_numbers_counts_once(): void
+    {
+        // On its way back: the "-RTV" row carries it.
+        $this->movingOrder('201');
+        $this->movingOrder('201-RTV');
+        // The return was stopped: the plain row carries it, reopened if needed.
+        $this->movingOrder('202')->update([
+            'ncm_status' => 'Returned', 'payment_bucket' => NcmOrder::BUCKET_CANCELLED,
+        ]);
+        $this->movingOrder('202-RTV');
+
+        $this->fakeOrderPages(['201' => ['Returned', 'Arrived'], '202' => ['Active', 'Sent for Delivery']]);
+        $this->recheck();
+
+        $this->assertSame(['201-RTV', '202'], NcmOrder::where('payment_bucket', NcmOrder::BUCKET_IN_TRANSIT)
+            ->orderBy('ncm_order_id')->pluck('ncm_order_id')->all());
+    }
+
+    /** Cancelled orders have a figure of their own, apart from returns. */
+    public function test_cancelled_orders_are_counted_apart_from_returns(): void
+    {
+        foreach (['601', '602', '603-RTV', '604', '604-RTV', '605'] as $id) {
+            $this->movingOrder($id);
+        }
+        $this->fakeOrderPages([
+            '601' => ['Cancelled', 'Sent for Pickup'], '602' => ['Cancelled', 'Order Created'],
+            '603' => ['Returned', 'Delivered'],
+            // One parcel under two numbers is one return.
+            '604' => ['Returned', 'Delivered'],
+            '605' => ['Active', 'Arrived'],
+        ]);
+        $this->recheck();
+
+        $summary = app(NcmSyncService::class)->summary($this->company->id);
+
+        $this->assertSame(['orders' => 2, 'cod_amount' => 2000.0], $summary['called_off']);
+        $this->assertSame(['orders' => 2, 'cod_amount' => 2000.0], $summary['returned']);
+        $this->assertSame(1, $summary['in_transit']['orders']);
+    }
+
+    /** Paid out while still held as moving: released, not owed a second time. */
+    public function test_a_delivered_order_already_on_a_statement_is_released(): void
+    {
+        $this->movingOrder('301');
+        $transfer = NcmCodTransfer::create([
+            'company_id' => $this->company->id, 'cod_id' => 'COD1', 'transfer_date' => '2026-07-26',
+            'orders_count' => 1, 'amount' => 900, 'match_status' => 'unmatched',
+        ]);
+        NcmCodTransferLine::create([
+            'company_id' => $this->company->id, 'ncm_cod_transfer_id' => $transfer->id,
+            'ncm_order_id' => '301', 'cod' => 1000, 'charge' => 100, 'net' => 900,
+        ]);
+
+        $this->fakeOrderPages(['301' => ['Active', 'Delivered']]);
+        $this->recheck();
+
+        $order = NcmOrder::where('ncm_order_id', '301')->first();
+        $this->assertSame(NcmOrder::BUCKET_RELEASED, $order->payment_bucket);
+        $this->assertSame('2026-07-26', $order->released_at->toDateString());
+    }
+
+    /** A backlog is walked oldest first, and nobody is asked about twice. */
+    public function test_a_recheck_is_bounded_and_takes_turns(): void
+    {
+        foreach (['401' => 30, '402' => 20, '403' => 10, '404' => 1] as $id => $hours) {
+            $this->movingOrder((string) $id, $hours);
+        }
+        $client = $this->fakeOrderPages([
+            '401' => ['Active', 'Arrived'], '402' => ['Active', 'Arrived'], '403' => ['Active', 'Arrived'],
+        ]);
+
+        $this->recheck(2);
+        $this->recheck(2);
+        $this->recheck(2);
+
+        // 404 was updated an hour ago, so its turn has not come.
+        $this->assertSame(['401', '402', '403'], $client->asked);
+    }
+
+    /** When NCM is not answering, stop asking and change nothing. */
+    public function test_a_recheck_stops_when_ncm_does_not_answer(): void
+    {
+        $pages = [];
+        foreach (range(501, 506) as $id) {
+            $this->movingOrder((string) $id);
+            $pages[(string) $id] = false;
+        }
+        $client = $this->fakeOrderPages($pages);
+
+        $this->assertSame(['checked' => 3, 'settled' => 0, 'failed' => 3], $this->recheck());
+        $this->assertCount(3, $client->asked);
+        // The next run starts with the other three.
+        $this->recheck();
+        $this->assertCount(6, array_unique($client->asked));
+        $this->assertSame(6, NcmOrder::where('payment_bucket', NcmOrder::BUCKET_IN_TRANSIT)->count());
     }
 
     /**

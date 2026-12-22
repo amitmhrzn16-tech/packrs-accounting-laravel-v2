@@ -122,6 +122,10 @@ return [
         // Wait between two statements, in milliseconds. A month is about
         // forty-five of them, and NCM's portal is read at a person's pace.
         'pause_ms' => (int) env('NCM_PAUSE_MS', 700),
+
+        // How many in-transit orders that NCM's list no longer shows are looked
+        // up one by one after each hourly pull. 0 switches it off.
+        'recheck_per_run' => (int) env('NCM_RECHECK_PER_RUN', 150),
     ],
 
 ];

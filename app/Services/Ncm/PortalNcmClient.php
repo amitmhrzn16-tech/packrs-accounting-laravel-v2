@@ -176,10 +176,7 @@ class PortalNcmClient implements NcmClient
      */
     private function undelivered(string $html): array
     {
-        $html = preg_replace('#<(script|style)\b.*?</\1>#is', ' ', $html) ?? '';
-        // A space for every tag, or two neighbouring boxes read as one number.
-        $text = html_entity_decode(preg_replace('/<[^>]*>/', ' ', $html) ?? '', ENT_QUOTES | ENT_HTML5);
-        $text = trim(preg_replace('/[\s\x{00A0}]+/u', ' ', $text) ?? '');
+        $text = $this->pageText($html);
 
         $value = preg_match('/pending value[ *:]*rs\.? ?(-?[\d,]+(?:\.\d+)?)/i', $text, $m)
             ? $this->number($m[1])
@@ -195,6 +192,16 @@ class PortalNcmClient implements NcmClient
             'value' => $value,
             'undelivered' => $out === null || $back === null ? null : $out + $back,
         ];
+    }
+
+    /** A page's words on one line. */
+    private function pageText(string $html): string
+    {
+        $html = preg_replace('#<(script|style)\b.*?</\1>#is', ' ', $html) ?? '';
+        // A space for every tag, or two neighbouring boxes read as one number.
+        $text = html_entity_decode(preg_replace('/<[^>]*>/', ' ', $html) ?? '', ENT_QUOTES | ENT_HTML5);
+
+        return trim(preg_replace('/[\s\x{00A0}]+/u', ' ', $text) ?? '');
     }
 
     /** @return array{orders:int, cod:float, returned:float, charge:float, net:float} */
@@ -471,6 +478,68 @@ class PortalNcmClient implements NcmClient
         fclose($stream);
 
         return $records;
+    }
+
+    private const DEFAULT_ORDER = '/accounts/vendor/order';
+
+    /** Every delivery status the portal's own filter offers. */
+    private const DELIVERY_STATUSES = [
+        'Drop off Order Created', 'Drop off Order Collected', 'Pickup Order Created', 'Order Created',
+        'Sent for Pickup', 'Pickup Complete', 'Dispatched', 'Arrived', 'Returned to Warehouse',
+        'Sent for Delivery', 'Delivered', 'Sent to Vendor',
+    ];
+
+    /**
+     * What NCM says about one order on its own page.
+     *
+     * The order list cannot answer this: it leaves cancelled orders out, and it
+     * lists an order under a new number ("-RTV" added) while it is being
+     * returned. The order's page stays under the plain number for good, and
+     * opens with whether the order is Active, Returned or Cancelled. The last
+     * delivery status alone would not do: a cancelled order still says "Sent
+     * for Pickup".
+     *
+     * @return array{state:string, status:?string}|null null when NCM has no such order
+     */
+    public function fetchOrderState(NcmConfig $config, string $orderId): ?array
+    {
+        $number = preg_replace('/-RTV$/i', '', trim($orderId));
+
+        if (! ctype_digit($number)) {
+            return null;
+        }
+
+        $base = rtrim($config->portal_base_url ?: self::DEFAULT_BASE, '/');
+        $res = $this->login($config, $base)->get($base.self::DEFAULT_ORDER.'/'.$number);
+
+        $this->assertNotBlocked($res, $base);
+
+        if ($res->status() === 404) {
+            return null;
+        }
+
+        if (! $res->successful()) {
+            throw new RuntimeException("NCM order {$number} could not be read: HTTP {$res->status()}.");
+        }
+
+        $text = $this->pageText($res->body());
+
+        // "#28360215 Cancelled Nov. 23, 2026, 6:03 p.m."
+        $head = '/#'.$number.' ([A-Z][A-Za-z -]{2,30}?) [A-Z][a-z]{2,8}\.? \d{1,2}, \d{4}/';
+
+        if (! preg_match($head, $text, $m, PREG_OFFSET_CAPTURE)) {
+            // Either a lapsed session's login page or a changed layout. Both
+            // mean nothing is known, which must not be taken for an answer.
+            $this->sessions = [];
+
+            throw new RuntimeException("NCM's page for order {$number} does not show its state.");
+        }
+
+        $known = implode('|', array_map(fn ($s) => preg_quote($s, '/'), self::DELIVERY_STATUSES));
+        // The newest step comes first under this heading.
+        $status = preg_match("/Order Status ({$known})\b/", $text, $s, 0, $m[0][1]) ? $s[1] : null;
+
+        return ['state' => $m[1][0], 'status' => $status];
     }
 
     /** Per-id reads work on the API; the portal list can't answer them. */

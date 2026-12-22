@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
+  Ban,
   Truck,
   RefreshCcw,
   Save,
@@ -89,6 +90,9 @@ interface Summary {
   cod_pending: BucketTotals;
   released: BucketTotals;
   cancelled: BucketTotals;
+  /** The cancelled bucket in two: orders called off, and parcels sent back. */
+  called_off?: { orders: number; cod_amount: number };
+  returned?: { orders: number; cod_amount: number };
   unknown: BucketTotals;
   reconciliation: {
     matched: { orders: number; payable_amount: number };
@@ -451,7 +455,7 @@ export default function NcmPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
         {/* While nothing tracks releases, this figure is every order ever
             delivered — it includes COD NCM has already paid out. A caveat under
             a real-looking number still anchors people to it, so the number is
@@ -494,6 +498,12 @@ export default function NcmPage() {
           value={formatCurrency(inTransit.cod_amount)}
           icon={<Truck className="h-4 w-4 text-blue-500" />}
           subtitle={`${inTransit.orders} order(s) not yet delivered`}
+        />
+        <StatCard
+          title="Cancelled"
+          value={formatCurrency(summary?.called_off?.cod_amount ?? 0)}
+          icon={<Ban className="h-4 w-4 text-gray-500" />}
+          subtitle={`${summary?.called_off?.orders ?? 0} order(s) cancelled. Returned: ${summary?.returned?.orders ?? 0}, not in this figure`}
         />
         <StatCard
           title="Unreconciled gap"
