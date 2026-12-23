@@ -84,7 +84,7 @@ final class ParcelSorter
                     'customer_name' => $p->customer ?: null,
                     'customer_phone' => $p->phone ?: null,
                     'customer_address' => $p->address ?: null,
-                    'amount' => ($n = preg_replace('/[^\d.]/', '', $p->amount)) !== '' && is_numeric($n) ? $n : null,
+                    'amount' => preg_match('/\d[\d,]*(\.\d+)?/', $p->amount, $n) ? str_replace(',', '', $n[0]) : null,
                     'booked_on' => $p->createdAt?->format('Y-m-d'),
                     'sorted_for' => $for,
                     'is_open' => true,

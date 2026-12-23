@@ -134,7 +134,7 @@ final class AreaHistory
             }
             $seen[$d['area']] = ($seen[$d['area']] ?? 0) + 1;
             foreach ($m->shares as $other => $share) {
-                if ((string) $other !== $d['area']) {
+                if ((string) $other !== $d['area'] && in_array((string) $other, $m->seenIn, true)) {
                     $border[$d['area']][$other] = ($border[$d['area']][$other] ?? 0) + $share;
                 }
             }

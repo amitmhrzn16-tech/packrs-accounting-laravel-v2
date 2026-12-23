@@ -113,8 +113,12 @@ final class AreaMatcher
         $best = (string) array_key_first($shares);
 
         [$said, $here, $of] = $this->reason($known, $best);
+        $seenIn = [];
+        foreach ($known as $k) {
+            $seenIn += array_filter($k['seen']);
+        }
 
-        return new AreaMatch($best, $shares[$best], $shares, $said, $here, $of);
+        return new AreaMatch($best, $shares[$best], $shares, $said, $here, $of, array_map('strval', array_keys($seenIn)));
     }
 
     /** The words that spoke loudest for this area, with the count behind them. */

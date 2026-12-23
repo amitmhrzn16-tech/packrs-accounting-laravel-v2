@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Company;
 use App\Models\CompanyModule;
+use App\Models\CompanyUser;
 use App\Models\Currency;
 use App\Models\DeliveryArea;
 use App\Models\DmsRiderAssignment;
@@ -73,6 +74,7 @@ class ParcelSortingTest extends TestCase
         app()->instance('currentCompany', $this->company);
         setPermissionsTeamId($this->company->id);
         app(CompanyProvisioningService::class)->provision($this->company, 'logistics', ['staff', 'attendance'], $this->admin);
+        CompanyUser::create(['company_id' => $this->company->id, 'user_id' => $this->admin->id, 'role' => 'company_admin']);
         // The staff and leave routes live inside the payroll group.
         foreach (['payroll', 'hr', 'attendance', 'staff'] as $module) {
             CompanyModule::updateOrCreate(['company_id' => $this->company->id, 'module_key' => $module], ['enabled' => true]);

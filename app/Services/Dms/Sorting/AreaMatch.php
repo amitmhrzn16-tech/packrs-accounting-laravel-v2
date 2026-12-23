@@ -5,7 +5,10 @@ namespace App\Services\Dms\Sorting;
 /** Where an address was placed, how sure that is, and what it rests on. */
 final class AreaMatch
 {
-    /** @param array<string, float> $shares area => share, best first */
+    /**
+     * @param  array<string, float>  $shares  area => share, best first
+     * @param  list<string>  $seenIn  areas that have had a parcel to one of these places
+     */
     public function __construct(
         public readonly ?string $area,
         public readonly float $sureness,
@@ -13,6 +16,7 @@ final class AreaMatch
         public readonly ?string $place,
         public readonly int $here,
         public readonly int $of,
+        public readonly array $seenIn = [],
     ) {}
 
     public function isSure(): bool
