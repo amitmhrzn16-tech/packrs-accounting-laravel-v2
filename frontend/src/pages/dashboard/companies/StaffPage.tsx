@@ -684,6 +684,7 @@ export default function StaffPage() {
                 onChange={(id) => setForm((f) => ({ ...f, delivery_area_id: id }))}
                 relief={form.is_relief_rider}
                 onRelief={(relief) => setForm((f) => ({ ...f, is_relief_rider: relief }))}
+                onUpdated={(area) => setAreas((all) => all.map((a) => (a.id === area.id ? area : a)))}
                 onCreated={(area) => setAreas((all) => [...all, area])}
               />
             )}

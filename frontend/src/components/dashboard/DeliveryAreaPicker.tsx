@@ -12,7 +12,7 @@ import { Label } from '@/components/ui/label';
  *
  * The suggestion only fills the box in. Nothing is set until the form is saved.
  */
-export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChange, onCreated, relief, onRelief }: {
+export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChange, onCreated, relief, onRelief, onUpdated }: {
   companyId?: string;
   areas: DeliveryArea[];
   value: string;
@@ -21,11 +21,26 @@ export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChan
   onCreated: (area: DeliveryArea) => void;
   relief: boolean;
   onRelief: (relief: boolean) => void;
+  onUpdated: (area: DeliveryArea) => void;
 }) {
   const [name, setName] = useState('');
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
   const seen = placesLine(suggestion);
+  const area = areas.find((a) => a.id === value);
+
+  async function setCover(id: string) {
+    if (!area) return;
+    try {
+      const res = await api.put(`/companies/${companyId}/delivery-areas/${area.id}`, {
+        cover_area_ids: id === 'auto' ? [] : [id],
+      });
+      onUpdated(res.data);
+      toast.success('Saved');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save the cover');
+    }
+  }
 
   async function create() {
     if (!name.trim()) return;
@@ -60,6 +75,19 @@ export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChan
         ]}
       />
       {seen && <p className="text-xs text-muted-foreground">Delivers most: {seen}</p>}
+      {area && !relief && (
+        <div className="space-y-1">
+          <Label className="text-xs">When nobody is in, parcels go first to</Label>
+          <Combobox
+            value={area.cover_area_ids[0] ?? 'auto'}
+            onChange={setCover}
+            options={[
+              { value: 'auto', label: 'The nearest areas, worked out from past parcels' },
+              ...areas.filter((a) => a.id !== area.id).map((a) => ({ value: a.id, label: a.name })),
+            ]}
+          />
+        </div>
+      )}
       {adding ? (
         <div className="flex gap-2">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Suryabinayak, Balkot" />

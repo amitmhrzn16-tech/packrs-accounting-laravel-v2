@@ -29,7 +29,13 @@ final class AreaHistory
     private const NEAREST = 4;
 
     /** Nearer than this or not a neighbour: every two areas look a little alike. */
-    private const NEAR = 0.01;
+    private const NEAR = 0.004;
+
+    /**
+     * Having covered somewhere once counts for less than bordering it: on a
+     * short-handed day riders are sent right across the city.
+     */
+    private const COVERED_BEFORE = 0.25;
 
     /** Sure enough that a parcel belongs to another area than its rider's. */
     private const CLEARLY_ELSEWHERE = 0.9;
@@ -146,7 +152,7 @@ final class AreaHistory
             foreach ($areas as $b) {
                 if ($a !== $b) {
                     $near = (($border[$a][$b] ?? 0) / $seen[$a] + ($border[$b][$a] ?? 0) / $seen[$b]) / 2;
-                    $out[$a][$b] = $near + ($covered[$a][$b] ?? 0) / $total[$a];
+                    $out[$a][$b] = $near + self::COVERED_BEFORE * ($covered[$a][$b] ?? 0) / $total[$a];
                 }
             }
             if (isset($out[$a])) {
