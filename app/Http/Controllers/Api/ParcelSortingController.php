@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Company;
+use App\Models\DeliveryArea;
 use App\Models\DmsRiderAssignment;
 use App\Models\DmsStatusReport;
 use App\Models\ParcelSortingSetting;
@@ -43,6 +44,7 @@ class ParcelSortingController extends Controller
             'settings' => $this->settings(ParcelSortingSetting::for($companyId)),
             'riders' => array_column($riders->in, 'name', 'id'),
             'away' => array_column($riders->away, 'name'),
+            'areas' => DeliveryArea::where('company_id', $companyId)->count(),
             'agreement' => $this->agreement($companyId),
             'parcels' => $parcels->map(fn (SortedParcel $p) => $this->row($p)),
         ]);

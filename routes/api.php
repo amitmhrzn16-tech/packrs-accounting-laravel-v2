@@ -740,6 +740,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::post('/staff/import', [StaffController::class, 'import'])->middleware('feature:staff,add');
                     Route::post('/staff', [StaffController::class, 'store'])->middleware('feature:staff,add');
                     Route::post('/delivery-areas', [DeliveryAreaController::class, 'store'])->middleware('feature:staff,edit');
+                    Route::post('/delivery-areas/starter', [DeliveryAreaController::class, 'starter'])->middleware('feature:staff,edit');
                     Route::put('/delivery-areas/{id}', [DeliveryAreaController::class, 'update'])->middleware('feature:staff,edit');
                     Route::put('/staff/{id}', [StaffController::class, 'update'])->middleware('feature:staff,edit');
                     Route::delete('/staff/{id}', [StaffController::class, 'destroy'])->middleware('feature:staff,delete');

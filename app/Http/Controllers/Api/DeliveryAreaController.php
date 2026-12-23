@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\DeliveryArea;
 use App\Services\Dms\Sorting\AreaHistory;
+use App\Services\Dms\Sorting\StarterAreas;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -31,6 +32,12 @@ class DeliveryAreaController extends Controller
         $company = Company::findOrFail($companyId);
 
         return response()->json(['data' => AreaHistory::placesByRider($companyId, $company->now()->toDateString())]);
+    }
+
+    /** POST …/delivery-areas/starter: the areas riders held in December 2026, once. */
+    public function starter(string $companyId): JsonResponse
+    {
+        return response()->json(StarterAreas::fill(Company::findOrFail($companyId)), 201);
     }
 
     public function store(Request $request, string $companyId): JsonResponse

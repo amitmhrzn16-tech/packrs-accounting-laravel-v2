@@ -309,6 +309,40 @@ class ParcelSortingTest extends TestCase
             ->assertJsonPath("data.{$this->riders['Chandra']->id}.places.0.place", 'swoyambhu');
     }
 
+    public function test_the_area_list_fills_in_once_with_the_riders_it_is_sure_of(): void
+    {
+        $url = "/api/companies/{$this->company->id}/delivery-areas/starter";
+        $this->postJson($url)->assertStatus(422);
+
+        RiderAreaPeriod::query()->delete();
+        Staff::query()->update(['delivery_area_id' => null]);
+        DeliveryArea::query()->delete();
+        $rider = fn (string $name) => Staff::create(['company_id' => $this->company->id, 'name' => $name,
+            'position' => 'Rider', 'is_active' => true, 'created_by' => $this->admin->id]);
+        $prem = $rider('Prem  Magar');
+        $rohit = $rider('rohit maharjan');
+        $rider('dipak rai');
+        $rider('Dipak rai');
+
+        $done = $this->postJson($url)->assertCreated()->json();
+
+        $this->assertSame(20, $done['areas']);
+        $this->assertSame(['Prem  Magar', 'rohit maharjan'], $done['riders']);
+        // Two people with one name: a person says which.
+        $this->assertContains('dipak rai', $done['not_set']);
+        $this->assertTrue($rohit->fresh()->is_relief_rider);
+        $area = DeliveryArea::where('name', 'Suryabinayak')->sole();
+        $this->assertSame($area->id, $prem->fresh()->delivery_area_id);
+        $this->assertSame(DeliveryArea::where('name', 'Bhaktapur city')->value('id'), $area->cover_area_ids[0]);
+
+        // Places alone are enough to sort by, before any history is read.
+        $this->newParcel('P1', 'balkot, near the school');
+        $this->sortNow();
+        $this->assertSame($prem->id, $this->parcel('P1')->staff_id);
+
+        $this->postJson($url)->assertStatus(422);
+    }
+
     public function test_a_rider_sees_only_their_own_receivers_and_notes_the_answer(): void
     {
         $this->newParcel('P1', 'suryabinayak');
