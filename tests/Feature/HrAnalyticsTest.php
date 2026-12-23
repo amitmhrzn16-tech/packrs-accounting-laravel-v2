@@ -97,9 +97,11 @@ class HrAnalyticsTest extends TestCase
     {
         $a = $this->staff('A');
         $b = $this->staff('B');
-        $mark = fn (Staff $s, string $on, string $status, array $with = []) => Attendance::create($with + [
-            'company_id' => $this->company->id, 'staff_id' => $s->id, 'date' => $on, 'status' => $status,
-        ]);
+        // Late and overtime are worked out on saving, so they are put there afterwards.
+        $mark = function (Staff $s, string $on, string $status, array $with = []) {
+            $row = Attendance::create(['company_id' => $this->company->id, 'staff_id' => $s->id, 'date' => $on, 'status' => $status]);
+            $with && Attendance::whereKey($row->id)->update($with);
+        };
         $mark($a, '2026-11-02', 'present', ['late_minutes' => 12]); // a Monday
         $mark($b, '2026-11-02', 'half_day');
         $mark($a, '2026-11-03', 'absent');
@@ -161,7 +163,7 @@ class HrAnalyticsTest extends TestCase
 
     public function test_hiring_totals_are_kept_when_the_other_side_is_away(): void
     {
-        $link = HrOnboardingLink::create(['company_id' => $this->company->id, 'site_url' => 'https://jobs.example.test']);
+        $link = new HrOnboardingLink(['company_id' => $this->company->id, 'site_url' => 'https://jobs.example.test']);
         $link->issue();
         Http::fakeSequence('jobs.example.test/*')
             ->push([
