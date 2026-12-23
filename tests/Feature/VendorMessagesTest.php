@@ -17,7 +17,6 @@ use App\Models\VendorChat;
 use App\Models\VendorMessage;
 use App\Models\VendorMessageSettings;
 use App\Models\VendorNotice;
-use App\Models\VendorOpenParcel;
 use App\Services\Dms\RiderCodGroup;
 use App\Services\VendorMessages\Notices;
 use App\Services\VendorMessages\VendorPhones;
@@ -71,8 +70,8 @@ class VendorMessagesTest extends TestCase
 
     private ?string $aakashError = null;
 
-    /** @var list<array{string, DmsVendorAccount, string}> number, vendor, status: what the DMS shows as open */
-    private array $open = [];
+    /** @var array<string, array<string, mixed>> number => the parcel as the DMS has it */
+    private array $dms = [];
 
     private bool $dmsBroken = false;
 
@@ -109,7 +108,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_each_vendor_gets_one_report_with_only_their_own_figures(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->run1();
         $this->run1();
 
@@ -118,14 +117,14 @@ class VendorMessagesTest extends TestCase
         $kaapa = $this->whatsApp[0];
         $this->assertSame('9779841000001', $kaapa['to']);
         $this->assertSame(Notices::DAY_TEMPLATE, $kaapa['template']);
-        $this->assertSame(['Kaapa footwear', '23 Dec', '1', '2', 'Rs 3,000', '1', 'not checked today'], $kaapa['blanks']);
-        $this->assertSame(['deda colllection', '23 Dec', '0', '1', 'Rs 700', '0', 'not checked today'], $this->whatsApp[1]['blanks']);
+        $this->assertSame(['Kaapa footwear', '23 Dec', '22 Dec', '1', '2', 'Rs 3,000', '1', 'not known yet'], $kaapa['blanks']);
+        $this->assertSame(['deda colllection', '23 Dec', '22 Dec', '0', '1', 'Rs 700', '0', 'not known yet'], $this->whatsApp[1]['blanks']);
         $this->assertNobodyElseHeardAnything();
     }
 
     public function test_the_receiver_of_a_parcel_never_gets_a_message(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->paid('Kaapa footwear', 5000);
         $this->run1();
         $this->write(self::RECEIVER, 'mero parcel kaha pugyo KAAPA001');
@@ -139,7 +138,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_nothing_leaves_in_practice_mode_and_only_the_test_phone_in_test_mode(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->settings->update(['mode' => 'practice']);
         $this->run1();
         $this->assertSame([[], []], [$this->whatsApp, $this->sms]);
@@ -153,7 +152,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_a_new_company_has_everything_off(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->settings->delete();
         Sanctum::actingAs($this->admin);
         $this->getJson($this->url())->assertOk()
@@ -162,64 +161,153 @@ class VendorMessagesTest extends TestCase
         $this->assertSame(0, VendorMessage::count());
     }
 
-    public function test_the_report_waits_for_its_hour_and_for_fresh_dms_figures(): void
+    public function test_the_report_waits_for_its_hour_and_for_the_count_of_the_day(): void
     {
+        $this->evening('2026-12-22');
         $this->busyDay();
-        $this->at('2026-12-23 18:59');
+        $this->at('2026-12-23 19:05');
         $this->run1();
-        $this->at('2026-12-23 21:01');
-        $this->run1();
-        $this->assertSame([], $this->whatsApp);
+        $this->assertSame([], $this->whatsApp, 'Yesterday was counted, today was not.');
 
+        $this->countDay('2026-12-23');
+        foreach (['18:59', '21:01'] as $time) {
+            $this->at("2026-12-23 {$time}");
+            $this->run1();
+        }
+        $this->assertSame([], $this->whatsApp);
         $this->at('2026-12-23 20:00');
-        DmsRiderAssignment::query()->update(['last_seen_at' => now()->subHours(3)]);
-        $this->run1();
-        $this->assertSame([], $this->whatsApp);
-
-        DmsRiderAssignment::query()->update(['last_seen_at' => now()->subHour()]);
         $this->run1();
         $this->assertCount(2, $this->whatsApp);
     }
 
-    public function test_a_parcel_that_waited_yesterday_too_is_no_news_on_its_own(): void
+    // ── The evening count ───────────────────────────────────────────────────
+
+    public function test_ncm_deliveries_and_prepaid_parcels_are_in_the_figures(): void
     {
-        $this->rider('KAAPA009', $this->kaapa, 'Postponed', ['assigned_date' => '2026-12-22', 'created_date' => '2026-12-21']);
-        $this->run1();
+        // The DMS writes no delivery date for what NCM delivered. One it knows of, one it is still behind on.
+        $this->dms('NCMVERI1', $this->kaapa, 'In Transit', ['cod' => 1500, 'outside' => true]);
+        $this->dms('NCMLATE1', $this->kaapa, 'In Transit', ['cod' => 700, 'outside' => true]);
+        $this->dms('PREPAID1', $this->kaapa, 'Receive');
+        $veri = $this->ncm('1', 'NCMVERI1', 'Dispatched', 'in_transit', 1500);
+        $late = $this->ncm('2', 'NCMLATE1', 'Arrived', 'in_transit', 700);
+        $this->evening('2026-12-21');
+        $this->evening('2026-12-22');
         $this->assertSame([], $this->whatsApp);
-        $this->assertSame('Nothing new today.', VendorNotice::sole()->note);
+
+        $veri->update(['ncm_status' => 'Delivered 23/12/2026', 'payment_bucket' => 'cod_pending']);
+        $late->update(['ncm_status' => 'Delivered 23/12/2026', 'payment_bucket' => 'cod_pending']);
+        $this->dms('NCMVERI1', $this->kaapa, 'Verified', ['cod' => 1500, 'outside' => true, 'modified' => '2026-12-23']);
+        $this->dms('PREPAID1', $this->kaapa, 'Delivered', ['delivered' => '2026-12-23']);
+        $this->evening('2026-12-23');
+        $this->assertSame(['Kaapa footwear', '23 Dec', '22 Dec', '0', '3', 'Rs 2,200'], array_slice($this->whatsApp[0]['blanks'], 0, 6));
+
+        // Next day the DMS catches up and the office invoices. Nobody hears of the same money twice.
+        $this->dms('NCMLATE1', $this->kaapa, 'Verified', ['cod' => 700, 'outside' => true, 'modified' => '2026-12-24']);
+        $this->dms('NCMVERI1', $this->kaapa, 'Invoiced # 27399', ['cod' => 1500, 'outside' => true, 'modified' => '2026-12-24']);
+        $this->evening('2026-12-24');
+        $this->assertCount(1, $this->whatsApp);
+    }
+
+    public function test_what_happens_after_the_count_is_in_the_next_report(): void
+    {
+        $this->evening('2026-12-22');
+        $this->dms('KAAPA031', $this->kaapa, 'Delivered', ['cod' => 500, 'created' => '2026-12-23', 'delivered' => '2026-12-23']);
+        $this->evening('2026-12-23');
+        // Late the same evening.
+        $this->dms('KAAPA032', $this->kaapa, 'Delivered', ['cod' => 900, 'created' => '2026-12-23', 'delivered' => '2026-12-23']);
+        $this->evening('2026-12-24');
+        $this->assertSame([['1', '1', 'Rs 500'], ['1', '1', 'Rs 900']], array_map(fn ($m) => array_slice($m['blanks'], 3, 3), $this->whatsApp));
+    }
+
+    public function test_an_old_parcel_that_is_only_invoiced_now_is_not_counted(): void
+    {
+        $this->evening('2026-12-22');
+        $this->dms('OLDONE01', $this->kaapa, 'Invoiced', ['cod' => 5000, 'outside' => true, 'created' => '2026-11-20', 'modified' => '2026-12-23']);
+        $this->evening('2026-12-23');
+        $this->assertSame([], $this->whatsApp);
+    }
+
+    public function test_no_report_when_ncm_money_fits_no_vendor(): void
+    {
+        $this->evening('2026-12-22');
+        $this->busyDay();
+        foreach (range(1, 3) as $i) {
+            $this->ncm("9{$i}", "NOBODY0{$i}", 'Delivered 23/12/2026', 'cod_pending', 1000);
+        }
+        $this->evening('2026-12-23');
+        $this->assertSame([], $this->whatsApp);
+        $this->assertStringContainsString('3 of the 3 COD parcels', $this->settings->fresh()->count_problem);
+        Sanctum::actingAs($this->admin);
+        $this->settings->update(['mode' => 'practice']);
+        $this->assertStringContainsString('3 of the 3', $this->putJson($this->url(), ['mode' => 'live'])->assertUnprocessable()->json('problems.0'));
+    }
+
+    public function test_live_is_refused_until_the_day_was_counted_twice(): void
+    {
+        $this->settings->update(['mode' => 'practice']);
+        Sanctum::actingAs($this->admin);
+        $live = fn () => $this->putJson($this->url(), ['mode' => 'live']);
+        $this->assertStringContainsString('two evening counts', $live()->assertUnprocessable()->json('problems.0'));
+        $this->evening('2026-12-22');
+        $live()->assertUnprocessable();
+        // Without the evening report there are no figures to get wrong.
+        $this->putJson($this->url(), ['day_on' => false, 'mode' => 'live'])->assertOk();
+        $this->putJson($this->url(), ['day_on' => true])->assertUnprocessable();
+        $this->putJson($this->url(), ['day_on' => true, 'mode' => 'practice'])->assertOk();
+        $this->evening('2026-12-23');
+        $live()->assertOk();
+    }
+
+    public function test_stale_ncm_figures_or_a_broken_dms_stop_the_count_and_the_report(): void
+    {
+        $this->evening('2026-12-22');
+        $this->busyDay();
+        $ncm = NcmConfig::create(['company_id' => $this->company->id, 'base_url' => 'https://ncm.example.test']);
+        $ncm->forceFill(['last_sync_at' => CarbonImmutable::parse('2026-12-23 10:00', 'Asia/Kathmandu')->utc()])->save();
+        $this->evening('2026-12-23', works: false);
+        $ncm->forceFill(['last_sync_at' => CarbonImmutable::parse('2026-12-23 17:00', 'Asia/Kathmandu')->utc()])->save();
+        $this->dmsBroken = true;
+        $this->evening('2026-12-23', works: false);
+        $this->assertSame([], $this->whatsApp);
+
+        $this->dmsBroken = false;
+        $this->evening('2026-12-23');
+        $this->assertCount(2, $this->whatsApp);
     }
 
     // ── Late parcels ────────────────────────────────────────────────────────
 
     public function test_a_parcel_that_stood_still_for_two_days_is_named_to_its_own_vendor(): void
     {
-        $this->open = [['KAAPA011', $this->kaapa, 'Receive'], ['KAAPA012', $this->kaapa, 'Receive'], ['KAAPA013', $this->kaapa, 'Postponed'], ['DEDA0011', $this->deda, 'Receive']];
+        $this->dms('KAAPA011', $this->kaapa, 'Receive');
+        $this->dms('KAAPA012', $this->kaapa, 'Receive');
+        $this->dms('KAAPA013', $this->kaapa, 'Postponed');
+        $this->dms('DEDA0011', $this->deda, 'Receive');
         $this->evening('2026-12-21');
-        $this->assertSame([], $this->whatsApp);
-        $this->open[1][2] = 'Ready to Deliver';
+        $this->dms('KAAPA012', $this->kaapa, 'Ready to Deliver');
         $this->evening('2026-12-22');
-        // Handed over on the last day, so it is no longer open.
-        unset($this->open[3]);
+        $this->assertSame([], $this->whatsApp);
+        // Handed back on the last day, so it is no longer open.
+        $this->dms('DEDA0011', $this->deda, 'Return Complete');
         $this->evening('2026-12-23');
 
         // Nothing else happened to Kaapa that day: becoming late is the news.
         $this->assertSame(['9779841000001'], array_column($this->whatsApp, 'to'));
-        $this->assertSame('KAAPA011 (at our office), KAAPA013 (moved to another day)', $this->whatsApp[0]['blanks'][6]);
+        $this->assertSame('KAAPA011 (at our office), KAAPA013 (moved to another day)', $this->whatsApp[0]['blanks'][7]);
 
         // The next evening the same parcels are no news, and the third joins them.
         $this->evening('2026-12-24');
         $this->assertCount(2, $this->whatsApp);
-        $this->assertStringContainsString('KAAPA012 (out for delivery)', $this->whatsApp[1]['blanks'][6]);
+        $this->assertStringContainsString('KAAPA012 (out for delivery)', $this->whatsApp[1]['blanks'][7]);
         $this->evening('2026-12-25');
         $this->assertCount(2, $this->whatsApp);
     }
 
-    public function test_a_parcel_ncm_delivered_or_is_bringing_back_is_not_called_late(): void
+    public function test_a_parcel_ncm_is_moving_or_bringing_back_is_not_called_late(): void
     {
-        foreach (['NCMDONE1', 'NCMBACK1', 'NCMSLOW1', 'NCMNONE1', 'NCMMOVE1'] as $number) {
-            $this->open[] = [$number, $this->kaapa, 'In Transit'];
+        foreach (['NCMBACK1', 'NCMSLOW1', 'NCMNONE1', 'NCMMOVE1'] as $number) {
+            $this->dms($number, $this->kaapa, 'In Transit', ['outside' => true]);
         }
-        $this->ncm('1', 'NCMDONE1', 'Delivered 21/12/2026', 'cod_pending');
         $this->ncm('2', 'NCMBACK1', 'Arrived', 'in_transit');
         $this->ncm('2-RTV', 'NCMBACK1', 'Dispatched', 'in_transit');
         $this->ncm('3', 'NCMSLOW1', 'Arrived', 'in_transit');
@@ -230,49 +318,28 @@ class VendorMessagesTest extends TestCase
         $this->evening('2026-12-22');
         $this->evening('2026-12-23');
 
-        $this->assertSame('NCMSLOW1 (at the delivery branch)', $this->whatsApp[0]['blanks'][6]);
-    }
-
-    public function test_no_list_today_reads_as_not_checked_and_never_as_none(): void
-    {
-        $this->open = [['KAAPA011', $this->kaapa, 'Receive']];
-        $this->evening('2026-12-21');
-        $this->evening('2026-12-22');
-        $this->busyDay();
-        $this->dmsBroken = true;
-        $this->evening('2026-12-23', works: false);
-        $this->assertSame(['not checked today', 'not checked today'], array_column(array_column($this->whatsApp, 'blanks'), 6));
-        $this->assertSame('2026-12-21', VendorOpenParcel::sole()->since->toDateString(), 'What was known stays.');
-    }
-
-    public function test_stale_ncm_figures_stop_the_read(): void
-    {
-        $this->open = [['KAAPA011', $this->kaapa, 'Receive']];
-        NcmConfig::create(['company_id' => $this->company->id, 'base_url' => 'https://ncm.example.test', 'last_sync_at' => now()->subHours(5)]);
-        $this->artisan('vendors:messages', ['--open' => true])->assertFailed();
-        $this->assertNull($this->settings->fresh()->open_read_on);
+        $this->assertSame('NCMSLOW1 (at the delivery branch)', $this->whatsApp[0]['blanks'][7]);
     }
 
     public function test_five_are_named_the_rest_counted_and_report_lists_them(): void
     {
         foreach (range(1, 7) as $i) {
-            $this->open[] = ["KAAPA02{$i}", $this->kaapa, 'Receive'];
+            $this->dms("KAAPA02{$i}", $this->kaapa, 'Receive');
         }
         $this->evening('2026-12-21');
         $this->evening('2026-12-22');
         $this->evening('2026-12-23');
-        $names = $this->whatsApp[0]['blanks'][6];
+        $names = $this->whatsApp[0]['blanks'][7];
         $this->assertStringContainsString('KAAPA025 (at our office) and 2 more', $names);
         $this->assertStringNotContainsString('KAAPA026', $names);
 
-        $this->settings->update(['day_on' => false]);
-        $report = $this->ask('report please send');
-        $this->assertStringNotContainsString('KAAPA027', $report);
-        $this->assertStringContainsString("No change for 2 days: 7\n", $this->ask('report'));
+        $this->settings->fresh()->update(['day_on' => false]);
+        $this->assertStringContainsString("from the evening of 22 Dec to 23 Dec 5:52 PM\n", $this->ask('report'));
+        $this->assertStringContainsString("No change for 2 days: 7\n", end($this->whatsApp)['text']);
         $this->assertStringContainsString('KAAPA027: at our office', end($this->whatsApp)['text']);
 
         VendorNotice::query()->delete();
-        $this->settings->update(['day_on' => true, 'send_by' => 'sms']);
+        $this->settings->fresh()->update(['day_on' => true, 'send_by' => 'sms']);
         $this->run1();
         $this->assertStringContainsString('7 not moved for 2 days.', $this->sms[0]['text']);
         $this->assertLessThanOrEqual(160, strlen($this->sms[0]['text']));
@@ -286,6 +353,10 @@ class VendorMessagesTest extends TestCase
         $this->ncm('1', 'NCMDONE1', 'Delivered 21/12/2026', 'cod_pending');
         $this->assertStringContainsString('NCMDONE1: delivered', $this->ask('where is NCMDONE1'));
         $this->assertStringContainsString('NCMNONE1: on the way', $this->ask('where is NCMNONE1'));
+        // Prepaid, so only the evening count has it.
+        $this->dms('PREPAID1', $this->kaapa, 'Receive');
+        $this->artisan('vendors:messages', ['--count' => true])->assertSuccessful()->run();
+        $this->assertStringContainsString('PREPAID1: at our office', $this->ask('where is PREPAID1'));
     }
 
     // ── SMS ─────────────────────────────────────────────────────────────────
@@ -293,10 +364,11 @@ class VendorMessagesTest extends TestCase
     public function test_sms_only_sends_one_plain_sms_of_160_letters_at_most(): void
     {
         $long = $this->vendor('Rashmila’s facial house & Beauty care and spa of Kathmandu valley', '9841000003');
-        $this->parcel('LONG0001', $long, 'Delivered', ['cod_amount' => 1234567, 'delivery_date' => '2026-12-23']);
-        $this->rider('LONG0002', $long, 'Postponed');
         $this->settings->update(['send_by' => 'sms']);
-        $this->run1();
+        $this->evening('2026-12-22');
+        $this->dms('LONG0001', $long, 'Delivered', ['cod' => 1234567, 'delivered' => '2026-12-23']);
+        $this->dms('LONG0002', $long, 'Postponed');
+        $this->evening('2026-12-23');
 
         $this->assertSame([], $this->whatsApp);
         $text = $this->sms[0]['text'];
@@ -309,7 +381,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_an_sms_follows_only_a_whatsapp_message_that_did_not_arrive(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->whatsAppStatus = 'sent';
         $this->run1();
         $this->travel(30)->minutes();
@@ -326,7 +398,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_no_sms_follows_a_delivered_one(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->run1();
         $this->travel(50)->minutes();
         $this->run1();
@@ -336,7 +408,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_when_whatchimp_is_down_the_reports_go_by_sms(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->whatChimpError = 'Your API token expired';
         $this->run1();
         $this->assertCount(2, $this->sms);
@@ -345,7 +417,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_an_empty_sms_account_stops_the_run_and_says_so(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->settings->update(['send_by' => 'sms']);
         $this->aakashError = 'Insufficient balance aa-key';
         $this->run1();
@@ -355,7 +427,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_the_daily_limit_holds(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->settings->update(['send_by' => 'sms', 'sms_daily_limit' => 1]);
         $this->run1();
         $this->assertCount(1, $this->sms);
@@ -408,7 +480,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_office_numbers_and_shared_fillers_are_not_vendors(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->kaapa->update(['phone' => '9801367015']);
         $this->deda->update(['phone' => '9812345678']);
         foreach (['A', 'B', 'C'] as $n) {
@@ -459,7 +531,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_a_vendor_who_writes_is_answered_after_the_team_had_two_minutes(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->settings->update(['day_on' => false]);
         $this->write('9841000001', 'HISAB');
         $this->run1();
@@ -489,7 +561,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_another_vendors_parcel_reads_like_one_that_does_not_exist(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->settings->update(['day_on' => false]);
         $theirs = $this->ask('DEDA0001 kaha pugyo');
         $none = $this->ask('ZZZZ9999 kaha pugyo');
@@ -499,7 +571,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_a_decision_on_a_parcel_goes_to_a_person(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->settings->update(['day_on' => false]);
         $this->ask('KAAPA004 bholi pathaidinu');
         $this->assertSame('Decision on KAAPA004.', VendorChat::sole()->needs_person_why);
@@ -523,7 +595,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_stop_ends_the_reports_and_start_brings_them_back(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         $this->settings->update(['day_on' => false]);
         $this->ask('STOP');
         $this->settings->update(['day_on' => true, 'send_by' => 'both']);
@@ -538,7 +610,7 @@ class VendorMessagesTest extends TestCase
 
     public function test_a_report_to_somebody_who_wrote_today_is_a_plain_message(): void
     {
-        $this->busyDay();
+        $this->countedBusyDay();
         VendorChat::create(['company_id' => $this->company->id, 'phone' => '9841000001', 'vendor_name' => 'Kaapa footwear', 'last_in_at' => now()->subHours(3)]);
         $this->run1();
         $this->assertSame([null, Notices::DAY_TEMPLATE], array_column($this->whatsApp, 'template'));
@@ -593,7 +665,7 @@ class VendorMessagesTest extends TestCase
         $this->settings->update(['mode' => 'practice', 'aakash_token' => null, 'webhook_last_at' => null]);
         DmsVendorAccount::query()->update(['phone' => null]);
         Sanctum::actingAs($this->admin);
-        $this->assertCount(3, $this->putJson($this->url(), ['mode' => 'live'])->assertUnprocessable()->json('problems'));
+        $this->assertCount(4, $this->putJson($this->url(), ['mode' => 'live'])->assertUnprocessable()->json('problems'));
         $this->assertSame('practice', $this->settings->fresh()->mode);
     }
 
@@ -616,17 +688,19 @@ class VendorMessagesTest extends TestCase
 
     private function busyDay(): void
     {
-        $this->parcel('KAAPA001', $this->kaapa, 'Receive', ['created_date' => '2026-12-23']);
-        // In both lists, and only the older copy says when it was delivered.
-        $this->parcel('KAAPA002', $this->kaapa, 'Ready to Deliver', ['cod_amount' => 1000]);
-        $this->rider('KAAPA002', $this->kaapa, 'Delivered', ['cod_amount' => 1000, 'delivery_date' => '2026-12-23']);
-        $this->rider('KAAPA003', $this->kaapa, 'Verified', ['cod_amount' => 2000, 'delivery_date' => '2026-12-23']);
-        $this->rider('KAAPA004', $this->kaapa, 'Call Not Received');
-        $this->rider('KAAPA005', $this->kaapa, 'Cancelled', ['cod_amount' => 9000, 'delivery_date' => '2026-12-23']);
-        $this->rider('KAAPA006', $this->kaapa, 'Delivered', ['cod_amount' => 4000, 'delivery_date' => '2026-12-22']);
-        $this->rider('DEDA0001', $this->deda, 'Delivered', ['cod_amount' => 700, 'delivery_date' => '2026-12-23']);
+        $day = ['delivered' => '2026-12-23'];
+        $this->dms('KAAPA001', $this->kaapa, 'Receive', ['created' => '2026-12-23']);
+        $this->dms('KAAPA002', $this->kaapa, 'Delivered', $day + ['cod' => 1000]);
+        $this->dms('KAAPA003', $this->kaapa, 'Verified', $day + ['cod' => 2000]);
+        $this->dms('KAAPA004', $this->kaapa, 'Call Not Received');
+        $this->dms('KAAPA005', $this->kaapa, 'Cancelled', $day + ['cod' => 9000]);
+        $this->dms('KAAPA006', $this->kaapa, 'Delivered', ['cod' => 4000, 'delivered' => '2026-12-21']);
+        $this->dms('DEDA0001', $this->deda, 'Delivered', $day + ['cod' => 700]);
         // A shop whose name begins the same way.
-        $this->rider('OTHER001', $this->vendor('Kaapa footwear kids', null), 'Delivered', ['cod_amount' => 50000, 'delivery_date' => '2026-12-22']);
+        $this->dms('OTHER001', $this->vendor('Kaapa footwear kids', null), 'Delivered', ['cod' => 50000, 'delivered' => '2026-12-21']);
+        // The accounting app's own copy, which answers for one parcel at any hour.
+        $this->rider('KAAPA004', $this->kaapa, 'Call Not Received');
+        $this->rider('DEDA0001', $this->deda, 'Delivered', ['cod_amount' => 700, 'delivery_date' => '2026-12-23']);
     }
 
     private function parcel(string $number, DmsVendorAccount $vendor, string $status, array $more = []): void
@@ -649,25 +723,42 @@ class VendorMessagesTest extends TestCase
         ]);
     }
 
-    /** The DMS is read at 18:07 and the report goes out at 19:05. */
+    /** The day is counted at 17:52 and the report goes out at 19:05. */
     private function evening(string $day, bool $works = true): void
     {
-        $this->at("{$day} 18:07");
-        // Run now: kept in a variable, it would wait for the end of this method.
-        $this->artisan('vendors:messages', ['--open' => true])->assertExitCode($works ? 0 : 1)->run();
+        $this->countDay($day, $works);
         $this->at("{$day} 19:05");
-        // Somebody else's parcel, so that the DMS figures count as fresh.
-        DmsRiderAssignment::where('package_number', 'FRESH001')->delete();
-        $this->rider('FRESH001', new DmsVendorAccount(['vendor_name' => 'Nobody we know']), 'Delivered', ['delivery_date' => $day]);
-        DmsRiderAssignment::query()->update(['last_seen_at' => now()]);
         $this->run1();
     }
 
-    private function ncm(string $id, string $number, string $status, string $bucket): NcmOrder
+    private function countDay(string $day, bool $works = true): void
+    {
+        // Somebody else's parcel, because a DMS with nothing open is a page that didn't work.
+        $this->dms['FRESH001'] ??= ['vendor' => 'Nobody we know', 'status' => 'Receive', 'created' => '2026-12-20'];
+        $this->at("{$day} 17:52");
+        $this->artisan('vendors:messages', ['--count' => true])->assertExitCode($works ? 0 : 1)->run();
+    }
+
+    /** A busy day after a quiet one, counted, and now it is time for the report. */
+    private function countedBusyDay(): void
+    {
+        $this->countDay('2026-12-22');
+        $this->busyDay();
+        $this->countDay('2026-12-23');
+        $this->at('2026-12-23 19:05');
+    }
+
+    /** @param array{cod?: int, created?: string, delivered?: string, modified?: string, outside?: bool} $more */
+    private function dms(string $number, DmsVendorAccount $vendor, string $status, array $more = []): void
+    {
+        $this->dms[$number] = $more + ['vendor' => $vendor->vendor_name, 'status' => $status, 'created' => '2026-12-20'];
+    }
+
+    private function ncm(string $id, string $number, string $status, string $bucket, int $cod = 0): NcmOrder
     {
         return NcmOrder::create([
             'company_id' => $this->company->id, 'ncm_order_id' => $id, 'vendor_order_ref' => $number,
-            'ncm_status' => $status, 'payment_bucket' => $bucket, 'order_date' => '2026-12-20',
+            'ncm_status' => $status, 'payment_bucket' => $bucket, 'cod_amount' => $cod, 'order_date' => '2026-12-20',
         ]);
     }
 
@@ -796,17 +887,20 @@ class VendorMessagesTest extends TestCase
         return Http::response(['status' => '1', 'wa_message_id' => 'wamid.'.(count($this->whatsApp) - 1), 'message' => 'Message sent successfully.']);
     }
 
-    /** All Packages, answering for the family of statuses it was asked for. */
+    /** All Packages, with the filters the evening count uses. */
     private function openPage(Request $r)
     {
         if ($this->dmsBroken) {
             return Http::response('Busy', 503);
         }
-        $late = array_intersect((array) ($r['package_status'] ?? []), ['103', '104']) !== [];
-        $body = implode('', array_map(
-            fn ($p) => "<tr><td>1</td><td>Chabahil</td><td>{$p[0]}</td><td>{$p[1]->vendor_name}</td><td>Receiver</td><td>".self::RECEIVER."</td><td>2026-12-20</td><td>500</td><td>Inside Valley</td><td>{$p[2]}</td></tr>",
-            array_filter($this->open, fn ($p) => in_array($p[2], ['Postponed', 'Call Not Received'], true) === $late),
-        ));
+        $codes = ['4' => 'Receive', '6' => 'Ready to Deliver', '8' => 'In Transit', '9' => 'Verified', '10' => 'Invoiced', '103' => 'Call Not Received', '104' => 'Postponed'];
+        $field = ['created' => 'created', 'delivery_date_time' => 'delivered', 'modified' => 'modified'][$r['match_with']];
+        $words = array_intersect_key($codes, array_flip((array) ($r['package_status'] ?? [])));
+        $rows = array_filter($this->dms, fn ($p) => ($p[$field] ?? '') >= $r['from_date'] && ($p[$field] ?? '') <= $r['to_date'] && isset($p[$field])
+            && (($r['package_type'] ?? '') !== '2' || ($p['outside'] ?? false))
+            && (! isset($r['package_status']) || in_array(trim(explode('#', $p['status'])[0]), $words, true)));
+        $body = implode('', array_map(fn ($number, $p) => "<tr><td>1</td><td>Chabahil</td><td>{$number}</td><td>{$p['vendor']}</td><td>Receiver</td><td>".self::RECEIVER
+            ."</td><td>{$p['created']}</td><td>".($p['cod'] ?? 0)."</td><td>x</td><td>{$p['status']}</td></tr>", array_keys($rows), $rows));
 
         return Http::response('<html><body><table><thead><tr><th>S.no.</th><th>Branch</th><th>Package ID</th><th>Vendor Name</th><th>Customer</th><th>Mobile</th><th>Created Date</th><th>Package Amount</th><th>Package Type</th><th>Status</th></tr></thead><tbody>'.$body.'</tbody></table></body></html>');
     }

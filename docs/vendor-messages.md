@@ -13,21 +13,33 @@ in the code takes a vendor, not a phone number.
 Pickups and parcels that need a decision are inside the evening report, not
 messages of their own, because each message costs money.
 
+## The evening count
+
+The report has its own count, because the accounting app's copy of the DMS is
+made for the books. It has no prepaid parcels, and none that Nepal Can Move
+delivered: the DMS sets those to Verified by itself and writes no delivery date.
+
+- At 5:52 PM the count reads the DMS, and again at 6:22 PM if that failed. It
+  takes about ten minutes. A report goes out only on a count of the same day.
+- A parcel counts as delivered when the DMS has a delivery date, when a parcel
+  that was open is now Verified or Invoiced, or when NCM's own record says
+  delivered and the DMS is behind. Each parcel counts once, on the first evening
+  it is seen, and the report says from which evening it counts.
+- COD is NCM's amount for a parcel NCM delivered and the DMS amount for others.
+  Online payments count as delivered with no COD.
+- No report goes out when NCM was not read in the last three hours, or when more
+  than 5% of the COD parcels NCM delivered (and more than two) fit no vendor.
+- The first count only learns what is there. **Live** is refused with the evening
+  report on until there are two counts, so leave it on in Practice for two
+  evenings. After a gap of more than three days it starts again.
+
 ## Late parcels
 
 The evening report names up to five parcels that haven't changed status for two
 days, with the status. The SMS gives their number, and REPORT lists up to 15.
-
-- The DMS is asked at 6:07 PM which COD parcels of the last 14 days are open, and
-  again at 6:37 PM if that failed. A report set to go out before then, or on a
-  day when both failed, says "not checked today" instead of "none".
-- The first names come two days after the first of these reads, because the DMS
-  list doesn't say since when a parcel has its status.
-- For a parcel the DMS calls "In Transit", Nepal Can Move's status is used. The
-  DMS keeps saying "In Transit" after NCM has delivered. One that NCM has
-  delivered, is bringing back or doesn't know is not called late.
-- The report's delivered count and COD still come from the DMS alone, so parcels
-  that NCM delivered are missing from them.
+Only parcels made in the last 14 days count, and the first names come two days
+after the first count. For a parcel the DMS calls "In Transit", NCM's status is
+used. One that NCM is bringing back or doesn't know is not called late.
 
 ## How they go out
 
@@ -52,7 +64,8 @@ Everything is under Settings > Integrations > WhatsApp and SMS to vendors.
 5. WhatChimp: make the two templates below and submit them.
 6. Press **Read vendor numbers from the DMS**. It takes a few minutes.
 7. Switch on the messages you want. In **Practice** the card lists what would
-   have gone. **Test** reaches only your own number. **Live** reaches vendors.
+   have gone. The evening report needs two evenings in Practice first. **Test**
+   reaches only your own number. **Live** reaches vendors.
 
 ## Templates to submit
 
@@ -61,9 +74,9 @@ Category Utility, language English (`en`). The words must stay the same as in
 
 `packrs_vendor_day`
 
-> Namaste {{1}}, your Packrs Courier report for {{2}}: new parcels {{3}}, delivered {{4}}, COD collected {{5}}. Parcels waiting for your answer: {{6}}. No change for 2 days: {{7}}. Reply REPORT to see them all, or send a parcel number and what we should do. Reply STOP to get no more reports.
+> Namaste {{1}}, your Packrs Courier report for {{2}}. Since the evening of {{3}}: new parcels {{4}}, delivered {{5}}, COD collected {{6}}. Parcels waiting for your answer: {{7}}. No change for 2 days: {{8}}. Reply REPORT to see them all, or send a parcel number and what we should do. Reply STOP to get no more reports.
 
-Samples: Kaapa footwear, 23 Dec, 12, 20, Rs 59,449, 3, 09LYELP7 (at our office), 4KD82MZQ (at the delivery branch) and 2 more
+Samples: Kaapa footwear, 23 Dec, 22 Dec, 12, 20, Rs 59,449, 3, 09LYELP7 (at our office), 4KD82MZQ (at the delivery branch) and 2 more
 
 `packrs_vendor_paid`
 

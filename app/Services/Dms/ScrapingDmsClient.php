@@ -281,37 +281,62 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
     /** When the current scrape must stop; null outside one. */
     private ?float $deadline = null;
 
+    /** Everything on its way, and every way of not getting there. Two families: see STATUS_PENDING_MOVEMENT. */
+    private const OPEN_FOR_VENDORS = [['1', '2', '3', '4', '5', '6', '7', '8'], ['103', '104', '111']];
+
+    private const OPEN_WORDS = [
+        'ready to pick', 'pick up', 'picked', 'receive', 'warehouse', 'ready to deliver', 'ready to dispatch', 'in transit',
+        'call not received', 'postponed', 'location change',
+    ];
+
     /**
-     * The COD parcels that are open right now, made in this range: what
-     * fetchPackages reads without the delivered ones, which are most of the
-     * pages. Being absent from the answer means a parcel has moved on, so this
+     * What the vendors' evening count needs, prepaid parcels included, which
+     * fetchPackages leaves out because they are no COD:
+     *
+     *   created    entered in the DMS on these days
+     *   delivered  with a delivery date on one of them: what the riders brought
+     *   verified   outside the valley, changed on these days and now Verified or
+     *              Invoiced. NCM's deliveries arrive this way, with no delivery
+     *              date, so the search above never finds them.
+     *   open       made since $openSince and not finished yet
+     *
+     * One request at a time. A parcel missing from "open" has moved on, so this
      * gives up rather than answer with half of it.
      *
-     * @return DmsPackageRecord[]
+     * @return array{created: DmsPackageRecord[], delivered: DmsPackageRecord[], verified: DmsPackageRecord[], open: DmsPackageRecord[]}
      */
-    public function fetchOpenPackages(DmsSyncConfig $config, string $from, string $to): array
+    public function fetchForVendors(DmsSyncConfig $config, string $from, string $to, string $openSince): array
     {
-        $this->deadline = microtime(true) + (PHP_SAPI === 'cli'
-            ? max($this->budgetSeconds(), (int) config('services.dms.rider_budget_seconds', 900))
-            : $this->budgetSeconds());
+        $budget = (int) config('services.dms.vendor_count_budget_seconds', 1500);
+        $this->deadline = microtime(true) + (PHP_SAPI === 'cli' ? $budget : $this->budgetSeconds());
 
         $base = rtrim((string) $config->dms_base_url, '/');
         $client = $this->login($config, $base, $this->credentialFallback($config));
-        $records = [];
-        // The two families are asked for apart: see STATUS_PENDING_MOVEMENT.
-        foreach ([self::STATUS_PENDING_BUCKET, self::STATUS_OUTCOME_BUCKET] as $bucket) {
+        $read = function (string $by, string $from, string $to, array $more = []) use ($client, $base, $config): array {
             $dropped = [];
             $rows = 0;
-            array_push($records, ...$this->search(
-                $client, $base.$this->packagesPath($config), $config,
-                $this->packageQuery($config, null, $from, $to, $bucket), null, $bucket, $dropped, $rows,
-            ));
+            $found = $this->search($client, $base.$this->packagesPath($config), $config, $more + [
+                'action' => 'search', 'match_with' => $by, 'from_date' => $from, 'to_date' => $to,
+            ], null, null, $dropped, $rows);
             if ($rows >= self::MAX_PAGES * self::PAGE_SIZE) {
-                throw new RuntimeException('The DMS has more open parcels than can be read at once.');
+                throw new RuntimeException('The DMS has more parcels than can be read at once.');
             }
+
+            return $found;
+        };
+        // The panel's status filter falls open now and then, so each row's own word decides.
+        $only = fn (array $rows, array $words) => array_values(array_filter($rows, fn (DmsPackageRecord $p) => in_array($p->statusLabel(), $words, true)));
+
+        $answer = ['created' => $read('created', $from, $to), 'delivered' => [], 'open' => []];
+        for ($day = CarbonImmutable::parse($from); $day->toDateString() <= $to; $day = $day->addDay()) {
+            array_push($answer['delivered'], ...$read('delivery_date_time', $day->toDateString(), $day->toDateString()));
+        }
+        $answer['verified'] = $only($read('modified', $from, $to, ['package_type' => '2', 'package_status' => ['9', '10']]), ['verified', 'invoiced']);
+        foreach (self::OPEN_FOR_VENDORS as $statuses) {
+            array_push($answer['open'], ...$only($read('created', $openSince, $to, ['package_status' => $statuses]), self::OPEN_WORDS));
         }
 
-        return $records;
+        return $answer;
     }
 
     public function fetchPackages(
