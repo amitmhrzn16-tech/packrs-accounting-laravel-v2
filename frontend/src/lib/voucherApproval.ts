@@ -30,3 +30,25 @@ export function approvalBlock(
   if (voucher.usual_check?.above_usual && !viewer.isAdmin) return 'Above usual: an admin has to approve it';
   return null;
 }
+
+/**
+ * Why none of these can be ticked, counted by reason, for the note on the page.
+ * For example: "18 not checked by anyone yet; 2 failed the check".
+ */
+export function blockedSummary(
+  vouchers: ApprovableVoucher[],
+  viewer: { id?: string | null; isAdmin: boolean },
+): string {
+  const counts = new Map<string, number>();
+  for (const voucher of vouchers) {
+    if (!approvalBlock(voucher, viewer)) continue;
+    const reason =
+      voucher.verification_status === 'failed' ? 'failed the check'
+      : voucher.verification_status !== 'verified' ? 'not checked by anyone yet'
+      : viewer.id && String(voucher.verified_by ?? '') === String(viewer.id)
+        ? 'checked by you, so somebody else has to approve'
+        : 'above usual, so an admin has to approve';
+    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+  return [...counts].map(([reason, count]) => `${count} ${reason}`).join('; ');
+}
