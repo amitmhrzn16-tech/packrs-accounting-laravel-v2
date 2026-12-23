@@ -10,11 +10,14 @@ use App\Models\DmsPackage;
 use App\Models\DmsRiderAssignment;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
+use App\Models\NcmConfig;
+use App\Models\NcmOrder;
 use App\Models\User;
 use App\Models\VendorChat;
 use App\Models\VendorMessage;
 use App\Models\VendorMessageSettings;
 use App\Models\VendorNotice;
+use App\Models\VendorOpenParcel;
 use App\Services\Dms\RiderCodGroup;
 use App\Services\VendorMessages\Notices;
 use App\Services\VendorMessages\VendorPhones;
@@ -68,6 +71,11 @@ class VendorMessagesTest extends TestCase
 
     private ?string $aakashError = null;
 
+    /** @var list<array{string, DmsVendorAccount, string}> number, vendor, status: what the DMS shows as open */
+    private array $open = [];
+
+    private bool $dmsBroken = false;
+
     /** @var array<int, string> page => html */
     private array $users = [];
 
@@ -110,8 +118,8 @@ class VendorMessagesTest extends TestCase
         $kaapa = $this->whatsApp[0];
         $this->assertSame('9779841000001', $kaapa['to']);
         $this->assertSame(Notices::DAY_TEMPLATE, $kaapa['template']);
-        $this->assertSame(['Kaapa footwear', '23 Dec', '1', '2', 'Rs 3,000', '1'], $kaapa['blanks']);
-        $this->assertSame(['deda colllection', '23 Dec', '0', '1', 'Rs 700', '0'], $this->whatsApp[1]['blanks']);
+        $this->assertSame(['Kaapa footwear', '23 Dec', '1', '2', 'Rs 3,000', '1', 'not checked today'], $kaapa['blanks']);
+        $this->assertSame(['deda colllection', '23 Dec', '0', '1', 'Rs 700', '0', 'not checked today'], $this->whatsApp[1]['blanks']);
         $this->assertNobodyElseHeardAnything();
     }
 
@@ -179,6 +187,105 @@ class VendorMessagesTest extends TestCase
         $this->run1();
         $this->assertSame([], $this->whatsApp);
         $this->assertSame('Nothing new today.', VendorNotice::sole()->note);
+    }
+
+    // ── Late parcels ────────────────────────────────────────────────────────
+
+    public function test_a_parcel_that_stood_still_for_two_days_is_named_to_its_own_vendor(): void
+    {
+        $this->open = [['KAAPA011', $this->kaapa, 'Receive'], ['KAAPA012', $this->kaapa, 'Receive'], ['KAAPA013', $this->kaapa, 'Postponed'], ['DEDA0011', $this->deda, 'Receive']];
+        $this->evening('2026-12-21');
+        $this->assertSame([], $this->whatsApp);
+        $this->open[1][2] = 'Ready to Deliver';
+        $this->evening('2026-12-22');
+        // Handed over on the last day, so it is no longer open.
+        unset($this->open[3]);
+        $this->evening('2026-12-23');
+
+        // Nothing else happened to Kaapa that day: becoming late is the news.
+        $this->assertSame(['9779841000001'], array_column($this->whatsApp, 'to'));
+        $this->assertSame('KAAPA011 (at our office), KAAPA013 (moved to another day)', $this->whatsApp[0]['blanks'][6]);
+
+        // The next evening the same parcels are no news, and the third joins them.
+        $this->evening('2026-12-24');
+        $this->assertCount(2, $this->whatsApp);
+        $this->assertStringContainsString('KAAPA012 (out for delivery)', $this->whatsApp[1]['blanks'][6]);
+        $this->evening('2026-12-25');
+        $this->assertCount(2, $this->whatsApp);
+    }
+
+    public function test_a_parcel_ncm_delivered_or_is_bringing_back_is_not_called_late(): void
+    {
+        foreach (['NCMDONE1', 'NCMBACK1', 'NCMSLOW1', 'NCMNONE1', 'NCMMOVE1'] as $number) {
+            $this->open[] = [$number, $this->kaapa, 'In Transit'];
+        }
+        $this->ncm('1', 'NCMDONE1', 'Delivered 21/12/2026', 'cod_pending');
+        $this->ncm('2', 'NCMBACK1', 'Arrived', 'in_transit');
+        $this->ncm('2-RTV', 'NCMBACK1', 'Dispatched', 'in_transit');
+        $this->ncm('3', 'NCMSLOW1', 'Arrived', 'in_transit');
+        $this->ncm('4', 'NCMSLOW1', 'Cancelled', 'cancelled');
+        $moving = $this->ncm('5', 'NCMMOVE1', 'Dispatched', 'in_transit');
+        $this->evening('2026-12-21');
+        $moving->update(['ncm_status' => 'Sent for Delivery']);
+        $this->evening('2026-12-22');
+        $this->evening('2026-12-23');
+
+        $this->assertSame('NCMSLOW1 (at the delivery branch)', $this->whatsApp[0]['blanks'][6]);
+    }
+
+    public function test_no_list_today_reads_as_not_checked_and_never_as_none(): void
+    {
+        $this->open = [['KAAPA011', $this->kaapa, 'Receive']];
+        $this->evening('2026-12-21');
+        $this->evening('2026-12-22');
+        $this->busyDay();
+        $this->dmsBroken = true;
+        $this->evening('2026-12-23', works: false);
+        $this->assertSame(['not checked today', 'not checked today'], array_column(array_column($this->whatsApp, 'blanks'), 6));
+        $this->assertSame('2026-12-21', VendorOpenParcel::sole()->since->toDateString(), 'What was known stays.');
+    }
+
+    public function test_stale_ncm_figures_stop_the_read(): void
+    {
+        $this->open = [['KAAPA011', $this->kaapa, 'Receive']];
+        NcmConfig::create(['company_id' => $this->company->id, 'base_url' => 'https://ncm.example.test', 'last_sync_at' => now()->subHours(5)]);
+        $this->artisan('vendors:messages', ['--open' => true])->assertFailed();
+        $this->assertNull($this->settings->fresh()->open_read_on);
+    }
+
+    public function test_five_are_named_the_rest_counted_and_report_lists_them(): void
+    {
+        foreach (range(1, 7) as $i) {
+            $this->open[] = ["KAAPA02{$i}", $this->kaapa, 'Receive'];
+        }
+        $this->evening('2026-12-21');
+        $this->evening('2026-12-22');
+        $this->evening('2026-12-23');
+        $names = $this->whatsApp[0]['blanks'][6];
+        $this->assertStringContainsString('KAAPA025 (at our office) and 2 more', $names);
+        $this->assertStringNotContainsString('KAAPA026', $names);
+
+        $this->settings->update(['day_on' => false]);
+        $report = $this->ask('report please send');
+        $this->assertStringNotContainsString('KAAPA027', $report);
+        $this->assertStringContainsString("No change for 2 days: 7\n", $this->ask('report'));
+        $this->assertStringContainsString('KAAPA027: at our office', end($this->whatsApp)['text']);
+
+        VendorNotice::query()->delete();
+        $this->settings->update(['day_on' => true, 'send_by' => 'sms']);
+        $this->run1();
+        $this->assertStringContainsString('7 not moved for 2 days.', $this->sms[0]['text']);
+        $this->assertLessThanOrEqual(160, strlen($this->sms[0]['text']));
+    }
+
+    public function test_where_a_parcel_is_comes_from_ncm_when_ncm_has_it(): void
+    {
+        $this->settings->update(['day_on' => false]);
+        $this->parcel('NCMDONE1', $this->kaapa, 'In Transit');
+        $this->parcel('NCMNONE1', $this->kaapa, 'In Transit');
+        $this->ncm('1', 'NCMDONE1', 'Delivered 21/12/2026', 'cod_pending');
+        $this->assertStringContainsString('NCMDONE1: delivered', $this->ask('where is NCMDONE1'));
+        $this->assertStringContainsString('NCMNONE1: on the way', $this->ask('where is NCMNONE1'));
     }
 
     // ── SMS ─────────────────────────────────────────────────────────────────
@@ -542,6 +649,28 @@ class VendorMessagesTest extends TestCase
         ]);
     }
 
+    /** The DMS is read at 18:07 and the report goes out at 19:05. */
+    private function evening(string $day, bool $works = true): void
+    {
+        $this->at("{$day} 18:07");
+        // Run now: kept in a variable, it would wait for the end of this method.
+        $this->artisan('vendors:messages', ['--open' => true])->assertExitCode($works ? 0 : 1)->run();
+        $this->at("{$day} 19:05");
+        // Somebody else's parcel, so that the DMS figures count as fresh.
+        DmsRiderAssignment::where('package_number', 'FRESH001')->delete();
+        $this->rider('FRESH001', new DmsVendorAccount(['vendor_name' => 'Nobody we know']), 'Delivered', ['delivery_date' => $day]);
+        DmsRiderAssignment::query()->update(['last_seen_at' => now()]);
+        $this->run1();
+    }
+
+    private function ncm(string $id, string $number, string $status, string $bucket): NcmOrder
+    {
+        return NcmOrder::create([
+            'company_id' => $this->company->id, 'ncm_order_id' => $id, 'vendor_order_ref' => $number,
+            'ncm_status' => $status, 'payment_bucket' => $bucket, 'order_date' => '2026-12-20',
+        ]);
+    }
+
     private function paid(string $vendor, float $amount, array $more = []): void
     {
         CodCashout::create($more + [
@@ -651,6 +780,7 @@ class VendorMessagesTest extends TestCase
         return match ($path) {
             '/dmsadmin/login' => Http::response('<form action="/dmsadmin/account/userLogin" method="post"><input name="username"><input type="password" name="password"></form>'),
             '/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>'),
+            '/dmsadmin/package' => $this->openPage($r),
             '/dmsadmin/users' => Http::response($this->users[(int) $r['page']] ?? $this->usersPage([])),
         };
     }
@@ -664,6 +794,21 @@ class VendorMessagesTest extends TestCase
         $this->whatsApp[] = ['to' => $r['phone_number'], 'text' => $r['message'] ?? '', 'template' => $r['template_name'] ?? null, 'blanks' => $blanks];
 
         return Http::response(['status' => '1', 'wa_message_id' => 'wamid.'.(count($this->whatsApp) - 1), 'message' => 'Message sent successfully.']);
+    }
+
+    /** All Packages, answering for the family of statuses it was asked for. */
+    private function openPage(Request $r)
+    {
+        if ($this->dmsBroken) {
+            return Http::response('Busy', 503);
+        }
+        $late = array_intersect((array) ($r['package_status'] ?? []), ['103', '104']) !== [];
+        $body = implode('', array_map(
+            fn ($p) => "<tr><td>1</td><td>Chabahil</td><td>{$p[0]}</td><td>{$p[1]->vendor_name}</td><td>Receiver</td><td>".self::RECEIVER."</td><td>2026-12-20</td><td>500</td><td>Inside Valley</td><td>{$p[2]}</td></tr>",
+            array_filter($this->open, fn ($p) => in_array($p[2], ['Postponed', 'Call Not Received'], true) === $late),
+        ));
+
+        return Http::response('<html><body><table><thead><tr><th>S.no.</th><th>Branch</th><th>Package ID</th><th>Vendor Name</th><th>Customer</th><th>Mobile</th><th>Created Date</th><th>Package Amount</th><th>Package Type</th><th>Status</th></tr></thead><tbody>'.$body.'</tbody></table></body></html>');
     }
 
     /** @param list<array{string, string, string}> $rows role, vendor, mobile */

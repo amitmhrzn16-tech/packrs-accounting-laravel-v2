@@ -13,6 +13,24 @@ in the code takes a vendor, not a phone number.
 Pickups and parcels that need a decision are inside the evening report, not
 messages of their own, because each message costs money.
 
+## Late parcels
+
+The evening report names up to five parcels that haven't changed status for two
+days, with the status. The SMS gives their number, and REPORT lists up to 15.
+
+- The DMS is asked at 6:07 PM which COD parcels of the last 14 days are open, and
+  again at 6:37 PM if that failed. A report set to go out before then, or on a
+  day when both failed, says "not checked today" instead of "none".
+- The first names come two days after the first of these reads, because the DMS
+  list doesn't say since when a parcel has its status.
+- For a parcel the DMS calls "In Transit", Nepal Can Move's status is used. The
+  DMS keeps saying "In Transit" after NCM has delivered. One that NCM has
+  delivered, is bringing back or doesn't know is not called late.
+- The report's delivered count and COD still come from the DMS alone, so parcels
+  that NCM delivered are missing from them.
+
+## How they go out
+
 WhatsApp goes first. An SMS follows only when it has not arrived after 45
 minutes. "SMS only" is a choice on the card.
 
@@ -43,9 +61,9 @@ Category Utility, language English (`en`). The words must stay the same as in
 
 `packrs_vendor_day`
 
-> Namaste {{1}}, your Packrs Courier report for {{2}}: new parcels {{3}}, delivered {{4}}, COD collected {{5}}. Parcels waiting for your answer: {{6}}. Reply REPORT to see them, or send a parcel number and what we should do. Reply STOP to get no more reports.
+> Namaste {{1}}, your Packrs Courier report for {{2}}: new parcels {{3}}, delivered {{4}}, COD collected {{5}}. Parcels waiting for your answer: {{6}}. No change for 2 days: {{7}}. Reply REPORT to see them all, or send a parcel number and what we should do. Reply STOP to get no more reports.
 
-Samples: Kaapa footwear, 23 Dec, 12, 20, Rs 59,449, 3
+Samples: Kaapa footwear, 23 Dec, 12, 20, Rs 59,449, 3, 09LYELP7 (at our office), 4KD82MZQ (at the delivery branch) and 2 more
 
 `packrs_vendor_paid`
 

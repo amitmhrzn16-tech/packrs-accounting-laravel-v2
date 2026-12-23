@@ -214,6 +214,17 @@ Schedule::command('vendors:messages')
     ->withoutOverlapping(15)
     ->runInBackground();
 
+// Which parcels are still open, for the late ones in the evening report: at 18:07
+// in Kathmandu, and again at 18:37 if that failed. Clear of the DMS reads at :00,
+// :15 and :30. Skips itself once the day is read, and while the switches are off.
+foreach (['12:22', '12:52'] as $time) {
+    Schedule::command('vendors:messages', ['--open'])
+        ->dailyAt($time)
+        ->withoutOverlapping(30)
+        ->runInBackground()
+        ->skip(fn () => ! config('services.dms.live_sync'));
+}
+
 // The vendors' own numbers, once a day at 06:40 in Kathmandu. Skips itself while all the
 // switches are off, so the DMS isn't read for nothing.
 Schedule::command('vendors:messages', ['--phones'])

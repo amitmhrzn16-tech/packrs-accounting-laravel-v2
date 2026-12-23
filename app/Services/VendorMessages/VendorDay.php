@@ -24,6 +24,8 @@ class VendorDay
     /** The DMS words for a parcel that waits for the vendor or the receiver to decide. */
     public const DECIDE = [RiderCodGroup::POSTPONED, RiderCodGroup::CALL_NOT_RECEIVED, RiderCodGroup::LOCATION_CHANGE];
 
+    public function __construct(public readonly LateParcels $late) {}
+
     /** @return Collection<int, DmsVendorAccount> who may have something to hear about that day */
     public function vendors(string $companyId, string $day): Collection
     {
@@ -35,13 +37,14 @@ class VendorDay
         );
         $open = DmsRiderAssignment::where('company_id', $companyId)->whereIn('cod_group', self::DECIDE)
             ->whereDateFrom('assigned_date', $this->openSince($day))->distinct()->pluck('vendor_name');
-        $keys = $names->merge($open)->map(VendorName::key(...))->filter()->unique()->flip();
+        $keys = $names->merge($open)->map(VendorName::key(...))
+            ->merge($this->late->newlyLateVendors($companyId, $day))->filter()->unique()->flip();
 
         return DmsVendorAccount::where('company_id', $companyId)->where('is_active', true)->orderBy('vendor_name')->get()
             ->filter(fn (DmsVendorAccount $a) => $keys->has(VendorName::key($a->vendor_name)))->values();
     }
 
-    /** @return array{entered: int, delivered: int, cod: float, decide: Collection<int, array<string, mixed>>, news: bool} */
+    /** @return array{entered: int, delivered: int, cod: float, decide: Collection<int, array<string, mixed>>, late: ?Collection<int, array<string, string>>, news: bool} late is null when nobody knows */
     public function summary(DmsVendorAccount $vendor, string $day): array
     {
         $parcels = $this->parcels($vendor, $this->openSince($day));
@@ -54,8 +57,10 @@ class VendorDay
             // Online payments went to the vendor or to our account, never through the rider.
             'cod' => (float) $delivered->where('group', RiderCodGroup::CASH)->sum('cod'),
             'decide' => $decide = $parcels->whereIn('group', self::DECIDE)->values(),
+            'late' => $late = $this->late->of($vendor, $day),
             // The same waiting parcel is no news on the second evening.
-            'news' => $delivered->isNotEmpty() || $parcels->contains('created', $day) || $decide->contains('since', $day),
+            'news' => $delivered->isNotEmpty() || $parcels->contains('created', $day) || $decide->contains('since', $day)
+                || ($late !== null && $late->contains(fn ($p) => LateParcels::isNew($p, $day))),
         ];
     }
 
