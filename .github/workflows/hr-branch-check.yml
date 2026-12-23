@@ -1,0 +1,42 @@
+# Runs the tests for this branch only. Delete this file before merging:
+# php.yml covers pull requests and main.
+name: HR branch check
+
+on:
+  push:
+    branches: [ "hr-onboarding-and-analytics" ]
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, dom, fileinfo, mysql, sqlite, gd, zip
+          coverage: none
+      - run: composer install --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate --ansi
+      - name: New tests
+        run: php artisan test --filter='HrOnboardingTest|HrAnalyticsTest'
+      - name: Everything
+        if: always()
+        run: php artisan test
+
+  pages:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npm run build

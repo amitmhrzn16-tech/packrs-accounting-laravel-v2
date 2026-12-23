@@ -24,7 +24,7 @@ class StaffController extends Controller
      * so the controller can surface a precise message, or null when nothing
      * collides. `$ignoreId` lets update() skip the row being edited.
      */
-    private function findDuplicate(string $companyId, ?string $phone, ?string $email, ?string $position, ?string $ignoreId = null)
+    public static function findDuplicate(string $companyId, ?string $phone, ?string $email, ?string $position, ?string $ignoreId = null)
     {
         $position = $position !== null ? trim((string) $position) : '';
         $phone = $phone !== null ? trim((string) $phone) : '';
@@ -242,7 +242,7 @@ class StaffController extends Controller
             $validated['email'] = strtolower(trim($validated['email']));
         }
 
-        if ($duplicate = $this->findDuplicate($companyId, $validated['phone'] ?? null, $validated['email'] ?? null, $validated['position'] ?? null)) {
+        if ($duplicate = self::findDuplicate($companyId, $validated['phone'] ?? null, $validated['email'] ?? null, $validated['position'] ?? null)) {
             return response()->json([
                 'message' => "A {$duplicate->position} with the same {$duplicate->matchedOn} already exists ({$duplicate->name}).",
             ], 422);
@@ -331,7 +331,7 @@ class StaffController extends Controller
         $effectiveEmail = array_key_exists('email', $validated) ? $validated['email'] : $staff->email;
         $effectivePosition = array_key_exists('position', $validated) ? $validated['position'] : $staff->position;
 
-        if ($duplicate = $this->findDuplicate($companyId, $effectivePhone, $effectiveEmail, $effectivePosition, $id)) {
+        if ($duplicate = self::findDuplicate($companyId, $effectivePhone, $effectiveEmail, $effectivePosition, $id)) {
             return response()->json([
                 'message' => "A {$duplicate->position} with the same {$duplicate->matchedOn} already exists ({$duplicate->name}).",
             ], 422);
