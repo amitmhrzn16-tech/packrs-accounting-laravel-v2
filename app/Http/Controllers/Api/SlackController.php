@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Company;
 use App\Models\SlackAction;
 use App\Models\SlackIdentity;
 use App\Models\SlackLinkCode;
@@ -60,6 +61,32 @@ class SlackController extends Controller
         ], 201);
     }
 
+    /**
+     * PUT /api/companies/{companyId}/integrations/slack/signing-secret
+     *
+     * The Slack app's Signing Secret, pasted by an admin so nobody needs the
+     * server. Empty clears it. Never returned — only whether one is saved.
+     */
+    public function saveSigningSecret(Request $request, string $companyId): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user->isSuperAdmin() && $user->companyRole($companyId) !== 'company_admin') {
+            return response()->json(['message' => 'Only a company admin can set the Slack signing secret.'], 403);
+        }
+
+        $data = $request->validate([
+            'signing_secret' => ['present', 'nullable', 'string', 'regex:/^[a-f0-9]{32}$/'],
+        ], [
+            'signing_secret.regex' => 'That is not a Slack signing secret. It is 32 letters and numbers,'
+                .' from the Slack app\'s Basic Information page.',
+        ]);
+
+        $company = Company::findOrFail($companyId);
+        $company->forceFill(['slack_signing_secret' => $data['signing_secret'] ?: null])->save();
+
+        return response()->json(['has_signing_secret' => filled($data['signing_secret'])]);
+    }
+
     /** GET /api/companies/{companyId}/integrations/slack/me — am I linked? */
     public function me(Request $request, string $companyId): JsonResponse
     {
@@ -67,7 +94,15 @@ class SlackController extends Controller
             ->where('user_id', $request->user()->id)
             ->get(['id', 'slack_team_id', 'slack_user_id', 'slack_user_name', 'linked_at']);
 
-        return response()->json(['data' => $links]);
+        $company = Company::find($companyId);
+
+        return response()->json([
+            'data' => $links,
+            'has_signing_secret' => filled($company?->getRawOriginal('slack_signing_secret'))
+                || filled(config('services.slack.signing_secret')),
+            'commands_url' => url('/api/slack/commands'),
+            'interactions_url' => url('/api/slack/interactions'),
+        ]);
     }
 
     /** POST /api/companies/{companyId}/integrations/slack/me/unlink */

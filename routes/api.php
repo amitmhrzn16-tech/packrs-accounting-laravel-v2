@@ -470,6 +470,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             Route::post('/integrations/slack/link-code', [SlackController::class, 'linkCode'])
                 ->withoutMiddleware('role.cap')
                 ->middleware('throttle:api-write');
+            Route::put('/integrations/slack/signing-secret', [SlackController::class, 'saveSigningSecret'])
+                ->middleware('throttle:api-write');
             Route::get('/integrations/slack/me', [SlackController::class, 'me'])
                 ->middleware('throttle:api-read');
             Route::post('/integrations/slack/me/unlink', [SlackController::class, 'unlink'])
