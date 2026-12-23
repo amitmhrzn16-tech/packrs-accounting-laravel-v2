@@ -222,6 +222,8 @@ class StaffController extends Controller
             'weekly_off_days.*' => ['integer', 'between:1,7', 'distinct'],
             // The one area a rider delivers. The parcel sorter goes by it.
             'delivery_area_id' => ['sometimes', 'nullable', 'string', Rule::exists('delivery_areas', 'id')->where('company_id', $companyId)],
+            // Holds no area: takes over for whoever is away.
+            'is_relief_rider' => ['sometimes', 'boolean'],
             'designation' => 'nullable|string|max:255',
             'salary' => 'nullable|numeric|min:0',
             'join_date' => 'nullable|date_format:Y-m-d',
@@ -315,6 +317,8 @@ class StaffController extends Controller
             'weekly_off_days.*' => ['integer', 'between:1,7', 'distinct'],
             // The one area a rider delivers. The parcel sorter goes by it.
             'delivery_area_id' => ['sometimes', 'nullable', 'string', Rule::exists('delivery_areas', 'id')->where('company_id', $companyId)],
+            // Holds no area: takes over for whoever is away.
+            'is_relief_rider' => ['sometimes', 'boolean'],
             'designation' => 'sometimes|nullable|string|max:255',
             'salary' => 'sometimes|nullable|numeric|min:0',
             'join_date' => 'sometimes|nullable|date_format:Y-m-d',

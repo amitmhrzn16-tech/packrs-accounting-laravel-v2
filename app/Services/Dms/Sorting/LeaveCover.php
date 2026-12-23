@@ -64,12 +64,12 @@ final class LeaveCover
      * @param  array<string, list<string>>  $chosen
      * @return array{away: list<string>, covers: list<array{name: string, takes: int}>, waits: int, verdict: string}
      */
-    private static function day(RidersIn $riders, string $own, AreaHistory $history, array $chosen, int $max, string $leaver): array
+    private static function day(RidersIn $riders, string $leaving, AreaHistory $history, array $chosen, int $max, string $leaver): array
     {
         $riding = array_count_values(array_column($riders->in, 'area'));
         $emptyAreas = array_values(array_unique(array_filter(
             array_column($riders->away, 'area'),
-            fn ($a) => ! isset($riding[$a]),
+            fn ($a) => $a !== '' && ! isset($riding[$a]),
         )));
 
         // An ordinary day's parcels for every area with nobody in, planned the
@@ -84,8 +84,8 @@ final class LeaveCover
         $in = $names = [];
         foreach ($riders->in as $r) {
             $names[$r['id']] = $r['name'];
-            $room = ($r['half'] ? intdiv($max, 2) : $max)
-                - (int) round(($history->perDay[$r['area']] ?? 0) / $riding[$r['area']]);
+            $busy = $r['area'] === '' ? 0 : ($history->perDay[$r['area']] ?? 0) / $riding[$r['area']];
+            $room = ($r['half'] ? intdiv($max, 2) : $max) - (int) round($busy);
             if ($room > 0) {
                 $in[] = ['id' => $r['id'], 'area' => $r['area'], 'room' => $room];
             }
@@ -94,7 +94,7 @@ final class LeaveCover
         $takes = [];
         $waits = 0;
         foreach (LoadPlanner::plan($parcels, $in, $history->neighbours, $chosen) as $id => $to) {
-            if (! str_starts_with($id, $own.'#')) {
+            if (! str_starts_with($id, $leaving.'#')) {
                 continue;
             }
             $to['rider'] === null ? $waits++ : $takes[$to['rider']] = ($takes[$to['rider']] ?? 0) + 1;
@@ -106,7 +106,7 @@ final class LeaveCover
                 array_filter($riders->away, fn ($r) => $r['id'] !== $leaver))),
             'covers' => array_map(fn ($id, $n) => ['name' => $names[$id], 'takes' => $n], array_keys($takes), $takes),
             'waits' => $waits,
-            'verdict' => isset($riding[$own]) || $waits === 0 ? 'ok' : ($takes === [] ? 'none' : 'short'),
+            'verdict' => isset($riding[$leaving]) || $waits === 0 ? 'ok' : ($takes === [] ? 'none' : 'short'),
         ];
     }
 }

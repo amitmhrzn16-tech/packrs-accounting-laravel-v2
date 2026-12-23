@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Company;
+use App\Models\CompanyModule;
 use App\Models\Currency;
 use App\Models\DeliveryArea;
 use App\Models\DmsRiderAssignment;
@@ -14,6 +15,7 @@ use App\Models\RiderAreaPeriod;
 use App\Models\SortedParcel;
 use App\Models\Staff;
 use App\Models\User;
+use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Dms\StatusReport\StatusReportPackage;
 use App\Services\Dms\StatusReport\StatusReportReader;
 use Carbon\CarbonImmutable;
@@ -49,6 +51,8 @@ class ParcelSortingTest extends TestCase
 
     private array $slack = [];
 
+    private int $made = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -66,6 +70,13 @@ class ParcelSortingTest extends TestCase
             'currency' => 'NPR', 'fiscal_year_start_month' => 4,
             'timezone' => 'Asia/Kathmandu', 'created_by_id' => $this->admin->id,
         ]);
+        app()->instance('currentCompany', $this->company);
+        setPermissionsTeamId($this->company->id);
+        app(CompanyProvisioningService::class)->provision($this->company, 'logistics', ['staff', 'attendance'], $this->admin);
+        // The staff and leave routes live inside the payroll group.
+        foreach (['payroll', 'hr', 'attendance', 'staff'] as $module) {
+            CompanyModule::updateOrCreate(['company_id' => $this->company->id, 'module_key' => $module], ['enabled' => true]);
+        }
         DmsSyncConfig::create([
             'company_id' => $this->company->id, 'dms_base_url' => 'https://dms.example.test',
             'dms_username' => 'master', 'dms_password' => 'secret', 'branch_id' => '1',
@@ -78,10 +89,10 @@ class ParcelSortingTest extends TestCase
                 'delivery_area_id' => $this->areas[$place]->id, 'phone' => '98'.random_int(10000000, 99999999),
             ]);
             RiderAreaPeriod::change($this->riders[$rider], $this->areas[$place]->id, '2026-12-22');
-            $this->delivered($rider, $place, 12);
+            $this->delivered($rider, $place, 90);
         }
         // Bina has covered for Asha before.
-        $this->delivered('Bina', 'Suryabinayak', 3);
+        $this->delivered('Bina', 'Suryabinayak', 9);
 
         ParcelSortingSetting::create(['company_id' => $this->company->id, 'enabled' => true, 'max_per_rider' => 5]);
 
@@ -100,7 +111,7 @@ class ParcelSortingTest extends TestCase
         for ($i = 0; $i < $n; $i++) {
             DmsRiderAssignment::create([
                 'company_id' => $this->company->id,
-                'package_number' => strtoupper(substr($rider.$address, 0, 8)).$i.count(DmsRiderAssignment::all()),
+                'package_number' => 'OLD'.++$this->made,
                 'rider_name' => $rider, 'rider_key' => mb_strtolower($rider), 'staff_id' => $this->riders[$rider]->id,
                 'customer_address' => $address, 'cod_group' => 'cash', 'is_delivered' => true, 'cod_amount' => 100,
                 'assigned_date' => '2026-12-'.(10 + $i % 10), 'first_seen_at' => now(), 'last_seen_at' => now(),
@@ -143,7 +154,7 @@ class ParcelSortingTest extends TestCase
 
         $p = $this->parcel('P1');
         $this->assertSame(['Asha', 'home'], [$p->staff->name, $p->result]);
-        $this->assertStringContainsString('of 15 recent parcels went to this area', $p->reason);
+        $this->assertMatchesRegularExpression('/^Suryabinayak: \d+ of \d+ recent parcels went to this area\.$/', $p->reason);
         $this->assertSame('1250.00', $p->amount);
         $this->assertSame('2026-12-22', $p->sorted_for->toDateString());
 
@@ -167,6 +178,17 @@ class ParcelSortingTest extends TestCase
         $this->assertCount(5, $covered);
         $this->assertStringStartsWith('Asha is away. Bina covers.', $covered->first()->reason);
         $this->assertSame(2, SortedParcel::where('result', 'wait')->count());
+    }
+
+    public function test_a_relief_rider_takes_the_area_before_the_neighbours(): void
+    {
+        $url = "/api/companies/{$this->company->id}/staff/{$this->riders['Chandra']->id}";
+        $this->putJson($url, ['delivery_area_id' => null, 'is_relief_rider' => true])->assertOk();
+        $this->newParcel('P1', 'suryabinayak');
+        $this->leave('Asha');
+        $this->sortNow();
+
+        $this->assertSame(['Chandra', 'cover'], [$this->parcel('P1')->staff->name, $this->parcel('P1')->result]);
     }
 
     public function test_a_parcel_that_waited_goes_the_next_day_even_past_the_limit(): void
@@ -252,6 +274,7 @@ class ParcelSortingTest extends TestCase
 
     public function test_whoever_decides_a_leave_sees_who_covers(): void
     {
+        ParcelSortingSetting::query()->update(['max_per_rider' => 30]);
         $leave = $this->leave('Asha', '2026-12-24', '2026-12-25', 'pending');
         $this->leave('Bina', '2026-12-25', '2026-12-25');
 

@@ -8,10 +8,12 @@ namespace App\Services\Dms\Sorting;
  * In order:
  *   1. An area with its rider in keeps its own parcels, so covering for
  *      somebody never pushes a rider's own parcels out.
- *   2. An area with nobody in is shared among the riders who are, parcel by
+ *   2. A relief rider, who has no area of their own, takes over a whole area
+ *      with nobody in: the one with the most parcels.
+ *   3. What is left is shared among the riders of nearby areas, parcel by
  *      parcel: to the area that knows that address best, less the fuller that
  *      rider already is. Areas set by hand as its cover come first.
- *   3. When every cover is full, the parcel waits a day.
+ *   4. When every cover is full, the parcel waits a day.
  * Parcels that have already waited go first, then those marked urgent, then
  * the oldest. One that has waited a day may go over the limit: it does not
  * wait twice.
@@ -28,24 +30,28 @@ final class LoadPlanner
 
     public const PERSON = 'person';
 
-    /** Below this share of an area's places, another area is not a neighbour. */
-    private const NEIGHBOUR = 0.01;
+    /** An address this likely to be another area's can go there, neighbour or not. */
+    private const ON_THE_BORDER = 0.05;
 
     /** A cover set by hand counts as if it knew the place this well. */
     private const BY_HAND = 1.0;
 
     /**
      * @param  list<array{id: string, area: ?string, sure: bool, shares: array<string, float>, waited: int, urgent: bool, booked: ?string}>  $parcels
-     * @param  list<array{id: string, area: string, room: int}>  $riders  those in today, and how many parcels each can take
-     * @param  array<string, array<string, float>>  $neighbours  area => other area => how often it has delivered there
+     * @param  list<array{id: string, area: string, room: int}>  $riders  those in today, and how many parcels each can take. A relief rider's area is ''
+     * @param  array<string, array<string, float>>  $neighbours  area => the areas near it => how near
      * @param  array<string, list<string>>  $chosenCovers  area => areas set by hand, first choice first
      * @return array<string, array{rider: ?string, result: string, from: ?string}> parcel id => plan
      */
     public static function plan(array $parcels, array $riders, array $neighbours, array $chosenCovers = []): array
     {
-        $byArea = $load = $room = [];
+        $byArea = $load = $room = $relief = [];
         foreach ($riders as $r) {
-            $byArea[$r['area']][] = $r['id'];
+            if ($r['area'] === '') {
+                $relief[] = $r['id'];
+            } else {
+                $byArea[$r['area']][] = $r['id'];
+            }
             $load[$r['id']] = 0;
             $room[$r['id']] = max(1, $r['room']);
         }
@@ -67,7 +73,24 @@ final class LoadPlanner
             }
         }
 
+        $size = array_count_values(array_column($orphans, 'area'));
+        arsort($size);
+        // One relief rider to an area, the biggest first. Never two halves of
+        // the city for one person while neighbours can take the other.
+        $sent = array_combine(
+            array_slice(array_map('strval', array_keys($size)), 0, count($relief)),
+            array_slice($relief, 0, count($size)),
+        );
+
         foreach ($orphans as $p) {
+            $reliever = $sent[$p['area']] ?? null;
+            if ($reliever !== null && ($load[$reliever] < $room[$reliever] || $p['waited'] > 0)) {
+                $load[$reliever]++;
+                $plan[$p['id']] = ['rider' => $reliever, 'result' => self::COVER, 'from' => $p['area']];
+
+                continue;
+            }
+
             $best = null;
             $bestScore = 0.0;
             $hand = array_values(array_filter($chosenCovers[$p['area']] ?? [], fn ($a) => isset($byArea[$a])));
@@ -82,10 +105,13 @@ final class LoadPlanner
                 $at = array_search($area, $hand, true);
                 if ($at === false) {
                     // Knowing the address counts most, knowing the area next.
-                    $knows = ($p['shares'][$area] ?? 0) + ($neighbours[$p['area']][$area] ?? 0);
-                    if ($knows < self::NEIGHBOUR || $hand !== [] && ! self::allFull($hand, $byArea, $load, $room)) {
+                    $near = $neighbours[$p['area']][$area] ?? 0;
+                    $known = $p['shares'][$area] ?? 0;
+                    if (($near <= 0 && $known < self::ON_THE_BORDER)
+                        || ($hand !== [] && ! self::allFull($hand, $byArea, $load, $room))) {
                         continue;
                     }
+                    $knows = $known + $near;
                 } else {
                     $knows = self::BY_HAND / (1 + $at / 4) + ($p['shares'][$area] ?? 0);
                 }

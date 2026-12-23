@@ -8,7 +8,7 @@ use App\Models\LeaveRequest;
 use App\Models\Staff;
 use Carbon\CarbonImmutable;
 
-/** Which riders with an area are in on a day, and which are away. */
+/** Which riders are in on a day, and which are away. A relief rider's area is ''. */
 final class RidersIn
 {
     /**
@@ -22,10 +22,10 @@ final class RidersIn
     {
         $riders = Staff::where('company_id', $company->id)
             ->where('is_active', true)
-            ->whereNotNull('delivery_area_id')
+            ->where(fn ($q) => $q->whereNotNull('delivery_area_id')->orWhere('is_relief_rider', true))
             ->workingOn($date)
             ->orderBy('name')
-            ->get(['id', 'name', 'delivery_area_id', 'weekly_off_days', 'join_date']);
+            ->get(['id', 'name', 'delivery_area_id', 'is_relief_rider', 'weekly_off_days']);
 
         $leave = LeaveRequest::where('company_id', $company->id)
             ->where('status', 'approved')
@@ -44,7 +44,7 @@ final class RidersIn
         $in = $away = [];
 
         foreach ($riders as $r) {
-            $row = ['id' => (string) $r->id, 'name' => (string) $r->name, 'area' => (string) $r->delivery_area_id];
+            $row = ['id' => (string) $r->id, 'name' => (string) $r->name, 'area' => $r->is_relief_rider ? '' : (string) $r->delivery_area_id];
             $l = $leave->get($r->id);
             $m = $marked->get($r->id);
             // Their own days off only. The office being shut does not mean

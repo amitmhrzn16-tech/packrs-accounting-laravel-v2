@@ -12,13 +12,15 @@ import { Label } from '@/components/ui/label';
  *
  * The suggestion only fills the box in. Nothing is set until the form is saved.
  */
-export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChange, onCreated }: {
+export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChange, onCreated, relief, onRelief }: {
   companyId?: string;
   areas: DeliveryArea[];
   value: string;
   suggestion?: RiderPlaces;
   onChange: (id: string) => void;
   onCreated: (area: DeliveryArea) => void;
+  relief: boolean;
+  onRelief: (relief: boolean) => void;
 }) {
   const [name, setName] = useState('');
   const [adding, setAdding] = useState(false);
@@ -31,6 +33,7 @@ export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChan
       setSaving(true);
       const res = await api.post(`/companies/${companyId}/delivery-areas`, { name: name.trim() });
       onCreated(res.data);
+      onRelief(false);
       onChange(res.data.id);
       setAdding(false);
       setName('');
@@ -45,10 +48,11 @@ export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChan
     <div className="space-y-2 rounded-md border p-3">
       <Label>Delivery area</Label>
       <Combobox
-        value={value || 'none'}
-        onChange={(v) => onChange(v === 'none' ? '' : v)}
+        value={relief ? 'relief' : value || 'none'}
+        onChange={(v) => { onRelief(v === 'relief'); onChange(v === 'none' || v === 'relief' ? '' : v); }}
         options={[
           { value: 'none', label: 'No area' },
+          { value: 'relief', label: 'Relief rider: covers whoever is away' },
           ...areas.map((a) => ({
             value: a.id,
             label: a.riders.length ? `${a.name} (${a.riders.join(', ')})` : a.name,
@@ -70,7 +74,9 @@ export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChan
           Add a new area
         </Button>
       )}
-      <p className="text-xs text-muted-foreground">New parcels in this area are sorted to this rider.</p>
+      <p className="text-xs text-muted-foreground">{relief
+        ? 'Takes over a whole area when its rider is on leave.'
+        : 'New parcels in this area are sorted to this rider.'}</p>
     </div>
   );
 }

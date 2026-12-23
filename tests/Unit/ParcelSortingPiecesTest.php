@@ -81,8 +81,22 @@ class ParcelSortingPiecesTest extends TestCase
         $history = AreaHistory::from($past);
 
         $this->assertSame('bhaktapur', $history->matcher->match('suryabinayak')->area);
-        $this->assertEqualsWithDelta(3 / 33, $history->neighbours['bhaktapur']['imadol'], 0.001);
-        $this->assertArrayNotHasKey('imadol', $history->neighbours);
+        // Having covered makes Imadol the nearest, though they share no place.
+        $this->assertSame('imadol', array_key_first($history->neighbours['bhaktapur']));
+        $this->assertTrue($history->neighbours['bhaktapur']['imadol'] >= 3 / 33);
+    }
+
+    public function test_areas_that_share_a_place_are_neighbours(): void
+    {
+        $past = array_map(fn ($d) => $d + ['day' => '2026-12-01', 'weight' => 1.0], $this->past());
+        for ($i = 0; $i < 6; $i++) {
+            $past[] = ['area' => $i % 2 ? 'imadol' : 'bhaktapur', 'address' => 'koteshwor', 'day' => '2026-12-02', 'weight' => 1.0];
+        }
+
+        $near = AreaHistory::from($past)->neighbours;
+
+        $this->assertSame('imadol', array_key_first($near['bhaktapur']));
+        $this->assertSame('bhaktapur', array_key_first($near['imadol']));
     }
 
     private function parcel(string $id, ?string $area, array $over = []): array
@@ -131,6 +145,25 @@ class ParcelSortingPiecesTest extends TestCase
 
         $this->assertSame('chandra', $plan['1']['rider']);
         $this->assertSame([null, 'wait', 'b'], [$plan['2']['rider'], $plan['2']['result'], $plan['2']['from']]);
+    }
+
+    public function test_a_relief_rider_takes_the_biggest_empty_area_whole(): void
+    {
+        $parcels = [];
+        foreach (['big' => 6, 'small' => 3] as $area => $n) {
+            foreach (range(1, $n) as $i) {
+                $parcels[] = $this->parcel("{$area}{$i}", $area);
+            }
+        }
+        $plan = LoadPlanner::plan($parcels, [
+            ['id' => 'relief', 'area' => '', 'room' => 30],
+            ['id' => 'near', 'area' => 'n', 'room' => 30],
+        ], ['big' => ['n' => 0.1], 'small' => ['n' => 0.1]]);
+
+        foreach ($plan as $id => $p) {
+            $this->assertSame(str_starts_with($id, 'big') ? 'relief' : 'near', $p['rider'], $id);
+            $this->assertSame('cover', $p['result']);
+        }
     }
 
     public function test_the_parcel_that_waited_goes_first_and_does_not_wait_twice(): void

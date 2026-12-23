@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Schema;
  *   delivery_areas            the areas the city is divided into, and which
  *                             areas cover each when its own rider is away
  *   staff.delivery_area_id    the one area a rider holds now
+ *   staff.is_relief_rider     holds none, and takes over for whoever is away
  *   rider_area_periods        who held which area when, so parcels a rider
  *                             delivered before moving still teach the old area
  *   parcel_sorting_settings   one row per company: is it on, the most parcels
@@ -39,6 +40,7 @@ return new class extends Migration
 
         Schema::table('staff', function (Blueprint $table) {
             $table->foreignUuid('delivery_area_id')->nullable()->constrained('delivery_areas')->nullOnDelete();
+            $table->boolean('is_relief_rider')->default(false);
         });
 
         Schema::create('rider_area_periods', function (Blueprint $table) {
@@ -114,6 +116,7 @@ return new class extends Migration
         Schema::dropIfExists('rider_area_periods');
         Schema::table('staff', function (Blueprint $table) {
             $table->dropConstrainedForeignId('delivery_area_id');
+            $table->dropColumn('is_relief_rider');
         });
         Schema::dropIfExists('delivery_areas');
     }

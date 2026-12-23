@@ -25,11 +25,17 @@ final class AreaHistory
     /** A place typed by a person counts as this many parcels. */
     private const TYPED = 5.0;
 
+    /** How many areas may cover for one. A fifth nearest is across the city. */
+    private const NEAREST = 4;
+
+    /** Nearer than this or not a neighbour: every two areas look a little alike. */
+    private const NEAR = 0.01;
+
     /** Sure enough that a parcel belongs to another area than its rider's. */
     private const CLEARLY_ELSEWHERE = 0.9;
 
     /**
-     * @param  array<string, array<string, float>>  $neighbours  area => other area => share of its parcels that area's rider delivered
+     * @param  array<string, array<string, float>>  $neighbours  area => other areas that can cover it, nearest first
      * @param  array<string, float>  $perDay  area => parcels on an ordinary day
      */
     private function __construct(
@@ -97,22 +103,59 @@ final class AreaHistory
             }
         }
 
-        $neighbours = [];
-        foreach ($covered as $area => $by) {
-            foreach ($by as $other => $n) {
-                $neighbours[$area][$other] = $n / $total[$area];
-            }
-            arsort($neighbours[$area]);
-        }
-
+        $matcher = AreaMatcher::learn([...$kept, ...$typed]);
         $span = max(1, count($days));
 
         return new self(
-            AreaMatcher::learn([...$kept, ...$typed]),
-            $neighbours,
+            $matcher,
+            self::neighbours($matcher, $kept, $covered, $total),
             array_map(fn ($n) => $n / $span, $total),
             count($deliveries),
         );
+    }
+
+    /**
+     * Which areas can cover for which, with no map to look at.
+     *
+     * Two signs. A rider of the other area has delivered here before. And the
+     * two share places: an address on the border could be either, so the more
+     * of an area's parcels that could nearly have been the other's, the closer
+     * the two are.
+     *
+     * @return array<string, array<string, float>>
+     */
+    private static function neighbours(AreaMatcher $matcher, array $kept, array $covered, array $total): array
+    {
+        $border = $seen = [];
+        foreach ($kept as $d) {
+            $m = $matcher->match($d['address']);
+            if ($m->area !== $d['area']) {
+                continue;
+            }
+            $seen[$d['area']] = ($seen[$d['area']] ?? 0) + 1;
+            foreach ($m->shares as $other => $share) {
+                if ((string) $other !== $d['area']) {
+                    $border[$d['area']][$other] = ($border[$d['area']][$other] ?? 0) + $share;
+                }
+            }
+        }
+
+        $out = [];
+        $areas = array_map('strval', array_keys($seen));
+        foreach ($areas as $a) {
+            foreach ($areas as $b) {
+                if ($a !== $b) {
+                    $near = (($border[$a][$b] ?? 0) / $seen[$a] + ($border[$b][$a] ?? 0) / $seen[$b]) / 2;
+                    $out[$a][$b] = $near + ($covered[$a][$b] ?? 0) / $total[$a];
+                }
+            }
+            if (isset($out[$a])) {
+                arsort($out[$a]);
+                $out[$a] = array_slice(array_filter($out[$a], fn ($n) => $n >= self::NEAR), 0, self::NEAREST, true);
+            }
+        }
+
+        return $out;
     }
 
     /**

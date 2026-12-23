@@ -76,6 +76,7 @@ interface Staff {
   can_login?: boolean;
   last_login_at?: string | null;
   delivery_area_id?: string | null;
+  is_relief_rider?: boolean;
 }
 
 const emptyForm = {
@@ -102,6 +103,7 @@ const emptyForm = {
   // Null is the company's days off.
   weekly_off_days: null as number[] | null,
   delivery_area_id: '',
+  is_relief_rider: false,
 };
 
 export default function StaffPage() {
@@ -146,7 +148,7 @@ export default function StaffPage() {
     setAreas(res?.data?.data ?? []);
   }
 
-  const areaName = (s: Staff) => areas.find((a) => a.id === s.delivery_area_id)?.name;
+  const areaName = (s: Staff) => s.is_relief_rider ? 'Relief rider' : areas.find((a) => a.id === s.delivery_area_id)?.name;
 
   async function loadStaff() {
     try {
@@ -204,6 +206,7 @@ export default function StaffPage() {
       check_out_time: ((s as any).check_out_time ?? '').slice(0, 5),
       weekly_off_days: s.weekly_off_days ?? null,
       delivery_area_id: s.delivery_area_id ?? '',
+      is_relief_rider: !!s.is_relief_rider,
       designation: s.designation || '',
       salary: String(s.salary),
       join_date: s.join_date ? String(s.join_date).split('T')[0] : '',
@@ -246,6 +249,7 @@ export default function StaffPage() {
         check_out_time: form.check_out_time || null,
         weekly_off_days: form.weekly_off_days,
         delivery_area_id: form.position === 'Rider' ? form.delivery_area_id || null : null,
+        is_relief_rider: form.position === 'Rider' && form.is_relief_rider,
       };
       if (form.password) payload.password = form.password;
       if (form.join_date) payload.join_date = form.join_date;
@@ -678,6 +682,8 @@ export default function StaffPage() {
                 value={form.delivery_area_id}
                 suggestion={editingId ? riderPlaces[String(editingId)] : undefined}
                 onChange={(id) => setForm((f) => ({ ...f, delivery_area_id: id }))}
+                relief={form.is_relief_rider}
+                onRelief={(relief) => setForm((f) => ({ ...f, is_relief_rider: relief }))}
                 onCreated={(area) => setAreas((all) => [...all, area])}
               />
             )}
