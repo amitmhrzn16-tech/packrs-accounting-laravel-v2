@@ -32,7 +32,7 @@ export function analytics(months: number): HrAnalytics {
       riders: 32,
       by_month: cut(people),
       positions: [['Rider', 32], ['Office', 11], ['Driver', 6], ['Manager', 4], ['Accountant', 3], ['Other', heads - 56]].map(([name, count]) => ({ name: name as string, count: count as number })),
-      time_here: [['Under 3 months', 9], ['3 to 6 months', 13], ['6 to 12 months', 12], ['1 to 2 years', 16], ['Over 2 years', 7]].map(([name, count]) => ({ name: name as string, count: count as number })),
+      time_here: [['Under 3 months', 9], ['3 to 6 months', 13], ['6 to 12 months', 12], ['1 to 2 years', 16], ['Over 2 years', 12]].map(([name, count]) => ({ name: name as string, count: count as number })),
     },
     attendance: {
       total: marks(89.1, 1400 * months, 3),
