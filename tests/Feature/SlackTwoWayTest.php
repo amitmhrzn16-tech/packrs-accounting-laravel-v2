@@ -217,6 +217,33 @@ class SlackTwoWayTest extends TestCase
         $this->slash('U1', 'help')->assertStatus(503);
     }
 
+    public function test_a_secret_saved_in_settings_is_accepted_without_the_server_one(): void
+    {
+        config(['services.slack.signing_secret' => null]);
+        $secret = str_repeat('ab12', 8);
+
+        Sanctum::actingAs($this->admin);
+        $this->putJson("/api/companies/{$this->company->id}/integrations/slack/signing-secret", ['signing_secret' => $secret])
+            ->assertOk()->assertJsonPath('has_signing_secret', true);
+
+        $this->slash('U1', 'help', null, $secret)->assertOk();
+        $this->slash('U1', 'help', null, self::SECRET)->assertStatus(401);
+        $this->assertNotSame($secret, $this->company->fresh()->getRawOriginal('slack_signing_secret'));
+        $this->assertArrayNotHasKey('slack_signing_secret', $this->company->fresh()->toArray());
+    }
+
+    public function test_only_an_admin_can_save_the_secret_and_it_must_look_like_one(): void
+    {
+        Sanctum::actingAs($this->clerk);
+        $this->putJson("/api/companies/{$this->company->id}/integrations/slack/signing-secret", ['signing_secret' => str_repeat('ab12', 8)])
+            ->assertStatus(403);
+
+        Sanctum::actingAs($this->admin);
+        $this->putJson("/api/companies/{$this->company->id}/integrations/slack/signing-secret", ['signing_secret' => 'xoxb-not-a-secret'])
+            ->assertStatus(422);
+        $this->assertNull($this->company->fresh()->getRawOriginal('slack_signing_secret'));
+    }
+
     // ── Linking ─────────────────────────────────────────────────────────────
 
     public function test_an_unlinked_slack_user_is_told_how_to_link_and_gets_nothing(): void

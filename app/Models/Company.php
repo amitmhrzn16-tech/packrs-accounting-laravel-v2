@@ -77,6 +77,9 @@ class Company extends Model
         'clear_inactive_staff_attendance',
     ];
 
+    /** The Slack signing secret never leaves the server. */
+    protected $hidden = ['slack_signing_secret'];
+
     protected $casts = [
         'opening_balance' => 'decimal:2',
         'rider_parcel_rate' => 'decimal:2',
@@ -88,6 +91,9 @@ class Company extends Model
         'slack_modules' => 'array',
         'slack_commands_enabled' => 'boolean',
         'slack_actions_enabled' => 'boolean',
+        // Not fillable on purpose: saved only by SlackController::saveSigningSecret,
+        // and never written to the activity log, which logs fillable columns.
+        'slack_signing_secret' => \App\Casts\EncryptedLegacyString::class,
         'advance_limit_enabled' => 'boolean',
         'clear_inactive_staff_attendance' => 'boolean',
         'advance_limit_amount' => 'decimal:2',
