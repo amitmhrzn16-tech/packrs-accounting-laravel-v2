@@ -64,7 +64,7 @@ class HrOnboardingTest extends TestCase
         CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $this->viewer->id, 'module_key' => 'staff', 'action' => 'view']);
     }
 
-    private function person(string $name, string $role = 'user', string $pin = '4821'): User
+    private function person(string $name, string $role = 'viewer', string $pin = '4821'): User
     {
         $user = User::create([
             'name' => $name, 'email' => strtolower($name).'@onboarding.example.test',

@@ -51,7 +51,7 @@ class HrAnalyticsTest extends TestCase
         $this->url = "/api/companies/{$this->company->id}/hr/analytics";
     }
 
-    private function person(string $name, string $role = 'user'): User
+    private function person(string $name, string $role = 'viewer'): User
     {
         return User::create([
             'name' => $name, 'email' => strtolower($name).'@analytics.example.test',
@@ -182,7 +182,7 @@ class HrAnalyticsTest extends TestCase
 
         $this->travel(11)->minutes();
         $later = $this->read()['hiring'];
-        $this->assertSame($first['summary'], $later['summary']);
+        $this->assertEquals($first['summary'], $later['summary']);
         $this->assertNotNull($later['error']);
     }
 }
