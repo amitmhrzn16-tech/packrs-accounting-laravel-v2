@@ -25,6 +25,7 @@ class DmsVendorAccount extends Model
         'config_id',
         'dms_vendor_ref',
         'vendor_name',
+        'phone',
         'api_key',
         'username',
         'password',

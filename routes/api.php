@@ -93,6 +93,7 @@ use App\Http\Controllers\Api\TwoFactorController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\VendorController;
+use App\Http\Controllers\Api\VendorMessageController;
 use App\Http\Controllers\Api\VendorPaymentController;
 use App\Http\Controllers\Api\VendorShopApiController;
 use App\Http\Controllers\Api\VendorShopDataController;
@@ -201,6 +202,14 @@ Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
 Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-write'])
     ->post('/marketing/vendors', [MarketingVendorController::class, 'upsert'])
     ->name('marketing.vendors.upsert');
+
+// ===== WHATSAPP MESSAGES FROM WHATCHIMP =====
+// What vendors write (in) and what the team answers (out). WhatChimp signs
+// nothing, so the per-company secret in the path is the credential. A busy
+// minute of chats comes from one address, hence its own limit.
+Route::middleware('throttle:600,1')
+    ->post('/vendor-messages/whatchimp/{secret}/{way}', [VendorMessageController::class, 'webhook'])
+    ->whereIn('way', ['in', 'out']);
 
 // ===== NCM DELIVERY-STATUS WEBHOOK =====
 // NCM publishes no bulk order-list endpoint, so order state arrives by callback
@@ -479,6 +488,18 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 ->middleware('throttle:api-write');
             Route::post('/integrations/dms-status-report/send', [DmsStatusReportController::class, 'send'])
                 ->middleware('throttle:api-write');
+
+            // WhatsApp and SMS to vendors. Admins only, checked in the
+            // controller for the same reason.
+            Route::prefix('/integrations/vendor-messages')->group(function () {
+                Route::get('/', [VendorMessageController::class, 'show'])->middleware('throttle:api-read');
+                Route::put('/', [VendorMessageController::class, 'update'])->middleware('throttle:api-write');
+                Route::post('/check', [VendorMessageController::class, 'check'])->middleware('throttle:api-write');
+                Route::post('/phones', [VendorMessageController::class, 'phones'])->middleware('throttle:3,1');
+                Route::post('/try', [VendorMessageController::class, 'try'])->middleware('throttle:api-write');
+                Route::post('/test', [VendorMessageController::class, 'test'])->middleware('throttle:6,1');
+                Route::post('/chats/{chatId}/done', [VendorMessageController::class, 'done'])->middleware('throttle:api-write');
+            });
 
             Route::get('/mcp-connections', [McpConnectionController::class, 'index'])
                 ->middleware('throttle:api-read');

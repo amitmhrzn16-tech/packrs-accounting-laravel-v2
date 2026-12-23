@@ -203,3 +203,21 @@ Schedule::command('exchange-orders:delete-old-photos', ['--keep'])
     ->everyTenMinutes()
     ->withoutOverlapping(30)
     ->skip(fn () => (bool) config('services.exchange_photos.auto_delete'));
+
+// WhatsApp and SMS to vendors: answers, the evening report, COD payments.
+//
+// Every minute because a vendor waits two minutes for the team and then gets
+// the automatic reply. Off, and in practice mode, until an admin changes that
+// under Settings → Integrations. Never two at once, or somebody hears it twice.
+Schedule::command('vendors:messages')
+    ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
+// The vendors' own numbers, once a day at 06:40 in Kathmandu. Skips itself while all the
+// switches are off, so the DMS isn't read for nothing.
+Schedule::command('vendors:messages', ['--phones'])
+    ->dailyAt('00:55')
+    ->withoutOverlapping(60)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
