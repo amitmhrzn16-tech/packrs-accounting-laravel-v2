@@ -21,6 +21,8 @@ const answers: [RegExp, (config: any) => unknown][] = [
   [/approve$/, () => ({ ...forms[0], status: 'approved' })],
   [/reject$/, () => ({ ...forms[0], status: 'rejected' })],
 ];
+// The frame this is shown in has no dialogs, and there is nothing here to lose.
+window.confirm = () => true;
 api.interceptors.request.clear();
 api.defaults.adapter = async (config): Promise<AxiosResponse> => {
   const answer = answers.find(([url]) => url.test(config.url ?? ''))?.[1];
