@@ -62,6 +62,34 @@ interface JoiningLink {
   made_by_itself: boolean;
 }
 
+interface Job {
+  id: number;
+  title: string;
+  place: string;
+  last_date: string | null;
+  open: boolean;
+  link: string | null;
+  applied: number;
+  applied_by_ad: number;
+  hired: number;
+  ad: {
+    state: 'none' | 'waiting' | 'prepared' | 'on' | 'off' | 'failed';
+    note: string | null;
+    spent: number | null;
+    currency: string | null;
+    clicks: number | null;
+    cost_per_applicant: number | null;
+  };
+}
+
+const AD: Record<Job['ad']['state'], string> = {
+  none: 'No ad',
+  waiting: 'Ad waiting to be made',
+  prepared: 'Ad ready, switched off',
+  on: 'Ad running',
+  off: 'Ad stopped',
+  failed: 'Ad could not be made',
+};
 const POSITIONS = ['Rider', 'Driver', 'Office', 'Manager', 'Accountant', 'Other'];
 const JOINING: Record<string, string> = {
   open: 'Not filled in yet',
@@ -109,6 +137,7 @@ export default function HrOnboardingPage() {
   const [state, setState] = useState<State | null>(null);
   const [forms, setForms] = useState<Form[]>([]);
   const [links, setLinks] = useState<{ hiring: HiringLink[]; joining: JoiningLink[] } | null>(null);
+  const [jobs, setJobs] = useState<Job[] | null>(null);
   const [linksError, setLinksError] = useState('');
   const [open, setOpen] = useState<Form | null>(null);
   const mayAdd = can('staff', 'add');
@@ -116,9 +145,12 @@ export default function HrOnboardingPage() {
   const loadLinks = useCallback(async () => {
     setLinksError('');
     try {
-      setLinks((await api.get(`${base}/links`)).data);
+      const [l, j] = await Promise.all([api.get(`${base}/links`), api.get(`${base}/jobs`)]);
+      setLinks(l.data);
+      setJobs(j.data.data);
     } catch (err) {
       setLinks(null);
+      setJobs(null);
       setLinksError(said(err, 'The links could not be loaded.'));
     }
   }, [base]);
@@ -191,12 +223,38 @@ export default function HrOnboardingPage() {
       {state.connected && (
         <Card className="p-5">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="text-base font-semibold text-gray-900">Links</h2>
+            <h2 className="text-base font-semibold text-gray-900">Hiring</h2>
             <Button variant="ghost" size="sm" onClick={loadLinks}><RefreshCw className="mr-1.5 h-4 w-4" /> Refresh</Button>
           </div>
           {linksError && <p className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{linksError}</p>}
-          <Tabs defaultValue="hiring" className="mt-3">
-            <TabsList><TabsTrigger value="hiring">To apply</TabsTrigger><TabsTrigger value="joining">To join</TabsTrigger></TabsList>
+          <Tabs defaultValue="jobs" className="mt-3">
+            <TabsList><TabsTrigger value="jobs">Jobs</TabsTrigger><TabsTrigger value="hiring">Links to apply</TabsTrigger><TabsTrigger value="joining">Links to join</TabsTrigger></TabsList>
+            <TabsContent value="jobs" className="space-y-4 pt-2">
+              <p className="text-sm text-gray-500">
+                Posting a job makes its form and link, and asks for a Facebook and Instagram ad. The ad is made switched off: it spends nothing until you switch it on in Ads Manager.
+              </p>
+              {mayAdd && <NewJob base={base} onMade={loadLinks} />}
+              <ul className="divide-y">
+                {jobs?.map((j) => (
+                  <li key={j.id} className="space-y-2 py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-gray-900">{j.title}, {j.place}</span>
+                      <Badge variant={j.ad.state === 'on' ? 'default' : 'secondary'}>{AD[j.ad.state] ?? j.ad.state}</Badge>
+                      {!j.open && <Badge variant="secondary">Closed</Badge>}
+                      <span className="text-xs text-gray-500">{[j.last_date && `until ${formatDate(j.last_date)}`, `${j.applied} applied`, `${j.hired} hired`].filter(Boolean).join(' · ')}</span>
+                    </div>
+                    {j.ad.note && <p className="text-xs text-gray-500">{j.ad.note}</p>}
+                    {j.ad.spent !== null && (
+                      <p className="text-xs tabular-nums text-gray-500">
+                        {j.ad.currency} {j.ad.spent} spent, {j.ad.clicks ?? 0} taps, {j.applied_by_ad} applied by the ad{j.ad.cost_per_applicant !== null && `, ${j.ad.currency} ${j.ad.cost_per_applicant} each`}
+                      </p>
+                    )}
+                    {j.open && j.link && <CopyRow text={j.link} />}
+                  </li>
+                ))}
+              </ul>
+              {jobs?.length === 0 && <p className="py-4 text-center text-sm text-gray-500">No jobs posted yet.</p>}
+            </TabsContent>
             <TabsContent value="hiring" className="space-y-4 pt-2">
               {mayAdd && <NewHiringLink base={base} onMade={loadLinks} />}
               <ul className="divide-y">
@@ -258,6 +316,37 @@ function useSend(onDone: (data: any) => void, or: string) {
 
 function Made({ link, children }: { link: string; children: ReactNode }) {
   return <div className="space-y-2 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">{children}<CopyRow text={link} /></div>;
+}
+
+function NewJob({ base, onMade }: { base: string; onMade: () => void }) {
+  const blank = { title: '', place: '', details: '', last_date: '', ad_budget: '', preset: '' };
+  const [job, setJob] = useState(blank);
+  const [ad, setAd] = useState(true);
+  const { busy, send } = useSend(() => { toast.success('Posted.'); setJob(blank); onMade(); }, 'The job could not be posted.');
+  const set = (key: keyof typeof blank) => (e: { target: { value: string } }) => setJob({ ...job, [key]: e.target.value });
+
+  return (
+    <form className="grid gap-3 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); send(`${base}/jobs`, { ...Object.fromEntries(Object.entries(job).filter(([, v]) => v !== '')), wants_ad: ad }); }}>
+      <div className="space-y-2"><Label htmlFor="job-title">Job</Label><Input id="job-title" required maxLength={60} placeholder="Delivery rider" value={job.title} onChange={set('title')} /></div>
+      <div className="space-y-2"><Label htmlFor="job-place">Town</Label><Input id="job-place" required maxLength={60} placeholder="Kathmandu" value={job.place} onChange={set('place')} /></div>
+      <div className="space-y-2">
+        <Label htmlFor="job-preset">Questions to ask</Label>
+        <select id="job-preset" className={field} value={job.preset} onChange={set('preset')}>
+          <option value="">The job's own form, or office</option><option value="rider">Rider</option><option value="office">Office</option><option value="warehouse">Warehouse</option>
+        </select>
+      </div>
+      <div className="space-y-2 sm:col-span-3">
+        <Label htmlFor="job-details">What to say: pay, hours, what they need</Label>
+        <textarea id="job-details" rows={3} maxLength={450} className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={job.details} onChange={set('details')} />
+      </div>
+      <div className="space-y-2"><Label htmlFor="job-last">Last day to apply, if any</Label><Input id="job-last" type="date" value={job.last_date} onChange={set('last_date')} /></div>
+      <div className="space-y-2"><Label htmlFor="job-budget">Ad budget for the whole run</Label><Input id="job-budget" type="number" min="1" step="any" placeholder="the usual amount" value={job.ad_budget} onChange={set('ad_budget')} /></div>
+      <div className="flex items-end justify-between gap-3">
+        <label className="flex items-center gap-2 pb-2.5 text-sm"><input type="checkbox" checked={ad} onChange={(e) => setAd(e.target.checked)} /> Make an ad</label>
+        <Button disabled={busy}>{busy && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />} Post job</Button>
+      </div>
+    </form>
+  );
 }
 
 function NewHiringLink({ base, onMade }: { base: string; onMade: () => void }) {
@@ -322,7 +411,7 @@ function Connection({ state, base, mayAdd, onChange }: { state: State; base: str
 
       {code && (
         <div className="space-y-2 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">
-          <p><strong>One step left.</strong> In the onboarding system, open Settings, Accounting, and paste this code. It is shown once.</p>
+          <p><strong>One step left.</strong> In the onboarding system, open Settings, Packrs accounting, and paste this code. It is shown once.</p>
           <CopyRow text={code} />
         </div>
       )}
@@ -332,7 +421,7 @@ function Connection({ state, base, mayAdd, onChange }: { state: State; base: str
           <summary className="cursor-pointer text-sm text-gray-600">{state.connected ? 'Connect again or disconnect' : 'Connect it'}</summary>
           <form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); send(`${base}/connect`, { site_url: site, pin }); }}>
             <div className="min-w-64 flex-1 space-y-2">
-              <Label htmlFor="site">Its web address</Label>
+              <Label htmlFor="site">Its address, shown there under Settings, Packrs accounting</Label>
               <Input id="site" type="url" required placeholder="https://" value={site} onChange={(e) => setSite(e.target.value)} />
             </div>
             <PinInput value={pin} onChange={setPin} />

@@ -777,6 +777,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/hr/analytics', [HrAnalyticsController::class, 'show'])->middleware('feature:hr,view');
                     Route::get('/hr/onboarding', [HrOnboardingController::class, 'show'])->middleware('feature:staff,view');
                     Route::get('/hr/onboarding/links', [HrOnboardingController::class, 'links'])->middleware('feature:staff,view');
+                    Route::get('/hr/onboarding/jobs', [HrOnboardingController::class, 'jobs'])->middleware('feature:staff,view');
                     Route::get('/hr/onboarding/forms', [HrOnboardingController::class, 'forms'])->middleware('feature:staff,view');
                     Route::get('/hr/leave-summary', [HrReportController::class, 'leaveSummary'])->middleware('feature:attendance,view');
                     Route::get('/hr/payroll-vs-attendance', [HrReportController::class, 'payrollVsAttendance'])->middleware('feature:attendance,view');
@@ -795,6 +796,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::middleware('throttle:api-write')->group(function () {
                     Route::post('/hr/onboarding/connect', [HrOnboardingController::class, 'connect'])->middleware('feature:staff,add');
                     Route::post('/hr/onboarding/disconnect', [HrOnboardingController::class, 'disconnect'])->middleware('feature:staff,add');
+                    Route::post('/hr/onboarding/jobs', [HrOnboardingController::class, 'storeJob'])->middleware('feature:staff,add');
+                    Route::post('/hr/onboarding/jobs/{job}/ad', [HrOnboardingController::class, 'reportAd'])->middleware('feature:staff,add');
                     Route::post('/hr/onboarding/hiring-links', [HrOnboardingController::class, 'storeHiringLink'])->middleware('feature:staff,add');
                     Route::post('/hr/onboarding/joining-links', [HrOnboardingController::class, 'storeJoiningLink'])->middleware('feature:staff,add');
                     Route::post('/hr/onboarding/forms/{id}/open', [HrOnboardingController::class, 'open'])->middleware('feature:staff,add');

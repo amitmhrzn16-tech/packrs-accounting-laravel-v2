@@ -378,6 +378,8 @@ class HrOnboardingTest extends TestCase
         Http::fake([
             '*/links' => Http::response(['hiring' => [], 'joining' => [['id' => 'form-1', 'first_name' => 'Sita', 'state' => 'sent']]]),
             '*/hiring-links' => Http::response(['link' => 'https://jobs.example.test/?l=abc'], 201),
+            '*/jobs' => Http::response(['data' => [['id' => 4, 'title' => 'Rider', 'ad' => ['state' => 'waiting']]]]),
+            '*/jobs/4/ad' => Http::response(['id' => 4, 'ad' => ['state' => 'prepared']]),
             '*/summary' => Http::response(['months' => []]),
         ]);
         $token = $this->actingAs($this->admin)
@@ -385,13 +387,22 @@ class HrOnboardingTest extends TestCase
         $names = fn () => array_column($this->agent('tools/list', [], $token)['result']['tools'], 'name');
         $call = fn (string $tool, array $args = []) => $this->agent('tools/call', ['name' => $tool, 'arguments' => $args], $token);
 
-        $this->assertSame(['hr_totals', 'onboarding_status'], $names());
+        $this->assertSame(['hr_totals', 'onboarding_status', 'job_posts'], $names());
         $this->assertTrue($call('create_hiring_link', ['role' => 'rider'])['result']['isError']);
 
         McpConnection::sole()->update(['can_write' => true]);
-        $this->assertSame(['hr_totals', 'onboarding_status', 'create_hiring_link', 'create_joining_link'], $names());
+        $this->assertSame(['hr_totals', 'onboarding_status', 'job_posts', 'post_job', 'save_job_ad', 'create_hiring_link', 'create_joining_link'], $names());
         $made = $call('create_hiring_link', ['role' => 'rider'])['result'];
         $this->assertFalse($made['isError'], $made['content'][0]['text']);
+
+        $jobs = $call('job_posts')['result'];
+        $this->assertSame('waiting', json_decode($jobs['content'][0]['text'], true)['data'][0]['ad']['state'] ?? $jobs['content'][0]['text']);
+        $saved = $call('save_job_ad', ['job' => 4, 'state' => 'prepared', 'ad_id' => '120210000000001'])['result'];
+        $this->assertFalse($saved['isError'], $saved['content'][0]['text']);
+        Http::assertSent(fn ($r) => str_ends_with($r->url(), '/api/hr-link/jobs/4/ad') && $r->data() === ['state' => 'prepared', 'ad_id' => '120210000000001']);
+        $this->assertTrue($call('save_job_ad', ['job' => 4, 'state' => 'waiting'])['result']['isError']);
+        $posted = $call('post_job', ['title' => 'Rider', 'place' => 'Kathmandu'])['result'];
+        $this->assertFalse($posted['isError'], $posted['content'][0]['text']);
 
         // Asking by name for what other connectors have.
         foreach (['staff_directory', 'expense_vouchers', 'people_and_pay', 'add_staff_advance', 'approve_form'] as $other) {

@@ -328,7 +328,7 @@ live in `WriteTools`.
 
 ### An HR agent's connector
 
-Issued with the scope `hr_agent`, a connector has the four tools in
+Issued with the scope `hr_agent`, a connector has the few tools in
 `HrAgentTools` and can call no others: see `docs/hr-onboarding.md`. A scope this
 version does not know has no tools at all.
 
