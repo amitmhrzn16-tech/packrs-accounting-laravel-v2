@@ -11,12 +11,14 @@ use App\Models\VendorNotice;
 use App\Services\Dms\VendorName;
 use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Collection;
 
 /**
  * The two messages a vendor gets without asking:
  *
  *   day   one summary in the evening: parcels taken in, delivered, the COD, and
- *         how many wait for the vendor's answer. One message instead of one per
+ *         how many wait for the vendor's answer, and which haven't moved for
+ *         two days. One message instead of one per
  *         pickup, delivery and problem, because each message costs money.
  *   paid  a COD cash-out that was completed.
  *
@@ -43,6 +45,9 @@ class Notices
     private const PAID_WAIT_MINUTES = 10;
 
     private const PER_RUN = 40;
+
+    /** Late parcels named in the report. REPORT lists the rest. */
+    private const LATE_NAMED = 5;
 
     /** WhatChimp has failed in this run, so the rest goes by SMS. */
     private bool $whatsAppDown = false;
@@ -239,7 +244,7 @@ class Notices
     {
         return $template === self::DAY_TEMPLATE
             ? "Namaste {$v[0]}, your Packrs Courier report for {$v[1]}: new parcels {$v[2]}, delivered {$v[3]}, COD collected {$v[4]}. "
-                ."Parcels waiting for your answer: {$v[5]}. Reply REPORT to see them, or send a parcel number and what we should do. "
+                ."Parcels waiting for your answer: {$v[5]}. No change for 2 days: {$v[6]}. Reply REPORT to see them all, or send a parcel number and what we should do. "
                 .'Reply STOP to get no more reports.'
             : "Namaste {$v[0]}, Packrs Courier has paid your COD: {$v[1]} on {$v[2]}, settlement {$v[3]}. "
                 .'If anything looks wrong, reply here. Reply STOP to get no more reports.';
@@ -248,15 +253,27 @@ class Notices
     /** @return list<string> */
     public function dayVariables(DmsVendorAccount $vendor, array $d, CarbonInterface $now): array
     {
-        return self::blanks([$vendor->vendor_name, $now->format('j M'), (string) $d['entered'], (string) $d['delivered'], 'Rs '.number_format($d['cod']), (string) $d['decide']->count()]);
+        return self::blanks([$vendor->vendor_name, $now->format('j M'), (string) $d['entered'], (string) $d['delivered'], 'Rs '.number_format($d['cod']), (string) $d['decide']->count(), self::lateNames($d['late'])], 400);
+    }
+
+    /** The first five by name. Silence would read as "none", so a day without the list says so. */
+    private static function lateNames(?Collection $late): string
+    {
+        return match (true) {
+            $late === null => 'not checked today',
+            $late->isEmpty() => 'none',
+            default => $late->take(self::LATE_NAMED)->map(fn ($p) => "{$p['number']} (".ReplyBook::status($p['status'])[1].')')->implode(', ')
+                .($late->count() > self::LATE_NAMED ? ' and '.($late->count() - self::LATE_NAMED).' more' : ''),
+        };
     }
 
     public function daySms(VendorMessageSettings $s, DmsVendorAccount $vendor, array $d, CarbonInterface $now): string
     {
         $wait = $d['decide']->count();
+        $late = $d['late']?->count() ?? 0;
 
         return self::fit($vendor->vendor_name, fn (string $name) => "Packrs {$now->format('j M')}{$name}: {$d['entered']} new, {$d['delivered']} delivered, COD Rs ".number_format($d['cod']).'.'
-            .($wait > 0 ? " {$wait} need your answer." : '').' '.$this->link($s, 'Details', 'REPORT'));
+            .($wait > 0 ? " {$wait} need your answer." : '').($late > 0 ? " {$late} not moved for 2 days." : '').' '.$this->link($s, 'Details', 'REPORT'));
     }
 
     /** @return list<string> */
@@ -288,10 +305,10 @@ class Notices
     }
 
     /** A template refuses a blank, a line break or a run of spaces. @return list<string> */
-    private static function blanks(array $values): array
+    private static function blanks(array $values, int $longest = 60): array
     {
-        return array_map(function (string $v) {
-            $v = mb_substr(trim((string) preg_replace('/\s+/', ' ', $v)), 0, 60);
+        return array_map(function (string $v) use ($longest) {
+            $v = mb_substr(trim((string) preg_replace('/\s+/', ' ', $v)), 0, $longest);
 
             return $v === '' ? '-' : $v; // not ?:, which takes a count of "0" for a blank
         }, $values);

@@ -281,6 +281,39 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
     /** When the current scrape must stop; null outside one. */
     private ?float $deadline = null;
 
+    /**
+     * The COD parcels that are open right now, made in this range: what
+     * fetchPackages reads without the delivered ones, which are most of the
+     * pages. Being absent from the answer means a parcel has moved on, so this
+     * gives up rather than answer with half of it.
+     *
+     * @return DmsPackageRecord[]
+     */
+    public function fetchOpenPackages(DmsSyncConfig $config, string $from, string $to): array
+    {
+        $this->deadline = microtime(true) + (PHP_SAPI === 'cli'
+            ? max($this->budgetSeconds(), (int) config('services.dms.rider_budget_seconds', 900))
+            : $this->budgetSeconds());
+
+        $base = rtrim((string) $config->dms_base_url, '/');
+        $client = $this->login($config, $base, $this->credentialFallback($config));
+        $records = [];
+        // The two families are asked for apart: see STATUS_PENDING_MOVEMENT.
+        foreach ([self::STATUS_PENDING_BUCKET, self::STATUS_OUTCOME_BUCKET] as $bucket) {
+            $dropped = [];
+            $rows = 0;
+            array_push($records, ...$this->search(
+                $client, $base.$this->packagesPath($config), $config,
+                $this->packageQuery($config, null, $from, $to, $bucket), null, $bucket, $dropped, $rows,
+            ));
+            if ($rows >= self::MAX_PAGES * self::PAGE_SIZE) {
+                throw new RuntimeException('The DMS has more open parcels than can be read at once.');
+            }
+        }
+
+        return $records;
+    }
+
     public function fetchPackages(
         DmsSyncConfig $config,
         string $from,

@@ -42,7 +42,7 @@ class VendorMessageSettings extends Model
         'company_id', 'mode', 'replies_on', 'day_on', 'paid_on', 'paid_since', 'day_hour', 'send_by',
         'whatchimp_token', 'whatchimp_phone_number_id', 'aakash_token', 'test_phone',
         'webhook_secret', 'webhook_last_at', 'webhook_unread', 'facts',
-        'whatsapp_daily_limit', 'sms_daily_limit', 'last_problem',
+        'whatsapp_daily_limit', 'sms_daily_limit', 'last_problem', 'open_read_on', 'open_first_on',
     ];
 
     protected $casts = [
@@ -55,6 +55,8 @@ class VendorMessageSettings extends Model
         'facts' => 'array',
         'whatsapp_daily_limit' => 'integer',
         'sms_daily_limit' => 'integer',
+        'open_read_on' => 'date:Y-m-d',
+        'open_first_on' => 'date:Y-m-d',
         'whatchimp_token' => EncryptedLegacyString::class,
         'aakash_token' => EncryptedLegacyString::class,
     ];

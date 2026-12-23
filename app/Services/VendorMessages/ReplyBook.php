@@ -154,7 +154,10 @@ class ReplyBook
                 continue;
             }
             $found->push($p);
-            $lines[] = array_map(fn ($status) => "{$p['number']}: {$status}", $this->status($p['status']));
+            // Nepal Can Move carries it, and only its own word says where it is.
+            $where = LateParcels::inTransit($p['status'])
+                ? ($this->day->late->ncm($vendor->company_id, [$p['number']])[$p['number']] ?? $p['status']) : $p['status'];
+            $lines[] = array_map(fn ($status) => "{$p['number']}: {$status}", self::status($where));
         }
 
         // More than the number itself: "09LYELP7 bholi pathaunus" is a decision,
@@ -193,30 +196,39 @@ class ReplyBook
         $d = $this->day->summary($vendor, $now->toDateString());
         $cod = number_format($d['cod']);
         $waiting = fn (int $i) => $d['decide']->isEmpty() ? '' : "\n".$d['decide']->take(15)
-            ->map(fn ($p) => "{$p['number']}: ".$this->status($p['status'])[$i])->implode("\n");
+            ->map(fn ($p) => "{$p['number']}: ".self::status($p['status'])[$i])->implode("\n");
+        // The ones above are not listed twice.
+        $late = ($d['late'] ?? collect())->whereNotIn('number', $d['decide']->pluck('number'));
+        $slow = fn (string $title, int $i) => $late->isEmpty() ? '' : "\n{$title}: {$late->count()}\n".$late->take(15)
+            ->map(fn ($p) => "{$p['number']}: ".self::status($p['status'])[$i])->implode("\n");
 
         return $say(
-            "{$vendor->vendor_name}, {$now->format('j M')}\nNaya parcel: {$d['entered']}\nDeliver bhayo: {$d['delivered']}, COD Rs {$cod}\nTapai ko jawaf chahine: {$d['decide']->count()}{$waiting(0)}",
-            "{$vendor->vendor_name}, {$now->format('j M')}\nNew parcels: {$d['entered']}\nDelivered: {$d['delivered']}, COD Rs {$cod}\nWaiting for your answer: {$d['decide']->count()}{$waiting(1)}",
+            "{$vendor->vendor_name}, {$now->format('j M')}\nNaya parcel: {$d['entered']}\nDeliver bhayo: {$d['delivered']}, COD Rs {$cod}\nTapai ko jawaf chahine: {$d['decide']->count()}{$waiting(0)}{$slow('2 din dekhi ustai', 0)}",
+            "{$vendor->vendor_name}, {$now->format('j M')}\nNew parcels: {$d['entered']}\nDelivered: {$d['delivered']}, COD Rs {$cod}\nWaiting for your answer: {$d['decide']->count()}{$waiting(1)}{$slow('No change for 2 days', 1)}",
         );
     }
 
-    /** @return array{string, string} the DMS status in nepali and english */
-    private function status(string $dms): array
+    /** @return array{string, string} a status of the DMS or NCM, in nepali and english */
+    public static function status(string $dms): array
     {
-        $status = mb_strtolower(trim(explode('#', $dms)[0]));
+        // NCM writes the date behind some of its words.
+        $dms = trim((string) preg_replace('~\s\d{1,2}/\d{1,2}/\d{4}$~', '', trim(explode('#', $dms)[0])));
+        $status = mb_strtolower($dms);
 
         return match (true) {
             RiderCodGroup::forStatus($dms) === RiderCodGroup::CASH, str_starts_with($status, 'online pay') => ['deliver bhayo', 'delivered'],
             in_array($status, ['ready to pick', 'pick up', 'pickup'], true) => ['pickup huna baki', 'waiting to be picked up'],
             in_array($status, ['picked', 'receive', 'received', 'warehouse', 'ready to dispatch'], true) => ['hamro office ma', 'at our office'],
-            in_array($status, ['in transit', 'dispatched'], true) => ['baato ma', 'on the way'],
-            $status === 'ready to deliver' => ['delivery ma niskyo', 'out for delivery'],
+            in_array($status, ['pickup order created', 'drop off order created', 'sent for pickup'], true) => ['pathauna baki', 'waiting to be sent on'],
+            in_array($status, ['in transit', 'dispatched', 'pickup complete', 'drop off order collected'], true) => ['baato ma', 'on the way'],
+            $status === 'arrived' => ['delivery branch ma pugyo', 'at the delivery branch'],
+            $status === 'coming back' => ['firta aaudai cha', 'on its way back'],
+            in_array($status, ['ready to deliver', 'sent for delivery'], true) => ['delivery ma niskyo', 'out for delivery'],
             $status === 'call not received' => ['receiver le phone uthaena', 'the receiver did not pick up the phone'],
             $status === 'postponed' => ['arko din ma sareko', 'moved to another day'],
             $status === 'location change' => ['receiver le thau pherna bhaneko', 'the receiver asked for another place'],
             $status === 'cancelled', $status === 'canceled' => ['cancel bhayo', 'cancelled'],
-            default => [$status === '' ? 'status chaina' : explode('#', $dms)[0], $status === '' ? 'no status yet' : trim(explode('#', $dms)[0])],
+            default => $status === '' ? ['status chaina', 'no status yet'] : [$dms, $dms],
         };
     }
 
