@@ -1,0 +1,198 @@
+<?php
+
+namespace App\Services\Dms\Sorting;
+
+use App\Models\DeliveryArea;
+use App\Models\DmsRiderAssignment;
+use App\Models\RiderAreaPeriod;
+use App\Models\Staff;
+use App\Services\Dms\RiderCodGroup;
+
+/**
+ * What past deliveries say about each area.
+ *
+ * Reads the parcels the rider sync already stores (address, rider, day), so
+ * learning asks nothing more of the DMS. A parcel teaches the area its rider
+ * held on the day it was delivered.
+ */
+final class AreaHistory
+{
+    /** Riders move and the city grows: older parcels fade, and drop out at 75 days. */
+    private const DAYS = 75;
+
+    private const HALF_LIFE_DAYS = 30;
+
+    /** A place typed by a person counts as this many parcels. */
+    private const TYPED = 5.0;
+
+    /** Sure enough that a parcel belongs to another area than its rider's. */
+    private const CLEARLY_ELSEWHERE = 0.9;
+
+    /**
+     * @param  array<string, array<string, float>>  $neighbours  area => other area => share of its parcels that area's rider delivered
+     * @param  array<string, float>  $perDay  area => parcels on an ordinary day
+     */
+    private function __construct(
+        public readonly AreaMatcher $matcher,
+        public readonly array $neighbours,
+        public readonly array $perDay,
+        public readonly int $parcels,
+    ) {}
+
+    public static function forCompany(string $companyId, string $today): self
+    {
+        $periods = RiderAreaPeriod::where('company_id', $companyId)->get()
+            ->groupBy('staff_id')
+            ->map(fn ($rows) => $rows->map(fn ($p) => [
+                $p->from_date?->toDateString(), $p->to_date?->toDateString(), (string) $p->area_id,
+            ])->all())
+            ->all();
+
+        $deliveries = [];
+        foreach (self::delivered($companyId, $today, array_keys($periods)) as $row) {
+            $day = $row['day'];
+            foreach ($periods[$row['staff_id']] as [$from, $to, $area]) {
+                if (($from === null || $day >= $from) && ($to === null || $day <= $to)) {
+                    $deliveries[] = [
+                        'area' => $area, 'address' => $row['address'], 'day' => $day,
+                        'weight' => 0.5 ** ($row['age'] / self::HALF_LIFE_DAYS),
+                    ];
+                    break;
+                }
+            }
+        }
+
+        $typed = [];
+        foreach (DeliveryArea::where('company_id', $companyId)->get(['id', 'places']) as $area) {
+            foreach ($area->places ?? [] as $place) {
+                $typed[] = ['area' => (string) $area->id, 'address' => (string) $place, 'weight' => self::TYPED];
+            }
+        }
+
+        return self::from($deliveries, $typed);
+    }
+
+    /**
+     * @param  list<array{area: string, address: string, day: string, weight: float}>  $deliveries
+     * @param  list<array{area: string, address: string, weight: float}>  $typed
+     */
+    public static function from(array $deliveries, array $typed = []): self
+    {
+        // A rider who covered for somebody teaches their own area the other
+        // one's places. So learn twice: the second time without the parcels
+        // that clearly belong elsewhere. Those say who has covered whom.
+        $first = AreaMatcher::learn([...$deliveries, ...$typed]);
+        $kept = $covered = $total = $days = [];
+
+        foreach ($deliveries as $d) {
+            $m = $first->match($d['address']);
+            $elsewhere = $m->area !== null && $m->area !== $d['area'] && $m->sureness >= self::CLEARLY_ELSEWHERE;
+            $area = $elsewhere ? $m->area : $d['area'];
+            $total[$area] = ($total[$area] ?? 0) + 1;
+            $days[$d['day']] = true;
+            if ($elsewhere) {
+                $covered[$area][$d['area']] = ($covered[$area][$d['area']] ?? 0) + 1;
+            } else {
+                $kept[] = $d;
+            }
+        }
+
+        $neighbours = [];
+        foreach ($covered as $area => $by) {
+            foreach ($by as $other => $n) {
+                $neighbours[$area][$other] = $n / $total[$area];
+            }
+            arsort($neighbours[$area]);
+        }
+
+        $span = max(1, count($days));
+
+        return new self(
+            AreaMatcher::learn([...$kept, ...$typed]),
+            $neighbours,
+            array_map(fn ($n) => $n / $span, $total),
+            count($deliveries),
+        );
+    }
+
+    /**
+     * Where each rider really delivers, for picking their area.
+     *
+     * @return array<string, array{parcels: int, places: list<array{place: string, parcels: int}>}> staff id => …
+     */
+    public static function placesByRider(string $companyId, string $today): array
+    {
+        $riders = Staff::where('company_id', $companyId)->where('is_active', true)->pluck('id')->map(fn ($id) => (string) $id)->all();
+        $count = $all = $said = $parcels = [];
+
+        foreach (self::delivered($companyId, $today, $riders) as $row) {
+            $rider = $row['staff_id'];
+            $parcels[$rider] = ($parcels[$rider] ?? 0) + 1;
+            foreach (PlaceWords::features($row['address']) as $feature => $words) {
+                if ($feature[0] !== 'w') {
+                    continue;
+                }
+                $count[$rider][$feature] = ($count[$rider][$feature] ?? 0) + 1;
+                $all[$feature] = ($all[$feature] ?? 0) + 1;
+                $said[$feature][$words] = ($said[$feature][$words] ?? 0) + 1;
+            }
+        }
+
+        $out = [];
+        foreach ($count as $rider => $features) {
+            $score = [];
+            foreach ($features as $feature => $n) {
+                // Often here, and mostly here.
+                if ($n >= 3) {
+                    $score[$feature] = $n * ($n / $all[$feature]);
+                }
+            }
+            arsort($score);
+
+            $places = [];
+            foreach (array_keys($score) as $feature) {
+                arsort($said[$feature]);
+                $words = (string) array_key_first($said[$feature]);
+                // "naya thimi" once, not "naya" and "thimi" after it.
+                foreach ($places as $p) {
+                    if (str_contains($p['place'], $words) || str_contains($words, $p['place'])) {
+                        continue 2;
+                    }
+                }
+                $places[] = ['place' => $words, 'parcels' => $features[$feature]];
+                if (count($places) === 6) {
+                    break;
+                }
+            }
+            $out[$rider] = ['parcels' => $parcels[$rider], 'places' => $places];
+        }
+
+        return $out;
+    }
+
+    /** @return \Generator<array{staff_id: string, address: string, day: string, age: int}> */
+    private static function delivered(string $companyId, string $today, array $staffIds): \Generator
+    {
+        $since = date('Y-m-d', strtotime("{$today} -".self::DAYS.' days'));
+
+        $rows = DmsRiderAssignment::where('company_id', $companyId)
+            ->whereIn('staff_id', $staffIds)
+            ->where('cod_group', RiderCodGroup::CASH)
+            ->where('assigned_date', '>=', $since)
+            ->whereNotNull('customer_address')
+            ->toBase()
+            ->select(['staff_id', 'customer_address', 'assigned_date'])
+            ->orderBy('id')
+            ->lazy(2000);
+
+        foreach ($rows as $row) {
+            $day = substr((string) $row->assigned_date, 0, 10);
+            yield [
+                'staff_id' => (string) $row->staff_id,
+                'address' => (string) $row->customer_address,
+                'day' => $day,
+                'age' => max(0, (int) ((strtotime($today) - strtotime($day)) / 86400)),
+            ];
+        }
+    }
+}

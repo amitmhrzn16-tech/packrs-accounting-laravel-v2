@@ -4,6 +4,7 @@ import { CalendarOff, CheckCircle2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatDate } from '@/lib/utils';
+import { LeaveCoverNote } from '@/components/dashboard/LeaveCoverNote';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -310,6 +311,9 @@ export default function LeaveRequestsPage() {
                 </>
               )}
             </div>
+            {reviewing?.status === 'approved' && (
+              <LeaveCoverNote companyId={companyId} leaveId={reviewing.leave.id} />
+            )}
             <div className="space-y-2">
               <Label>Comment (optional)</Label>
               <Textarea

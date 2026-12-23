@@ -38,6 +38,7 @@ import AccountPage from '@/pages/dashboard/AccountPage';
 import ComingSoonPage from '@/pages/dashboard/companies/ComingSoonPage';
 import TypedTransactionsPage from '@/pages/dashboard/companies/TypedTransactionsPage';
 import IntercompanyPage from '@/pages/dashboard/companies/IntercompanyPage';
+import ParcelSortingPage from '@/pages/dashboard/companies/ParcelSortingPage';
 import DmsCodReportPage from '@/pages/dashboard/companies/DmsCodReportPage';
 import RiderCodCheckPage from '@/pages/dashboard/companies/RiderCodCheckPage';
 import DocumentsPage from '@/pages/dashboard/companies/DocumentsPage';
@@ -68,6 +69,7 @@ import RiderLayout from '@/components/rider/RiderLayout';
 import RiderDashboardPage from '@/pages/rider/RiderDashboardPage';
 import RiderCollectionsPage from '@/pages/rider/RiderCollectionsPage';
 import RiderLeavesPage from '@/pages/rider/RiderLeavesPage';
+import RiderCallListPage from '@/pages/rider/RiderCallListPage';
 import RiderComplaintsPage from '@/pages/rider/RiderComplaintsPage';
 import RiderAttendancePage from '@/pages/rider/RiderAttendancePage';
 import RiderExchangeOrdersPage from '@/pages/rider/RiderExchangeOrdersPage';
@@ -141,6 +143,7 @@ export default function App() {
           <Route path="companies/:companyId/reconciliation" element={<BankReconciliationPage />} />
           <Route path="companies/:companyId/cash-reconciliation" element={<CashReconciliationPage />} />
           <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
+          <Route path="companies/:companyId/parcel-sorting" element={<ParcelSortingPage />} />
           <Route path="companies/:companyId/dms-cod-report" element={<DmsCodReportPage />} />
           <Route path="companies/:companyId/rider-cod-check" element={<RiderCodCheckPage />} />
           <Route path="companies/:companyId/documents" element={<DocumentsPage />} />
@@ -168,6 +171,7 @@ export default function App() {
           <Route index element={<RiderDashboardPage />} />
           <Route path="collections" element={<RiderCollectionsPage />} />
           <Route path="leaves" element={<RiderLeavesPage />} />
+          <Route path="call-list" element={<RiderCallListPage />} />
           <Route path="attendance" element={<RiderAttendancePage />} />
           <Route path="complaints" element={<RiderComplaintsPage />} />
           <Route path="exchange-orders" element={<RiderExchangeOrdersPage />} />

@@ -179,6 +179,14 @@ Schedule::command('dms:status-report')
     ->withoutOverlapping(45)
     ->runInBackground();
 
+// New parcels sorted to riders by area. Nothing to gate on env: it is off for
+// a company until an admin switches it on, and then reads the DMS once an hour
+// in the day. In the background, and never two at once.
+Schedule::command('dms:sort-parcels')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(45)
+    ->runInBackground();
+
 // Exchange order photos go seven days after the entry. The entry stays.
 //
 // Daily, so a photo is gone within a day of its seventh. The files cannot be

@@ -22,7 +22,7 @@ class Staff extends Authenticatable
         'salary', 'join_date', 'left_on', 'is_active', 'created_by',
         'designation', 'emergency_contact', 'bank_name',
         'bank_account', 'address', 'permanent_address', 'citizenship_no', 'notes',
-        'password', 'can_login', 'last_login_at',
+        'password', 'can_login', 'last_login_at', 'delivery_area_id',
     ];
 
     protected $hidden = [
@@ -56,6 +56,11 @@ class Staff extends Authenticatable
     public function company()
     {
         return $this->belongsTo(Company::class);
+    }
+
+    public function deliveryArea()
+    {
+        return $this->belongsTo(DeliveryArea::class);
     }
 
     public function salaryPayments()

@@ -12,6 +12,7 @@ import {
   X,
   RefreshCcw,
   ReceiptText,
+  Phone,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -22,6 +23,7 @@ import { toast } from 'sonner';
 
 const NAV = [
   { to: '/r', end: true, label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/r/call-list', label: 'Call List', icon: Phone },
   { to: '/r/collections', label: 'Daily Collection', icon: Coins },
   { to: '/r/attendance', label: 'Attendance', icon: CalendarCheck },
   { to: '/r/leaves', label: 'Leave Requests', icon: CalendarOff },

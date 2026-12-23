@@ -16,6 +16,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import { StaffActivityDialog } from '@/components/dashboard/StaffActivityDialog';
+import { DeliveryAreaPicker } from '@/components/dashboard/DeliveryAreaPicker';
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
 import { Combobox } from '@/components/ui/combobox';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
@@ -23,6 +24,7 @@ import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { toast } from 'sonner';
 import { WEEKDAYS } from '@/lib/weekdays';
 import api from '@/lib/api';
+import type { DeliveryArea, RiderPlaces } from '@/lib/parcelSorting';
 import { hasLeftBy, isActive, tenureLabel } from '@/lib/staffTenure';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
@@ -73,6 +75,7 @@ interface Staff {
   last_salary_month?: string | null;
   can_login?: boolean;
   last_login_at?: string | null;
+  delivery_area_id?: string | null;
 }
 
 const emptyForm = {
@@ -98,6 +101,7 @@ const emptyForm = {
   check_out_time: '',
   // Null is the company's days off.
   weekly_off_days: null as number[] | null,
+  delivery_area_id: '',
 };
 
 export default function StaffPage() {
@@ -120,10 +124,29 @@ export default function StaffPage() {
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [activityStaff, setActivityStaff] = useState<Staff | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [areas, setAreas] = useState<DeliveryArea[]>([]);
+  const [riderPlaces, setRiderPlaces] = useState<Record<string, RiderPlaces>>({});
 
   useEffect(() => {
     loadStaff();
+    loadAreas();
   }, [companyId]);
+
+  // Where each rider really delivers takes a moment to work out, so it comes
+  // after the list and only for somebody who can set an area.
+  useEffect(() => {
+    if (!canEdit) return;
+    api.get(`/companies/${companyId}/delivery-areas/suggestions`)
+      .then((res) => setRiderPlaces(res.data?.data ?? {}))
+      .catch(() => {});
+  }, [companyId, canEdit]);
+
+  async function loadAreas() {
+    const res = await api.get(`/companies/${companyId}/delivery-areas`).catch(() => null);
+    setAreas(res?.data?.data ?? []);
+  }
+
+  const areaName = (s: Staff) => areas.find((a) => a.id === s.delivery_area_id)?.name;
 
   async function loadStaff() {
     try {
@@ -180,6 +203,7 @@ export default function StaffPage() {
       check_in_time: ((s as any).check_in_time ?? '').slice(0, 5),
       check_out_time: ((s as any).check_out_time ?? '').slice(0, 5),
       weekly_off_days: s.weekly_off_days ?? null,
+      delivery_area_id: s.delivery_area_id ?? '',
       designation: s.designation || '',
       salary: String(s.salary),
       join_date: s.join_date ? String(s.join_date).split('T')[0] : '',
@@ -221,6 +245,7 @@ export default function StaffPage() {
         check_in_time: form.check_in_time || null,
         check_out_time: form.check_out_time || null,
         weekly_off_days: form.weekly_off_days,
+        delivery_area_id: form.position === 'Rider' ? form.delivery_area_id || null : null,
       };
       if (form.password) payload.password = form.password;
       if (form.join_date) payload.join_date = form.join_date;
@@ -246,7 +271,7 @@ export default function StaffPage() {
       }
       setModalOpen(false);
       setPendingFiles([]);
-      await loadStaff();
+      await Promise.all([loadStaff(), loadAreas()]);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save staff');
     } finally {
@@ -440,6 +465,7 @@ export default function StaffPage() {
                         <td className="py-3 px-3 text-muted-foreground">
                           {s.position}
                           {s.designation && <span className="text-xs text-muted-foreground"> · {s.designation}</span>}
+                          {areaName(s) && <span className="block text-xs">{areaName(s)}</span>}
                           {/* Who the office rules actually apply to. Without
                               this the only way to tell was to open each record,
                               which is how "it isn't enforcing" stays a mystery. */}
@@ -538,6 +564,7 @@ export default function StaffPage() {
                         <p className="text-xs text-muted-foreground">
                           {s.position}
                           {s.designation && <span> · {s.designation}</span>}
+                          {areaName(s) && <span> · {areaName(s)}</span>}
                           {s.requires_office_checkin && (
                             <span className="ml-1 whitespace-nowrap rounded border border-blue-200 bg-blue-50 px-1 py-0.5 text-[10px] text-blue-800">
                               office
@@ -643,6 +670,17 @@ export default function StaffPage() {
                 </Select>
               </div>
             </div>
+
+            {form.position === 'Rider' && (
+              <DeliveryAreaPicker
+                companyId={companyId}
+                areas={areas}
+                value={form.delivery_area_id}
+                suggestion={editingId ? riderPlaces[String(editingId)] : undefined}
+                onChange={(id) => setForm((f) => ({ ...f, delivery_area_id: id }))}
+                onCreated={(area) => setAreas((all) => [...all, area])}
+              />
+            )}
 
             {/* Shift rules. Riders are exempt by default — they work wherever
                 the parcels are — and this is the switch that says so per person

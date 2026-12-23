@@ -41,6 +41,9 @@ class StatusReportReader
         ['statuses' => ['102', '103', '104'], 'days' => 60, 'logs' => true],
     ];
 
+    /** Ready to Pick, Pick Up, Picked, Receive, Warehouse */
+    private const NOT_WITH_A_RIDER = ['1', '2', '3', '4', '5'];
+
     /** Between requests. */
     private const PAUSE_MS = 250;
 
@@ -100,6 +103,22 @@ class StatusReportReader
         $this->readLogs($needLog);
 
         return ['packages' => $packages, 'not_asked' => $notAsked];
+    }
+
+    /**
+     * Inside-valley parcels no rider has yet: booked, picked up, received or
+     * in the warehouse. The list only, no status logs, so it is a few pages.
+     *
+     * @return StatusReportPackage[]
+     */
+    public function notYetSorted(DmsSyncConfig $config, DateTimeImmutable $now, int $days = 14): array
+    {
+        $this->config = $config;
+        $this->parser = new StatusReportParser($now->getTimezone());
+        $this->deadline = microtime(true) + self::BUDGET_SECONDS;
+        $this->session = $this->panel->openSession($config);
+
+        return $this->search(self::NOT_WITH_A_RIDER, $now->modify("-{$days} days"), $now);
     }
 
     /** @return StatusReportPackage[] */

@@ -36,6 +36,7 @@ use App\Http\Controllers\Api\McpConnectionController;
 use App\Http\Controllers\Api\McpController;
 use App\Http\Controllers\Api\SlackController;
 use App\Http\Controllers\Api\DeletedEntriesController;
+use App\Http\Controllers\Api\DeliveryAreaController;
 use App\Http\Controllers\Api\DmsCodReportController;
 use App\Http\Controllers\Api\DocumentController;
 use App\Http\Controllers\Api\DmsRiderController;
@@ -72,6 +73,7 @@ use App\Http\Controllers\Api\NcmController;
 use App\Http\Controllers\Api\NcmWebhookController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OnboardingInboxController;
+use App\Http\Controllers\Api\ParcelSortingController;
 use App\Http\Controllers\Api\PaymentBalanceController;
 use App\Http\Controllers\Api\PaymentMethodController;
 use App\Http\Controllers\Api\PayrollRunController;
@@ -286,6 +288,9 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     Route::post('/rider/daily-collections', [DailyCollectionController::class, 'riderStore']);
     Route::get('/rider/leave-requests', [LeaveRequestController::class, 'riderIndex']);
     Route::post('/rider/leave-requests', [LeaveRequestController::class, 'riderStore']);
+    // Who to ring before setting off: the rider's own parcels for today.
+    Route::get('/rider/call-list', [ParcelSortingController::class, 'riderCallList']);
+    Route::post('/rider/call-list/{id}', [ParcelSortingController::class, 'riderCall']);
     Route::get('/rider/complaints', [ComplaintController::class, 'riderIndex']);
     Route::post('/rider/complaints', [ComplaintController::class, 'riderStore']);
     Route::get('/rider/exchange-orders', [ExchangeOrderController::class, 'riderIndex']);
@@ -581,6 +586,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // Which rider has which parcel, and each rider's day against
                 // what they handed in. Stored rows only.
                 Route::get('/dms-sync/rider-settlements', [DmsRiderController::class, 'settlements'])->middleware('feature:dms_sync,view');
+                // New parcels sorted to riders by area. Stored rows only.
+                Route::get('/parcel-sorting', [ParcelSortingController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/rider-assignments', [DmsRiderController::class, 'assignments'])->middleware('feature:dms_sync,view');
                 // Nepal Can Move vendor API — read-only pull + COD reconciliation.
                 Route::get('/ncm/config', [NcmController::class, 'config'])->middleware('feature:ncm,view');
@@ -656,6 +663,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/riders/run', [DmsRiderController::class, 'run'])->middleware('feature:dms_sync,edit');
+                Route::put('/parcel-sorting/settings', [ParcelSortingController::class, 'updateSettings'])->middleware('feature:dms_sync,edit');
+                Route::post('/parcel-sorting/run', [ParcelSortingController::class, 'run'])->middleware('feature:dms_sync,edit');
+                Route::put('/parcel-sorting/parcels/{id}', [ParcelSortingController::class, 'choose'])->middleware('feature:dms_sync,edit');
+                Route::post('/parcel-sorting/parcels/{id}/call', [ParcelSortingController::class, 'call'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/rider-links', [DmsRiderController::class, 'link'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/test-connection', [DmsVendorController::class, 'testConnection'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/cod-report/refresh', [DmsCodReportController::class, 'refresh'])->middleware('feature:dms_sync,edit');
@@ -693,6 +704,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::middleware('throttle:api-read')->group(function () {
                     Route::get('/staff/import/template', [StaffController::class, 'importTemplate'])->middleware('feature:staff,view');
                     Route::get('/staff', [StaffController::class, 'index'])->middleware('feature:staff,view');
+                    Route::get('/delivery-areas', [DeliveryAreaController::class, 'index'])->middleware('feature:staff,view');
+                    Route::get('/delivery-areas/suggestions', [DeliveryAreaController::class, 'suggestions'])->middleware('feature:staff,edit');
                     Route::get('/documents/templates', [DocumentController::class, 'templates'])->middleware('feature:documents,view');
                     Route::get('/documents/prefill/{staffId}', [DocumentController::class, 'prefill'])->middleware('feature:documents,view');
                     Route::get('/documents/{id}', [DocumentController::class, 'show'])->middleware('feature:documents,view');
@@ -705,6 +718,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::middleware('throttle:api-write')->group(function () {
                     Route::post('/staff/import', [StaffController::class, 'import'])->middleware('feature:staff,add');
                     Route::post('/staff', [StaffController::class, 'store'])->middleware('feature:staff,add');
+                    Route::post('/delivery-areas', [DeliveryAreaController::class, 'store'])->middleware('feature:staff,edit');
+                    Route::put('/delivery-areas/{id}', [DeliveryAreaController::class, 'update'])->middleware('feature:staff,edit');
                     Route::put('/staff/{id}', [StaffController::class, 'update'])->middleware('feature:staff,edit');
                     Route::delete('/staff/{id}', [StaffController::class, 'destroy'])->middleware('feature:staff,delete');
                     // preview before the generic writes: it stores nothing and
@@ -757,6 +772,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // === Leave requests (admin side) ===
                 Route::middleware('throttle:api-read')->group(function () {
                     Route::get('/leave-requests', [LeaveRequestController::class, 'index'])->middleware('feature:attendance,view');
+                    Route::get('/leave-requests/{id}/cover', [LeaveRequestController::class, 'cover'])->middleware('feature:attendance,view');
                 });
                 Route::middleware('throttle:api-write')->group(function () {
                     Route::post('/leave-requests', [LeaveRequestController::class, 'adminStore'])->middleware('feature:attendance,add');
