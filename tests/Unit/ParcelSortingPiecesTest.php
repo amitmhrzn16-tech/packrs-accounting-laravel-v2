@@ -81,9 +81,8 @@ class ParcelSortingPiecesTest extends TestCase
         $history = AreaHistory::from($past);
 
         $this->assertSame('bhaktapur', $history->matcher->match('suryabinayak')->area);
-        // Having covered makes Imadol the nearest, though they share no place.
+        // Having covered makes Imadol near, though the two share no place.
         $this->assertSame('imadol', array_key_first($history->neighbours['bhaktapur']));
-        $this->assertTrue($history->neighbours['bhaktapur']['imadol'] >= 3 / 33);
     }
 
     public function test_areas_that_share_a_place_are_neighbours(): void

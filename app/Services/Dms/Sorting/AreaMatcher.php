@@ -24,8 +24,11 @@ final class AreaMatcher
     /** Parcels with a word before the word is taken at its own count. */
     private const ENOUGH = 3;
 
-    /** Words agreeing with each other are not independent, so they do not multiply in full. */
-    private const DAMPING = 0.85;
+    /**
+     * How far each word is believed. Set by trying values on December's
+     * parcels: at 1.15 about 3 in 4 are placed, and 9 in 10 of those rightly.
+     */
+    private const BELIEF = 1.15;
 
     /** The skeleton repeats what the word said, less exactly. */
     private const SKELETON_WEIGHT = 0.5;
@@ -90,7 +93,7 @@ final class AreaMatcher
                 $spokenFor[$said] = true;
             }
             $n = array_sum($seen);
-            $weight = self::DAMPING * ($feature[0] === 's' ? self::SKELETON_WEIGHT : 1.0);
+            $weight = self::BELIEF * ($feature[0] === 's' ? self::SKELETON_WEIGHT : 1.0);
             foreach ($areas as $area) {
                 $prior = $this->prior($area);
                 $share = (($seen[$area] ?? 0) + self::DOUBT * $prior) / ($n + self::DOUBT);
