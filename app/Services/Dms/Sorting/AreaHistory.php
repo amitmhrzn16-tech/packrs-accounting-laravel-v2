@@ -28,14 +28,11 @@ final class AreaHistory
     /** How many areas may cover for one. A fifth nearest is across the city. */
     private const NEAREST = 4;
 
-    /** Nearer than this or not a neighbour: every two areas look a little alike. */
+    /** Nearer than this is a neighbour; every two areas look a little alike. */
     private const NEAR = 0.004;
 
-    /**
-     * Having covered somewhere once counts for less than bordering it: on a
-     * short-handed day riders are sent right across the city.
-     */
-    private const COVERED_BEFORE = 0.25;
+    /** An area on the edge still gets this many, however thin the sign. */
+    private const AT_LEAST = 2;
 
     /** Sure enough that a parcel belongs to another area than its rider's. */
     private const CLEARLY_ELSEWHERE = 0.9;
@@ -92,9 +89,9 @@ final class AreaHistory
     {
         // A rider who covered for somebody teaches their own area the other
         // one's places. So learn twice: the second time without the parcels
-        // that clearly belong elsewhere. Those say who has covered whom.
+        // that clearly belong elsewhere.
         $first = AreaMatcher::learn([...$deliveries, ...$typed]);
-        $kept = $covered = $total = $days = [];
+        $kept = $total = $days = [];
 
         foreach ($deliveries as $d) {
             $m = $first->match($d['address']);
@@ -102,9 +99,7 @@ final class AreaHistory
             $area = $elsewhere ? $m->area : $d['area'];
             $total[$area] = ($total[$area] ?? 0) + 1;
             $days[$d['day']] = true;
-            if ($elsewhere) {
-                $covered[$area][$d['area']] = ($covered[$area][$d['area']] ?? 0) + 1;
-            } else {
+            if (! $elsewhere) {
                 $kept[] = $d;
             }
         }
@@ -114,7 +109,7 @@ final class AreaHistory
 
         return new self(
             $matcher,
-            self::neighbours($matcher, $kept, $covered, $total),
+            self::neighbours($matcher, $kept),
             array_map(fn ($n) => $n / $span, $total),
             count($deliveries),
         );
@@ -123,14 +118,14 @@ final class AreaHistory
     /**
      * Which areas can cover for which, with no map to look at.
      *
-     * Two signs. A rider of the other area has delivered here before. And the
-     * two share places: an address on the border could be either, so the more
+     * They share places: an address on the border could be either, so the more
      * of an area's parcels that could nearly have been the other's, the closer
-     * the two are.
+     * the two are. Who has covered before is no sign of it: on a short-handed
+     * day riders are sent right across the city.
      *
      * @return array<string, array<string, float>>
      */
-    private static function neighbours(AreaMatcher $matcher, array $kept, array $covered, array $total): array
+    private static function neighbours(AreaMatcher $matcher, array $kept): array
     {
         $border = $seen = [];
         foreach ($kept as $d) {
@@ -150,14 +145,15 @@ final class AreaHistory
         $areas = array_map('strval', array_keys($seen));
         foreach ($areas as $a) {
             foreach ($areas as $b) {
-                if ($a !== $b) {
-                    $near = (($border[$a][$b] ?? 0) / $seen[$a] + ($border[$b][$a] ?? 0) / $seen[$b]) / 2;
-                    $out[$a][$b] = $near + self::COVERED_BEFORE * ($covered[$a][$b] ?? 0) / $total[$a];
+                $near = $a === $b ? 0 : (($border[$a][$b] ?? 0) / $seen[$a] + ($border[$b][$a] ?? 0) / $seen[$b]) / 2;
+                if ($near > 0) {
+                    $out[$a][$b] = $near;
                 }
             }
             if (isset($out[$a])) {
                 arsort($out[$a]);
-                $out[$a] = array_slice(array_filter($out[$a], fn ($n) => $n >= self::NEAR), 0, self::NEAREST, true);
+                $close = count(array_filter($out[$a], fn ($n) => $n >= self::NEAR));
+                $out[$a] = array_slice($out[$a], 0, min(self::NEAREST, max(self::AT_LEAST, $close)), true);
             }
         }
 

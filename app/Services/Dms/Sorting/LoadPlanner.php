@@ -107,7 +107,10 @@ final class LoadPlanner
                     // Knowing the address counts most, knowing the area next.
                     $near = $neighbours[$p['area']][$area] ?? 0;
                     $known = $p['shares'][$area] ?? 0;
-                    if (($near <= 0 && $known < self::ON_THE_BORDER)
+                    // The address picks among the neighbours; it stands alone
+                    // only for an area with none.
+                    $borders = ($neighbours[$p['area']] ?? []) === [] ? $known >= self::ON_THE_BORDER : $near > 0;
+                    if (! $borders
                         || ($hand !== [] && ! self::allFull($hand, $byArea, $load, $room))) {
                         continue;
                     }

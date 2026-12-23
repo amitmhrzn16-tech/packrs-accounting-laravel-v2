@@ -113,3 +113,11 @@ export function coverLine(day: NonNullable<LeaveCover['days']>[number]): string 
   if (day.verdict === 'short') return `${covers}. About ${day.waits} parcels wait a day.${also}`;
   return covers ? `${covers}. Nothing waits.${also}` : `No parcels need cover.${also}`;
 }
+
+/** The covers in order, after one box is changed. Clearing a box moves the rest up. */
+export function coversAfterPick(covers: string[], place: number, id: string): string[] {
+  const next = [...covers];
+  if (id === 'auto') next.splice(place, 1);
+  else next[place] = id;
+  return next;
+}

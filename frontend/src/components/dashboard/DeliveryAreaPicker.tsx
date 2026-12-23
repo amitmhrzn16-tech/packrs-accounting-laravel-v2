@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { placesLine, suggestedAreaName, type DeliveryArea, type RiderPlaces } from '@/lib/parcelSorting';
+import { coversAfterPick, placesLine, suggestedAreaName, type DeliveryArea, type RiderPlaces } from '@/lib/parcelSorting';
 import { Button } from '@/components/ui/button';
 import { Combobox } from '@/components/ui/combobox';
 import { Input } from '@/components/ui/input';
@@ -29,11 +29,11 @@ export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChan
   const seen = placesLine(suggestion);
   const area = areas.find((a) => a.id === value);
 
-  async function setCover(id: string) {
+  async function setCover(place: number, id: string) {
     if (!area) return;
     try {
       const res = await api.put(`/companies/${companyId}/delivery-areas/${area.id}`, {
-        cover_area_ids: id === 'auto' ? [] : [id],
+        cover_area_ids: coversAfterPick(area.cover_area_ids, place, id),
       });
       onUpdated(res.data);
       toast.success('Saved');
@@ -78,14 +78,20 @@ export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChan
       {area && !relief && (
         <div className="space-y-1">
           <Label className="text-xs">When nobody is in, parcels go first to</Label>
-          <Combobox
-            value={area.cover_area_ids[0] ?? 'auto'}
-            onChange={setCover}
-            options={[
-              { value: 'auto', label: 'The nearest areas, worked out from past parcels' },
-              ...areas.filter((a) => a.id !== area.id).map((a) => ({ value: a.id, label: a.name })),
-            ]}
-          />
+          {/* One box more than is filled in, up to three. */}
+          {Array.from({ length: Math.min(3, area.cover_area_ids.length + 1) }, (_, i) => (
+            <Combobox
+              key={i}
+              value={area.cover_area_ids[i] ?? 'auto'}
+              onChange={(id) => setCover(i, id)}
+              options={[
+                { value: 'auto', label: i === 0 ? 'The nearest areas, worked out from past parcels' : 'Nobody else by hand' },
+                ...areas
+                  .filter((a) => a.id !== area.id && !area.cover_area_ids.some((c, at) => c === a.id && at !== i))
+                  .map((a) => ({ value: a.id, label: a.name })),
+              ]}
+            />
+          ))}
         </div>
       )}
       {adding ? (

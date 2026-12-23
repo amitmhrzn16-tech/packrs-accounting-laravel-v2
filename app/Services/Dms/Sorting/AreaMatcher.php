@@ -16,7 +16,7 @@ namespace App\Services\Dms\Sorting;
 final class AreaMatcher
 {
     /** A sureness below this goes to a person. */
-    public const SURE = 0.70;
+    public const SURE = 0.80;
 
     /** How many parcels' worth of "could be anywhere" each word starts with. */
     private const DOUBT = 2.0;

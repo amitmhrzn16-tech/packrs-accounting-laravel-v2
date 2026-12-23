@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coverLine, loads, placesLine, suggestedAreaName, type SortedParcel } from '../parcelSorting';
+import { coverLine, coversAfterPick, loads, placesLine, suggestedAreaName, type SortedParcel } from '../parcelSorting';
 
 const parcel = (over: Partial<SortedParcel>): SortedParcel => ({
   id: '1', tracking: 'T', dms_status: null, vendor_name: null, customer_name: null, customer_phone: null,
@@ -45,5 +45,15 @@ describe('coverLine', () => {
       .toBe('Asha takes 9. About 4 parcels wait a day. Also away: Bina.');
     expect(coverLine({ ...day, covers: [], waits: 12, verdict: 'none' }))
       .toBe('Nobody can cover, so about 12 parcels wait a day.');
+  });
+});
+
+describe('covers chosen by hand', () => {
+  it('keeps their order, and moves the rest up when one is cleared', () => {
+    expect(coversAfterPick([], 0, 'a')).toEqual(['a']);
+    expect(coversAfterPick(['a'], 1, 'b')).toEqual(['a', 'b']);
+    expect(coversAfterPick(['a', 'b'], 0, 'c')).toEqual(['c', 'b']);
+    expect(coversAfterPick(['a', 'b'], 0, 'auto')).toEqual(['b']);
+    expect(coversAfterPick(['a'], 1, 'auto')).toEqual(['a']);
   });
 });
