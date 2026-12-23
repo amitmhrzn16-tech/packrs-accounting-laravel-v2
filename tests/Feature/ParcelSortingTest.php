@@ -93,8 +93,9 @@ class ParcelSortingTest extends TestCase
             RiderAreaPeriod::change($this->riders[$rider], $this->areas[$place]->id, '2026-12-22');
             $this->delivered($rider, $place, 90);
         }
-        // Bina has covered for Asha before.
-        $this->delivered('Bina', 'Suryabinayak', 9);
+        // Asha and Bina meet at Balkot, so either can cover for the other.
+        $this->delivered('Asha', 'Balkot', 6);
+        $this->delivered('Bina', 'Balkot', 6);
 
         ParcelSortingSetting::create(['company_id' => $this->company->id, 'enabled' => true, 'max_per_rider' => 5]);
 
@@ -175,7 +176,7 @@ class ParcelSortingTest extends TestCase
         $this->sortNow();
 
         $covered = SortedParcel::where('result', 'cover')->get();
-        // Bina, who has been there, up to her five. Not Chandra, who has not.
+        // Bina, whose area borders it, up to her five. Not Chandra, across the city.
         $this->assertSame([$this->riders['Bina']->id], $covered->pluck('staff_id')->unique()->values()->all());
         $this->assertCount(5, $covered);
         $this->assertStringStartsWith('Asha is away. Bina covers.', $covered->first()->reason);
@@ -336,9 +337,10 @@ class ParcelSortingTest extends TestCase
         $this->assertSame(DeliveryArea::where('name', 'Bhaktapur city')->value('id'), $area->cover_area_ids[0]);
 
         // Places alone are enough to sort by, before any history is read.
-        $this->newParcel('P1', 'balkot, near the school');
+        $this->newParcel('P1', 'katunje, near the school');
         $this->sortNow();
         $this->assertSame($prem->id, $this->parcel('P1')->staff_id);
+        $this->assertSame("Katunje is on this area's list of places.", $this->parcel('P1')->reason);
 
         $this->postJson($url)->assertStatus(422);
     }

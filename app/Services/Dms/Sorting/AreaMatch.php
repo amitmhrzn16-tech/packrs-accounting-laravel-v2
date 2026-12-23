@@ -31,6 +31,10 @@ final class AreaMatch
             return 'No place in this address has been delivered to before.';
         }
 
+        if ($this->here === 0) {
+            return "{$this->place} is on this area's list of places";
+        }
+
         return "{$this->place}: {$this->here} of {$this->of} recent parcels went to this area";
     }
 }

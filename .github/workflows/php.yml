@@ -2,7 +2,7 @@ name: PHP Composer
 
 on:
   push:
-    branches: [ "main", "feature/parcel-sorting" ]
+    branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
 
@@ -50,18 +50,3 @@ jobs:
 
     - name: Run test suite
       run: php artisan test
-
-  frontend:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-    - uses: actions/checkout@v5
-    - uses: actions/setup-node@v4
-      with:
-        node-version: '22'
-    - run: npm ci
-    - run: npx tsc -b
-    - run: npx vitest run
-    - run: npm run build

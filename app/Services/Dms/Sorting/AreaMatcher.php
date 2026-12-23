@@ -38,8 +38,11 @@ final class AreaMatcher
 
     private float $total = 0;
 
-    /** @param array<string, array<string, float>> $counts feature => area => parcels */
-    public function __construct(private readonly array $counts, array $areaTotals)
+    /**
+     * @param  array<string, array<string, float>>  $counts  feature => area => parcels, older ones counting less
+     * @param  array<string, array<string, int>>  $parcels  the same, as real parcels, for the reason
+     */
+    public function __construct(private readonly array $counts, array $areaTotals, private readonly array $parcels = [])
     {
         foreach ($areaTotals as $area => $n) {
             if ($n > 0) {
@@ -50,20 +53,21 @@ final class AreaMatcher
     }
 
     /**
-     * @param  iterable<array{area: string, address: string, weight?: float}>  $deliveries
+     * @param  iterable<array{area: string, address: string, weight?: float, typed?: bool}>  $deliveries
      */
     public static function learn(iterable $deliveries): self
     {
-        $counts = $totals = [];
+        $counts = $totals = $parcels = [];
         foreach ($deliveries as $d) {
             $weight = (float) ($d['weight'] ?? 1.0);
             $totals[$d['area']] = ($totals[$d['area']] ?? 0) + $weight;
             foreach (PlaceWords::features($d['address']) as $feature => $_) {
                 $counts[$feature][$d['area']] = ($counts[$feature][$d['area']] ?? 0) + $weight;
+                $parcels[$feature][$d['area']] = ($parcels[$feature][$d['area']] ?? 0) + (($d['typed'] ?? false) ? 0 : 1);
             }
         }
 
-        return new self($counts, $totals);
+        return new self($counts, $totals, $parcels);
     }
 
     /** @param list<string>|null $only areas to choose between, or every area */
@@ -137,7 +141,8 @@ final class AreaMatcher
             $pull = ($here / ($k['n'] + 2)) * ($feature[0] === 's' ? 0.8 : 1.0) * log(1 + $here);
             if ($top === null || $pull > $top) {
                 $top = $pull;
-                $why = [$k['said'], (int) round($here), (int) round($k['n'])];
+                $went = $this->parcels[$feature] ?? [];
+                $why = [$k['said'], $went[$area] ?? 0, array_sum($went)];
             }
         }
 

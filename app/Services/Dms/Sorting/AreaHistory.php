@@ -74,7 +74,7 @@ final class AreaHistory
         $typed = [];
         foreach (DeliveryArea::where('company_id', $companyId)->get(['id', 'places']) as $area) {
             foreach ($area->places ?? [] as $place) {
-                $typed[] = ['area' => (string) $area->id, 'address' => (string) $place, 'weight' => self::TYPED];
+                $typed[] = ['area' => (string) $area->id, 'address' => (string) $place, 'weight' => self::TYPED, 'typed' => true];
             }
         }
 
@@ -83,7 +83,7 @@ final class AreaHistory
 
     /**
      * @param  list<array{area: string, address: string, day: string, weight: float}>  $deliveries
-     * @param  list<array{area: string, address: string, weight: float}>  $typed
+     * @param  list<array{area: string, address: string, weight: float, typed: bool}>  $typed
      */
     public static function from(array $deliveries, array $typed = []): self
     {
