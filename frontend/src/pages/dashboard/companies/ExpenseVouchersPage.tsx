@@ -19,7 +19,7 @@ import api, { fetchAllPages } from '@/lib/api';
 import { actorLabel } from '@/lib/entryLogActor';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { aboveUsualText, type UsualCheck } from '@/lib/riderUsual';
-import { approvalBlock, BULK_APPROVE_LIMIT } from '@/lib/voucherApproval';
+import { approvalBlock, blockedSummary, BULK_APPROVE_LIMIT } from '@/lib/voucherApproval';
 import { useAuth } from '@/contexts/AuthContext';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Pagination } from '@/components/dashboard/Pagination';
@@ -401,9 +401,13 @@ export default function ExpenseVouchersPage() {
     }
   }
 
+  const viewer = { id: user?.id, isAdmin: isSuperAdmin || companyRole === 'company_admin' };
+
   const filtered = vouchers.filter((v) => {
     if (filterStatus === 'above_usual') {
       if (v.status !== 'pending' || !v.usual_check?.above_usual) return false;
+    } else if (filterStatus === 'ready') {
+      if (approvalBlock(v, viewer)) return false;
     } else if (filterStatus !== 'all' && v.status !== filterStatus) return false;
     if (filterStaff !== 'all' && String(v.staff_id ?? '') !== filterStaff) return false;
     return true;
@@ -416,7 +420,6 @@ export default function ExpenseVouchersPage() {
 
   // Ticks count only while the voucher is on the list and can be approved, so
   // one hidden by a filter, or decided by somebody else, is never sent.
-  const viewer = { id: user?.id, isAdmin: isSuperAdmin || companyRole === 'company_admin' };
   const approvable = canApprove ? filtered.filter((v) => !approvalBlock(v, viewer)) : [];
   const approvableIds = new Set(approvable.map((v) => v.id));
   const approvableOnPage = pageRows.filter((v) => approvableIds.has(v.id));
@@ -424,6 +427,17 @@ export default function ExpenseVouchersPage() {
   const selectedTotal = selected.reduce((s, v) => s + Number(v.amount), 0);
   const selectedOnPage = approvableOnPage.filter((v) => selectedIds.has(v.id)).length;
   const wholePageSelected = approvableOnPage.length > 0 && selectedOnPage === approvableOnPage.length;
+  // The newest vouchers are usually unchecked, so the first pages can be all grey
+  // boxes. Say why on the page: a title shows on hover only, never on a phone.
+  const pendingOnPage = pageRows.filter((v) => v.status === 'pending');
+  const nothingToTick = canApprove && pendingOnPage.length > 0 && approvableOnPage.length === 0;
+  const readyCount = nothingToTick
+    ? vouchers.filter(
+        (v) =>
+          (filterStaff === 'all' || String(v.staff_id ?? '') === filterStaff)
+          && !approvalBlock(v, viewer),
+      ).length
+    : 0;
   const withoutCategory = selected.filter((v) => !v.category_id).length;
   const withoutMethod = selected.filter((v) => !v.payment_method).length;
 
@@ -540,12 +554,13 @@ export default function ExpenseVouchersPage() {
           </CardTitle>
           <div className="flex flex-wrap gap-2">
             <Select value={filterStatus} onValueChange={setFilterStatus}>
-              <SelectTrigger className="w-[150px]">
+              <SelectTrigger className="w-[175px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All status</SelectItem>
                 <SelectItem value="pending">Pending</SelectItem>
+                {canApprove && <SelectItem value="ready">Ready to approve</SelectItem>}
                 <SelectItem value="above_usual">Above usual</SelectItem>
                 <SelectItem value="approved">Approved</SelectItem>
                 <SelectItem value="rejected">Rejected</SelectItem>
@@ -666,6 +681,20 @@ export default function ExpenseVouchersPage() {
                       <Check className="mr-1 h-4 w-4" /> Approve selected
                     </Button>
                   </div>
+                </div>
+              )}
+              {nothingToTick && selected.length === 0 && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  <span>
+                    Nothing on this page can be ticked yet: {blockedSummary(pendingOnPage, viewer)}.
+                  </span>
+                  {readyCount > 0 ? (
+                    <Button size="sm" variant="outline" onClick={() => setFilterStatus('ready')}>
+                      Show the {readyCount} ready to approve
+                    </Button>
+                  ) : (
+                    <span className="text-xs">None are ready to approve in this list.</span>
+                  )}
                 </div>
               )}
               <div className="overflow-x-auto">
