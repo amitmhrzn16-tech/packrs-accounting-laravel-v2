@@ -260,10 +260,10 @@ class ExchangePhotoCleanupTest extends TestCase
         $this->assertNotNull($row['photos_deleted_at']);
     }
 
-    /** Off until the owner says yes; the schedule is what deletes. */
-    public function test_the_daily_run_is_off_until_it_is_switched_on(): void
+    /** The schedule is what deletes, and the setting stops it. */
+    public function test_the_daily_run_is_on_and_can_be_switched_off(): void
     {
-        $this->assertFalse(config('services.exchange_photos.auto_delete'));
+        $this->assertTrue(config('services.exchange_photos.auto_delete'));
 
         $event = collect(app(Schedule::class)->events())
             ->sole(fn ($e) => str_contains((string) $e->command, 'exchange-orders:delete-old-photos')
@@ -271,10 +271,10 @@ class ExchangePhotoCleanupTest extends TestCase
 
         $this->assertStringContainsString('--write', $event->command);
         $this->assertSame('30 2 * * *', $event->expression);
-        $this->assertFalse($event->filtersPass(app()));
-
-        config(['services.exchange_photos.auto_delete' => true]);
         $this->assertTrue($event->filtersPass(app()));
+
+        config(['services.exchange_photos.auto_delete' => false]);
+        $this->assertFalse($event->filtersPass(app()));
     }
 
     /** The card an admin decides from. The scheduler counts; the page reads. */
@@ -300,7 +300,7 @@ class ExchangePhotoCleanupTest extends TestCase
         $this->assertSame(4, Attachment::count());
 
         $this->getJson($url)->assertOk()
-            ->assertJsonPath('auto_delete', false)
+            ->assertJsonPath('auto_delete', true)
             ->assertJsonPath('photos', 3)
             ->assertJsonPath('bytes', 3145728)
             ->assertJsonPath('statuses.verified', ['entries' => 1, 'photos' => 2, 'bytes' => 2097152])
@@ -341,9 +341,9 @@ class ExchangePhotoCleanupTest extends TestCase
                 && str_contains((string) $e->command, '--keep'));
 
         $this->assertStringNotContainsString('--write', $event->command);
-        $this->assertTrue($event->filtersPass(app()));
+        $this->assertFalse($event->filtersPass(app()), 'Deleting is on, so there is nothing to decide.');
 
-        config(['services.exchange_photos.auto_delete' => true]);
-        $this->assertFalse($event->filtersPass(app()));
+        config(['services.exchange_photos.auto_delete' => false]);
+        $this->assertTrue($event->filtersPass(app()));
     }
 }

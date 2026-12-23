@@ -181,15 +181,15 @@ Schedule::command('dms:status-report')
 
 // Exchange order photos go seven days after the entry. The entry stays.
 //
-// Daily, so a photo is gone within a day of its seventh. Off until
-// services.exchange_photos.auto_delete is on: the files cannot be brought back.
+// Daily, so a photo is gone within a day of its seventh. The files cannot be
+// brought back; services.exchange_photos.auto_delete stops it.
 // Run the command by hand without --write to see what it would delete.
 Schedule::command('exchange-orders:delete-old-photos', ['--write'])
     ->dailyAt('02:30')
     ->withoutOverlapping(60)
     ->skip(fn () => ! config('services.exchange_photos.auto_delete'));
 
-// Until that is switched on: count what it would delete, for the card admins
+// Whenever that is switched off: count what it would delete, for the card admins
 // see on the Exchange Orders page. Reads only.
 Schedule::command('exchange-orders:delete-old-photos', ['--keep'])
     ->everyTenMinutes()
