@@ -8,6 +8,7 @@ use App\Models\CompanyModule;
 use App\Models\CompanyUser;
 use App\Models\CompanyUserModule;
 use App\Models\Currency;
+use App\Models\EntryLog;
 use App\Models\ExpenseVoucher;
 use App\Models\PaymentMethod;
 use App\Models\Staff;
@@ -740,5 +741,170 @@ class ExpenseVoucherTest extends TestCase
                 ['label' => 'Fuel', 'category_id' => $theirCategory->id],
             ],
         ])->assertStatus(422);
+    }
+
+    // ── Bulk approval ───────────────────────────────────────────────────────
+
+    private function bulkApprove(array $vouchers, array $extra = [])
+    {
+        return $this->postJson("{$this->base}/expense-vouchers/batch-approve", $extra + [
+            'ids' => array_column($vouchers, 'id'),
+        ]);
+    }
+
+    private function verifiedRequest(array $particulars): array
+    {
+        return $this->verified($this->riderRequests($particulars)->assertCreated()->json());
+    }
+
+    private function assertNothingPosted(): void
+    {
+        $this->assertSame(0, Transaction::where('company_id', $this->company->id)->count());
+        $this->assertSame(0, ExpenseVoucher::where('status', 'approved')->count());
+    }
+
+    public function test_bulk_approval_posts_one_expense_for_each_voucher(): void
+    {
+        $vouchers = [
+            $this->verifiedRequest([['label' => 'Fuel', 'amount' => 500]]),
+            $this->verifiedRequest([['label' => 'Fuel', 'amount' => 700], ['label' => 'Parking', 'amount' => 50]]),
+        ];
+        $left = $this->verifiedRequest([['label' => 'Fuel', 'amount' => 90]]);
+
+        $res = $this->asAdmin()->bulkApprove($vouchers, ['payment_method' => 'cash'])->assertOk();
+
+        $this->assertSame(2, $res->json('approved'));
+        $this->assertEqualsWithDelta(1250, $res->json('total'), 0.01);
+        $this->assertSame(2, Transaction::where('company_id', $this->company->id)->count());
+
+        foreach ($vouchers as $voucher) {
+            $row = ExpenseVoucher::find($voucher['id']);
+            $this->assertSame('approved', $row->status);
+            $this->assertSame($this->admin->id, $row->approved_by);
+            $this->assertSame('cash', $row->payment_method);
+
+            $expense = Transaction::findOrFail($row->transaction_id);
+            $this->assertSame('expense', $expense->type);
+            $this->assertEqualsWithDelta((float) $voucher['amount'], (float) $expense->amount, 0.01);
+            $this->assertSame($voucher['voucher_no'], $expense->reference_no);
+            $this->assertSame($this->fuel->id, $expense->category_id);
+            $this->assertSame($this->rider->id, $expense->staff_id);
+
+            $log = EntryLog::where('entry_id', $voucher['id'])->where('action', 'approved')->sole();
+            $this->assertSame($this->admin->id, $log->performed_by);
+            $this->assertStringContainsString('Verified by Verifier', $log->notes);
+        }
+
+        $this->assertSame('pending', ExpenseVoucher::find($left['id'])->status);
+    }
+
+    /** One that cannot be approved stops the lot, and is named. */
+    public function test_bulk_approval_is_all_or_nothing(): void
+    {
+        $good = $this->verifiedRequest([['label' => 'Fuel', 'amount' => 500]]);
+        $unchecked = $this->riderRequests([['label' => 'Fuel', 'amount' => 60]])->json();
+        $failed = $this->riderRequests([['label' => 'Fuel', 'amount' => 70]])->json();
+        $this->asVerifier()->postJson("{$this->base}/expense-vouchers/{$failed['id']}/fail-verification", ['reason' => 'No receipt'])
+            ->assertOk();
+
+        $res = $this->asAdmin()->bulkApprove([$good, $unchecked, $failed], ['payment_method' => 'cash'])
+            ->assertStatus(422);
+
+        $this->assertEqualsCanonicalizing([$unchecked['id'], $failed['id']], array_column($res->json('problems'), 'id'));
+        $this->assertStringContainsString('Nothing was approved', $res->json('message'));
+        $this->assertNothingPosted();
+    }
+
+    public function test_bulk_approval_refuses_what_the_same_person_verified(): void
+    {
+        $theirs = $this->verifiedRequest([['label' => 'Fuel', 'amount' => 500]]);
+        $mine = $this->riderRequests([['label' => 'Fuel', 'amount' => 60]])->json();
+        $this->asAdmin()->postJson("{$this->base}/expense-vouchers/{$mine['id']}/verify")->assertOk();
+
+        $res = $this->bulkApprove([$theirs, $mine], ['payment_method' => 'cash'])->assertStatus(422);
+
+        $this->assertSame([$mine['id']], array_column($res->json('problems'), 'id'));
+        $this->assertNothingPosted();
+    }
+
+    /** Each fits the drawer on its own; together they do not. */
+    public function test_bulk_approval_checks_the_total_against_the_balance(): void
+    {
+        $vouchers = [
+            $this->verifiedRequest([['label' => 'Fuel', 'amount' => 30_000]]),
+            $this->verifiedRequest([['label' => 'Fuel', 'amount' => 30_000]]),
+        ];
+
+        $this->asAdmin()->bulkApprove($vouchers, ['payment_method' => 'cash'])
+            ->assertStatus(422)
+            ->assertJsonPath('required', 60_000);
+
+        $this->assertNothingPosted();
+    }
+
+    /** What is sent fills the gaps; it never replaces what a voucher says. */
+    public function test_bulk_approval_fills_in_only_what_is_missing(): void
+    {
+        $other = Category::create(['company_id' => $this->company->id, 'name' => 'Other', 'type' => 'expense']);
+        PaymentMethod::create([
+            'company_id' => $this->company->id, 'key' => 'bank', 'label' => 'Bank',
+            'opening_balance' => 50_000, 'is_active' => true,
+        ]);
+        $settled = $this->verifiedRequest([['label' => 'Fuel', 'amount' => 500]]);
+        ExpenseVoucher::whereKey($settled['id'])->update(['payment_method' => 'bank']);
+        $bare = $this->verifiedRequest([['label' => 'Rope', 'amount' => 300]]);
+
+        $this->asAdmin()->bulkApprove([$settled, $bare])->assertStatus(422);
+        $this->bulkApprove([$settled, $bare], ['payment_method' => 'cash'])->assertStatus(422);
+        $this->assertNothingPosted();
+
+        $this->bulkApprove([$settled, $bare], ['payment_method' => 'cash', 'category_id' => $other->id])->assertOk();
+
+        $settled = ExpenseVoucher::find($settled['id']);
+        $bare = ExpenseVoucher::find($bare['id']);
+        $this->assertSame([$this->fuel->id, 'bank'], [$settled->category_id, $settled->payment_method]);
+        $this->assertSame([$other->id, 'cash'], [$bare->category_id, $bare->payment_method]);
+    }
+
+    /** Sent twice, or listed twice, a voucher is paid once. */
+    public function test_bulk_approval_never_pays_a_voucher_twice(): void
+    {
+        $voucher = $this->verifiedRequest([['label' => 'Fuel', 'amount' => 500]]);
+
+        $this->asAdmin()->bulkApprove([$voucher, $voucher], ['payment_method' => 'cash'])
+            ->assertOk()->assertJsonPath('approved', 1);
+        $this->bulkApprove([$voucher], ['payment_method' => 'cash'])->assertStatus(422);
+
+        $this->assertSame(1, Transaction::where('company_id', $this->company->id)->count());
+    }
+
+    public function test_bulk_approval_needs_the_approve_grant(): void
+    {
+        $voucher = $this->verifiedRequest([['label' => 'Fuel', 'amount' => 500]]);
+
+        $this->asClerk()->bulkApprove([$voucher], ['payment_method' => 'cash'])->assertStatus(403);
+        $this->asVerifier()->bulkApprove([$voucher], ['payment_method' => 'cash'])->assertStatus(403);
+
+        $this->assertNothingPosted();
+    }
+
+    public function test_bulk_approval_cannot_reach_another_companys_voucher(): void
+    {
+        $mine = $this->verifiedRequest([['label' => 'Fuel', 'amount' => 500]]);
+        $other = Company::create([
+            'name' => 'Elsewhere', 'base_currency_id' => $this->company->base_currency_id,
+            'currency' => 'NPR', 'fiscal_year_start_month' => 4, 'created_by_id' => $this->admin->id,
+        ]);
+        $foreign = ExpenseVoucher::create([
+            'company_id' => $other->id, 'date' => '2026-09-28', 'amount' => 10, 'status' => 'pending',
+            'particulars' => [['label' => 'Fuel', 'amount' => 10]],
+            'verification_status' => 'verified', 'verified_by' => $this->verifier->id,
+        ]);
+
+        $res = $this->asAdmin()->bulkApprove([$mine, ['id' => $foreign->id]], ['payment_method' => 'cash'])
+            ->assertStatus(422);
+
+        $this->assertSame([$foreign->id], array_column($res->json('problems'), 'id'));
+        $this->assertNothingPosted();
     }
 }

@@ -40,6 +40,9 @@ class ExpenseVoucherController extends Controller
         'transaction:id,amount,date,payment_method',
     ];
 
+    /** The most vouchers one bulk approval takes. The page has the same limit. */
+    private const BATCH_LIMIT = 200;
+
     // ===================== Rider (staff guard) =====================
 
     /** Rider — the particulars their company hands out, for the request form. */
@@ -489,39 +492,10 @@ class ExpenseVoucherController extends Controller
             return response()->json(['message' => 'This voucher has already been decided.'], 422);
         }
 
-        // The chain, enforced here rather than by hiding a button: the screen
-        // can be out of date, and this is the step that moves money.
-        if ($voucher->verificationFailed()) {
-            return response()->json([
-                'message' => 'This voucher failed verification and cannot be approved. '
-                    .'Correct it and have it checked again.',
-                'verification_status' => $voucher->verification_status,
-                'verification_note' => $voucher->verification_note,
-            ], 422);
-        }
-        if (! $voucher->isVerified()) {
-            return response()->json([
-                'message' => 'This voucher has to be verified before it can be approved.',
-                'verification_status' => $voucher->verification_status,
-            ], 422);
-        }
-        // Two people, or the chain is one person clicking twice.
-        if ((string) $voucher->verified_by === (string) $request->user()->id) {
-            return response()->json([
-                'message' => 'You verified this voucher, so somebody else has to approve it.',
-                'verification_status' => $voucher->verification_status,
-            ], 422);
-        }
-
-        // More than this rider usually claims needs an admin, on top of the two
-        // people. Worked out here rather than read off the voucher, so it holds
-        // whatever the screen, or Slack, was showing.
+        $user = $request->user();
         $aboveUsual = RiderUsualExpense::describe(app(RiderUsualExpense::class)->checkOne($voucher));
-        if ($aboveUsual && ! $request->user()->administers($companyId)) {
-            return response()->json([
-                'message' => "This is above what the rider usually claims ({$aboveUsual}), so an admin has to approve it.",
-                'above_usual' => true,
-            ], 403);
+        if ($refusal = self::approvalRefusal($voucher, $user, $aboveUsual)) {
+            return response()->json($refusal['body'], $refusal['status']);
         }
 
         $data = $request->validate([
@@ -542,41 +516,19 @@ class ExpenseVoucherController extends Controller
         app(PaymentBalanceService::class)
             ->assertSufficient($companyId, $paymentMethod, (float) $voucher->amount);
 
-        $user = $request->user();
+        DB::transaction(function () use (&$voucher, $categoryId, $paymentMethod, $user) {
+            // Read again under a lock: a bulk approval may have taken this one
+            // since it was checked, and approving twice pays twice. An edit
+            // since then sends it back for checking.
+            $voucher = ExpenseVoucher::whereKey($voucher->id)->lockForUpdate()->firstOrFail();
+            abort_unless($voucher->isPending(), 422, 'This voucher has already been decided.');
+            abort_unless($voucher->isVerified(), 422, 'This voucher has to be verified before it can be approved.');
 
-        DB::transaction(function () use ($voucher, $companyId, $categoryId, $paymentMethod, $user) {
-            $transaction = Transaction::create([
-                'company_id' => $companyId,
-                'type' => 'expense',
-                'amount' => $voucher->amount,
-                'category_id' => $categoryId,
-                'date' => $voucher->date?->toDateString(),
-                'payment_method' => $paymentMethod,
-                'particulars' => $voucher->particularsLine(),
-                'reference_no' => $voucher->voucher_no,
-                'staff_id' => $voucher->staff_id,
-                'created_by_id' => $user->id,
-            ]);
-
-            $voucher->update([
-                'status' => 'approved',
-                'category_id' => $categoryId,
-                'payment_method' => $paymentMethod,
-                'transaction_id' => $transaction->id,
-                'approved_by' => $user->id,
-                'approved_at' => now(),
-                'rejected_by' => null,
-                'rejected_at' => null,
-                'rejection_reason' => null,
-            ]);
+            self::postApproval($voucher, $categoryId, $paymentMethod, $user);
         });
 
         $voucher->refresh()->load(self::RELATIONS);
-        $voucher->writeEntryLog('approved', [], sprintf(
-            'Verified by %s. Posted as an expense.%s',
-            optional($voucher->verifier)->name ?: 'somebody no longer on the system',
-            $aboveUsual ? " Above usual, approved by an admin: {$aboveUsual}." : '',
-        ));
+        self::logApproval($voucher, $aboveUsual);
 
         app(SlackNotifier::class)->notifyForCompanyId(
             $companyId,
@@ -596,6 +548,130 @@ class ExpenseVoucherController extends Controller
         );
 
         return response()->json($voucher);
+    }
+
+    /**
+     * Admin — approve several vouchers together.
+     *
+     * Each one passes the same checks as an approval on its own. All of them
+     * are approved or none is: if any cannot be, the reply names each one and
+     * why, and nothing is posted.
+     *
+     * The category and payment method sent here only fill in for vouchers that
+     * have none. One already on a voucher is kept.
+     */
+    public function batchApprove(Request $request, string $companyId): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:'.self::BATCH_LIMIT],
+            'ids.*' => ['required', 'string'],
+            'category_id' => ['nullable', 'string', Rule::exists('categories', 'id')->where('company_id', $companyId)],
+            'payment_method' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $user = $request->user();
+        $ids = array_values(array_unique($data['ids']));
+
+        [$vouchers, $aboveUsual, $problems] = DB::transaction(function () use ($companyId, $ids, $data, $user) {
+            // Locked in one order, so two people approving overlapping
+            // selections wait for each other instead of both paying.
+            $vouchers = ExpenseVoucher::where('company_id', $companyId)
+                ->whereIn('id', $ids)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $aboveUsual = array_map(
+                RiderUsualExpense::describe(...),
+                app(RiderUsualExpense::class)->check($companyId, $vouchers),
+            );
+
+            $problems = [];
+            foreach (array_diff($ids, $vouchers->modelKeys()) as $missing) {
+                $problems[] = ['id' => $missing, 'voucher_no' => null, 'message' => 'This voucher no longer exists.'];
+            }
+
+            $bookings = [];
+            foreach ($vouchers as $voucher) {
+                $categoryId = $voucher->category_id ?: ($data['category_id'] ?? null);
+                $paymentMethod = $voucher->payment_method ?: ($data['payment_method'] ?? null);
+
+                $message = self::approvalRefusal($voucher, $user, $aboveUsual[(string) $voucher->id])['body']['message'] ?? match (true) {
+                    ! $categoryId => 'Choose the expense category this voucher books to.',
+                    ! $paymentMethod => 'Choose which payment method pays this voucher.',
+                    default => null,
+                };
+                if ($message) {
+                    $problems[] = ['id' => $voucher->id, 'voucher_no' => $voucher->voucher_no, 'message' => $message];
+                }
+                $bookings[] = [$voucher, $categoryId, $paymentMethod];
+            }
+
+            if ($problems) {
+                return [$vouchers, $aboveUsual, $problems];
+            }
+
+            // Against the total each method has to pay, not one voucher at a
+            // time: ten that each fit the drawer may not fit it together.
+            foreach (collect($bookings)->groupBy(2) as $paymentMethod => $paidByIt) {
+                app(PaymentBalanceService::class)->assertSufficient(
+                    $companyId,
+                    (string) $paymentMethod,
+                    round($paidByIt->sum(fn ($booking) => (float) $booking[0]->amount), 2),
+                );
+            }
+
+            foreach ($bookings as [$voucher, $categoryId, $paymentMethod]) {
+                self::postApproval($voucher, $categoryId, $paymentMethod, $user);
+            }
+
+            return [$vouchers, $aboveUsual, []];
+        });
+
+        if ($problems) {
+            $first = $problems[0];
+
+            return response()->json([
+                'message' => sprintf(
+                    'Nothing was approved. %s%s%s',
+                    $first['voucher_no'] ? $first['voucher_no'].': ' : '',
+                    $first['message'],
+                    count($problems) > 1 ? ' And '.(count($problems) - 1).' more.' : '',
+                ),
+                'problems' => $problems,
+            ], 422);
+        }
+
+        $vouchers->load('verifier:id,name,email');
+        foreach ($vouchers as $voucher) {
+            self::logApproval($voucher, $aboveUsual[(string) $voucher->id]);
+        }
+
+        $total = round($vouchers->sum(fn ($voucher) => (float) $voucher->amount), 2);
+
+        // One message for the lot, not one per voucher.
+        app(SlackNotifier::class)->notifyForCompanyId(
+            $companyId,
+            SlackNotifier::MODULE_TRANSACTIONS,
+            $vouchers->count().' expense voucher'.($vouchers->count() === 1 ? '' : 's').' approved — expenses posted',
+            [
+                'Total' => number_format($total, 2),
+                'Vouchers' => $vouchers->take(20)->pluck('voucher_no')->implode(', ')
+                    .($vouchers->count() > 20 ? ' and '.($vouchers->count() - 20).' more' : ''),
+                'Approved by' => $user->name ?? $user->email,
+            ],
+            '#22c55e',
+        );
+
+        return response()->json([
+            'approved' => $vouchers->count(),
+            'total' => $total,
+            'ids' => $vouchers->modelKeys(),
+        ]);
     }
 
     /** Admin — refuse it. Nothing is posted, and the reason is kept. */
@@ -653,6 +729,92 @@ class ExpenseVoucherController extends Controller
     }
 
     // ===================== Shared =====================
+
+    /**
+     * Why this person may not approve this voucher, or null if they may.
+     *
+     * The chain, enforced here rather than by hiding a button: the screen can
+     * be out of date, and this is the step that moves money. One approval and
+     * a bulk one both ask this, so neither is a way round the other.
+     *
+     * @return array{status: int, body: array<string, mixed>}|null
+     */
+    private static function approvalRefusal(ExpenseVoucher $voucher, User $user, ?string $aboveUsual): ?array
+    {
+        if (! $voucher->isPending()) {
+            return ['status' => 422, 'body' => ['message' => 'This voucher has already been decided.']];
+        }
+        if ($voucher->verificationFailed()) {
+            return ['status' => 422, 'body' => [
+                'message' => 'This voucher failed verification and cannot be approved. '
+                    .'Correct it and have it checked again.',
+                'verification_status' => $voucher->verification_status,
+                'verification_note' => $voucher->verification_note,
+            ]];
+        }
+        if (! $voucher->isVerified()) {
+            return ['status' => 422, 'body' => [
+                'message' => 'This voucher has to be verified before it can be approved.',
+                'verification_status' => $voucher->verification_status,
+            ]];
+        }
+        // Two people, or the chain is one person clicking twice.
+        if ((string) $voucher->verified_by === (string) $user->id) {
+            return ['status' => 422, 'body' => [
+                'message' => 'You verified this voucher, so somebody else has to approve it.',
+                'verification_status' => $voucher->verification_status,
+            ]];
+        }
+        // More than this rider usually claims needs an admin, on top of the two
+        // people. Worked out by the caller rather than read off the voucher, so
+        // it holds whatever the screen, or Slack, was showing.
+        if ($aboveUsual && ! $user->administers((string) $voucher->company_id)) {
+            return ['status' => 403, 'body' => [
+                'message' => "This is above what the rider usually claims ({$aboveUsual}), so an admin has to approve it.",
+                'above_usual' => true,
+            ]];
+        }
+
+        return null;
+    }
+
+    /** Post the expense and mark the voucher approved. Call inside a transaction. */
+    private static function postApproval(ExpenseVoucher $voucher, string $categoryId, string $paymentMethod, User $user): void
+    {
+        $transaction = Transaction::create([
+            'company_id' => $voucher->company_id,
+            'type' => 'expense',
+            'amount' => $voucher->amount,
+            'category_id' => $categoryId,
+            'date' => $voucher->date?->toDateString(),
+            'payment_method' => $paymentMethod,
+            'particulars' => $voucher->particularsLine(),
+            'reference_no' => $voucher->voucher_no,
+            'staff_id' => $voucher->staff_id,
+            'created_by_id' => $user->id,
+        ]);
+
+        $voucher->update([
+            'status' => 'approved',
+            'category_id' => $categoryId,
+            'payment_method' => $paymentMethod,
+            'transaction_id' => $transaction->id,
+            'approved_by' => $user->id,
+            'approved_at' => now(),
+            'rejected_by' => null,
+            'rejected_at' => null,
+            'rejection_reason' => null,
+        ]);
+    }
+
+    private static function logApproval(ExpenseVoucher $voucher, ?string $aboveUsual): void
+    {
+        $voucher->writeEntryLog('approved', [], sprintf(
+            'Verified by %s. Posted as an expense.%s',
+            optional($voucher->verifier)->name ?: 'somebody no longer on the system',
+            $aboveUsual ? " Above usual, approved by an admin: {$aboveUsual}." : '',
+        ));
+    }
 
     /**
      * Hang each voucher's comparison with its rider's usual amounts on it, for

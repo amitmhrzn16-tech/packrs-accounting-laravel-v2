@@ -899,6 +899,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // claim need not be one who can release money for it.
                 Route::post('/expense-vouchers/{id}/verify', [ExpenseVoucherController::class, 'verify'])->middleware('feature:expense_vouchers,verify');
                 Route::post('/expense-vouchers/{id}/fail-verification', [ExpenseVoucherController::class, 'failVerification'])->middleware('feature:expense_vouchers,verify');
+                Route::post('/expense-vouchers/batch-approve', [ExpenseVoucherController::class, 'batchApprove'])->middleware('feature:expense_vouchers,approve');
                 Route::post('/expense-vouchers/{id}/approve', [ExpenseVoucherController::class, 'approve'])->middleware('feature:expense_vouchers,approve');
                 Route::post('/expense-vouchers/{id}/reject', [ExpenseVoucherController::class, 'reject'])->middleware('feature:expense_vouchers,approve');
             });

@@ -19,6 +19,8 @@ import api, { fetchAllPages } from '@/lib/api';
 import { actorLabel } from '@/lib/entryLogActor';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { aboveUsualText, type UsualCheck } from '@/lib/riderUsual';
+import { approvalBlock, BULK_APPROVE_LIMIT } from '@/lib/voucherApproval';
+import { useAuth } from '@/contexts/AuthContext';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
@@ -58,6 +60,13 @@ interface Voucher extends PrintableVoucher {
   transaction_id?: string | null;
   verified_by?: string | null;
   usual_check?: UsualCheck | null;
+}
+
+/** One voucher the server would not approve in a bulk approval, and why. */
+interface BulkProblem {
+  id: string;
+  voucher_no?: string | null;
+  message: string;
 }
 
 /** One line of the voucher's history, as the entry log records it. */
@@ -152,7 +161,8 @@ const STATUS_STYLES: Record<string, string> = {
 
 export default function ExpenseVouchersPage() {
   const { companyId } = useParams<{ companyId: string }>();
-  const { can } = useCompanyFeatures(companyId);
+  const { user } = useAuth();
+  const { can, isSuperAdmin, companyRole } = useCompanyFeatures(companyId);
   const canAdd = can('expense_vouchers', 'add');
   const canDelete = can('expense_vouchers', 'delete');
   const canApprove = can('expense_vouchers', 'approve');
@@ -176,6 +186,10 @@ export default function ExpenseVouchersPage() {
 
   const [decideFor, setDecideFor] = useState<Voucher | null>(null);
   const [decision, setDecision] = useState({ category_id: '', payment_method: '', reason: '' });
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulk, setBulk] = useState({ category_id: '', payment_method: '' });
+  const [bulkProblems, setBulkProblems] = useState<BulkProblem[]>([]);
   const [printing, setPrinting] = useState<Voucher | null>(null);
 
   const [filterStatus, setFilterStatus] = useState('all');
@@ -400,6 +414,70 @@ export default function ExpenseVouchersPage() {
     [filtered, page, perPage],
   );
 
+  // Ticks count only while the voucher is on the list and can be approved, so
+  // one hidden by a filter, or decided by somebody else, is never sent.
+  const viewer = { id: user?.id, isAdmin: isSuperAdmin || companyRole === 'company_admin' };
+  const approvable = canApprove ? filtered.filter((v) => !approvalBlock(v, viewer)) : [];
+  const approvableIds = new Set(approvable.map((v) => v.id));
+  const approvableOnPage = pageRows.filter((v) => approvableIds.has(v.id));
+  const selected = approvable.filter((v) => selectedIds.has(v.id));
+  const selectedTotal = selected.reduce((s, v) => s + Number(v.amount), 0);
+  const selectedOnPage = approvableOnPage.filter((v) => selectedIds.has(v.id)).length;
+  const wholePageSelected = approvableOnPage.length > 0 && selectedOnPage === approvableOnPage.length;
+  const withoutCategory = selected.filter((v) => !v.category_id).length;
+  const withoutMethod = selected.filter((v) => !v.payment_method).length;
+
+  function setTicked(ids: string[], ticked: boolean) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      ids.forEach((id) => (ticked ? next.add(id) : next.delete(id)));
+      return next;
+    });
+  }
+
+  function openBulk() {
+    setBulk({ category_id: '', payment_method: '' });
+    setBulkProblems([]);
+    setBulkOpen(true);
+  }
+
+  async function approveSelected() {
+    if (selected.length === 0) return;
+    if (withoutCategory > 0 && !bulk.category_id) {
+      toast.error('Choose the expense category');
+      return;
+    }
+    if (withoutMethod > 0 && !bulk.payment_method) {
+      toast.error('Choose which payment method pays these');
+      return;
+    }
+    try {
+      setSaving(true);
+      setBulkProblems([]);
+      const res = await api.post(`/companies/${companyId}/expense-vouchers/batch-approve`, {
+        ids: selected.map((v) => v.id),
+        category_id: bulk.category_id || null,
+        payment_method: bulk.payment_method || null,
+      });
+      const count = res.data?.approved ?? selected.length;
+      toast.success(`${count} voucher${count === 1 ? '' : 's'} approved — expenses posted`);
+      setBulkOpen(false);
+      setSelectedIds(new Set());
+      await loadData();
+    } catch (err: any) {
+      const problems = err?.response?.data?.problems;
+      setBulkProblems(Array.isArray(problems) ? problems : []);
+      // No answer is not a refusal: the approval may have gone through.
+      toast.error(
+        err?.response?.data?.message
+          || 'No answer from the server. Check the list before approving again.',
+      );
+      await loadData();
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const pendingRows = vouchers.filter((v) => v.status === 'pending');
   const approvedRows = vouchers.filter((v) => v.status === 'approved');
 
@@ -555,10 +633,67 @@ export default function ExpenseVouchersPage() {
             </p>
           ) : (
             <>
+              {selected.length > 0 && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>
+                      <strong>{selected.length} selected</strong> · {formatCurrency(selectedTotal)}
+                    </span>
+                    {selected.length < approvable.length && (
+                      <button
+                        type="button"
+                        className="text-primary underline-offset-2 hover:underline"
+                        onClick={() => setTicked(approvable.map((v) => v.id), true)}
+                      >
+                        Select all {approvable.length} that can be approved
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="text-muted-foreground underline-offset-2 hover:underline"
+                      onClick={() => setSelectedIds(new Set())}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {selected.length > BULK_APPROVE_LIMIT && (
+                      <span className="text-xs text-red-700">
+                        At most {BULK_APPROVE_LIMIT} at a time
+                      </span>
+                    )}
+                    <Button size="sm" disabled={selected.length > BULK_APPROVE_LIMIT} onClick={openBulk}>
+                      <Check className="mr-1 h-4 w-4" /> Approve selected
+                    </Button>
+                  </div>
+                </div>
+              )}
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                      {canApprove && (
+                        <th className="w-8 px-2 py-2">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 align-middle"
+                            aria-label="Select all on this page"
+                            title={
+                              approvableOnPage.length === 0
+                                ? 'Nothing on this page can be approved by you'
+                                : 'Select all on this page'
+                            }
+                            disabled={approvableOnPage.length === 0}
+                            checked={wholePageSelected}
+                            ref={(el) => {
+                              if (el) el.indeterminate = selectedOnPage > 0 && !wholePageSelected;
+                            }}
+                            onChange={(e) =>
+                              setTicked(approvableOnPage.map((v) => v.id), e.target.checked)
+                            }
+                          />
+                        </th>
+                      )}
                       <th className="px-2 py-2">Voucher</th>
                       <th className="px-2 py-2">Date</th>
                       <th className="px-2 py-2">Staff</th>
@@ -571,6 +706,21 @@ export default function ExpenseVouchersPage() {
                   <tbody>
                     {pageRows.map((v) => (
                       <tr key={v.id} className="border-b last:border-0">
+                        {canApprove && (
+                          <td className="px-2 py-2">
+                            {v.status === 'pending' && (
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 align-middle"
+                                aria-label={`Select ${v.voucher_no ?? 'voucher'}`}
+                                title={approvalBlock(v, viewer) ?? undefined}
+                                disabled={!approvableIds.has(v.id)}
+                                checked={approvableIds.has(v.id) && selectedIds.has(v.id)}
+                                onChange={(e) => setTicked([v.id], e.target.checked)}
+                              />
+                            )}
+                          </td>
+                        )}
                         <td className="px-2 py-2 font-mono text-xs">{v.voucher_no || '—'}</td>
                         <td className="px-2 py-2 whitespace-nowrap">{v.date ? formatDate(v.date) : '—'}</td>
                         <td className="px-2 py-2">{v.staff_name ?? v.staff?.name ?? '—'}</td>
@@ -869,6 +1019,109 @@ export default function ExpenseVouchersPage() {
               </Button>
               <Button disabled={saving} onClick={approve}>
                 <Check className="mr-1 h-4 w-4" /> Approve &amp; post expense
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Approve everything ticked: all of it, or none of it. */}
+      <Dialog open={bulkOpen} onOpenChange={(open) => !saving && setBulkOpen(open)}>
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              Approve {selected.length} voucher{selected.length === 1 ? '' : 's'}
+            </DialogTitle>
+            <DialogDescription>
+              Posts {formatCurrency(selectedTotal)} in expenses, one for each voucher. If any
+              cannot be approved, none are.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            {bulkProblems.length > 0 && (
+              <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+                <p className="font-medium">Nothing was approved.</p>
+                <ul className="mt-1 max-h-32 space-y-1 overflow-y-auto text-xs">
+                  {bulkProblems.map((p) => (
+                    <li key={p.id}>
+                      {p.voucher_no ? `${p.voucher_no}: ` : ''}
+                      {p.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <ul className="max-h-56 divide-y overflow-y-auto rounded-md border text-sm">
+              {selected.map((v) => (
+                <li key={v.id} className="flex items-start justify-between gap-3 px-3 py-2">
+                  <div className="min-w-0">
+                    <div className="truncate">
+                      <span className="font-mono text-xs">{v.voucher_no}</span>{' '}
+                      {v.staff_name ?? v.staff?.name ?? ''}
+                    </div>
+                    <div className="truncate text-xs text-muted-foreground">
+                      {(v.particulars ?? []).map((l) => l.label).join(', ')}
+                      {v.category_name ? ` · ${v.category_name}` : ''}
+                      {v.payment_method ? ` · ${v.payment_method}` : ''}
+                    </div>
+                    {v.usual_check?.above_usual && (
+                      <div className="text-xs text-orange-800">
+                        Above usual: {aboveUsualText(v.usual_check)}
+                      </div>
+                    )}
+                  </div>
+                  <span className="shrink-0 font-medium tabular-nums">
+                    {formatCurrency(Number(v.amount))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            {withoutCategory > 0 && (
+              <div className="space-y-2">
+                <Label>Category for the {withoutCategory} without one</Label>
+                <Select
+                  value={bulk.category_id}
+                  onValueChange={(v) => setBulk({ ...bulk, category_id: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Which expense category?" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {categories.map((c) => (
+                      <SelectItem key={c.id} value={String(c.id)}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {withoutMethod > 0 && (
+              <div className="space-y-2">
+                <Label>
+                  {withoutMethod === selected.length
+                    ? 'Paid by'
+                    : `Paid by, for the ${withoutMethod} without a payment method`}
+                </Label>
+                <PaymentMethodSelect
+                  companyId={companyId}
+                  value={bulk.payment_method}
+                  onChange={(v) => setBulk({ ...bulk, payment_method: v })}
+                />
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 border-t pt-3">
+              <Button variant="outline" disabled={saving} onClick={() => setBulkOpen(false)}>
+                Cancel
+              </Button>
+              <Button disabled={saving || selected.length === 0} onClick={approveSelected}>
+                <Check className="mr-1 h-4 w-4" />
+                {saving ? 'Approving...' : `Approve ${selected.length} & post expenses`}
               </Button>
             </div>
           </div>

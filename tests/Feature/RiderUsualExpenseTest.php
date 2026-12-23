@@ -386,4 +386,29 @@ class RiderUsualExpenseTest extends TestCase
 
         $this->getJson("{$this->base}/rider-usual")->assertStatus(403);
     }
+
+    /** Bulk approval is not a way round the admin. */
+    public function test_a_bulk_approval_leaves_an_above_usual_claim_to_an_admin(): void
+    {
+        $this->history(350);
+        $usual = $this->verified($this->claim('2026-12-01', ['Petrol' => 350]));
+        $above = $this->verified($this->claim('2026-12-02', ['Petrol' => 700]));
+        $body = [
+            'ids' => [$usual->id, $above->id],
+            'payment_method' => 'cash',
+            'category_id' => Category::where('company_id', $this->company->id)->where('name', 'Fuel')->value('id'),
+        ];
+
+        Sanctum::actingAs($this->manager, ['*']);
+        $res = $this->postJson("{$this->base}/batch-approve", $body)->assertStatus(422);
+        $this->assertSame([$above->id], array_column($res->json('problems'), 'id'));
+        $this->assertSame(0, Transaction::where('company_id', $this->company->id)->count());
+
+        Sanctum::actingAs($this->admin, ['*']);
+        $this->postJson("{$this->base}/batch-approve", $body)->assertOk()->assertJsonPath('approved', 2);
+        $this->assertStringContainsString(
+            'Above usual, approved by an admin',
+            EntryLog::where('entry_id', $above->id)->where('action', 'approved')->sole()->notes,
+        );
+    }
 }
