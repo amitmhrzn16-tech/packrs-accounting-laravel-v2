@@ -290,6 +290,10 @@ class Notices
     /** A template refuses a blank, a line break or a run of spaces. @return list<string> */
     private static function blanks(array $values): array
     {
-        return array_map(fn (string $v) => mb_substr(trim((string) preg_replace('/\s+/', ' ', $v)), 0, 60) ?: '-', $values);
+        return array_map(function (string $v) {
+            $v = mb_substr(trim((string) preg_replace('/\s+/', ' ', $v)), 0, 60);
+
+            return $v === '' ? '-' : $v; // not ?:, which takes a count of "0" for a blank
+        }, $values);
     }
 }
