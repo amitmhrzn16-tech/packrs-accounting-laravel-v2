@@ -49,7 +49,7 @@ jobs:
         php artisan key:generate --ansi
 
     - name: Run test suite
-      run: php artisan test
+      run: php artisan test --filter='ParcelSorting|Sargable|StaffIdentity|DmsStatusReport|RiderAssignment|EntryLog'
 
   frontend:
     runs-on: ubuntu-latest

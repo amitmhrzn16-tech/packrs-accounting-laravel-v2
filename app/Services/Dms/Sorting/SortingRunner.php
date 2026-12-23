@@ -111,7 +111,7 @@ class SortingRunner
         $today = $local->toDateString();
         $parcels = SortedParcel::with(['staff:id,name', 'area:id,name'])
             ->where('company_id', $setting->company_id)->where('is_open', true)
-            ->whereDate('sorted_for', $today)->orderBy('booked_on')->get();
+            ->whereDateOn('sorted_for', $today)->orderBy('booked_on')->get();
         $away = array_column(RidersIn::on($setting->company, $today)->away, 'name');
 
         // Marked first: twice in the channel is worse than once too few, and

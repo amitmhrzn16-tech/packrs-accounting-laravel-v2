@@ -29,14 +29,14 @@ final class RidersIn
 
         $leave = LeaveRequest::where('company_id', $company->id)
             ->where('status', 'approved')
-            ->whereDate('start_date', '<=', $date)
-            ->whereDate('end_date', '>=', $date)
+            ->whereDateUpTo('start_date', $date)
+            ->whereDateFrom('end_date', $date)
             ->get(['staff_id', 'is_half_day'])
             ->keyBy('staff_id');
 
         // Marked away by hand, without a leave request. Checking in beats both.
         $marked = Attendance::where('company_id', $company->id)
-            ->whereDate('date', $date)
+            ->whereDateOn('date', $date)
             ->get(['staff_id', 'status', 'checked_in_at'])
             ->keyBy('staff_id');
 

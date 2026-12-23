@@ -33,7 +33,7 @@ class ParcelSortingController extends Controller
 
         $parcels = SortedParcel::with(['staff:id,name', 'area:id,name'])
             ->where('company_id', $companyId)
-            ->whereDate('sorted_for', $date)
+            ->whereDateOn('sorted_for', $date)
             ->orderByDesc('days_waited')->orderBy('booked_on')->orderBy('tracking')
             ->get();
         $riders = RidersIn::on($company, $date);
@@ -127,7 +127,7 @@ class ParcelSortingController extends Controller
         $today = $staff->company->now()->toDateString();
 
         $sorted = SortedParcel::where('company_id', $staff->company_id)
-            ->whereDate('sorted_for', $today)->get();
+            ->whereDateOn('sorted_for', $today)->get();
         $given = DmsRiderAssignment::where('company_id', $staff->company_id)
             ->whereIn('package_number', $sorted->pluck('tracking'))
             ->whereNotNull('staff_id')->pluck('staff_id', 'package_number');

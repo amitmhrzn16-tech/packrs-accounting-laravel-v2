@@ -74,7 +74,7 @@ class ParcelSortingTest extends TestCase
         foreach (['Asha' => 'Suryabinayak', 'Bina' => 'Imadol', 'Chandra' => 'Swoyambhu'] as $rider => $place) {
             $this->areas[$place] = DeliveryArea::create(['company_id' => $this->company->id, 'name' => $place]);
             $this->riders[$rider] = Staff::create([
-                'company_id' => $this->company->id, 'name' => $rider, 'position' => 'Rider', 'is_active' => true,
+                'company_id' => $this->company->id, 'name' => $rider, 'position' => 'Rider', 'is_active' => true, 'created_by' => $this->admin->id,
                 'delivery_area_id' => $this->areas[$place]->id, 'phone' => '98'.random_int(10000000, 99999999),
             ]);
             RiderAreaPeriod::change($this->riders[$rider], $this->areas[$place]->id, '2026-12-22');
