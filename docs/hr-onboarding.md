@@ -18,9 +18,9 @@ other, and a person here decides whether it becomes a staff member.
 
 ## Connecting the two (once, by a company admin)
 
-1. Here: HR, Onboarding, Connect it. Give the onboarding system's https address and your PIN.
+1. Here: HR, Onboarding, Connect it. Give the address the onboarding system shows under Settings, Packrs accounting, and your PIN.
 2. Copy the code. It is shown once.
-3. There: Settings, Accounting. Paste it.
+3. There: Settings, Packrs accounting. Paste it.
 
 Connecting again makes a new key and ends the old one.
 
@@ -40,6 +40,8 @@ the body, in `X-Packrs-Time` and `X-Packrs-Signature`, good for five minutes
 | `GET /summary`, `GET /links` | totals, and where links stand |
 | `POST /hiring-links`, `POST /joining-links` | make one |
 | `POST /joining-links/{id}/decision` | approved or rejected |
+| `GET /jobs`, `POST /jobs` | jobs, and posting one |
+| `POST /jobs/{id}/ad` | what became of a job's ad |
 
 ## Where the private details are
 
@@ -51,10 +53,16 @@ the body, in `X-Packrs-Time` and `X-Packrs-Signature`, good for five minutes
 
 ## The HR agent
 
-Settings, Claude, issue a connector, "HR agent". It has four tools and can never have others
-(`HrAgentTools`): staff totals without names or pay, where links stand, make a hiring link, make a
-joining link. The two that make links stay off until an admin presses Allow changes. It cannot
-open a form or approve anybody.
+Settings, Claude, issue a connector, "HR agent". It has seven tools and can never have others
+(`HrAgentTools`): staff totals without names or pay, where links stand, jobs and their ads, post a
+job, save how an ad stands, make a hiring link, make a joining link. The ones that change something
+stay off until an admin presses Allow changes. It cannot open a form or approve anybody.
+
+## Ads for jobs
+
+Posting a job makes its form and link and marks an ad as waiting. The marketing agent reads the
+waiting ones (`job_posts`), prepares each at Meta switched off, and saves what became of it
+(`save_job_ad`). Neither system talks to Meta or can spend. A person switches an ad on.
 
 ## Figures
 

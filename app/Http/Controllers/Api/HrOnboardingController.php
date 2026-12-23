@@ -104,6 +104,50 @@ class HrOnboardingController extends Controller
         return response()->json($made, 201);
     }
 
+    /** Jobs being hired for, with who each brought and how its ad stands. */
+    public function jobs(Request $request, string $companyId): JsonResponse
+    {
+        return response()->json($this->system->ask($this->link($companyId), 'GET', '/jobs'));
+    }
+
+    /** Post a job. Its form and link are made there, and an ad is asked for, never started. */
+    public function storeJob(Request $request, string $companyId): JsonResponse
+    {
+        $data = $request->validate([
+            'title' => ['required', 'string', 'max:60'],
+            'place' => ['required', 'string', 'max:60'],
+            'role' => ['nullable', 'string', 'max:50'],
+            'company' => ['nullable', 'string', 'max:60'],
+            'details' => ['nullable', 'string', 'max:450'],
+            'last_date' => ['nullable', 'date_format:Y-m-d'],
+            'preset' => ['nullable', 'in:rider,office,warehouse'],
+            'wants_ad' => ['nullable', 'boolean'],
+            'ad_budget' => ['nullable', 'numeric', 'min:1', 'max:100000'],
+        ]);
+        $link = $this->link($companyId);
+        $made = $this->system->ask($link, 'POST', '/jobs', $this->given($data));
+        $link->writeEntryLog('job_posted', [], "{$data['title']}, {$data['place']}");
+
+        return response()->json($made, 201);
+    }
+
+    /** What became of a job's ad, as the marketing agent found it. */
+    public function reportAd(Request $request, string $companyId, string $job): JsonResponse
+    {
+        abort_unless(ctype_digit($job), 404);
+        $data = $request->validate([
+            'state' => ['required', 'in:prepared,on,off,failed'],
+            'ad_id' => ['nullable', 'string', 'regex:/^\d{5,30}$/'],
+            'note' => ['nullable', 'string', 'max:300'],
+            'spent' => ['nullable', 'numeric', 'min:0'],
+            'currency' => ['nullable', 'string', 'regex:/^[A-Z]{3}$/'],
+            'shown' => ['nullable', 'integer', 'min:0'],
+            'clicks' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        return response()->json($this->system->ask($this->link($companyId), 'POST', "/jobs/{$job}/ad", $this->given($data)));
+    }
+
     public function forms(Request $request, string $companyId): JsonResponse
     {
         $forms = StaffForm::with('reviewer:id,name')->where('company_id', $companyId)
