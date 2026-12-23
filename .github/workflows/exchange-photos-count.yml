@@ -1,0 +1,41 @@
+name: Exchange photos count
+
+# Counts the exchange order photos that are more than 7 days old on the live
+# server, by status. It deletes nothing, and there is no option here to delete.
+# The log holds counts only. Started by hand only.
+#
+# It shares the deploy's queue, so a deploy cannot swap the code under a run.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  count:
+    name: Count, delete nothing
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+
+    steps:
+      - name: Count on the server
+        uses: appleboy/ssh-action@v1
+        env:
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT || 22 }}
+          timeout: 60s
+          command_timeout: 10m
+          envs: DEPLOY_PATH
+          script: |
+            set -eu
+            cd "$DEPLOY_PATH"
+            php artisan exchange-orders:delete-old-photos

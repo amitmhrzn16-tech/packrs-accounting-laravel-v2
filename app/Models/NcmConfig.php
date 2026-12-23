@@ -45,13 +45,27 @@ class NcmConfig extends Model
      * an account whose statuses do carry payment wording still classifies.
      */
     public const DEFAULT_STATUS_MAP = [
-        // "Sent to Vendor" is a return-to-vendor outcome: the parcel came back,
-        // so its COD is never collected. Without this it landed in `unknown`
-        // and was silently excluded from every total.
+        // A finished return: the parcel came back, so its COD is never
+        // collected. The steps on the way back are STILL_WITH_NCM, below.
         'cancelled' => ['cancel', 'return', 'rto', 'reject', 'destroyed', 'lost', 'sent to vendor'],
         'released' => ['paid', 'released', 'settled', 'payment sent', 'cashout', 'transferred'],
         'cod_pending' => ['delivered', 'completed', 'collected', 'received by customer'],
         'in_transit' => ['pickup', 'picked', 'transit', 'sent for delivery', 'dispatch', 'arrived', 'pending', 'created'],
+    ];
+
+    /**
+     * Statuses of a parcel NCM still has, whatever the words in them suggest.
+     *
+     * Matched whole and before the keyword map, because the map reads them
+     * wrong: "Returned to Warehouse" and "Sent to Vendor" are steps of a return
+     * that has not arrived, and "Drop off Order Collected" is a parcel NCM has
+     * just received, not COD it has collected. NCM counts all three in its
+     * Pending Value, and "In transit" is compared with that figure.
+     */
+    public const STILL_WITH_NCM = [
+        'returned to warehouse',
+        'sent to vendor',
+        'drop off order collected',
     ];
 
     protected $fillable = [

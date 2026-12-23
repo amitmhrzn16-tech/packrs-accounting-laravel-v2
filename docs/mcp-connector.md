@@ -99,15 +99,19 @@ none would list no tools and answer nothing, which looks configured and is not.
 
 ## Adding it
 
+Each company has its own address, `/api/mcp/<company-name>`, because Claude takes
+one address only once. The name is a label: the token says whose books, and
+connectors on the plain `/api/mcp` keep working.
+
 **Claude Code**
 
 ```bash
-claude mcp add --transport http packrs https://<host>/api/mcp \
+claude mcp add --transport http packrs https://<host>/api/mcp/<company-name> \
   --header "Authorization: Bearer packrs_mcp_..."
 ```
 
 **claude.ai** — Settings, Connectors, Add custom connector, with the URL
-`https://<host>/api/mcp` and the token as the credential.
+`https://<host>/api/mcp/<company-name>` and the token as the credential.
 
 Three header spellings are accepted: `Authorization: Bearer`, `X-Api-Key` and
 `X-Auth-Token`. A token in the query string is **not** read — a URL is written

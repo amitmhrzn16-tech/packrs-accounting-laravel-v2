@@ -72,6 +72,7 @@ use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PaymentBalanceController;
 use App\Http\Controllers\Api\PaymentMethodController;
 use App\Http\Controllers\Api\PayrollRunController;
+use App\Http\Controllers\Api\PhoneBalanceLinkController;
 use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RiderAttendanceController;
@@ -120,6 +121,12 @@ Route::middleware('throttle:auth')->group(function () {
 Route::middleware([AuthenticateMcpConnection::class, 'throttle:mcp'])
     ->post('/mcp', McpController::class)
     ->name('mcp');
+// The same endpoint under a company's own address, because Claude adds one
+// address only once. The name in it is a label: the token says whose books.
+Route::middleware([AuthenticateMcpConnection::class, 'throttle:mcp'])
+    ->post('/mcp/{books}', McpController::class)
+    ->where('books', '[a-z0-9-]+')
+    ->name('mcp.books');
 
 // ===== SLACK (IN) =====
 // The slash command and button presses. Signed by Slack with the app's
@@ -205,6 +212,18 @@ Route::middleware('throttle:30,1')
     ->get('/ncm/balance/{secret}', [NcmBalanceLinkController::class, 'read'])
     ->name('ncm.balance');
 
+// The account balances for a phone widget, on the same terms, but the secret
+// comes in a header, out of the logs. It only reads, and it stops with its
+// owner's own access. With no secret it answers made-up figures.
+Route::middleware('throttle:30,1')
+    ->get('/phone/balances', [PhoneBalanceLinkController::class, 'read'])
+    ->name('phone.balances');
+
+// Profit, expenses, pending vouchers and advances, by the same link.
+Route::middleware('throttle:30,1')
+    ->get('/phone/money', [PhoneBalanceLinkController::class, 'money'])
+    ->name('phone.money');
+
 // Inbound webhook for a generic company integration. Same reasoning as the NCM
 // one above — the caller is a server with no session, so the per-connection
 // secret in the path identifies it and an HMAC signature (when the connection
@@ -222,7 +241,11 @@ Route::middleware('throttle:api-write')
 // the way it swallows /storage paths.
 Route::middleware('signed')
     ->get('/files/{attachment}', [UploadController::class, 'download'])
-    ->name('attachments.download');
+    ->name('attachments.download')
+    // A page left open can hold a link to a file deleted since, such as an
+    // exchange photo past its seven days.
+    ->missing(fn () => response('This file has been deleted. Refresh the page to see what is still there.', 404)
+        ->header('Content-Type', 'text/plain; charset=utf-8'));
 
 // ===== FINGERPRINT PUNCH COLLECTOR =====
 // The office punch collector, authenticated by its own device token (added in
@@ -315,6 +338,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
         Route::post('/user/pin/set', [PinController::class, 'set']);
         Route::post('/user/pin/verify', [PinController::class, 'verify'])->middleware('throttle:pin');
         Route::post('/user/pin/admin-reset', [PinController::class, 'adminReset']);
+
+        // The private link a phone widget reads balances from. One a person.
+        Route::get('/user/phone-link', [PhoneBalanceLinkController::class, 'show'])->middleware('throttle:api-read');
+        Route::post('/user/phone-link', [PhoneBalanceLinkController::class, 'issue'])->middleware('throttle:pin');
+        Route::put('/user/phone-link', [PhoneBalanceLinkController::class, 'update'])->middleware('throttle:pin');
 
         // Notifications
         Route::get('/notifications/comments', [NotificationController::class, 'comments']);
@@ -454,6 +482,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/exchange-orders', [ExchangeOrderController::class, 'index'])
                     ->middleware('feature:exchange_orders,view');
                 Route::get('/exchange-orders/filters', [ExchangeOrderController::class, 'filterOptions'])
+                    ->middleware('feature:exchange_orders,view');
+                Route::get('/exchange-orders/photo-count', [ExchangeOrderController::class, 'photoCount'])
                     ->middleware('feature:exchange_orders,view');
                 // Verify/reject history. Registered above any /{id} route so
                 // "log" is never swallowed as an entry id.

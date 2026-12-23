@@ -82,6 +82,13 @@ return [
         'schedule_enabled' => env('DMS_SCHEDULE_ENABLED', true),
     ],
 
+    // Delete exchange order photos 7 days after the entry. Off until the owner
+    // has seen what the first run would remove: a deleted photo cannot be
+    // brought back.
+    'exchange_photos' => [
+        'auto_delete' => env('EXCHANGE_PHOTOS_AUTO_DELETE', false),
+    ],
+
     // Nepal Can Move vendor API. Read-only: the sync pulls orders and COD
     // status, and never writes back to NCM.
     //
@@ -115,6 +122,10 @@ return [
         // Wait between two statements, in milliseconds. A month is about
         // forty-five of them, and NCM's portal is read at a person's pace.
         'pause_ms' => (int) env('NCM_PAUSE_MS', 700),
+
+        // How many in-transit orders that NCM's list no longer shows are looked
+        // up one by one after each hourly pull. 0 switches it off.
+        'recheck_per_run' => (int) env('NCM_RECHECK_PER_RUN', 150),
     ],
 
 ];

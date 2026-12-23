@@ -83,11 +83,11 @@ class ManageMcpConnections extends Command
 
         $this->line('');
         $this->line('Claude Code:');
-        $this->line('  claude mcp add --transport http packrs '.url('/api/mcp')
+        $this->line('  claude mcp add --transport http packrs '.McpConnection::addressFor($company)
             .' --header "Authorization: Bearer '.$token.'"');
         $this->line('');
         $this->line('claude.ai: Settings, Connectors, Add custom connector, with the URL '
-            .url('/api/mcp').' and that token as the credential.');
+            .McpConnection::addressFor($company).' and that token as the credential.');
         $this->line('');
         $this->line("Revoke with: php artisan mcp:connection revoke --id={$connection->id}");
 

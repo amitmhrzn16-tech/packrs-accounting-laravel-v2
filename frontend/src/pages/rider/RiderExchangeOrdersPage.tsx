@@ -25,6 +25,7 @@ interface ExchangeOrder {
   status: 'pending' | 'verified' | 'rejected';
   review_comment?: string | null;
   verified_at?: string | null;
+  photos_deleted_at?: string | null;
   created_at: string;
   attachments?: Array<{ id: number | string; original_name?: string }>;
 }
@@ -230,6 +231,9 @@ export default function RiderExchangeOrdersPage() {
                             <Paperclip className="h-3 w-3" />
                             {o.attachments!.length}
                           </span>
+                        )}
+                        {(o.attachments?.length ?? 0) === 0 && o.photos_deleted_at && (
+                          <span className="text-xs text-muted-foreground">Photo deleted after 7 days</span>
                         )}
                       </div>
                     </div>

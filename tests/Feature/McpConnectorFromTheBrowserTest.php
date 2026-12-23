@@ -14,6 +14,7 @@ use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
@@ -100,8 +101,23 @@ class McpConnectorFromTheBrowserTest extends TestCase
             ->json();
 
         $this->assertStringStartsWith(McpConnection::PREFIX, $body['token']);
-        $this->assertStringEndsWith('/api/mcp', $body['url']);
+        // The company's own address: Claude adds one address only once.
+        $this->assertSame(url('/api/mcp/'.Str::slug($this->company->name)), $body['url']);
         $this->assertSame('My laptop', $body['name']);
+    }
+
+    /** The name in the address is a label. The token alone says whose books. */
+    public function test_a_companys_own_address_answers_like_the_shared_one(): void
+    {
+        $issued = $this->actingAs($this->admin)
+            ->postJson("{$this->base}/mcp-connections", ['name' => 'My laptop'])->json();
+        $list = ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'];
+        $ask = fn (string $url) => $this->withHeaders(['Authorization' => 'Bearer '.$issued['token']])->postJson($url, $list);
+
+        $shared = $ask('/api/mcp')->assertOk()->json('result');
+        $this->assertNotEmpty($shared);
+        $this->assertSame($shared, $ask($issued['url'])->assertOk()->json('result'));
+        $this->withHeaders(['Authorization' => 'Bearer wrong'])->postJson($issued['url'], $list)->assertStatus(401);
     }
 
     /** Only the hash is kept, so the token can never be read back out. */

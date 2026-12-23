@@ -18,6 +18,7 @@ import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import EntryLogDialog from '@/components/EntryLogDialog';
+import ExchangePhotoCount from '@/components/dashboard/ExchangePhotoCount';
 import ExchangeOrderLog from './ExchangeOrderLog';
 
 interface ExchangeOrder {
@@ -31,6 +32,8 @@ interface ExchangeOrder {
   status: 'pending' | 'verified' | 'rejected';
   review_comment?: string | null;
   verified_at?: string | null;
+  /** Set when the photo was deleted, 7 days after the entry. */
+  photos_deleted_at?: string | null;
   created_at: string;
   vendor_id?: string | null;
   vendor?: { id: string; name: string; phone?: string | null; contact_person?: string | null } | null;
@@ -63,7 +66,7 @@ function statusBadge(s: ExchangeOrder['status']) {
  */
 export default function ExchangeOrdersPage() {
   const { companyId } = useParams<{ companyId: string }>();
-  const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
+  const { can, isSuperAdmin, companyRole, loading: featuresLoading } = useCompanyFeatures(companyId);
   const canApprove = can('exchange_orders', 'approve');
 
   const [orders, setOrders] = useState<ExchangeOrder[]>([]);
@@ -185,6 +188,10 @@ export default function ExchangeOrdersPage() {
           Exchanges logged by riders in the field, with the photo they took
         </p>
       </div>
+
+      {companyId && !featuresLoading && (isSuperAdmin || companyRole === 'company_admin') && (
+        <ExchangePhotoCount companyId={companyId} />
+      )}
 
       <Tabs defaultValue="entries" className="space-y-4">
         <TabsList>
@@ -350,12 +357,21 @@ export default function ExchangeOrdersPage() {
                     </div>
 
                     <div className="mt-3 border-t pt-2">
-                      {(o.attachments?.length ?? 0) === 0 ? (
+                      {(o.attachments?.length ?? 0) > 0 ? (
+                        <AttachmentsList
+                          entityType="exchange_orders"
+                          entityId={o.id}
+                          emptyText="The photo has been deleted"
+                        />
+                      ) : o.photos_deleted_at ? (
+                        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                          <Paperclip className="h-3 w-3" /> Photo deleted on{' '}
+                          {formatDate(o.photos_deleted_at)}. Photos are kept for 7 days
+                        </p>
+                      ) : (
                         <p className="flex items-center gap-1 text-xs text-amber-600">
                           <Paperclip className="h-3 w-3" /> No photo attached — verify with care
                         </p>
-                      ) : (
-                        <AttachmentsList entityType="exchange_orders" entityId={o.id} />
                       )}
                     </div>
                   </div>
