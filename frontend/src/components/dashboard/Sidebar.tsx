@@ -21,6 +21,8 @@ import {
   X,
   Users,
   UserCheck,
+  UserPlus,
+  ChartColumn,
   Banknote,
   HandCoins,
   Coins,
@@ -139,6 +141,8 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
           icon: Briefcase,
           children: [
             { to: `/dashboard/companies/${companyId}/hr`, label: 'Overview', icon: LayoutDashboard, feature: 'hr' },
+            { to: `/dashboard/companies/${companyId}/hr-analytics`, label: 'HR Analytics', icon: ChartColumn, feature: 'hr' },
+            { to: `/dashboard/companies/${companyId}/hr-onboarding`, label: 'Onboarding', icon: UserPlus, feature: 'staff' },
             { to: `/dashboard/companies/${companyId}/staff`, label: 'Staff & Riders', icon: UserCheck, feature: 'staff' },
             { to: `/dashboard/companies/${companyId}/attendance`, label: 'Attendance', icon: CalendarCheck, feature: 'attendance' },
             { to: `/dashboard/companies/${companyId}/live-locations`, label: 'Live Locations', icon: Navigation, feature: 'attendance' },

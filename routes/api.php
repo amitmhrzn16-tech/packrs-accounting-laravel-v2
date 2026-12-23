@@ -50,6 +50,8 @@ use App\Http\Controllers\Api\FixedAssetCategoryController;
 use App\Http\Controllers\Api\FixedAssetController;
 use App\Http\Controllers\Api\GlBankReconciliationController;
 use App\Http\Controllers\Api\GlReportController;
+use App\Http\Controllers\Api\HrAnalyticsController;
+use App\Http\Controllers\Api\HrOnboardingController;
 use App\Http\Controllers\Api\HrReportController;
 use App\Http\Controllers\Api\IntegrationController;
 use App\Http\Controllers\Api\IntegrationWebhookController;
@@ -69,6 +71,7 @@ use App\Http\Controllers\Api\NcmCodTransferController;
 use App\Http\Controllers\Api\NcmController;
 use App\Http\Controllers\Api\NcmWebhookController;
 use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\OnboardingInboxController;
 use App\Http\Controllers\Api\PaymentBalanceController;
 use App\Http\Controllers\Api\PaymentMethodController;
 use App\Http\Controllers\Api\PayrollRunController;
@@ -93,6 +96,7 @@ use App\Http\Controllers\Api\VendorShopApiController;
 use App\Http\Controllers\Api\VendorShopDataController;
 use App\Http\Controllers\Api\WarehouseController;
 use App\Http\Middleware\AuthenticateMcpConnection;
+use App\Http\Middleware\VerifyOnboardingSignature;
 use App\Http\Middleware\VerifySlackSignature;
 use App\Http\Middleware\DashboardTokenMiddleware;
 use App\Http\Middleware\MarketingApiTokenMiddleware;
@@ -232,6 +236,18 @@ Route::middleware('throttle:30,1')
 Route::middleware('throttle:api-write')
     ->post('/integrations/{secret}/webhook', [IntegrationWebhookController::class, 'handle'])
     ->name('integrations.webhook');
+
+// ===== JOINING FORMS FROM THE ONBOARDING SYSTEM =====
+// A server with no session. What proves it is the signature over the whole
+// request, made with the key that company's admin handed over. What arrives
+// waits for a person: nothing here makes a staff member.
+Route::prefix('hr-onboarding/{connection}/forms/{externalId}')
+    ->where(['connection' => '[0-9a-f-]{36}', 'externalId' => '[A-Za-z0-9-]{1,64}', 'kind' => '[a-z_]{1,40}'])
+    ->middleware(['throttle:120,1', VerifyOnboardingSignature::class])
+    ->group(function () {
+        Route::post('/files/{kind}', [OnboardingInboxController::class, 'file']);
+        Route::post('/', [OnboardingInboxController::class, 'store']);
+    });
 
 // ===== PRIVATE ATTACHMENT DOWNLOAD =====
 // Serves a private-disk attachment via a short-lived signed URL. The signature
@@ -757,6 +773,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/live-locations/{staffId}/trail', [LiveLocationController::class, 'trail'])->middleware('feature:attendance,view');
                     Route::get('/hr/overview', [HrReportController::class, 'overview'])->middleware('feature:hr,view');
                     Route::get('/hr/rider-performance', [HrReportController::class, 'riderPerformance'])->middleware('feature:hr,view');
+                    // Counts and totals only. Pay is left out without the salary grant.
+                    Route::get('/hr/analytics', [HrAnalyticsController::class, 'show'])->middleware('feature:hr,view');
+                    Route::get('/hr/onboarding', [HrOnboardingController::class, 'show'])->middleware('feature:staff,view');
+                    Route::get('/hr/onboarding/links', [HrOnboardingController::class, 'links'])->middleware('feature:staff,view');
+                    Route::get('/hr/onboarding/forms', [HrOnboardingController::class, 'forms'])->middleware('feature:staff,view');
                     Route::get('/hr/leave-summary', [HrReportController::class, 'leaveSummary'])->middleware('feature:attendance,view');
                     Route::get('/hr/payroll-vs-attendance', [HrReportController::class, 'payrollVsAttendance'])->middleware('feature:attendance,view');
                     Route::get('/salary-payments/attendance-payable', [SalaryPaymentController::class, 'attendancePayable'])->middleware('feature:salary,view');
@@ -766,6 +787,20 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::put('/attendance/{id}', [AttendanceController::class, 'update'])->middleware('feature:attendance,edit');
                     Route::delete('/attendance/{id}', [AttendanceController::class, 'destroy'])->middleware('feature:attendance,delete');
                     Route::post('/attendance/{id}/overtime', [AttendanceController::class, 'reviewOvertime'])->middleware('feature:attendance,approve');
+                });
+
+                // === Onboarding: the link to the onboarding system, and the joining
+                // forms it hands over. Opening a form, or deciding one, asks for the
+                // person's own PIN on the server: these hold ID, bank and family details.
+                Route::middleware('throttle:api-write')->group(function () {
+                    Route::post('/hr/onboarding/connect', [HrOnboardingController::class, 'connect'])->middleware('feature:staff,add');
+                    Route::post('/hr/onboarding/disconnect', [HrOnboardingController::class, 'disconnect'])->middleware('feature:staff,add');
+                    Route::post('/hr/onboarding/hiring-links', [HrOnboardingController::class, 'storeHiringLink'])->middleware('feature:staff,add');
+                    Route::post('/hr/onboarding/joining-links', [HrOnboardingController::class, 'storeJoiningLink'])->middleware('feature:staff,add');
+                    Route::post('/hr/onboarding/forms/{id}/open', [HrOnboardingController::class, 'open'])->middleware('feature:staff,add');
+                    Route::post('/hr/onboarding/forms/{id}/files/{kind}', [HrOnboardingController::class, 'file'])->middleware('feature:staff,add');
+                    Route::post('/hr/onboarding/forms/{id}/approve', [HrOnboardingController::class, 'approve'])->middleware('feature:staff,add');
+                    Route::post('/hr/onboarding/forms/{id}/reject', [HrOnboardingController::class, 'reject'])->middleware('feature:staff,add');
                 });
 
                 // === Fingerprint punches (devices, user links, punch footage) ===

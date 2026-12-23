@@ -11,6 +11,8 @@ import { Badge } from '@/components/ui/badge';
 interface Connection {
   id: string;
   name: string;
+  /** 'hr_agent' is the small one: onboarding links and staff totals only. */
+  scope?: string | null;
   is_active: boolean;
   can_write: boolean;
   last_used_at: string | null;
@@ -51,6 +53,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
   const [switching, setSwitching] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState('');
+  const [scope, setScope] = useState('');
   const [issuing, setIssuing] = useState(false);
   const [issued, setIssued] = useState<Issued | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -80,7 +83,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
     }
     try {
       setIssuing(true);
-      const res = await api.post(`/companies/${companyId}/mcp-connections`, { name: name.trim() });
+      const res = await api.post(`/companies/${companyId}/mcp-connections`, { name: name.trim(), scope: scope || null });
       setIssued(res.data);
       setName('');
       await load();
@@ -106,6 +109,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
     if (
       enabled &&
       !confirm(
+        c.scope ? `Let "${c.name}" make hiring and joining links? It still cannot approve anybody or see their forms.` :
         `Let "${c.name}" add and approve entries as ${c.is_mine ? 'you' : c.owner ?? 'its owner'}? ` +
           'Claude asks before each change, and every change is in the audit log.',
       )
@@ -167,6 +171,18 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && issue()}
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="connector-scope">What may it use?</Label>
+              <select
+                id="connector-scope"
+                value={scope}
+                onChange={(e) => setScope(e.target.value)}
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="">Everything I can see</option>
+                <option value="hr_agent">HR agent: onboarding links and staff totals</option>
+              </select>
             </div>
             <Button onClick={issue} disabled={issuing}>
               {issuing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
@@ -272,6 +288,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="truncate font-medium">{c.name}</span>
+                      {c.scope && <Badge variant="outline" className="whitespace-nowrap">HR agent only</Badge>}
                       {!c.is_active && <Badge variant="secondary">revoked</Badge>}
                       {c.is_active && (
                         <Badge variant={c.can_write ? 'default' : 'secondary'} className="whitespace-nowrap">

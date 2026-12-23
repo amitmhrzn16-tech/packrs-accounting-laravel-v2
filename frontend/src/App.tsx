@@ -55,6 +55,8 @@ import AttendancePage from '@/pages/dashboard/companies/AttendancePage';
 import LiveLocationsPage from '@/pages/dashboard/companies/LiveLocationsPage';
 import AttendanceChangeRequestsPage from '@/pages/dashboard/companies/AttendanceChangeRequestsPage';
 import FingerprintPunchesPage from '@/pages/dashboard/companies/FingerprintPunchesPage';
+import HrAnalyticsPage from '@/pages/dashboard/companies/HrAnalyticsPage';
+import HrOnboardingPage from '@/pages/dashboard/companies/HrOnboardingPage';
 import HrReportsPage from '@/pages/dashboard/companies/HrReportsPage';
 import FixedAssetsPage from '@/pages/dashboard/companies/FixedAssetsPage';
 import InventoryPage from '@/pages/dashboard/companies/InventoryPage';
@@ -152,6 +154,8 @@ export default function App() {
           <Route path="companies/:companyId/live-locations" element={<LiveLocationsPage />} />
           <Route path="companies/:companyId/attendance/change-requests" element={<AttendanceChangeRequestsPage />} />
           <Route path="companies/:companyId/fingerprint-punches" element={<FingerprintPunchesPage />} />
+          <Route path="companies/:companyId/hr-analytics" element={<HrAnalyticsPage />} />
+          <Route path="companies/:companyId/hr-onboarding" element={<HrOnboardingPage />} />
           <Route path="companies/:companyId/hr-reports" element={<HrReportsPage />} />
           <Route path="companies/:companyId/assets" element={<FixedAssetsPage />} />
           <Route path="companies/:companyId/inventory" element={<InventoryPage />} />
