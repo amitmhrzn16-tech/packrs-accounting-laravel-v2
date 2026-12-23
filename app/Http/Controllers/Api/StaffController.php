@@ -3,12 +3,15 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Company;
+use App\Models\RiderAreaPeriod;
 use App\Models\SalaryPayment;
 use App\Models\Staff;
 use App\Services\SpreadsheetImporter;
 use App\Support\CompanyFeature;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -217,6 +220,10 @@ class StaffController extends Controller
             // Null is the company's days off. Seven would leave no working day.
             'weekly_off_days' => ['sometimes', 'nullable', 'array', 'max:6'],
             'weekly_off_days.*' => ['integer', 'between:1,7', 'distinct'],
+            // The one area a rider delivers. The parcel sorter goes by it.
+            'delivery_area_id' => ['sometimes', 'nullable', 'string', Rule::exists('delivery_areas', 'id')->where('company_id', $companyId)],
+            // Holds no area: takes over for whoever is away.
+            'is_relief_rider' => ['sometimes', 'boolean'],
             'designation' => 'nullable|string|max:255',
             'salary' => 'nullable|numeric|min:0',
             'join_date' => 'nullable|date_format:Y-m-d',
@@ -260,6 +267,7 @@ class StaffController extends Controller
         }
 
         $staff = Staff::create($validated);
+        $this->noteArea($staff, $companyId);
 
         return response()->json($staff, 201);
     }
@@ -307,6 +315,10 @@ class StaffController extends Controller
             // Null is the company's days off. Seven would leave no working day.
             'weekly_off_days' => ['sometimes', 'nullable', 'array', 'max:6'],
             'weekly_off_days.*' => ['integer', 'between:1,7', 'distinct'],
+            // The one area a rider delivers. The parcel sorter goes by it.
+            'delivery_area_id' => ['sometimes', 'nullable', 'string', Rule::exists('delivery_areas', 'id')->where('company_id', $companyId)],
+            // Holds no area: takes over for whoever is away.
+            'is_relief_rider' => ['sometimes', 'boolean'],
             'designation' => 'sometimes|nullable|string|max:255',
             'salary' => 'sometimes|nullable|numeric|min:0',
             'join_date' => 'sometimes|nullable|date_format:Y-m-d',
@@ -349,6 +361,7 @@ class StaffController extends Controller
         }
 
         $staff->update($validated);
+        $this->noteArea($staff, $companyId);
 
         // Deactivating a staff/rider must also cut any live rider-portal
         // session — the login guard blocks new logins on is_active=false, but
@@ -358,6 +371,14 @@ class StaffController extends Controller
         }
 
         return response()->json($staff);
+    }
+
+    /** Keep who held which area when, so past parcels still teach the right one. */
+    private function noteArea(Staff $staff, string $companyId): void
+    {
+        if ($staff->wasRecentlyCreated ? $staff->delivery_area_id !== null : $staff->wasChanged('delivery_area_id')) {
+            RiderAreaPeriod::change($staff, $staff->delivery_area_id, Company::findOrFail($companyId)->now()->toDateString());
+        }
     }
 
     /**

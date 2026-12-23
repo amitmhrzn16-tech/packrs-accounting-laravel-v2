@@ -23,6 +23,7 @@ class Staff extends Authenticatable
         'designation', 'emergency_contact', 'bank_name',
         'bank_account', 'address', 'permanent_address', 'citizenship_no', 'notes',
         'password', 'can_login', 'last_login_at',
+        'delivery_area_id', 'is_relief_rider',
     ];
 
     protected $hidden = [
@@ -48,6 +49,7 @@ class Staff extends Authenticatable
         'is_active' => 'boolean',
         'can_login' => 'boolean',
         'requires_office_checkin' => 'boolean',
+        'is_relief_rider' => 'boolean',
         'weekly_off_days' => 'array',
         'password' => 'hashed',
         'last_login_at' => 'datetime',
@@ -56,6 +58,11 @@ class Staff extends Authenticatable
     public function company()
     {
         return $this->belongsTo(Company::class);
+    }
+
+    public function deliveryArea()
+    {
+        return $this->belongsTo(DeliveryArea::class);
     }
 
     public function salaryPayments()
