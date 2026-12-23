@@ -31,7 +31,7 @@ return new class extends Migration
             // Place names typed by a person, for a place nobody has delivered to yet.
             $table->json('places')->nullable();
             // Areas whose riders take these parcels, first choice first. Empty
-            // means the ones that have delivered here before.
+            // means the ones that border it.
             $table->json('cover_area_ids')->nullable();
             $table->timestamps();
 
