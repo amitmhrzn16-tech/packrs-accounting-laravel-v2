@@ -40,3 +40,17 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Preview on made-up figures
+        run: |
+          npx vite build -c preview/vite.config.ts
+          (cd dist-preview && python3 -m http.server 8099 >/dev/null 2>&1 &)
+          sleep 1
+          shot() { google-chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars --virtual-time-budget=6000 --window-size=$2 --screenshot="$PWD/dist-preview/$1.png" "http://localhost:8099/$3"; }
+          shot analytics 1280,3000 ""
+          shot onboarding 1280,1100 "#onboarding"
+          shot analytics-phone 500,5600 ""
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview
+          path: frontend/dist-preview
+          retention-days: 3
