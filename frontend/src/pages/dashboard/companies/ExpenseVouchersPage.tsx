@@ -554,7 +554,7 @@ export default function ExpenseVouchersPage() {
           </CardTitle>
           <div className="flex flex-wrap gap-2">
             <Select value={filterStatus} onValueChange={setFilterStatus}>
-              <SelectTrigger className="w-[150px]">
+              <SelectTrigger className="w-[175px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
