@@ -34,6 +34,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import ClaudeConnectorCard from '@/components/dashboard/ClaudeConnectorCard';
 import DmsStatusReportCard from '@/components/dashboard/DmsStatusReportCard';
 import SlackLinkCard from '@/components/dashboard/SlackLinkCard';
+import VendorMessagesCard from '@/components/dashboard/VendorMessagesCard';
 import {
   Dialog,
   DialogContent,
@@ -1383,6 +1384,8 @@ export default function SettingsPage() {
                 {companyId && <SlackLinkCard companyId={companyId} />}
 
                 {companyId && <DmsStatusReportCard companyId={companyId} />}
+
+                {companyId && <VendorMessagesCard companyId={companyId} />}
 
                 <div className="space-y-2">
                   <Label>Notification Email</Label>

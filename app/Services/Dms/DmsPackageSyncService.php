@@ -8,6 +8,7 @@ use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
 use App\Models\DmsVendorLedgerEntry;
 use App\Models\Transaction;
+use App\Support\PhoneNormalizer;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -828,6 +829,12 @@ class DmsPackageSyncService
 
                 if (! $account->exists) {
                     $account->is_active = $vendor->isActive;
+                }
+
+                // Kept when the DMS doesn't say: a list without phones is not a
+                // vendor without one.
+                if ($phone = PhoneNormalizer::canonical($vendor->phone)) {
+                    $account->phone = $phone;
                 }
 
                 $account->save();
