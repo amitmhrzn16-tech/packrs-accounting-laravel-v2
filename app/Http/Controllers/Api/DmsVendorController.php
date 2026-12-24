@@ -204,8 +204,8 @@ class DmsVendorController extends Controller
         $terms = array_values(array_filter(array_map(trim(...), explode(',', $filters['search'] ?? '')), fn ($t) => $t !== ''));
 
         $page = DmsParcelStatus::where('company_id', $companyId)
-            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDate('created_date', '>=', $from))
-            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDate('created_date', '<=', $to))
+            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDateFrom('created_date', $from))
+            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDateUpTo('created_date', $to))
             ->when($filters['vendor'] ?? null, fn ($q, $v) => $q->where('vendor_key', VendorName::key($v)))
             ->when($filters['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
             ->when(filled($filters['search'] ?? null), fn ($q) => $q->where(function ($any) use ($terms) {
