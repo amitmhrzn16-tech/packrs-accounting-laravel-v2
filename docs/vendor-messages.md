@@ -76,13 +76,13 @@ Category Utility, language English (`en`). The words must stay the same as in
 
 > Namaste {{1}}, your Packrs Courier report for {{2}}. Since the evening of {{3}}: new parcels {{4}}, delivered {{5}}, COD collected {{6}}. Parcels waiting for your answer: {{7}}. No change for 2 days: {{8}}. Reply REPORT to see them all, or send a parcel number and what we should do. Reply STOP to get no more reports.
 
-Samples: Kaapa footwear, 23 Dec, 22 Dec, 12, 20, Rs 59,449, 3, 09LYELP7 (at our office), 4KD82MZQ (at the delivery branch) and 2 more
+Samples: Sample shoes, 23 Dec, 22 Dec, 12, 20, Rs 25,000, 3, AB12CD34 (at our office), 4KD82MZQ (at the delivery branch) and 2 more
 
 `packrs_vendor_paid`
 
 > Namaste {{1}}, Packrs Courier has paid your COD: {{2}} on {{3}}, settlement {{4}}. If anything looks wrong, reply here. Reply STOP to get no more reports.
 
-Samples: Kaapa footwear, Rs 12,500, 23 Dec, CO-1024
+Samples: Sample shoes, Rs 12,500, 23 Dec, CO-1024
 
 ## Not confirmed yet
 

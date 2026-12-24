@@ -108,8 +108,8 @@ class ReplyBook
 
             case 'track':
                 return $just('track', $say(
-                    'Parcel number pathaunus na hai (jastai 09LYELP7), ani status bhanchau. Aaja ko sabai herna HISAB lekhnus.',
-                    'Please send the parcel number (like 09LYELP7) and we will tell you its status. Write REPORT to see all of today.',
+                    'Parcel number pathaunus na hai (jastai AB12CD34), ani status bhanchau. Aaja ko sabai herna HISAB lekhnus.',
+                    'Please send the parcel number (like AB12CD34) and we will tell you its status. Write REPORT to see all of today.',
                 ));
 
             case 'hello':
@@ -163,7 +163,7 @@ class ReplyBook
             $lines[] = array_map(fn ($status) => "{$p['number']}: {$status}", self::status($p['status']));
         }
 
-        // More than the number itself: "09LYELP7 bholi pathaunus" is a decision,
+        // More than the number itself: "AB12CD34 bholi pathaunus" is a decision,
         // and a person has to pass it to the rider.
         $extra = trim((string) preg_replace('/\W+/u', ' ', str_ireplace($numbers, '', $words)));
         $waits = $found->whereIn('group', VendorDay::DECIDE)->isNotEmpty();
