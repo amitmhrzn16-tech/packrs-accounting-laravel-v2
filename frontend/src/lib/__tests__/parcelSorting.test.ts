@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { coverLine, coversAfterPick, loads, placesLine, suggestedAreaName, type SortedParcel } from '../parcelSorting';
+import {
+  changeLabel, coverLine, coversAfterPick, loads, placeOptions, placesLine, suggestedAreaName, yearLine,
+  type AreaYear, type SortedParcel,
+} from '../parcelSorting';
 
 const parcel = (over: Partial<SortedParcel>): SortedParcel => ({
   id: '1', tracking: 'T', dms_status: null, vendor_name: null, customer_name: null, customer_phone: null,
@@ -55,5 +58,35 @@ describe('covers chosen by hand', () => {
     expect(coversAfterPick(['a', 'b'], 0, 'c')).toEqual(['c', 'b']);
     expect(coversAfterPick(['a', 'b'], 0, 'auto')).toEqual(['b']);
     expect(coversAfterPick(['a'], 1, 'auto')).toEqual(['a']);
+  });
+});
+
+describe('a year by area', () => {
+  const area = (id: string, name: string, places: AreaYear['places']): AreaYear => ({
+    id, name, places, riders: [], parcels: 0, share: null, per_day: null, change: null, average_amount: null,
+  });
+
+  it('offers the places nobody has first, then those that would move', () => {
+    const year = {
+      loose: [{ place: 'Tokha', parcels: 1800 }],
+      areas: [area('a', 'Bhaktapur', [{ place: 'Balkot', parcels: 900 }]), area('b', 'Imadol', [{ place: 'Lubhu', parcels: 1200 }]),
+        area('c', 'Kapan', [{ place: 'Sukedhara', parcels: 700 }])],
+    };
+    expect(placeOptions(year, 'c').map((o) => o.label)).toEqual([
+      'Tokha (1,800)', 'Lubhu (1,200), now in Imadol', 'Balkot (900), now in Bhaktapur',
+    ]);
+  });
+
+  it('says how much of the year is in', () => {
+    const y = { days: 0, of_days: 365, parcels: 0, counting: false };
+    expect(yearLine(y)).toBe('The last year has not been counted yet.');
+    expect(yearLine({ ...y, counting: true })).toBe('The first counts come in tonight, after 9 PM.');
+    expect(yearLine({ ...y, days: 120, parcels: 39000, counting: true }))
+      .toBe('39,000 parcels from 120 of the last 365 days. The rest comes in at night.');
+    expect(yearLine({ ...y, days: 365, parcels: 118000 })).toBe('1,18,000 parcels from 365 of the last 365 days.');
+  });
+
+  it('shows growth with its sign, and nothing when there is nothing to compare', () => {
+    expect([0.123, -0.08, 0, null].map(changeLabel)).toEqual(['+12%', '-8%', '0%', '']);
   });
 });

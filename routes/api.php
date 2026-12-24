@@ -6,13 +6,13 @@ use App\Http\Controllers\Api\AttachmentLibraryController;
 use App\Http\Controllers\Api\AttendanceChangeRequestController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
-use App\Http\Controllers\Api\BiometricCollectorController;
-use App\Http\Controllers\Api\BiometricController;
 use App\Http\Controllers\Api\BankAccountController;
 use App\Http\Controllers\Api\BankMatchController;
 use App\Http\Controllers\Api\BankReconciliationController;
 use App\Http\Controllers\Api\BankSortController;
 use App\Http\Controllers\Api\BillController;
+use App\Http\Controllers\Api\BiometricCollectorController;
+use App\Http\Controllers\Api\BiometricController;
 use App\Http\Controllers\Api\CashReconciliationController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\ChatController;
@@ -32,17 +32,14 @@ use App\Http\Controllers\Api\DailyCashController;
 use App\Http\Controllers\Api\DailyCashPenaltyController;
 use App\Http\Controllers\Api\DailyCollectionController;
 use App\Http\Controllers\Api\DashboardSnapshotController;
-use App\Http\Controllers\Api\McpConnectionController;
-use App\Http\Controllers\Api\McpController;
-use App\Http\Controllers\Api\SlackController;
 use App\Http\Controllers\Api\DeletedEntriesController;
 use App\Http\Controllers\Api\DeliveryAreaController;
 use App\Http\Controllers\Api\DmsCodReportController;
-use App\Http\Controllers\Api\DocumentController;
 use App\Http\Controllers\Api\DmsRiderController;
 use App\Http\Controllers\Api\DmsStatusReportController;
 use App\Http\Controllers\Api\DmsSyncController;
 use App\Http\Controllers\Api\DmsVendorController;
+use App\Http\Controllers\Api\DocumentController;
 use App\Http\Controllers\Api\EntryLogController;
 use App\Http\Controllers\Api\ExchangeOrderController;
 use App\Http\Controllers\Api\ExpenseVoucherController;
@@ -67,6 +64,8 @@ use App\Http\Controllers\Api\LiveLocationController;
 use App\Http\Controllers\Api\LogisticsReportController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
 use App\Http\Controllers\Api\MarketingVendorController;
+use App\Http\Controllers\Api\McpConnectionController;
+use App\Http\Controllers\Api\McpController;
 use App\Http\Controllers\Api\NcmBalanceLinkController;
 use App\Http\Controllers\Api\NcmCodTransferController;
 use App\Http\Controllers\Api\NcmController;
@@ -85,6 +84,7 @@ use App\Http\Controllers\Api\RiderSelfController;
 use App\Http\Controllers\Api\SalaryPaymentController;
 use App\Http\Controllers\Api\ScheduledPaymentController;
 use App\Http\Controllers\Api\SessionController;
+use App\Http\Controllers\Api\SlackController;
 use App\Http\Controllers\Api\StaffAuthController;
 use App\Http\Controllers\Api\StaffController;
 use App\Http\Controllers\Api\StockController;
@@ -99,10 +99,11 @@ use App\Http\Controllers\Api\VendorShopApiController;
 use App\Http\Controllers\Api\VendorShopDataController;
 use App\Http\Controllers\Api\WarehouseController;
 use App\Http\Middleware\AuthenticateMcpConnection;
-use App\Http\Middleware\VerifyOnboardingSignature;
-use App\Http\Middleware\VerifySlackSignature;
+use App\Http\Middleware\BiometricDeviceToken;
 use App\Http\Middleware\DashboardTokenMiddleware;
 use App\Http\Middleware\MarketingApiTokenMiddleware;
+use App\Http\Middleware\VerifyOnboardingSignature;
+use App\Http\Middleware\VerifySlackSignature;
 use App\Models\Currency;
 use App\Services\Accounting\ChartOfAccountsTemplates;
 use Illuminate\Support\Facades\Route;
@@ -278,7 +279,7 @@ Route::middleware('signed')
 // The office punch collector, authenticated by its own device token (added in
 // HR > Fingerprint Punches). No user session, so no CSRF and no 2FA.
 Route::prefix('biometric')
-    ->middleware([\App\Http\Middleware\BiometricDeviceToken::class, 'throttle:biometric'])
+    ->middleware([BiometricDeviceToken::class, 'throttle:biometric'])
     ->group(function () {
         Route::post('/sync', [BiometricCollectorController::class, 'sync']);
         Route::post('/punches/{id}/media', [BiometricCollectorController::class, 'media']);
@@ -518,7 +519,6 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 ->withoutMiddleware('role.cap')
                 ->middleware('throttle:api-write');
 
-
             // === Accounting / General Ledger ===
             Route::middleware('throttle:api-read')->group(function () {
                 Route::get('/attachments/library', [AttachmentLibraryController::class, 'index']);
@@ -729,6 +729,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/staff/import/template', [StaffController::class, 'importTemplate'])->middleware('feature:staff,view');
                     Route::get('/staff', [StaffController::class, 'index'])->middleware('feature:staff,view');
                     Route::get('/delivery-areas', [DeliveryAreaController::class, 'index'])->middleware('feature:staff,view');
+                    Route::get('/delivery-areas/year', [DeliveryAreaController::class, 'year'])->middleware('feature:staff,view');
                     Route::get('/delivery-areas/suggestions', [DeliveryAreaController::class, 'suggestions'])->middleware('feature:staff,edit');
                     Route::get('/documents/templates', [DocumentController::class, 'templates'])->middleware('feature:documents,view');
                     Route::get('/documents/prefill/{staffId}', [DocumentController::class, 'prefill'])->middleware('feature:documents,view');
@@ -744,7 +745,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::post('/staff', [StaffController::class, 'store'])->middleware('feature:staff,add');
                     Route::post('/delivery-areas', [DeliveryAreaController::class, 'store'])->middleware('feature:staff,edit');
                     Route::post('/delivery-areas/starter', [DeliveryAreaController::class, 'starter'])->middleware('feature:staff,edit');
+                    Route::put('/delivery-areas/year', [DeliveryAreaController::class, 'countYear'])->middleware('feature:staff,edit');
                     Route::put('/delivery-areas/{id}', [DeliveryAreaController::class, 'update'])->middleware('feature:staff,edit');
+                    Route::delete('/delivery-areas/{id}', [DeliveryAreaController::class, 'destroy'])->middleware('feature:staff,edit');
                     Route::put('/staff/{id}', [StaffController::class, 'update'])->middleware('feature:staff,edit');
                     Route::delete('/staff/{id}', [StaffController::class, 'destroy'])->middleware('feature:staff,delete');
                     // preview before the generic writes: it stores nothing and

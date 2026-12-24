@@ -57,24 +57,36 @@ final class AreaHistory
             ])->all())
             ->all();
 
-        $deliveries = [];
+        $deliveries = $either = [];
         foreach (self::delivered($companyId, $today, array_keys($periods)) as $row) {
             $day = $row['day'];
+            $held = [];
             foreach ($periods[$row['staff_id']] as [$from, $to, $area]) {
                 if (($from === null || $day >= $from) && ($to === null || $day <= $to)) {
-                    $deliveries[] = [
-                        'area' => $area, 'address' => $row['address'], 'day' => $day,
-                        'weight' => 0.5 ** ($row['age'] / self::HALF_LIFE_DAYS),
-                    ];
-                    break;
+                    $held[] = $area;
                 }
             }
+            if ($held === []) {
+                continue;
+            }
+            $delivery = [
+                'area' => $held[0], 'address' => $row['address'], 'day' => $day,
+                'weight' => 0.5 ** ($row['age'] / self::HALF_LIFE_DAYS),
+            ];
+            count($held) === 1 ? $deliveries[] = $delivery : $either[] = [$delivery, $held];
         }
 
-        $typed = [];
-        foreach (DeliveryArea::where('company_id', $companyId)->get(['id', 'places']) as $area) {
-            foreach ($area->places ?? [] as $place) {
-                $typed[] = ['area' => (string) $area->id, 'address' => (string) $place, 'weight' => self::TYPED, 'typed' => true];
+        $typed = self::typed($companyId);
+
+        // The rider had more than one area: the place says which it was. One
+        // that fits neither teaches nothing.
+        if ($either !== []) {
+            $soFar = AreaMatcher::learn([...$deliveries, ...$typed]);
+            foreach ($either as [$delivery, $held]) {
+                $m = $soFar->match($delivery['address'], $held);
+                if ($m->sureness >= AreaMatcher::SURE) {
+                    $deliveries[] = ['area' => $m->area] + $delivery;
+                }
             }
         }
 
@@ -213,6 +225,44 @@ final class AreaHistory
         }
 
         return $out;
+    }
+
+    /**
+     * How each rider's parcels fall across the areas, by the places on them alone.
+     *
+     * @return array<string, array<string, int>> staff id => area id => parcels, most first
+     */
+    public static function areasByRider(string $companyId, string $today): array
+    {
+        $riders = Staff::where('company_id', $companyId)->where('is_active', true)->pluck('id')->map(fn ($id) => (string) $id)->all();
+        $matcher = AreaMatcher::learn(self::typed($companyId));
+
+        $out = [];
+        foreach (self::delivered($companyId, $today, $riders) as $row) {
+            $m = $matcher->match($row['address']);
+            if ($m->isSure()) {
+                $out[$row['staff_id']][$m->area] = ($out[$row['staff_id']][$m->area] ?? 0) + 1;
+            }
+        }
+
+        return array_map(function (array $areas) {
+            arsort($areas);
+
+            return $areas;
+        }, $out);
+    }
+
+    /** @return list<array{area: string, address: string, weight: float, typed: bool}> */
+    private static function typed(string $companyId): array
+    {
+        $typed = [];
+        foreach (DeliveryArea::where('company_id', $companyId)->get(['id', 'places']) as $area) {
+            foreach ($area->places ?? [] as $place) {
+                $typed[] = ['area' => (string) $area->id, 'address' => (string) $place, 'weight' => self::TYPED, 'typed' => true];
+            }
+        }
+
+        return $typed;
     }
 
     /** @return \Generator<array{staff_id: string, address: string, day: string, age: int}> */

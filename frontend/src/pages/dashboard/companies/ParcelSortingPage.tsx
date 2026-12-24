@@ -8,6 +8,7 @@ import {
   CALL_LABELS, RESULT_LABELS, loads, type CallResult, type SortedParcel, type SortResult,
 } from '@/lib/parcelSorting';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { FillAreas } from '@/components/dashboard/FillAreas';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -37,12 +38,6 @@ interface Payload {
   parcels: SortedParcel[];
 }
 
-interface Filled {
-  areas: number;
-  riders: string[];
-  not_set: string[];
-}
-
 const RESULT_STYLE: Record<SortResult, 'default' | 'secondary' | 'outline' | 'destructive'> = {
   home: 'secondary', cover: 'default', wait: 'outline', person: 'destructive',
 };
@@ -56,7 +51,6 @@ export default function ParcelSortingPage() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [filled, setFilled] = useState<Filled | null>(null);
   const [show, setShow] = useState('all');
   const [rider, setRider] = useState('all');
   const [page, setPage] = useState(1);
@@ -86,19 +80,6 @@ export default function ParcelSortingPage() {
       toast.success('Saved');
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function fillAreas() {
-    try {
-      setSaving(true);
-      const { data: done } = await api.post(`/companies/${companyId}/delivery-areas/starter`);
-      setFilled(done);
-      load();
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Failed to fill in the areas');
     } finally {
       setSaving(false);
     }
@@ -179,23 +160,7 @@ export default function ParcelSortingPage() {
         </Card>
       )}
 
-      {can('staff', 'edit') && data && (filled || data.areas === 0) && (
-        <Card>
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6 text-sm">
-            {filled ? (
-              <p>
-                {filled.areas} areas added, and {filled.riders.length} riders set.
-                {filled.not_set.length > 0 && ` Set these yourself on Staff & Riders: ${filled.not_set.join(', ')}.`}
-              </p>
-            ) : (
-              <>
-                <p>There are no areas yet. Start with the 20 your riders delivered in December, then change what is wrong on Staff &amp; Riders.</p>
-                <Button onClick={fillAreas} disabled={saving}>Fill in areas and riders</Button>
-              </>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      {can('staff', 'edit') && data && <FillAreas companyId={companyId} none={data.areas === 0} onFilled={load} />}
 
       <div className="grid gap-4 md:grid-cols-3">
         <Card className="md:col-span-2">
@@ -204,7 +169,7 @@ export default function ParcelSortingPage() {
             {perRider.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 Nothing sorted yet. Riders need an area on the{' '}
-                <Link className="underline" to={`/dashboard/companies/${companyId}/staff`}>Staff &amp; Riders</Link> page first.
+                <Link className="underline" to={`/dashboard/companies/${companyId}/delivery-areas`}>Delivery Areas</Link> page first.
               </p>
             ) : (
               <div className="flex flex-wrap gap-2">

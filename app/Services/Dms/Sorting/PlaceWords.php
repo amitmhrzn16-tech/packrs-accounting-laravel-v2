@@ -91,7 +91,7 @@ final class PlaceWords
         return preg_replace('/(.)\1+/u', '$1', $w) ?? $w;
     }
 
-    private static function skeleton(string $folded): string
+    public static function skeleton(string $folded): string
     {
         if (! preg_match('/^[a-z]+$/', $folded)) {
             return '';

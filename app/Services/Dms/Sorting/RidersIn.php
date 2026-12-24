@@ -8,12 +8,12 @@ use App\Models\LeaveRequest;
 use App\Models\Staff;
 use Carbon\CarbonImmutable;
 
-/** Which riders are in on a day, and which are away. A relief rider's area is ''. */
+/** Which riders are in on a day, and which are away. A relief rider has no areas. */
 final class RidersIn
 {
     /**
-     * @param  list<array{id: string, name: string, area: string, half: bool}>  $in
-     * @param  list<array{id: string, name: string, area: string}>  $away
+     * @param  list<array{id: string, name: string, areas: list<string>, half: bool}>  $in
+     * @param  list<array{id: string, name: string, areas: list<string>}>  $away
      */
     private function __construct(public readonly array $in, public readonly array $away) {}
 
@@ -22,10 +22,11 @@ final class RidersIn
     {
         $riders = Staff::where('company_id', $company->id)
             ->where('is_active', true)
-            ->where(fn ($q) => $q->whereNotNull('delivery_area_id')->orWhere('is_relief_rider', true))
+            ->where(fn ($q) => $q->whereHas('areas')->orWhere('is_relief_rider', true))
             ->workingOn($date)
+            ->with('areas:delivery_areas.id,delivery_areas.name')
             ->orderBy('name')
-            ->get(['id', 'name', 'delivery_area_id', 'is_relief_rider', 'weekly_off_days']);
+            ->get(['id', 'name', 'is_relief_rider', 'weekly_off_days']);
 
         $leave = LeaveRequest::where('company_id', $company->id)
             ->where('status', 'approved')
@@ -44,7 +45,10 @@ final class RidersIn
         $in = $away = [];
 
         foreach ($riders as $r) {
-            $row = ['id' => (string) $r->id, 'name' => (string) $r->name, 'area' => $r->is_relief_rider ? '' : (string) $r->delivery_area_id];
+            $row = [
+                'id' => (string) $r->id, 'name' => (string) $r->name,
+                'areas' => $r->is_relief_rider ? [] : $r->areas->map(fn ($a) => (string) $a->id)->all(),
+            ];
             $l = $leave->get($r->id);
             $m = $marked->get($r->id);
             // Their own days off only. The office being shut does not mean

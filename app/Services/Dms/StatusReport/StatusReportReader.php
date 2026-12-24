@@ -121,14 +121,32 @@ class StatusReportReader
         return $this->search(self::NOT_WITH_A_RIDER, $now->modify("-{$days} days"), $now);
     }
 
+    /**
+     * Every inside-valley parcel booked on one day, whatever became of it.
+     *
+     * @return StatusReportPackage[]
+     */
+    public function bookedOn(DmsSyncConfig $config, DateTimeImmutable $day): array
+    {
+        // One sign-in for a run of days.
+        if ($this->session === null || $this->config->isNot($config)) {
+            $this->config = $config;
+            $this->parser = new StatusReportParser($day->getTimezone());
+            $this->session = $this->panel->openSession($config);
+        }
+        $this->deadline = microtime(true) + self::BUDGET_SECONDS;
+
+        return $this->search([], $day, $day, ['match_with' => 'created']);
+    }
+
     /** @return StatusReportPackage[] */
-    private function search(array $statuses, DateTimeImmutable $from, DateTimeImmutable $to): array
+    private function search(array $statuses, DateTimeImmutable $from, DateTimeImmutable $to, array $also = []): array
     {
         $found = [];
         $previous = null;
 
         for ($page = 1; $page <= self::MAX_PAGES; $page++) {
-            $rows = $this->list([
+            $rows = $this->list($also + [
                 'action' => 'search',
                 'package_type' => self::INSIDE_VALLEY,
                 'package_status' => $statuses,

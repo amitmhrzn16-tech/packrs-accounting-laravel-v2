@@ -5,7 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 
-/** One stretch of days a rider held an area. */
+/** One stretch of days a rider held an area. With no last day, they hold it now. */
 class RiderAreaPeriod extends Model
 {
     use HasUuids;
@@ -15,31 +15,33 @@ class RiderAreaPeriod extends Model
     protected $casts = ['from_date' => 'date:Y-m-d', 'to_date' => 'date:Y-m-d'];
 
     /**
-     * Write down that a rider moves to an area today.
+     * Write down the areas a rider holds from today.
      *
-     * The first area a rider is given covers everything they delivered before,
-     * because that is what it was read from. Every later one starts today.
+     * The first areas a rider is given cover everything they delivered before,
+     * because that is what they were read from. Later ones start today.
+     *
+     * @param  list<string>  $areaIds
      */
-    public static function change(Staff $staff, ?string $areaId, string $today): void
+    public static function change(Staff $staff, array $areaIds, string $today): void
     {
-        $open = self::where('staff_id', $staff->id)->whereNull('to_date')->first();
-        if ($open?->area_id === $areaId && $open !== null) {
-            return;
-        }
-
+        $areaIds = array_values(array_unique($areaIds));
+        $open = self::where('staff_id', $staff->id)->whereNull('to_date')->get();
         $first = ! self::where('staff_id', $staff->id)->exists();
 
-        if ($open) {
+        foreach ($open as $period) {
+            if (in_array($period->area_id, $areaIds, true)) {
+                continue;
+            }
             // Put right the same day it was set: the wrong one never happened.
-            if ($open->created_at->toDateString() === now()->toDateString()) {
-                $first = $open->from_date === null;
-                $open->delete();
+            if ($period->created_at->toDateString() === now()->toDateString()) {
+                $first = $first || $period->from_date === null;
+                $period->delete();
             } else {
-                $open->update(['to_date' => date('Y-m-d', strtotime($today.' -1 day'))]);
+                $period->update(['to_date' => date('Y-m-d', strtotime($today.' -1 day'))]);
             }
         }
 
-        if ($areaId !== null) {
+        foreach (array_diff($areaIds, $open->pluck('area_id')->all()) as $areaId) {
             self::create([
                 'company_id' => $staff->company_id,
                 'staff_id' => $staff->id,

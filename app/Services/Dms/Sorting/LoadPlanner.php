@@ -38,7 +38,7 @@ final class LoadPlanner
 
     /**
      * @param  list<array{id: string, area: ?string, sure: bool, shares: array<string, float>, waited: int, urgent: bool, booked: ?string}>  $parcels
-     * @param  list<array{id: string, area: string, room: int}>  $riders  those in today, and how many parcels each can take. A relief rider's area is ''
+     * @param  list<array{id: string, areas: list<string>, room: int}>  $riders  those in today, and how many parcels each can take. A relief rider has no areas
      * @param  array<string, array<string, float>>  $neighbours  area => the areas near it => how near
      * @param  array<string, list<string>>  $chosenCovers  area => areas set by hand, first choice first
      * @return array<string, array{rider: ?string, result: string, from: ?string}> parcel id => plan
@@ -47,10 +47,11 @@ final class LoadPlanner
     {
         $byArea = $load = $room = $relief = [];
         foreach ($riders as $r) {
-            if ($r['area'] === '') {
+            if ($r['areas'] === []) {
                 $relief[] = $r['id'];
-            } else {
-                $byArea[$r['area']][] = $r['id'];
+            }
+            foreach ($r['areas'] as $area) {
+                $byArea[$area][] = $r['id'];
             }
             $load[$r['id']] = 0;
             $room[$r['id']] = max(1, $r['room']);

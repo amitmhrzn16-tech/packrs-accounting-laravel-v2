@@ -121,3 +121,63 @@ export function coversAfterPick(covers: string[], place: number, id: string): st
   else next[place] = id;
   return next;
 }
+
+/** One area's year, as the Delivery Areas page shows it. */
+export interface AreaYear {
+  id: string;
+  name: string;
+  riders: { id: string; name: string }[];
+  places: { place: string; parcels: number }[];
+  parcels: number;
+  share: number | null;
+  per_day: number | null;
+  change: number | null;
+  average_amount: number | null;
+}
+
+export interface YearFigures {
+  days: number;
+  of_days: number;
+  from: string | null;
+  to: string | null;
+  parcels: number;
+  areas: AreaYear[];
+  loose: { place: string; parcels: number }[];
+  only_the_city: number;
+  unknown: number;
+  counting: boolean;
+  count_note: string | null;
+}
+
+/** "+12%", "-8%", or nothing when there is too little to compare. */
+export function changeLabel(change: number | null): string {
+  if (change === null) return '';
+  const pct = Math.round(change * 100);
+  return pct > 0 ? `+${pct}%` : `${pct}%`;
+}
+
+/** What the page says about how much of the year is in. */
+export function yearLine(y: Pick<YearFigures, 'days' | 'of_days' | 'parcels' | 'counting'>): string {
+  if (y.days === 0) {
+    return y.counting ? 'The first counts come in tonight, after 9 PM.' : 'The last year has not been counted yet.';
+  }
+  const so = `${y.parcels.toLocaleString('en-IN')} parcels from ${y.days} of the last ${y.of_days} days`;
+  if (y.days >= y.of_days) return `${so}.`;
+  return y.counting ? `${so}. The rest comes in at night.` : `${so}. Counting is stopped.`;
+}
+
+/**
+ * Every place that can be added to an area: the ones nobody has first, then
+ * the ones that would move from another area. Most parcels first in each.
+ */
+export function placeOptions(y: Pick<YearFigures, 'areas' | 'loose'>, areaId: string): { value: string; label: string }[] {
+  const count = (n: number) => n.toLocaleString('en-IN');
+  return [
+    ...y.loose.map((p) => ({ value: p.place, label: `${p.place} (${count(p.parcels)})` })),
+    ...y.areas
+      .filter((a) => a.id !== areaId)
+      .flatMap((a) => a.places.map((p) => ({ ...p, from: a.name })))
+      .sort((a, b) => b.parcels - a.parcels)
+      .map((p) => ({ value: p.place, label: `${p.place} (${count(p.parcels)}), now in ${p.from}` })),
+  ];
+}
