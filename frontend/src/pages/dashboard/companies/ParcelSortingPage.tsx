@@ -23,6 +23,9 @@ interface Settings {
   slack_enabled: boolean;
   slack_channel_id: string | null;
   slack_at: string;
+  dispatch_mode: 'off' | 'practice';
+  dispatch_sure: number;
+  dispatch_daily_limit: number;
   run_requested: boolean;
   last_run_at: string | null;
   last_run_note: string | null;
@@ -35,6 +38,12 @@ interface Payload {
   away: string[];
   areas: number;
   agreement: { checked: number; same: number };
+  dispatch: {
+    picked: number;
+    checked: number;
+    same: number;
+    different: Array<{ tracking: string; day: string; area: string | null; ours: string | null; theirs: string | null }>;
+  };
   parcels: SortedParcel[];
 }
 
@@ -156,6 +165,64 @@ export default function ParcelSortingPage() {
                 onChange={(e) => save({ slack_enabled: e.target.checked })} />
               Ask the team in Slack at {settings.slack_at}
             </label>
+          </CardContent>
+        </Card>
+      )}
+
+      {settings && data && (canEdit || settings.dispatch_mode === 'practice') && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Automatic rider dispatch: practice</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Marks the parcels the app would give to a rider by itself, then checks them against the rider your
+              team chose. It changes nothing in the DMS.
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {canEdit && (
+              <div className="flex flex-wrap items-end gap-4">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={settings.dispatch_mode === 'practice'} disabled={saving || !settings.enabled}
+                    onChange={(e) => save({ dispatch_mode: e.target.checked ? 'practice' : 'off' })} />
+                  Practise{!settings.enabled && ' (needs hourly sorting)'}
+                </label>
+                <div className="space-y-1">
+                  <Label htmlFor="dispatch-sure">How sure, in 100</Label>
+                  <Input id="dispatch-sure" type="number" min={80} max={100} className="w-28"
+                    key={settings.dispatch_sure} defaultValue={Math.round(settings.dispatch_sure * 100)}
+                    onBlur={(e) => {
+                      const sure = Number(e.target.value) / 100;
+                      if (sure !== data.settings.dispatch_sure) save({ dispatch_sure: sure });
+                    }} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="dispatch-limit">Most a day</Label>
+                  <Input id="dispatch-limit" type="number" min={1} max={300} className="w-28"
+                    key={settings.dispatch_daily_limit} defaultValue={settings.dispatch_daily_limit}
+                    onBlur={(e) => {
+                      const limit = Number(e.target.value);
+                      if (limit !== data.settings.dispatch_daily_limit) save({ dispatch_daily_limit: limit });
+                    }} />
+                </div>
+              </div>
+            )}
+            {data.dispatch.picked > 0 && (
+              <p className="text-sm">
+                In 14 days it picked {data.dispatch.picked} parcels. Of {data.dispatch.checked} your team has handed
+                out since, {data.dispatch.same} went to the same rider.
+              </p>
+            )}
+            {data.dispatch.different.length > 0 && (
+              <ul className="divide-y rounded-md border text-sm">
+                {data.dispatch.different.map((d) => (
+                  <li key={d.tracking} className="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2">
+                    <span className="font-medium">{d.tracking}</span>
+                    <span className="text-muted-foreground">{formatDate(d.day)}{d.area ? `, ${d.area}` : ''}</span>
+                    <span>The app: {d.ours ?? 'nobody'}. Your team: {d.theirs ?? 'nobody'}.</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </CardContent>
         </Card>
       )}

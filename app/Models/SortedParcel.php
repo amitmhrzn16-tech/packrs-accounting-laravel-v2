@@ -18,7 +18,7 @@ class SortedParcel extends Model
         'company_id', 'tracking', 'dms_url', 'dms_status', 'vendor_name',
         'customer_name', 'customer_phone', 'customer_address', 'amount',
         'booked_on', 'sorted_for', 'area_id', 'staff_id', 'result', 'reason',
-        'sureness', 'days_waited', 'chosen_by', 'is_open',
+        'sureness', 'seen', 'days_waited', 'chosen_by', 'is_open',
         'call_result', 'call_note', 'called_at',
     ];
 

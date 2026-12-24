@@ -109,6 +109,7 @@ final class ParcelSorter
                         'result' => $to['result'],
                         'reason' => mb_substr($this->reason($to, $m, $areas, $riders, $names), 0, 500),
                         'sureness' => round($m->sureness, 3),
+                        'seen' => $m->of,
                         'days_waited' => $waited[$p->tracking],
                     ],
                 );
