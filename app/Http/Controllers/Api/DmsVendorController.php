@@ -406,12 +406,50 @@ class DmsVendorController extends Controller
             'cashout_vendor_name' => ['nullable', 'string', 'max:255'],
             'commission_rate' => ['nullable', 'numeric', 'min:0', 'max:1'],
             'is_active' => ['nullable', 'boolean'],
-            'track_parcels' => ['sometimes', 'boolean'],
         ]);
 
         $account->fill($validated)->save();
 
         return response()->json($account->fresh('vendor'));
+    }
+
+    /**
+     * Follow every parcel of a shop, or stop.
+     *
+     * By name, because a courier that never listed its vendors knows a shop
+     * only from its parcels. That shop gets its record here. Not on a shop's
+     * own connection: there each record is a name whose parcels it books.
+     */
+    public function followShop(Request $request, $companyId)
+    {
+        Company::findOrFail($companyId);
+
+        $data = $request->validate([
+            'vendor_name' => ['required', 'string', 'max:255'],
+            'followed' => ['required', 'boolean'],
+        ]);
+        $config = DmsSyncConfig::where('company_id', $companyId)->first();
+        if (! $config) {
+            return response()->json(['message' => 'DMS sync is not configured for this company.'], 422);
+        }
+
+        $account = DmsVendorAccount::where('config_id', $config->id)->get()
+            ->first(fn (DmsVendorAccount $a) => VendorName::same($a->vendor_name, $data['vendor_name']));
+        if (! $account) {
+            $name = DmsPackage::forCompany($companyId)->where('vendor_name', $data['vendor_name'])->value('vendor_name');
+            if ($name === null || $config->isVendorSide()) {
+                return response()->json(['message' => 'This connection has no shop of that name.'], 422);
+            }
+            // The name stands in for the DMS's own id, as it does until the vendors are listed.
+            $account = new DmsVendorAccount([
+                'company_id' => $companyId, 'config_id' => $config->id,
+                'dms_vendor_ref' => $name, 'vendor_name' => $name, 'is_active' => true,
+            ]);
+        }
+        $account->track_parcels = $data['followed'];
+        $account->save();
+
+        return response()->json(['vendor_name' => $account->vendor_name, 'track_parcels' => $account->track_parcels]);
     }
 
     /**

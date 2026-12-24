@@ -323,11 +323,11 @@ export default function DmsSyncPage() {
   }, [companyId]);
 
   // Whether every parcel of this shop is read twice a day, for its order sheet.
-  async function follow(vendorId: string, followed: boolean) {
+  async function follow(name: string, followed: boolean) {
     try {
       setFollowing(true);
-      await api.put(`/companies/${companyId}/dms-sync/vendors/${vendorId}`, { track_parcels: followed });
-      setTestVendors((all) => all.map((v) => (v.id === vendorId ? { ...v, followed } : v)));
+      await api.post(`/companies/${companyId}/dms-sync/followed-shops`, { vendor_name: name, followed });
+      setTestVendors((all) => all.map((v) => (v.name === name ? { ...v, followed } : v)));
       toast.success(followed ? 'Parcel statuses will be read from the next run' : 'Parcel statuses are no longer read');
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Could not save that');
@@ -1131,9 +1131,9 @@ export default function DmsSyncPage() {
             {testVendors
               .filter((v) => v.followed)
               .map((v) => (
-                <li key={v.id} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
+                <li key={v.name} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
                   <span className="min-w-0 break-words">{v.name}</span>
-                  <Button type="button" variant="outline" size="sm" disabled={following} onClick={() => follow(v.id, false)}>
+                  <Button type="button" variant="outline" size="sm" disabled={following} onClick={() => follow(v.name, false)}>
                     Stop
                   </Button>
                 </li>
@@ -1148,10 +1148,9 @@ export default function DmsSyncPage() {
           >
             <option value="">Follow a shop…</option>
             {testVendors
-              // A shop seen only on parcels has no record here to tick yet.
-              .filter((v) => !v.followed && v.id !== 'null')
+              .filter((v) => !v.followed)
               .map((v) => (
-                <option key={v.id} value={v.id}>
+                <option key={v.name} value={v.name}>
                   {v.name}
                 </option>
               ))}

@@ -144,14 +144,55 @@ class DmsParcelStatusTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_ticking_a_shop_is_a_setting_of_its_own(): void
+    public function test_a_shop_known_only_from_its_parcels_can_be_followed_and_stopped(): void
+    {
+        $this->shop->delete();
+        DmsPackage::create([
+            'company_id' => $this->company->id, 'package_number' => 'COD00001', 'vendor_name' => 'Sample shoes',
+            'cod_amount' => 900, 'status' => 'Delivered', 'delivery_date' => '2026-12-20',
+        ]);
+        Sanctum::actingAs($this->admin);
+
+        $this->follow('Sample shoes', true)->assertOk();
+        $this->getJson("/api/companies/{$this->company->id}/dms-sync/vendors")->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.track_parcels', true);
+        $this->artisan('dms:follow-parcels')->assertSuccessful();
+        $this->assertSame('173', $this->asked[0]['vendor']);
+        $this->assertSame(3, DmsParcelStatus::count());
+
+        $this->follow('Sample shoes', false)->assertOk();
+        $this->assertSame([false], DmsVendorAccount::pluck('track_parcels')->all());
+    }
+
+    public function test_a_shop_already_on_record_is_not_added_twice(): void
     {
         $this->shop->update(['track_parcels' => false]);
         Sanctum::actingAs($this->admin);
-        $this->putJson("/api/companies/{$this->company->id}/dms-sync/vendors/{$this->shop->id}", ['track_parcels' => true])->assertOk();
+        $this->follow('sample shoes (Chabahil)', true)->assertOk();
 
-        $this->assertTrue($this->shop->fresh()->track_parcels);
-        $this->getJson("/api/companies/{$this->company->id}/dms-sync/vendors")->assertOk()->assertJsonPath('data.0.track_parcels', true);
+        $this->assertSame([true], DmsVendorAccount::pluck('track_parcels')->all());
+    }
+
+    public function test_a_name_no_parcel_carries_is_refused(): void
+    {
+        Sanctum::actingAs($this->admin);
+        $this->follow('Nobody', true)->assertStatus(422);
+
+        $this->assertSame(1, DmsVendorAccount::count());
+    }
+
+    /** On a shop's own connection every record is a name whose parcels it books. */
+    public function test_a_shops_own_connection_never_gains_another_shop(): void
+    {
+        DmsSyncConfig::query()->update(['perspective' => DmsSyncConfig::PERSPECTIVE_VENDOR]);
+        DmsPackage::create([
+            'company_id' => $this->company->id, 'package_number' => 'COD00002', 'vendor_name' => 'second shop',
+            'cod_amount' => 900, 'status' => 'Delivered', 'delivery_date' => '2026-12-20',
+        ]);
+        Sanctum::actingAs($this->admin);
+        $this->follow('second shop', true)->assertStatus(422);
+
+        $this->assertSame(1, DmsVendorAccount::count());
     }
 
     public function test_several_phones_are_looked_up_at_once_and_no_phone_comes_back(): void
@@ -202,6 +243,11 @@ class DmsParcelStatusTest extends TestCase
 
         $this->assertSame('35 9,21 * * *', $event->expression);
         $this->assertSame('Asia/Kathmandu', (string) $event->timezone);
+    }
+
+    private function follow(string $shop, bool $followed)
+    {
+        return $this->postJson("/api/companies/{$this->company->id}/dms-sync/followed-shops", ['vendor_name' => $shop, 'followed' => $followed]);
     }
 
     private function url(array $query): string
