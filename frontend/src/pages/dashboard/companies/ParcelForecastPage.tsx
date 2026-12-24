@@ -31,7 +31,7 @@ const TONES = {
   short: 'font-medium text-destructive', tight: 'text-amber-700 dark:text-amber-400', fine: 'text-muted-foreground', unknown: 'text-muted-foreground',
 } as const;
 
-const COLUMNS = 'gap-x-4 gap-y-1 md:grid-cols-[8.5rem_1fr_8rem_6rem_6rem_10rem]';
+const COLUMNS = 'gap-x-4 gap-y-1 md:grid-cols-[8.5rem_1fr_8rem_6rem_7.5rem_10rem]';
 
 /** Days shown before "Show all". */
 const FIRST_DAYS = 14;
@@ -104,7 +104,7 @@ export default function ParcelForecastPage() {
                 <span>Day</span><span>Festival</span>
                 <span className="text-right">Parcels booked</span>
                 <span className="text-right" title="Set ready for valley riders">For riders</span>
-                <span className="text-right" title={`At ${data.per_rider} parcels a rider, needed and usually in`}>Riders</span>
+                <span className="text-right" title={`At ${data.per_rider} parcels a rider, and how many are usually in`}>Riders needed</span>
                 <span>Enough?</span>
               </div>
               {(all ? data.days : data.days.slice(0, FIRST_DAYS)).map((d) => <DayRow key={d.day} d={d} />)}
@@ -198,7 +198,7 @@ function DayRow({ d }: { d: ForecastDay }) {
       </span>
       <span className="tabular-nums md:text-right"><span className="mr-2 text-muted-foreground md:hidden">For riders</span>{count(d.to_riders)}</span>
       <span className="tabular-nums md:text-right">
-        <span className="mr-2 text-muted-foreground md:hidden">Riders</span>{d.needed}{d.riders !== null && <span className="text-muted-foreground"> of {d.riders}</span>}
+        <span className="mr-2 text-muted-foreground md:hidden">Riders needed</span>{d.needed}{d.riders !== null && <span className="text-muted-foreground"> ({d.riders} usual)</span>}
       </span>
       <span className={TONES[riders.tone]}>{riders.text}{d.on_leave > 0 && <span className="block text-xs text-muted-foreground">{d.on_leave} on leave</span>}</span>
     </div>
