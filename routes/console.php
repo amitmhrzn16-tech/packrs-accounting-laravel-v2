@@ -46,6 +46,15 @@ Schedule::command('dms:refresh-open')
     ->withoutOverlapping(30)
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
 
+// Every parcel of the shops ticked under DMS Sync, for their own order sheets.
+// Kathmandu's clock, and just before the 10 AM and 10 PM checks that read it.
+Schedule::command('dms:follow-parcels')
+    ->timezone('Asia/Kathmandu')
+    ->twiceDailyAt(9, 21, 35)
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
 // Which rider has which parcel, from the DMS Deliveries report, and each
 // rider's day settled against what they handed in. Today and yesterday, so a
 // late delivery or a late handover is picked up on the next hour.

@@ -339,6 +339,75 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
         return $answer;
     }
 
+    /**
+     * Every parcel of one shop created on these days: prepaid ones and every
+     * status included, which fetchPackages leaves out.
+     *
+     * Read only as that shop's own. An id the panel doesn't offer matches
+     * nothing, and no id at all is every shop's parcels, so without one this
+     * gives up. It also gives up rather than answer with half a list.
+     *
+     * @return DmsPackageRecord[]
+     */
+    public function fetchVendorParcels(DmsSyncConfig $config, DmsVendorAccount $vendor, string $from, string $to): array
+    {
+        $this->startBudget();
+
+        $base = rtrim((string) $config->dms_base_url, '/');
+        $client = $this->login($config, $base, $this->credentialFallback($config));
+        $path = $base.$this->packagesPath($config);
+
+        $form = $client->get($path);
+        $id = $form->successful() ? $this->vendorFilterId($form->body(), $vendor) : null;
+        if ($id === null) {
+            throw new RuntimeException('The DMS vendor filter does not offer this shop.');
+        }
+
+        $dropped = [];
+        $rows = 0;
+        $found = $this->search($client, $path, $config, [
+            'action' => 'search', 'match_with' => 'created', 'from_date' => $from, 'to_date' => $to, 'vendor' => $id,
+        ], null, null, $dropped, $rows, $hasVendorColumn);
+        if ($rows >= self::MAX_PAGES * self::PAGE_SIZE) {
+            throw new RuntimeException('The DMS has more parcels than can be read at once.');
+        }
+
+        // The panel's filters fall open now and then, so each row's own shop decides.
+        return $hasVendorColumn === false ? $found : array_values(array_filter(
+            $found,
+            fn (DmsPackageRecord $p) => VendorName::same($p->vendorName, $vendor->vendor_name),
+        ));
+    }
+
+    /** What the panel's vendor filter calls this shop: our stored id if it is offered, else the one shop of that name. */
+    private function vendorFilterId(string $html, DmsVendorAccount $vendor): ?string
+    {
+        $prev = libxml_use_internal_errors(true);
+        $doc = new \DOMDocument;
+        $loaded = $html !== '' && $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+        if (! $loaded) {
+            return null;
+        }
+
+        $sameName = [];
+        foreach ((new \DOMXPath($doc))->query('//select[@name="vendor"]/option') as $option) {
+            $id = trim($option->getAttribute('value'));
+            if (! ctype_digit($id)) {
+                continue;
+            }
+            if ($id === (string) $vendor->dms_vendor_ref) {
+                return $id;
+            }
+            if (VendorName::same($option->textContent, $vendor->vendor_name)) {
+                $sameName[$id] = true;
+            }
+        }
+
+        return count($sameName) === 1 ? (string) array_key_first($sameName) : null;
+    }
+
     public function fetchPackages(
         DmsSyncConfig $config,
         string $from,

@@ -298,7 +298,10 @@ export default function DmsSyncPage() {
   // what the connection would do on its own.
   const [testVendorId, setTestVendorId] = useState<string>('');
   const [testDays, setTestDays] = useState<number>(30);
-  const [testVendors, setTestVendors] = useState<{ id: string; name: string; ref: string }[]>([]);
+  const [testVendors, setTestVendors] = useState<{ id: string; name: string; ref: string; followed: boolean }[]>(
+    [],
+  );
+  const [following, setFollowing] = useState(false);
 
   useEffect(() => {
     if (!companyId) return;
@@ -311,12 +314,27 @@ export default function DmsSyncPage() {
             id: String(v.id),
             name: String(v.vendor_name ?? ''),
             ref: String(v.dms_vendor_ref ?? ''),
+            followed: Boolean(v.track_parcels),
           })),
         );
       })
       // No vendors yet is an ordinary state — discovery has not run.
       .catch(() => setTestVendors([]));
   }, [companyId]);
+
+  // Whether every parcel of this shop is read twice a day, for its order sheet.
+  async function follow(vendorId: string, followed: boolean) {
+    try {
+      setFollowing(true);
+      await api.put(`/companies/${companyId}/dms-sync/vendors/${vendorId}`, { track_parcels: followed });
+      setTestVendors((all) => all.map((v) => (v.id === vendorId ? { ...v, followed } : v)));
+      toast.success(followed ? 'Parcel statuses will be read from the next run' : 'Parcel statuses are no longer read');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not save that');
+    } finally {
+      setFollowing(false);
+    }
+  }
 
   /**
    * Dry-run the connection. Writes nothing, so it is safe to press repeatedly
@@ -1097,6 +1115,47 @@ export default function DmsSyncPage() {
               )}
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Shops whose parcels are followed</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            At 9:35 AM and 9:35 PM the status of every parcel of these shops is read, prepaid and returned ones too, so an
+            order sheet can be kept up to date. It never touches the books.
+          </p>
+          <ul className="space-y-2">
+            {testVendors
+              .filter((v) => v.followed)
+              .map((v) => (
+                <li key={v.id} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
+                  <span className="min-w-0 break-words">{v.name}</span>
+                  <Button type="button" variant="outline" size="sm" disabled={following} onClick={() => follow(v.id, false)}>
+                    Stop
+                  </Button>
+                </li>
+              ))}
+          </ul>
+          <select
+            aria-label="Follow a shop"
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm sm:w-72"
+            value=""
+            disabled={following}
+            onChange={(e) => e.target.value && follow(e.target.value, true)}
+          >
+            <option value="">Follow a shop…</option>
+            {testVendors
+              // A shop seen only on parcels has no record here to tick yet.
+              .filter((v) => !v.followed && v.id !== 'null')
+              .map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+          </select>
         </CardContent>
       </Card>
 
