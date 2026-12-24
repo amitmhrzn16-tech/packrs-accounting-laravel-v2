@@ -5,7 +5,7 @@
 
 export interface ForecastDay {
   day: string;
-  /** Parcels booked, and the range four days in five end up in. */
+  /** Parcels booked, and the range most days end up in. */
   expected: number;
   low: number;
   high: number;
