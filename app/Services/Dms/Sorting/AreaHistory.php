@@ -7,18 +7,19 @@ use App\Models\DmsRiderAssignment;
 use App\Models\RiderAreaPeriod;
 use App\Models\Staff;
 use App\Services\Dms\RiderCodGroup;
+use Illuminate\Support\Facades\DB;
 
 /**
  * What past deliveries say about each area.
  *
- * Reads the parcels the rider sync already stores (address, rider, day), so
- * learning asks nothing more of the DMS. A parcel teaches the area its rider
- * held on the day it was delivered.
+ * Reads the parcels the rider sync already stores (address, rider, day), and
+ * the older ones {@see RiderLessons} has read. A parcel teaches the area its
+ * rider held on that day.
  */
 final class AreaHistory
 {
     /** Riders move and the city grows: older parcels fade, and drop out at 75 days. */
-    private const DAYS = 75;
+    public const DAYS = 75;
 
     private const HALF_LIFE_DAYS = 30;
 
@@ -280,14 +281,25 @@ final class AreaHistory
             ->orderBy('id')
             ->lazy(2000);
 
-        foreach ($rows as $row) {
-            $day = substr((string) $row->assigned_date, 0, 10);
-            yield [
-                'staff_id' => (string) $row->staff_id,
-                'address' => (string) $row->customer_address,
-                'day' => $day,
-                'age' => max(0, (int) ((strtotime($today) - strtotime($day)) / 86400)),
-            ];
+        // The rider sync knows better who has a parcel now.
+        $lessons = DB::table('rider_lessons as l')->where('l.company_id', $companyId)
+            ->whereIn('l.staff_id', $staffIds)->where('l.day', '>=', $since)
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('dms_rider_assignments as a')
+                ->whereColumn('a.company_id', 'l.company_id')->whereColumn('a.package_number', 'l.tracking'))
+            ->select(['l.staff_id', 'l.address as customer_address', 'l.day as assigned_date'])
+            ->orderBy('l.tracking')
+            ->lazy(2000);
+
+        foreach ([$rows, $lessons] as $source) {
+            foreach ($source as $row) {
+                $day = substr((string) $row->assigned_date, 0, 10);
+                yield [
+                    'staff_id' => (string) $row->staff_id,
+                    'address' => (string) $row->customer_address,
+                    'day' => $day,
+                    'age' => max(0, (int) ((strtotime($today) - strtotime($day)) / 86400)),
+                ];
+            }
         }
     }
 }

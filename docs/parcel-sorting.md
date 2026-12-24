@@ -19,6 +19,19 @@ without a person, and 9 in 10 of those to the rider who really had them.
 A rider can hold several areas. One that has no rider in is covered whole, and
 a rider's limit is for all their areas together.
 
+## Learning each rider's places
+
+The rider sync keeps what riders carry from the day it was switched on, 20
+December 2026, which is too little to know a city by. **Learn from November and
+December** on Parcel Sorting (it names last month and this one) reads the
+inside-valley packages booked in those months from the DMS, one rider and half a
+month at a time, between 9 PM and 6 AM. Only delivered ones are kept, as parcel
+number, rider, address and day (`rider_lessons`), and only for riders on the
+staff list. They teach the sorter and the **Fill in areas and riders** button,
+count towards nobody's cash, and are deleted after 75 days.
+
+Press it before filling in the areas, so riders get the area they really serve.
+
 ## The Delivery Areas page
 
 Every area with its parcels over the last year, a day now, the change against

@@ -139,6 +139,44 @@ class StatusReportReader
         return $this->search([], $day, $day, ['match_with' => 'created']);
     }
 
+    /**
+     * The panel's riders, from the search form.
+     *
+     * @return array<string, string> the panel's id => name
+     */
+    public function riders(DmsSyncConfig $config, DateTimeImmutable $now): array
+    {
+        $this->signIn($config, $now);
+        $page = $this->get($this->base().self::PATH, 'packages-list', ['action' => 'search', 'package_id' => 'none', 'limit' => 1]);
+
+        return $this->parser->options($page, 'pickup_rider_id')
+            ?: throw new RuntimeException('The DMS search form lists no riders, so the page may have changed.');
+    }
+
+    /**
+     * Every inside-valley parcel booked on these days that one rider took.
+     *
+     * @param  string  $rider  the panel's id for the rider
+     * @return StatusReportPackage[]
+     */
+    public function takenBy(DmsSyncConfig $config, string $rider, DateTimeImmutable $from, DateTimeImmutable $to): array
+    {
+        $this->signIn($config, $to);
+
+        return $this->search([], $from, $to, ['match_with' => 'created', 'pickup_rider_id' => $rider]);
+    }
+
+    /** One sign-in for searches made one after the other. */
+    private function signIn(DmsSyncConfig $config, DateTimeImmutable $now): void
+    {
+        if ($this->session === null || $this->config->isNot($config)) {
+            $this->config = $config;
+            $this->session = $this->panel->openSession($config);
+        }
+        $this->parser = new StatusReportParser($now->getTimezone());
+        $this->deadline = microtime(true) + self::BUDGET_SECONDS;
+    }
+
     /** @return StatusReportPackage[] */
     private function search(array $statuses, DateTimeImmutable $from, DateTimeImmutable $to, array $also = []): array
     {

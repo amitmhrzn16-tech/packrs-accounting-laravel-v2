@@ -3,19 +3,25 @@
 namespace App\Console\Commands;
 
 use App\Services\Dms\Sorting\PlaceCounter;
+use App\Services\Dms\Sorting\RiderLessons;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 
-/** Count a year of DMS parcels by place. Does nothing by day, or for a company that has it off. */
+/**
+ * The night's reading of past parcels: by rider to learn from, then a year by
+ * place. One after the other, because the panel is slow. Does nothing by day,
+ * or for a company that has them off.
+ */
 class CountDeliveryPlaces extends Command
 {
     protected $signature = 'dms:count-places';
 
-    protected $description = 'Count a year of inside-valley parcels by place, for the Delivery Areas page';
+    protected $description = 'Read past inside-valley parcels at night: by rider for sorting, and by place for the Delivery Areas page';
 
-    public function handle(PlaceCounter $counter): int
+    public function handle(RiderLessons $lessons, PlaceCounter $counter): int
     {
-        foreach ($counter->work(CarbonImmutable::now()) as $line) {
+        $now = CarbonImmutable::now();
+        foreach ($lessons->work($now) ?: $counter->work($now) as $line) {
             $this->info($line);
         }
 

@@ -12,6 +12,7 @@ use App\Models\SortedParcel;
 use App\Models\Staff;
 use App\Services\Dms\Sorting\DispatchPractice;
 use App\Services\Dms\Sorting\LoadPlanner;
+use App\Services\Dms\Sorting\RiderLessons;
 use App\Services\Dms\Sorting\RidersIn;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,6 +49,7 @@ class ParcelSortingController extends Controller
             'areas' => DeliveryArea::where('company_id', $companyId)->count(),
             'agreement' => $this->agreement($companyId),
             'dispatch' => $dispatch->score($companyId),
+            'lessons' => RiderLessons::known($companyId),
             'parcels' => $parcels->map(fn (SortedParcel $p) => $this->row($p)),
         ]);
     }
@@ -82,6 +84,26 @@ class ParcelSortingController extends Controller
             );
         }
         $setting->save();
+
+        return response()->json($this->settings($setting));
+    }
+
+    /**
+     * PUT …/parcel-sorting/learn: read last month's and this month's parcels,
+     * rider by rider, to learn from. At night, and only when asked.
+     */
+    public function learn(Request $request, string $companyId): JsonResponse
+    {
+        $this->admin($request, $companyId);
+        $data = $request->validate(['learning' => ['required', 'boolean']]);
+
+        $today = Company::findOrFail($companyId)->now()->toImmutable()->startOfDay();
+        $setting = ParcelSortingSetting::for($companyId);
+        $setting->fill([
+            'learn_from' => $data['learning'] ? $today->subMonthNoOverflow()->startOfMonth()->toDateString() : null,
+            'learn_to' => $data['learning'] ? $today->subDay()->toDateString() : null,
+            'learn_note' => $data['learning'] ? 'Reads between 9 PM and 6 AM, starting tonight.' : null,
+        ])->save();
 
         return response()->json($this->settings($setting));
     }
@@ -214,6 +236,8 @@ class ParcelSortingController extends Controller
             'enabled' => $s->enabled, 'max_per_rider' => $s->max_per_rider,
             'slack_enabled' => $s->slack_enabled, 'slack_channel_id' => $s->slack_channel_id, 'slack_at' => $s->slack_at,
             'dispatch_mode' => $s->dispatch_mode, 'dispatch_sure' => $s->dispatch_sure, 'dispatch_daily_limit' => $s->dispatch_daily_limit,
+            'learn_months' => now()->toImmutable()->subMonthNoOverflow()->format('F').' and '.now()->format('F'),
+            'learn_from' => $s->learn_from?->toDateString(), 'learn_to' => $s->learn_to?->toDateString(), 'learn_note' => $s->learn_note,
             'run_requested' => $s->run_requested_at !== null,
             'last_run_at' => $s->last_run_at?->toIso8601String(), 'last_run_note' => $s->last_run_note,
         ];
