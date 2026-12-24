@@ -3,7 +3,7 @@ import { busiest, dayName, festivalLine, hourName, readingLine, ridersLine, type
 
 const day = (over: Partial<ForecastDay>): ForecastDay => ({
   day: '2027-01-03', expected: 700, low: 600, high: 800, to_riders: 480, to_riders_high: 560, on: [], festival: null, change: 0, years: 0,
-  needed: 16, needed_high: 19, riders: 20, on_leave: 0, short: 0, ...over,
+  needed: 16, needed_high: 19, riders: 20, on_leave: 0, day_off: 0, short: 0, ...over,
 });
 
 describe('busy days', () => {
