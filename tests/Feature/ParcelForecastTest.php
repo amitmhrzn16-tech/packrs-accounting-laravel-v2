@@ -8,6 +8,7 @@ use App\Models\CompanyModule;
 use App\Models\CompanyUser;
 use App\Models\Currency;
 use App\Models\DailyCollection;
+use App\Models\DeliveryArea;
 use App\Models\DmsRiderAssignment;
 use App\Models\DmsSyncConfig;
 use App\Models\LeaveRequest;
@@ -18,6 +19,7 @@ use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Dms\Forecast\FestivalCalendar;
 use App\Services\Dms\Forecast\ForecastReader;
+use App\Services\Dms\ScrapingDmsClient;
 use App\Services\Dms\StatusReport\StatusReportPackage;
 use App\Services\Dms\StatusReport\StatusReportPageException;
 use App\Services\Dms\StatusReport\StatusReportReader;
@@ -177,7 +179,7 @@ class ParcelForecastTest extends TestCase
 
     private function mockSession(): void
     {
-        $this->partialMock(\App\Services\Dms\ScrapingDmsClient::class, fn ($m) => $m->shouldReceive('openSession')->andReturnUsing(fn () => Http::timeout(5)));
+        $this->partialMock(ScrapingDmsClient::class, fn ($m) => $m->shouldReceive('openSession')->andReturnUsing(fn () => Http::timeout(5)));
     }
 
     public function test_the_page_sets_the_riders_who_come_beside_the_parcels_to_expect(): void
@@ -238,7 +240,7 @@ class ParcelForecastTest extends TestCase
         ];
         $reader->shouldReceive('logs')->once()->andReturn(['P1' => $log('December 21, 2026 04:10 PM'), 'P2' => $log('December 21, 2026 05:50 PM'), 'P3' => $log('December 21, 2026 07:00 PM')]);
         $this->postJson("/api/companies/{$this->company->id}/delivery-areas", ['name' => 'Suryabinayak', 'places' => ['Balkot']]);
-        \App\Models\DeliveryArea::firstOrCreate(['company_id' => $this->company->id, 'name' => 'Suryabinayak'], ['places' => ['Balkot']]);
+        DeliveryArea::firstOrCreate(['company_id' => $this->company->id, 'name' => 'Suryabinayak'], ['places' => ['Balkot']]);
         $this->putJson($this->url, ['enabled' => true])->assertOk();
 
         // The counts first, then the sample, once.
