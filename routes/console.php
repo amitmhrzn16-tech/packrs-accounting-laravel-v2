@@ -213,9 +213,10 @@ Schedule::command('dms:enter-labels')
     ->withoutOverlapping(60)
     ->runInBackground();
 
-// A year of parcels counted by place, for the Delivery Areas page. Off for a
-// company until an admin switches it on. It works only at night, a few days of
-// parcels at a time, and once the year is in it reads one day a night.
+// Past parcels counted by day (Busy Days), read by rider (Parcel Sorting) and
+// counted by place (Delivery Areas). Each is off for a company until an admin
+// switches it on. The long reading is done at night, a few minutes at a time;
+// by day only today's count is read, once an hour.
 Schedule::command('dms:count-places')
     ->everyFiveMinutes()
     ->withoutOverlapping(45)
