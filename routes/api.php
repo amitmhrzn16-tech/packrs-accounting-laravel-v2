@@ -57,6 +57,7 @@ use App\Http\Controllers\Api\IntercompanyController;
 use App\Http\Controllers\Api\InvoiceController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\JournalEntryController;
+use App\Http\Controllers\Api\LabelEntryController;
 use App\Http\Controllers\Api\LeaveRequestController;
 use App\Http\Controllers\Api\LedgerRebuildController;
 use App\Http\Controllers\Api\LiabilityController;
@@ -618,6 +619,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/dms-sync/rider-settlements', [DmsRiderController::class, 'settlements'])->middleware('feature:dms_sync,view');
                 // New parcels sorted to riders by area. Stored rows only.
                 Route::get('/parcel-sorting', [ParcelSortingController::class, 'index'])->middleware('feature:dms_sync,view');
+                Route::get('/label-entry', [LabelEntryController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/rider-assignments', [DmsRiderController::class, 'assignments'])->middleware('feature:dms_sync,view');
                 // Nepal Can Move vendor API — read-only pull + COD reconciliation.
                 Route::get('/ncm/config', [NcmController::class, 'config'])->middleware('feature:ncm,view');
@@ -698,6 +700,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/parcel-sorting/parcels/{id}', [ParcelSortingController::class, 'choose'])->middleware('feature:dms_sync,edit');
                 Route::post('/parcel-sorting/parcels/{id}/call', [ParcelSortingController::class, 'call'])->middleware('feature:dms_sync,edit');
                 Route::put('/dms-sync/collection-match', [DmsRiderController::class, 'collectionMatch'])->middleware('feature:dms_sync,edit');
+                Route::put('/label-entry/settings', [LabelEntryController::class, 'updateSettings'])->middleware('feature:dms_sync,edit');
+                Route::post('/label-entry/run', [LabelEntryController::class, 'run'])->middleware('feature:dms_sync,edit');
+                Route::put('/label-entry/clients/{id}', [LabelEntryController::class, 'updateClient'])->middleware('feature:dms_sync,edit');
+                Route::put('/label-entry/parcels/{id}', [LabelEntryController::class, 'handled'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/rider-links', [DmsRiderController::class, 'link'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/test-connection', [DmsVendorController::class, 'testConnection'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/cod-report/refresh', [DmsCodReportController::class, 'refresh'])->middleware('feature:dms_sync,edit');

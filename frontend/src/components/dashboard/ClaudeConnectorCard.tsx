@@ -11,7 +11,7 @@ import { Badge } from '@/components/ui/badge';
 interface Connection {
   id: string;
   name: string;
-  /** 'hr_agent' is the small one: onboarding links and staff totals only. */
+  /** 'hr_agent' and 'label_reader' are the small ones, for one job each. */
   scope?: string | null;
   is_active: boolean;
   can_write: boolean;
@@ -32,6 +32,7 @@ interface Issued {
   token: string;
   url: string;
   name: string;
+  scope?: string | null;
   tools: Tool[];
   allowed_count: number;
 }
@@ -109,6 +110,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
     if (
       enabled &&
       !confirm(
+        c.scope === 'label_reader' ? `Let "${c.name}" hand in labels? What is entered is decided on the WhatsApp Labels page.` :
         c.scope ? `Let "${c.name}" make hiring and joining links? It still cannot approve anybody or see their forms.` :
         `Let "${c.name}" add and approve entries as ${c.is_mine ? 'you' : c.owner ?? 'its owner'}? ` +
           'Claude asks before each change, and every change is in the audit log.',
@@ -138,7 +140,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
   }
 
   const addCommand = issued
-    ? `claude mcp add --transport http packrs ${issued.url} --header "Authorization: Bearer ${issued.token}"`
+    ? `claude mcp add --transport http ${issued.scope === 'label_reader' ? 'packrs-labels' : 'packrs'} ${issued.url} --header "Authorization: Bearer ${issued.token}"`
     : '';
 
   return (
@@ -182,6 +184,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
               >
                 <option value="">Everything I can see</option>
                 <option value="hr_agent">HR agent: onboarding links and staff totals</option>
+                <option value="label_reader">Label reader: hands in WhatsApp labels</option>
               </select>
             </div>
             <Button onClick={issue} disabled={issuing}>
@@ -288,7 +291,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="truncate font-medium">{c.name}</span>
-                      {c.scope && <Badge variant="outline" className="whitespace-nowrap">HR agent only</Badge>}
+                      {c.scope && <Badge variant="outline" className="whitespace-nowrap">{c.scope === 'label_reader' ? 'Label reader only' : 'HR agent only'}</Badge>}
                       {!c.is_active && <Badge variant="secondary">revoked</Badge>}
                       {c.is_active && (
                         <Badge variant={c.can_write ? 'default' : 'secondary'} className="whitespace-nowrap">
