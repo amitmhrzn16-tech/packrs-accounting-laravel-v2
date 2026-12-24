@@ -3,8 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Mcp\HrAgentTools;
 use App\Mcp\McpTool;
+use App\Mcp\ScopedTools;
 use App\Mcp\ToolRegistry;
 use App\Models\Company;
 use App\Models\EntryLog;
@@ -69,7 +69,7 @@ class McpConnectionController extends Controller
     {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'scope' => ['nullable', 'in:'.McpConnection::HR_AGENT],
+            'scope' => ['nullable', 'in:'.implode(',', McpConnection::SCOPES)],
         ]);
         $scope = $validated['scope'] ?? null;
 
@@ -92,7 +92,7 @@ class McpConnectionController extends Controller
         app()->instance('currentCompany', $company);
         setPermissionsTeamId($companyId);
 
-        $tools = collect(app($scope === McpConnection::HR_AGENT ? HrAgentTools::class : ToolRegistry::class)->all())->map(fn (McpTool $tool) => [
+        $tools = collect((ScopedTools::for($scope) ?? app(ToolRegistry::class))->all())->map(fn (McpTool $tool) => [
             'name' => $tool->name,
             'title' => $tool->title,
             'allowed' => ($reason = $tool->deniedReason($user, $companyId)) === null,

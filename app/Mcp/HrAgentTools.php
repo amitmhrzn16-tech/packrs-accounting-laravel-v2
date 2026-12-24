@@ -3,7 +3,6 @@
 namespace App\Mcp;
 
 use App\Models\Company;
-use App\Models\McpConnection;
 use Closure;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
@@ -18,29 +17,8 @@ use Illuminate\Support\Facades\Cache;
  * owner's access still decides, and the ones that change something also wait for an
  * admin to press "Allow changes" on the connector.
  */
-final class HrAgentTools
+final class HrAgentTools extends ScopedTools
 {
-    /** @return list<McpTool> */
-    public function forConnection(McpConnection $connection): array
-    {
-        return array_values(array_filter(
-            $this->all(),
-            fn (McpTool $tool) => $tool->allows($connection->user, $connection->company_id)
-                && (! $tool->writes || WriteTools::refusal($connection) === null),
-        ));
-    }
-
-    public function find(string $name): ?McpTool
-    {
-        foreach ($this->all() as $tool) {
-            if ($tool->name === $name) {
-                return $tool;
-            }
-        }
-
-        return null;
-    }
-
     /** @return list<McpTool> */
     public function all(): array
     {

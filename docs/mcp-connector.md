@@ -326,10 +326,11 @@ The bank account needs a payment method linked to it, where its balance is kept.
 Slack does not offer these: `/packrs report` reads `ToolRegistry`, and writes
 live in `WriteTools`.
 
-### An HR agent's connector
+### A connector for one job
 
 Issued with the scope `hr_agent`, a connector has the few tools in
-`HrAgentTools` and can call no others: see `docs/hr-onboarding.md`. A scope this
+`HrAgentTools` and can call no others: see `docs/hr-onboarding.md`. With
+`label_reader` it has the two in `LabelTools`: see `docs/label-entry.md`. A scope this
 version does not know has no tools at all.
 
 ## Not built, on purpose

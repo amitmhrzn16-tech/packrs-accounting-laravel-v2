@@ -204,6 +204,15 @@ Schedule::command('dms:sort-parcels')
     ->withoutOverlapping(45)
     ->runInBackground();
 
+// Parcels entered in the DMS from the labels read in WhatsApp, every half hour
+// of the working day. Off for a company until an admin switches it on. It must
+// never run twice at once: that is one of the things that keeps a parcel from
+// being entered twice.
+Schedule::command('dms:enter-labels')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(60)
+    ->runInBackground();
+
 // A year of parcels counted by place, for the Delivery Areas page. Off for a
 // company until an admin switches it on. It works only at night, a few days of
 // parcels at a time, and once the year is in it reads one day a night.

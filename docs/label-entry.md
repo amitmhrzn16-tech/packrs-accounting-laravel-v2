@@ -1,0 +1,77 @@
+# Parcels from WhatsApp labels into the DMS
+
+Clients post photos of their parcel labels in WhatsApp groups. A reader on a
+Mac looks for new photos every 10 minutes and hands in what the labels say. Every
+half hour this app decides which are certain, enters those in the DMS, and leaves
+the rest on the **WhatsApp Labels** page (under DMS) with the reason.
+
+It is **off** until a company admin switches it on, and has three positions:
+
+| | |
+|---|---|
+| Off | nothing is read, kept or entered |
+| Practice | labels are read and decided. Nothing is entered. Each is compared with what the office typed |
+| Live | the certain ones are entered |
+
+**Stop** on that page takes effect before the next parcel, not the next run.
+
+## The rule
+
+Every client starts with two ways: inside the valley with Packrs, outside it with
+NCM. Untick one for a client that sends those another way, and staff get them.
+Where a label doesn't say home or branch delivery, the client's own setting is
+used, and without one staff are asked.
+
+Inside or outside is told from the address: the valley's places are in
+`config/delivery_areas.php`, the towns are the DMS form's own list, and the rest
+is in `config/label_places.php`. An address naming two places, a district alone,
+or no place we know is never guessed.
+
+## What goes to staff
+
+A label marked unclear, a phone or amount read differently the second time, no
+phone or a phone that isn't a 10-digit mobile number, no amount, more than Rs
+25,000, an exchange or return, another courier named, a "+ charge" with no charge
+set for that client, and a WhatsApp group nobody has matched to a DMS client.
+
+## Never twice
+
+- A photo is known by its WhatsApp id, and by the picture's own hash when it is
+  posted again. The same phone from the same client within 7 days is a repeat, or
+  a question for staff.
+- The client's list in the DMS is read right before entering. A parcel with that
+  phone and amount is there already. With another amount, staff are told.
+- A row is marked `sending` before the form goes out, and is never sent again.
+  When no answer comes, the list is read: found there it counts as entered, and
+  otherwise staff look. The run stops at that point.
+- After entering, phone, amount, side, town and delivery type are read back from
+  the DMS. Anything that differs goes to staff with the parcel's number.
+
+Once it is live, staff type only what the page leaves them. Somebody typing the
+same label in the same minutes is the one way to get it twice, and the page says
+so when it happens.
+
+Three parcels in a row turned down by the DMS stop the run, and so does a form
+that no longer has the fields this was written for.
+
+## Setting it up
+
+1. Settings > Claude: issue a connector for **Label reader** and press **Allow
+   changes** on it. It can ask which photos to read and hand in labels, and
+   nothing else.
+2. Set up the reader on the Mac with that connector.
+3. WhatsApp Labels: press **Practice**. The first run fills the lists of clients
+   and branches. Choose the branch, where parcels leave from, and which DMS client
+   each group is.
+4. Tick **By hand, don't read** for groups
+   that aren't clients: every photo read uses some of the Claude plan. After some days look at the practice score. Then press **Live**.
+
+## Where things are
+
+`app/Services/Dms/LabelEntry/`: `LabelJudge`, `PlaceRule` and `SameParcel` decide
+and need no database. `DmsForm` is the only class that writes a parcel to the DMS.
+`LabelEntryRunner` puts them together (`dms:enter-labels`, every five minutes,
+working each half hour from 8 AM to 8 PM). `LabelIntake` takes what the reader
+hands in, through `app/Mcp/LabelTools.php`.
+
+Labels are deleted after 45 days. The photos are never stored here.

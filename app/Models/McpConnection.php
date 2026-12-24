@@ -28,6 +28,11 @@ class McpConnection extends Model
      */
     public const HR_AGENT = 'hr_agent';
 
+    /** Only what reads labels in WhatsApp needs: the two tools in LabelTools. */
+    public const LABEL_READER = 'label_reader';
+
+    public const SCOPES = [self::HR_AGENT, self::LABEL_READER];
+
     protected $fillable = [
         'company_id', 'user_id', 'name', 'scope', 'token_hash',
         'is_active', 'last_used_at', 'created_by',

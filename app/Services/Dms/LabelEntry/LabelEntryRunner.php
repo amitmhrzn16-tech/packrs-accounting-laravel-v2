@@ -1,0 +1,430 @@
+<?php
+
+namespace App\Services\Dms\LabelEntry;
+
+use App\Models\DmsStatusReport;
+use App\Models\LabelClient;
+use App\Models\LabelEntrySetting;
+use App\Models\LabelParcel;
+use App\Models\LabelPhoto;
+use App\Services\Dms\StatusReport\StatusReportPackage;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
+
+/**
+ * Every half hour: decides the labels that came in, and enters the certain ones.
+ *
+ * What keeps a parcel from being entered twice:
+ *   - a photo or label seen before is not decided again
+ *   - the client's own list in the DMS is read right before entering
+ *   - a row is marked "sending" first, and nothing that was ever sent is sent
+ *     again: if the answer didn't come, the list is looked at and a person told
+ *
+ * In practice mode it stops short of entering, and compares what it would have
+ * entered with what the office typed.
+ */
+class LabelEntryRunner
+{
+    private const EVERY_MINUTES = 28;
+
+    private const FROM = '08:00';
+
+    private const UNTIL = '20:00';
+
+    /** An older label was most likely handled by now. */
+    private const TOO_OLD_HOURS = 30;
+
+    /** The same customer with the same client within these days is looked at. */
+    private const SAME_PHONE_DAYS = 7;
+
+    private const KEEP_DAYS = 45;
+
+    private const MAX_MINUTES = 18;
+
+    /** The DMS turning down this many in a row is not about the parcels. */
+    private const GIVE_UP_AFTER = 3;
+
+    /** @var array<string, list<StatusReportPackage>> */
+    private array $lists = [];
+
+    private CarbonImmutable $now;
+
+    private CarbonImmutable $local;
+
+    public function __construct(private readonly DmsForm $dms) {}
+
+    /** @return list<string> what was done, a line each */
+    public function work(CarbonImmutable $now): array
+    {
+        $done = [];
+        foreach (LabelEntrySetting::with('company')->where('mode', '!=', LabelEntrySetting::OFF)->get() as $setting) {
+            $this->now = $now;
+            $this->local = $now->setTimezone($setting->company->timezoneName());
+            if (! $this->due($setting)) {
+                continue;
+            }
+            // First, so a run that fails waits its turn.
+            $setting->update(['run_requested_at' => null, 'last_run_at' => $now]);
+
+            try {
+                $note = $this->run($setting);
+            } catch (\Throwable $e) {
+                Log::warning('Entering labels failed', ['company' => $setting->company_id, 'error' => $e->getMessage()]);
+                $note = 'Stopped: '.$e->getMessage();
+            }
+            $setting->update(['last_run_note' => mb_substr($note, 0, 500)]);
+            $done[] = $note;
+        }
+
+        return $done;
+    }
+
+    private function due(LabelEntrySetting $setting): bool
+    {
+        if ($setting->run_requested_at !== null) {
+            return true;
+        }
+        $time = $this->local->format('H:i');
+
+        return $time >= self::FROM && $time <= self::UNTIL
+            && ($setting->last_run_at === null || $setting->last_run_at->lte($this->now->subMinutes(self::EVERY_MINUTES)));
+    }
+
+    private function run(LabelEntrySetting $setting): string
+    {
+        $this->lists = [];
+        LabelPhoto::where('company_id', $setting->company_id)
+            ->where('posted_at', '<', $this->now->subDays(self::KEEP_DAYS))->delete();
+
+        $config = (new DmsStatusReport(['company_id' => $setting->company_id]))->dmsConfig()
+            ?? throw new RuntimeException('No DMS connection is set up for this company.');
+        $this->dms->open($config);
+        $setting->update(['form_lists' => $this->dms->lists()]);
+
+        // Left by a run that was cut off. Nobody knows whether these were saved.
+        $this->settle($this->rows($setting, LabelParcel::SENDING), 'The last run was cut off while entering this.');
+
+        $counts = $this->judge($setting);
+
+        return $setting->mode === LabelEntrySetting::LIVE
+            ? $this->enter($setting)." {$counts['staff']} left for staff."
+            : $this->practise($setting)." {$counts['staff']} would be left for staff.";
+    }
+
+    /** @return array{ready: int, staff: int} */
+    private function judge(LabelEntrySetting $setting): array
+    {
+        $judge = new LabelJudge(PlaceRule::forTowns($setting->list('towns')), config('label_places.other_couriers'));
+        $counts = ['ready' => 0, 'staff' => 0];
+
+        foreach ($this->rows($setting, LabelParcel::FRESH) as $row) {
+            if ($row->posted_at->lt($this->now->subHours(self::TOO_OLD_HOURS))) {
+                $this->leave($row, 'The label is more than a day old.');
+                $counts['staff']++;
+
+                continue;
+            }
+            $verdict = $judge->judge($row->reading(), $row->client->rule());
+            $same = $verdict->ready ? $this->sameBefore($row, $verdict) : null;
+            if ($same !== null) {
+                $row->update($same);
+                $counts['staff'] += $same['state'] === LabelParcel::STAFF ? 1 : 0;
+
+                continue;
+            }
+            $row->update([
+                'state' => $verdict->ready ? LabelParcel::READY : LabelParcel::STAFF,
+                'reason' => $verdict->why ?: null,
+                'side' => $verdict->side, 'town_id' => $verdict->townId, 'town' => $verdict->town,
+                'delivery_type' => $verdict->deliveryType, 'amount' => $verdict->amount,
+            ]);
+            $counts[$verdict->ready ? 'ready' : 'staff']++;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Another label of this client's for the same phone, decided earlier.
+     *
+     * Posted again in another photo within two days, with the same amount: the
+     * same label. Anything else may be a second parcel, and a person knows.
+     *
+     * @return array{state: string, reason: string}|null
+     */
+    private function sameBefore(LabelParcel $row, Verdict $verdict): ?array
+    {
+        $before = LabelParcel::where('label_client_id', $row->label_client_id)
+            ->whereKeyNot($row->id)
+            ->whereIn('state', [LabelParcel::READY, LabelParcel::SENDING, LabelParcel::ENTERED, LabelParcel::ALREADY,
+                LabelParcel::WOULD, LabelParcel::STAFF, LabelParcel::DONE])
+            ->where('posted_at', '>=', $row->posted_at->subDays(self::SAME_PHONE_DAYS))
+            ->where(fn ($q) => $q->whereIn('phone', $row->phones())->orWhereIn('second_phone', $row->phones()))
+            ->orderByDesc('posted_at')->get();
+        // Of several, the one that says the same.
+        $before = $before->firstWhere('amount', $verdict->amount) ?? $before->first();
+        if ($before === null) {
+            return null;
+        }
+        $day = $before->posted_at->setTimezone($this->local->getTimezone())->format('j M');
+        if ($before->label_photo_id !== $row->label_photo_id && $before->amount === $verdict->amount
+            && $before->posted_at->gte($row->posted_at->subDays(2))) {
+            return ['state' => LabelParcel::REPEAT, 'reason' => "The same label was posted on {$day}."];
+        }
+
+        return ['state' => LabelParcel::STAFF, 'reason' => $before->label_photo_id === $row->label_photo_id
+            ? 'Two labels in one photo have this phone. Is it one parcel or two?'
+            : "This client had a label for the same phone on {$day}. Is this a second parcel?"];
+    }
+
+    private function enter(LabelEntrySetting $setting): string
+    {
+        if (blank($setting->branch_id) || blank($setting->from_location_id)) {
+            throw new RuntimeException('Choose the branch and where parcels leave from first.');
+        }
+        $entered = $already = $sent = $refused = 0;
+        $end = CarbonImmutable::now()->addMinutes(self::MAX_MINUTES);
+
+        foreach ($this->rows($setting, LabelParcel::READY)->groupBy(fn ($r) => $r->client->dms_vendor_id) as $vendorId => $rows) {
+            $tried = new Collection;
+            $stop = null;
+
+            foreach ($rows as $row) {
+                // Asked before each one: switching it off stops it at once.
+                if ($setting->fresh()?->mode !== LabelEntrySetting::LIVE) {
+                    $stop = 'Switched off, so it stopped.';
+                    break;
+                }
+                if ($sent >= $setting->max_per_run || CarbonImmutable::now()->gte($end)) {
+                    $stop = 'The rest go in the next run.';
+                    break;
+                }
+                if ($this->inTheDms($row)) {
+                    $already++;
+
+                    continue;
+                }
+                // Not decided any more: a person changed or handled it meanwhile.
+                if ($row->state !== LabelParcel::READY || LabelParcel::whereKey($row->id)
+                    ->where('state', LabelParcel::READY)->update(['state' => LabelParcel::SENDING]) === 0) {
+                    continue;
+                }
+                $row->refresh();
+                $sent++;
+                try {
+                    if ($row->town_id !== null && ! $this->dms->goes($setting->from_location_id, $row->town_id, $row->delivery_type)) {
+                        throw new NotSaved("The DMS doesn't send that way to {$row->town}.");
+                    }
+                } catch (NotSaved $e) {
+                    $this->leave($row, $e->getMessage());
+
+                    continue;
+                } catch (RuntimeException $e) {
+                    // Nothing was sent yet, so it may wait for the next run.
+                    $row->update(['state' => LabelParcel::READY]);
+                    throw $e;
+                }
+                try {
+                    $this->dms->add($this->parcel($setting, $row));
+                    $tried->push($row);
+                    $refused = 0;
+                } catch (NotSaved $e) {
+                    $this->leave($row, $e->getMessage());
+                    if (++$refused >= self::GIVE_UP_AFTER) {
+                        $stop = 'The DMS turned down '.self::GIVE_UP_AFTER.' in a row, so it stopped.';
+                        break;
+                    }
+                } catch (RuntimeException $e) {
+                    $tried->push($row);
+                    $stop = $e->getMessage().' It stopped there.';
+                    break;
+                }
+            }
+
+            unset($this->lists[$vendorId]);
+            $entered += $this->settle($tried, 'It was sent to the DMS but isn\'t in its list.');
+            if ($stop !== null) {
+                return "{$entered} entered, {$already} were in already. {$stop}";
+            }
+        }
+
+        return "{$entered} entered, {$already} were in already.";
+    }
+
+    /** Whether the office has it in, or something close to it that a person should see. */
+    private function inTheDms(LabelParcel $row): bool
+    {
+        $posted = $this->day($row->posted_at);
+        $found = SameParcel::byPhone($row->phones(), $this->listOf($row), $posted->subDays(self::SAME_PHONE_DAYS));
+        if ($found === []) {
+            return false;
+        }
+        $parcel = $found[0];
+        $theirs = SameParcel::amount($parcel);
+        // The day before as well: some shops post the photo after booking.
+        $recent = $parcel->createdAt === null || $parcel->createdAt->format('Y-m-d') >= $posted->subDay()->format('Y-m-d');
+
+        if ($recent && $theirs === $row->amount) {
+            $row->update(['state' => LabelParcel::ALREADY, 'package_number' => $parcel->tracking, 'reason' => null]);
+
+            return true;
+        }
+        $row->update(['package_number' => $parcel->tracking]);
+        $this->leave($row, $recent
+            ? "The DMS has {$parcel->tracking} for this phone with COD {$theirs}, and the label says {$row->amount}."
+            : "The DMS has {$parcel->tracking} for this phone from ".$parcel->createdAt->format('j M').'. Is this a second parcel?');
+
+        return false;
+    }
+
+    /**
+     * Read back what was sent. Only a parcel seen in the list counts as entered.
+     *
+     * @param  Collection<int, LabelParcel>  $rows
+     */
+    private function settle(Collection $rows, string $notThere): int
+    {
+        $entered = 0;
+        foreach ($rows as $row) {
+            $found = SameParcel::byPhone($row->phones(), $this->listOf($row), $this->day($row->posted_at)->subDay());
+            // A digit the DMS dropped or changed would hide it from its own phone.
+            $parcel = $found[0] ?? SameParcel::byName((string) $row->customer_name, $row->amount, $this->listOf($row), $this->local);
+            if ($parcel === null) {
+                $this->leave($row, $notThere.' Look in the DMS before entering it by hand.');
+
+                continue;
+            }
+            $row->update(['package_number' => $parcel->tracking]);
+            // Somebody typed it in the same minutes.
+            if (count($found) > 1) {
+                $this->leave($row, 'It is in the DMS twice: '.implode(' and ', array_column($found, 'tracking')).'. Cancel one there.');
+
+                continue;
+            }
+            $wrong = $this->differs($row, $parcel);
+            if ($wrong !== []) {
+                $this->leave($row, "It is in the DMS as {$parcel->tracking}, but the ".implode(' and ', $wrong).' there differs. Correct it in the DMS.');
+
+                continue;
+            }
+            $row->update(['state' => LabelParcel::ENTERED, 'reason' => null, 'entered_at' => $this->now]);
+            $entered++;
+        }
+
+        return $entered;
+    }
+
+    /** @return list<string> what the DMS has differently */
+    private function differs(LabelParcel $row, StatusReportPackage $parcel): array
+    {
+        $wrong = [];
+        if (! in_array($row->phone, SameParcel::phones($parcel), true)) {
+            $wrong[] = 'phone';
+        }
+        if (SameParcel::amount($parcel) !== $row->amount) {
+            $wrong[] = 'COD';
+        }
+        $outside = $row->side === PlaceAnswer::OUTSIDE;
+        if ($parcel->area !== '' && str_contains(strtolower($parcel->area), 'inside') === $outside) {
+            $wrong[] = 'inside or outside valley';
+        } elseif ($outside && ($how = $this->dms->howItGoes($parcel)) !== null) {
+            if ($how['town_id'] !== $row->town_id) {
+                $wrong[] = 'town';
+            }
+            if ($how['delivery_type'] !== $row->delivery_type) {
+                $wrong[] = 'home or branch delivery';
+            }
+        }
+
+        return $wrong;
+    }
+
+    /** Nothing is entered. What would have been is compared with what the office typed. */
+    private function practise(LabelEntrySetting $setting): string
+    {
+        $would = LabelParcel::where('company_id', $setting->company_id)->where('state', LabelParcel::READY)
+            ->update(['state' => LabelParcel::WOULD]);
+        $end = CarbonImmutable::now()->addMinutes(self::MAX_MINUTES);
+        $compared = 0;
+
+        foreach ($this->rows($setting, LabelParcel::WOULD)->whereNull('compared') as $row) {
+            if (CarbonImmutable::now()->gte($end)) {
+                break;
+            }
+            $since = $this->day($row->posted_at)->subDay();
+            $parcel = SameParcel::byPhone($row->phones(), $this->listOf($row), $since)[0]
+                ?? SameParcel::byName((string) $row->customer_name, $row->amount, $this->listOf($row), $since);
+            if ($parcel === null) {
+                // The office may still be typing. After two days it isn't coming.
+                if ($row->posted_at->lt($this->now->subDays(2))) {
+                    $row->update(['compared' => ['found' => false, 'differs' => []]]);
+                }
+
+                continue;
+            }
+            $row->update([
+                'package_number' => $parcel->tracking,
+                'compared' => ['found' => true, 'differs' => $this->differs($row, $parcel)],
+            ]);
+            $compared++;
+        }
+
+        return "Practice, nothing entered. {$would} would have been, {$compared} compared with the DMS.";
+    }
+
+    private function parcel(LabelEntrySetting $setting, LabelParcel $row): NewParcel
+    {
+        $outside = $row->side === PlaceAnswer::OUTSIDE;
+
+        return new NewParcel(
+            vendorId: (string) $row->client->dms_vendor_id,
+            branchId: (string) $setting->branch_id,
+            name: (string) ($row->customer_name ?: 'Customer'),
+            phone: (string) $row->phone,
+            secondPhone: $row->second_phone,
+            address: (string) $row->address,
+            amount: (int) $row->amount,
+            remarks: $row->reading()->note,
+            fromId: $outside ? $setting->from_location_id : null,
+            townId: $outside ? $row->town_id : null,
+            deliveryType: $outside ? $row->delivery_type : null,
+        );
+    }
+
+    /** @return Collection<int, LabelParcel> oldest first */
+    private function rows(LabelEntrySetting $setting, string $state): Collection
+    {
+        return LabelParcel::with('client')->where('company_id', $setting->company_id)->where('state', $state)
+            ->orderBy('posted_at')->orderBy('bag')->get();
+    }
+
+    /** @return list<StatusReportPackage> the client's parcels, read once a run */
+    private function listOf(LabelParcel $row): array
+    {
+        $vendor = (string) $row->client->dms_vendor_id;
+
+        return $vendor === '' ? [] : $this->lists[$vendor] ??= $this->dms->parcelsOf(
+            $vendor, $this->local->subDays(self::SAME_PHONE_DAYS + 2), $this->local,
+        );
+    }
+
+    private function leave(LabelParcel $row, string $why): void
+    {
+        $row->update(['state' => LabelParcel::STAFF, 'reason' => mb_substr($why, 0, 500)]);
+    }
+
+    private function day(\DateTimeInterface $at): CarbonImmutable
+    {
+        return CarbonImmutable::instance($at)->setTimezone($this->local->getTimezone())->startOfDay();
+    }
+
+    /** A group that was just given its client: its labels are decided again. */
+    public static function askAgain(LabelClient $client): void
+    {
+        LabelParcel::where('label_client_id', $client->id)->where('state', LabelParcel::STAFF)
+            ->whereNull('package_number')->where('posted_at', '>=', now()->subHours(self::TOO_OLD_HOURS))
+            ->update(['state' => LabelParcel::FRESH, 'reason' => null]);
+    }
+}
