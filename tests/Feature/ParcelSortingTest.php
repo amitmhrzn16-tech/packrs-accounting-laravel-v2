@@ -13,6 +13,7 @@ use App\Models\DmsSyncConfig;
 use App\Models\LeaveRequest;
 use App\Models\ParcelSortingSetting;
 use App\Models\RiderAreaPeriod;
+use App\Models\RiderDispatch;
 use App\Models\SortedParcel;
 use App\Models\Staff;
 use App\Models\User;
@@ -368,5 +369,39 @@ class ParcelSortingTest extends TestCase
         $this->assertSame('home after 5', $this->parcel('P1')->call_note);
 
         $this->postJson("/api/rider/call-list/{$this->parcel('P2')->id}", ['call_result' => 'refused'])->assertNotFound();
+    }
+
+    public function test_practice_picks_the_surest_and_scores_them_against_the_team(): void
+    {
+        $url = "/api/companies/{$this->company->id}/parcel-sorting";
+        foreach (['P1' => 'suryabinayak', 'P2' => 'imadol', 'P3' => 'balkot', 'P4' => 'a place nobody knows', 'P5' => 'swoyambhu'] as $t => $at) {
+            $this->newParcel($t, $at);
+        }
+        $this->sortNow();
+        $this->putJson("{$url}/parcels/".$this->parcel('P5')->id, ['staff_id' => $this->riders['Asha']->id])->assertOk();
+        $this->assertSame(0, RiderDispatch::count(), 'off until somebody switches it on');
+
+        $this->putJson("{$url}/settings", ['dispatch_mode' => 'live'])->assertStatus(422);
+        $this->putJson("{$url}/settings", ['dispatch_mode' => 'practice', 'dispatch_daily_limit' => 1])->assertOk();
+        $this->sortNow();
+        $this->sortNow();
+        $this->assertSame(1, RiderDispatch::count(), 'the daily limit holds over every run');
+
+        $this->putJson("{$url}/settings", ['dispatch_daily_limit' => 20])->assertOk();
+        $this->sortNow();
+        $this->assertEqualsCanonicalizing(['P1', 'P2'], RiderDispatch::pluck('tracking')->all(), 'not the unsure, nor the one a person placed');
+        $this->assertSame([], $this->slack, 'nothing was sent anywhere');
+
+        // The team gave one to the same rider and the other to somebody else.
+        foreach (['P1' => 'Asha', 'P2' => 'Chandra'] as $tracking => $rider) {
+            DmsRiderAssignment::create([
+                'company_id' => $this->company->id, 'package_number' => $tracking, 'rider_name' => $rider,
+                'rider_key' => mb_strtolower($rider), 'staff_id' => $this->riders[$rider]->id, 'cod_group' => 'ready_to_deliver',
+                'assigned_date' => '2026-12-22', 'first_seen_at' => now(), 'last_seen_at' => now(),
+            ]);
+        }
+        $this->getJson($url)->assertOk()->assertJsonPath('dispatch.checked', 2)->assertJsonPath('dispatch.same', 1)
+            ->assertJsonPath('dispatch.different.0.tracking', 'P2')->assertJsonPath('dispatch.different.0.ours', 'Bina')
+            ->assertJsonPath('dispatch.different.0.theirs', 'Chandra');
     }
 }
