@@ -599,6 +599,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // parcels to add up by hand.
                 Route::get('/dms-sync/cod-position', [DmsVendorController::class, 'codPosition'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/packages', [DmsVendorController::class, 'packages'])->middleware('feature:dms_sync,view');
+                Route::get('/dms-sync/parcel-status', [DmsVendorController::class, 'parcelStatus'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/packages/{packageNumber}', [DmsVendorController::class, 'package'])->middleware('feature:dms_sync,view');
                 // Export before the generic read routes so it is never read
                 // as something else, the lesson from /codExport.

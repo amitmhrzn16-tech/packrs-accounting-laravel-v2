@@ -33,11 +33,13 @@ class DmsVendorAccount extends Model
         'cashout_vendor_name',
         'commission_rate',
         'is_active',
+        'track_parcels',
         'last_synced_at',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
+        'track_parcels' => 'boolean',
         'commission_rate' => 'decimal:4',
         'last_synced_at' => 'datetime',
         'api_key' => EncryptedLegacyString::class,

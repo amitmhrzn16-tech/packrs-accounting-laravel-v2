@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\DmsPackage;
+use App\Models\DmsParcelStatus;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
 use App\Models\DmsVendorLedgerEntry;
@@ -15,6 +16,7 @@ use App\Services\Dms\DmsPackageSyncService;
 use App\Services\Dms\DmsProviders;
 use App\Services\Dms\DmsVendorClient;
 use App\Services\Dms\ScrapingDmsClient;
+use App\Services\Dms\VendorName;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -180,6 +182,54 @@ class DmsVendorController extends Controller
         return response()->json($query->paginate($filters['per_page'] ?? 50));
     }
 
+    /**
+     * Parcels of the shops whose statuses are followed, prepaid ones included.
+     *
+     * `search` takes several numbers or names with commas between them, and each
+     * row says in `matched` which of them found it. The receiver's phone can be
+     * searched and is not shown.
+     */
+    public function parcelStatus(Request $request, $companyId)
+    {
+        Company::findOrFail($companyId);
+
+        $filters = $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+            'vendor' => ['nullable', 'string', 'max:255'],
+            'status' => ['nullable', 'string', 'max:100'],
+            'search' => ['nullable', 'string', 'max:2000'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
+        ]);
+        $terms = array_values(array_filter(array_map(trim(...), explode(',', $filters['search'] ?? '')), fn ($t) => $t !== ''));
+
+        $page = DmsParcelStatus::where('company_id', $companyId)
+            ->when($filters['from'] ?? null, fn ($q, $from) => $q->whereDate('created_date', '>=', $from))
+            ->when($filters['to'] ?? null, fn ($q, $to) => $q->whereDate('created_date', '<=', $to))
+            ->when($filters['vendor'] ?? null, fn ($q, $v) => $q->where('vendor_key', VendorName::key($v)))
+            ->when($filters['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
+            ->when(filled($filters['search'] ?? null), fn ($q) => $q->where(function ($any) use ($terms) {
+                // Only commas: nothing was asked for, so nothing is found.
+                $any->whereRaw('1 = 0');
+                foreach ($terms as $term) {
+                    $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $term).'%';
+                    foreach (['package_number', 'customer_name', 'customer_phone'] as $column) {
+                        $any->orWhereRaw("{$column} LIKE ? ESCAPE '!'", [$like]);
+                    }
+                }
+            }))
+            ->orderByDesc('created_date')
+            ->orderBy('package_number')
+            ->paginate($filters['per_page'] ?? 50);
+
+        $page->through(fn (DmsParcelStatus $p) => $p->toArray() + ['matched' => array_values(array_filter(
+            $terms,
+            fn ($t) => mb_stripos($p->package_number.' '.$p->customer_name.' '.$p->customer_phone, $t) !== false,
+        ))]);
+
+        return response()->json($page);
+    }
+
     /** One package by its DMS package number, with its vendor mapping. */
     public function package($companyId, string $packageNumber)
     {
@@ -241,6 +291,7 @@ class DmsVendorController extends Controller
             'cashout_vendor_name' => $a->cashout_vendor_name,
             'commission_rate' => $a->commission_rate,
             'is_active' => $a->is_active,
+            'track_parcels' => (bool) $a->track_parcels,
             'last_synced_at' => $a->last_synced_at,
         ]);
 
@@ -257,6 +308,7 @@ class DmsVendorController extends Controller
                 'cashout_vendor_name' => null,
                 'commission_rate' => null,
                 'is_active' => true,
+                'track_parcels' => false,
                 'last_synced_at' => null,
             ])
             ->values();
@@ -354,6 +406,7 @@ class DmsVendorController extends Controller
             'cashout_vendor_name' => ['nullable', 'string', 'max:255'],
             'commission_rate' => ['nullable', 'numeric', 'min:0', 'max:1'],
             'is_active' => ['nullable', 'boolean'],
+            'track_parcels' => ['sometimes', 'boolean'],
         ]);
 
         $account->fill($validated)->save();
