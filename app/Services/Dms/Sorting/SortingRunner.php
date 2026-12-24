@@ -29,6 +29,7 @@ class SortingRunner
     public function __construct(
         private readonly StatusReportReader $reader,
         private readonly ParcelSorter $sorter,
+        private readonly DispatchPractice $dispatch,
     ) {}
 
     /** @return list<string> what was done, a line each */
@@ -87,6 +88,9 @@ class SortingRunner
 
         $note = array_sum($counts)." parcels read: {$counts['home']} to their own rider, {$counts['cover']} covered, "
             ."{$counts['wait']} waiting, {$counts['person']} for a person.";
+        if ($picked = $this->dispatch->run($setting, $local)) {
+            $note .= " Practice: {$picked} it would have given to a rider by itself.";
+        }
         $setting->update(['last_run_note' => $note]);
 
         return $note;

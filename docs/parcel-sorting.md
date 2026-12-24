@@ -48,3 +48,19 @@ is no longer read.
 
 Riders see their own parcels in the app under Call List, with a place to note
 the answer. Approving a leave shows who covers and how many parcels would wait.
+
+## Practising automatic dispatch
+
+Off until an admin ticks **Practise** on Parcel Sorting. Each hourly sort then
+marks the surest parcels (sureness and a daily limit are set there) as ones the
+app would have given to the area's own rider by itself. Nothing reaches the
+DMS. The page shows how many the team gave to the same rider, and each one
+where they did not.
+
+On 4,461 parcels of 8 to 22 December 2026, sureness 0.95 with a place seen five
+times or more picked 32% of parcels, 91% of them the right rider; 0.80 picked
+56%, 87% right. A stricter bar helps less than it costs, so a real dispatch
+needs its own check and undo as well.
+
+Assigning in the DMS itself is not built: its request has to be tried on one
+parcel first.
