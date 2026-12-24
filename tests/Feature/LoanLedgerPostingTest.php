@@ -145,4 +145,61 @@ class LoanLedgerPostingTest extends TestCase
             'paid_amount' => 100, 'paid_date' => '2026-07-16', 'paid_payment_method' => 'cash',
         ])->assertStatus(422);
     }
+
+    public function test_deleting_a_loan_undoes_its_balance_and_ledger(): void
+    {
+        $this->seed([CurrencySeeder::class, PermissionSeeder::class]);
+
+        $user = User::create([
+            'name' => 'Admin', 'email' => 'loan-delete@example.test',
+            'password_hash' => Hash::make('StrongPass!234'),
+            'role' => 'super_admin', 'password_changed_at' => now(),
+        ]);
+        $npr = Currency::where('code', 'NPR')->firstOrFail();
+        $company = Company::create([
+            'name' => 'Delete Co', 'base_currency_id' => $npr->id, 'currency' => 'NPR',
+            'fiscal_year_start_month' => 4, 'created_by_id' => $user->id,
+        ]);
+        CompanyUser::create(['company_id' => $company->id, 'user_id' => $user->id, 'role' => 'company_admin']);
+
+        app()->instance('currentCompany', $company);
+        setPermissionsTeamId($company->id);
+        app(CompanyProvisioningService::class)->provision($company, 'logistics', ['banking'], $user);
+        $user->assignRole('Owner');
+
+        PaymentMethod::create([
+            'company_id' => $company->id, 'key' => 'cash', 'label' => 'Cash',
+            'opening_balance' => 500, 'is_active' => true,
+        ]);
+
+        Sanctum::actingAs($user);
+        $base = "/api/companies/{$company->id}/liabilities";
+        $balance = app(PaymentBalanceService::class);
+
+        $id = $this->postJson($base, [
+            'type' => 'loan_borrowed', 'counterparty' => 'Example Bank',
+            'payment_method' => 'cash', 'amount' => 1000, 'date' => '2026-07-15',
+        ])->assertStatus(201)->json('id');
+        $this->postJson("{$base}/{$id}/repay", [
+            'paid_amount' => 300, 'paid_date' => '2026-07-20', 'paid_payment_method' => 'cash',
+        ])->assertOk();
+        $this->assertEqualsWithDelta(1200, $balance->balanceFor($company->id, 'cash'), 0.01);
+
+        $this->deleteJson("{$base}/{$id}", ['reason' => 'Entered by mistake'])->assertOk();
+
+        $this->assertNull(LiabilityEntry::find($id));
+        $this->assertEqualsWithDelta(500, $balance->balanceFor($company->id, 'cash'), 0.01);
+
+        // The ledger keeps the history, and nets to nothing owed.
+        $loanAcct = Account::withoutGlobalScope('company')
+            ->where('company_id', $company->id)->where('name_en', 'Loans Payable')->firstOrFail();
+        $this->assertEqualsWithDelta(1300, (float) $loanAcct->lines()->sum('credit'), 0.01);
+        $this->assertEqualsWithDelta(1300, (float) $loanAcct->lines()->sum('debit'), 0.01);
+
+        // What went, and why, is on the Deleted Entries page.
+        $this->assertDatabaseHas('entry_logs', [
+            'company_id' => $company->id, 'module' => 'liability_entries',
+            'entry_id' => $id, 'action' => 'deleted', 'notes' => 'Entered by mistake',
+        ]);
+    }
 }

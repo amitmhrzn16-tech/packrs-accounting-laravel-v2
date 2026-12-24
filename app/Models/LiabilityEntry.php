@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\LogsChangesToEntryLog;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,7 +10,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class LiabilityEntry extends Model
 {
-    use HasUuids;
+    use HasUuids, LogsChangesToEntryLog;
+
+    public string $entryLogModule = 'liability_entries';
 
     protected $fillable = [
         'company_id',
