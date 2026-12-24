@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, Coins } from 'lucide-react';
 import { toast } from 'sonner';
+import { isoDay } from '@/lib/riderParcels';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { useCollectionFigures } from '@/hooks/use-collection-figures';
+import { CollectionFigures } from '@/components/rider/CollectionFigures';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -34,7 +37,7 @@ interface Collection {
   reviewed_at?: string | null;
 }
 
-const today = () => new Date().toISOString().split('T')[0];
+const today = () => isoDay(new Date());
 
 const emptyForm = {
   date: today(),
@@ -60,6 +63,9 @@ export default function RiderCollectionsPage() {
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  const [also, setAlso] = useState<string[]>([]);
+  const [reason, setReason] = useState('');
+  const { figures, failed, checkAgain } = useCollectionFigures(open ? form.date : null, also);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
@@ -67,6 +73,19 @@ export default function RiderCollectionsPage() {
   useEffect(() => {
     load();
   }, []);
+
+  // The DMS knows the day's parcels, so the rider only enters the money.
+  useEffect(() => {
+    if (!figures || (figures.total_parcels === 0 && !figures.must_match)) return;
+    setForm((f) => ({
+      ...f,
+      total_parcels: String(figures.total_parcels),
+      parcel_amount: String(figures.parcel_amount),
+      delivery_count: String(figures.delivery_count),
+      return_count: String(figures.return_count),
+      return_amount: String(figures.return_amount),
+    }));
+  }, [figures]);
 
   async function load() {
     try {
@@ -83,18 +102,24 @@ export default function RiderCollectionsPage() {
   function openNew() {
     setForm({ ...emptyForm, date: today() });
     setPendingFiles([]);
+    setAlso([]);
+    setReason('');
     setOpen(true);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (totalParcels > 0 && !parcelsMatch) {
+    if (mustMatch && !dmsMatches && !reason.trim()) {
+      toast.error('Correct the amount, or write why it is different.');
+      return;
+    }
+    if (!mustMatch && totalParcels > 0 && !parcelsMatch) {
       toast.error(
         `Total parcels must equal delivered + returned (${accountedParcels} ≠ ${totalParcels}).`,
       );
       return;
     }
-    if (parcelAmount > 0 && !amountMatches) {
+    if (!mustMatch && parcelAmount > 0 && !amountMatches) {
       toast.error(
         `Parcel amount must equal cash + fonepay + returned (${formatCurrency(accountedAmount)} ≠ ${formatCurrency(parcelAmount)}).`,
       );
@@ -112,6 +137,8 @@ export default function RiderCollectionsPage() {
         fonepay_in: parseFloat(form.fonepay_in) || 0,
         return_amount: parseFloat(form.return_amount) || 0,
         notes: form.notes || null,
+        parcels: also,
+        mismatch_reason: mustMatch && !dmsMatches ? reason.trim() : null,
       };
       const res = await api.post('/rider/daily-collections', payload);
       const savedId = res.data?.id;
@@ -122,7 +149,9 @@ export default function RiderCollectionsPage() {
           toast.error('Submitted but some attachments failed to upload');
         }
       }
-      toast.success('Submitted for approval');
+      toast.success(
+        res.data?.mismatch_reason ? 'Sent. An admin has to approve it.' : 'Submitted for approval',
+      );
       setOpen(false);
       setPage(1);
       await load();
@@ -147,6 +176,8 @@ export default function RiderCollectionsPage() {
   const returnCount = Number(form.return_count) || 0;
 
   const liveTotal = cashIn + fonepayIn;
+  const mustMatch = figures?.must_match ?? false;
+  const dmsMatches = figures !== null && Math.abs(liveTotal - figures.cod_amount) < 0.01;
   const accountedAmount = cashIn + fonepayIn + returnAmount;
   const accountedParcels = deliveryCount + returnCount;
   const amountDelta = +(parcelAmount - accountedAmount).toFixed(2);
@@ -273,10 +304,23 @@ export default function RiderCollectionsPage() {
               <Input
                 type="date"
                 value={form.date}
-                onChange={(e) => setForm({ ...form, date: e.target.value })}
+                onChange={(e) => {
+                  setAlso([]);
+                  setForm({ ...form, date: e.target.value });
+                }}
                 required
               />
             </div>
+            <CollectionFigures
+              figures={figures}
+              failed={failed}
+              handedIn={liveTotal}
+              also={also}
+              onAlso={setAlso}
+              onCheckAgain={checkAgain}
+              reason={reason}
+              onReason={setReason}
+            />
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label>Total Parcels</Label>
@@ -284,6 +328,7 @@ export default function RiderCollectionsPage() {
                   type="number"
                   min="0"
                   value={form.total_parcels}
+                  readOnly={mustMatch}
                   onChange={(e) => setForm({ ...form, total_parcels: e.target.value })}
                 />
               </div>
@@ -294,6 +339,7 @@ export default function RiderCollectionsPage() {
                   step="0.01"
                   min="0"
                   value={form.parcel_amount}
+                  readOnly={mustMatch}
                   onChange={(e) => setForm({ ...form, parcel_amount: e.target.value })}
                 />
               </div>
@@ -305,6 +351,7 @@ export default function RiderCollectionsPage() {
                   type="number"
                   min="0"
                   value={form.delivery_count}
+                  readOnly={mustMatch}
                   onChange={(e) => setForm({ ...form, delivery_count: e.target.value })}
                 />
               </div>
@@ -314,6 +361,7 @@ export default function RiderCollectionsPage() {
                   type="number"
                   min="0"
                   value={form.return_count}
+                  readOnly={mustMatch}
                   onChange={(e) => setForm({ ...form, return_count: e.target.value })}
                 />
               </div>
@@ -346,6 +394,7 @@ export default function RiderCollectionsPage() {
                   step="0.01"
                   min="0"
                   value={form.return_amount}
+                  readOnly={mustMatch}
                   onChange={(e) => setForm({ ...form, return_amount: e.target.value })}
                 />
                 <p className="text-xs text-muted-foreground">

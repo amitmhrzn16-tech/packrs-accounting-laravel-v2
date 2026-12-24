@@ -7,6 +7,7 @@ use App\Models\DmsRiderAssignment;
 use App\Models\DmsSyncConfig;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
@@ -27,6 +28,7 @@ class DmsRiderAssignmentSyncService
     public function __construct(
         private readonly DmsClientFactory $clients,
         private readonly RiderSettlementService $settlements,
+        private readonly PrepaidRiderParcels $prepaid,
     ) {}
 
     /**
@@ -58,6 +60,8 @@ class DmsRiderAssignmentSyncService
             }
         }
 
+        $this->storePrepaid($config, $client, $from, $to, $syncLogId);
+
         // Every day in the range, not only days with rows: a rider whose
         // parcels vanished from a re-fetch must have their day rebuilt to zero.
         // And any earlier day a parcel was counted on before it was taken
@@ -73,6 +77,54 @@ class DmsRiderAssignmentSyncService
         }
 
         return $result + ['settlements' => $settled, 'dates' => $dates, 'open_parcels' => $open, 'open_error' => $openError];
+    }
+
+    /**
+     * One rider's day read again, on their own request: their delivered COD
+     * and prepaid parcels only, a handful of searches instead of everybody's.
+     */
+    public function syncRider(DmsSyncConfig $config, string $staffId, string $date): void
+    {
+        $client = $this->clients->for($config);
+        if (! $client instanceof DmsRiderDayClient) {
+            throw new RuntimeException('This DMS connection cannot read one rider at a time.');
+        }
+
+        $matcher = RiderStaffMatcher::forCompany($config->company_id);
+        $day = $client->fetchRiderDay($config, $date, fn (string $name) => $matcher->staffIdFor($name) === $staffId);
+
+        $stored = DB::transaction(fn () => $this->store($config, $day['cod'], null));
+        $this->prepaid->store($config->company_id, $day['prepaid']);
+
+        foreach (array_unique([$date, ...$stored['rebuild']]) as $changed) {
+            $this->settlements->rebuild($config, $changed);
+        }
+    }
+
+    /**
+     * What riders carry that was paid for in advance. Only for riders with a
+     * parcel in the last two weeks, one search each, and never in the way of
+     * the cash: a failure is logged and the next hour tries again.
+     */
+    private function storePrepaid(DmsSyncConfig $config, object $client, string $from, string $to, ?string $syncLogId): void
+    {
+        if (! $client instanceof DmsRiderDayClient) {
+            return;
+        }
+
+        $active = DmsRiderAssignment::where('company_id', $config->company_id)
+            ->whereDateFrom('assigned_date', CarbonImmutable::parse($from)->subDays(14)->toDateString())
+            ->distinct()->pluck('rider_key')->flip();
+
+        try {
+            for ($d = CarbonImmutable::parse($from); $d->lte(CarbonImmutable::parse($to)); $d = $d->addDay()) {
+                $this->prepaid->store($config->company_id, $client->fetchRiderPrepaid(
+                    $config, $d->toDateString(), fn (string $name) => $active->has(self::riderKey($name)),
+                ), $syncLogId);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Prepaid rider parcels were not read', ['company' => $config->company_id, 'error' => $e->getMessage()]);
+        }
     }
 
     /** @return DmsPackageRecord[] */

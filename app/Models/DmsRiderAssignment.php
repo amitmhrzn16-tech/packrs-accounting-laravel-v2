@@ -38,6 +38,7 @@ class DmsRiderAssignment extends Model
         'assigned_date',
         'is_delivered',
         'cod_group',
+        'daily_collection_id',
         'taken_back_on',
         'raw',
         'first_seen_at',

@@ -334,10 +334,12 @@ class RiderUsualExpenseTest extends TestCase
         $this->history(350);
 
         Sanctum::actingAs($this->rider, ['*'], 'staff');
-        $sent = $this->postJson('/api/rider/expense-vouchers', [
+        $claim = [
             'date' => '2026-12-01',
             'particulars' => [['label' => 'Petrol', 'amount' => 600]],
-        ])->assertCreated();
+        ];
+        $this->postJson('/api/rider/expense-vouchers', $claim)->assertStatus(422)->assertJsonPath('needs_reason', true);
+        $sent = $this->postJson('/api/rider/expense-vouchers', $claim + ['above_usual_reason' => 'Two trips to Banepa'])->assertCreated();
 
         $this->assertTrue($sent->json('usual_check.above_usual'));
         $this->assertTrue($this->getJson('/api/rider/expense-vouchers')->assertOk()

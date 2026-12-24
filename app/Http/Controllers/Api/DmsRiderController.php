@@ -11,6 +11,7 @@ use App\Models\DmsSyncConfig;
 use App\Models\Staff;
 use App\Services\Dms\DmsRiderAssignmentSyncService;
 use App\Services\Dms\RiderCodGroup;
+use App\Services\Dms\RiderDay;
 use App\Services\Dms\RiderSettlementService;
 use App\Services\Dms\RiderStaffMatcher;
 use Carbon\CarbonImmutable;
@@ -93,6 +94,7 @@ class DmsRiderController extends Controller
         [$groupsByPerson, $others, $groupTotals] = $this->groups((string) $companyId, $from, $to, $rows, $matcher, $staffNames);
 
         return response()->json([
+            'match_from' => RiderDay::matchFrom((string) $companyId),
             'from' => $from,
             'to' => $to,
             'group_labels' => RiderCodGroup::LABELS,
@@ -123,6 +125,22 @@ class DmsRiderController extends Controller
             ],
             'data' => $rows,
         ]);
+    }
+
+    /** PUT …/dms-sync/collection-match: riders' collections have to match the DMS, from today on, or not. */
+    public function collectionMatch(Request $request, $companyId)
+    {
+        $company = Company::findOrFail($companyId);
+        abort_unless($request->user()->administers((string) $companyId), 403, 'Only an admin can change this.');
+        $on = $request->validate(['on' => ['required', 'boolean']])['on'];
+
+        $config = DmsSyncConfig::where('company_id', $companyId)->first();
+        abort_if($config === null, 422, 'Connect the DMS first.');
+        // From today: a day handed in before the check began has no parcels
+        // marked as handed in, so it could not be told from one that was not.
+        $config->update(['collection_match_from' => $on ? ($config->collection_match_from?->toDateString() ?? $company->now()->toDateString()) : null]);
+
+        return response()->json(['match_from' => $config->collection_match_from?->toDateString()]);
     }
 
     /**
@@ -257,7 +275,7 @@ class DmsRiderController extends Controller
         // the day it was put into its status; one whose open status somebody
         // has since changed is not shown.
         $query = DmsRiderAssignment::where('company_id', $companyId)
-            ->where(fn ($q) => $q->whereNull('cod_group')->orWhere('cod_group', '!=', RiderCodGroup::MOVED_ON))
+            ->where(fn ($q) => $q->whereNull('cod_group')->orWhereNotIn('cod_group', [RiderCodGroup::MOVED_ON, RiderCodGroup::PREPAID]))
             ->when($filters['date'] ?? null, fn ($q, $d) => $q->whereDateOn('assigned_date', $d))
             ->when($filters['rider'] ?? null, fn ($q, $r) => $q->where('rider_name', $r))
             ->when(

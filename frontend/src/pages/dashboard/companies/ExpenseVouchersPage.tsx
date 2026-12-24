@@ -60,6 +60,8 @@ interface Voucher extends PrintableVoucher {
   transaction_id?: string | null;
   verified_by?: string | null;
   usual_check?: UsualCheck | null;
+  /** What the rider wrote when the claim was over their limit for the day. */
+  above_usual_reason?: string | null;
 }
 
 /** One voucher the server would not approve in a bulk approval, and why. */
@@ -1098,6 +1100,11 @@ export default function ExpenseVouchersPage() {
                     {v.usual_check?.above_usual && (
                       <div className="text-xs text-orange-800">
                         Above usual: {aboveUsualText(v.usual_check)}
+                      </div>
+                    )}
+                    {v.above_usual_reason && (
+                      <div className="break-words text-xs text-orange-800">
+                        Reason: {v.above_usual_reason}
                       </div>
                     )}
                   </div>

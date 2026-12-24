@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\EntryLog;
 use App\Models\ExpenseVoucher;
+use App\Models\Staff;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\Dms\RiderDay;
 use App\Services\PaymentBalanceService;
 use App\Services\RiderUsualExpense;
 use App\Services\SlackNotifier;
@@ -46,7 +48,7 @@ class ExpenseVoucherController extends Controller
     // ===================== Rider (staff guard) =====================
 
     /** Rider — the particulars their company hands out, for the request form. */
-    public function riderPresets(): JsonResponse
+    public function riderPresets(Request $request): JsonResponse
     {
         $staff = Auth::guard('staff')->user();
         if (! $staff) {
@@ -55,8 +57,16 @@ class ExpenseVoucherController extends Controller
 
         $company = Company::find($staff->company_id);
 
+        $date = $request->validate(['date' => ['nullable', 'date_format:Y-m-d']])['date'] ?? $company->now()->toDateString();
+        $presets = self::presetsOf($company);
+        // Counted only when a preset is paid by the parcel.
+        $parcels = collect($presets)->contains(fn ($p) => $p['per_parcel'] !== null)
+            ? (new RiderDay($staff, $date))->deliveredCount() : null;
+
         return response()->json([
-            'data' => self::presetsOf($company),
+            'date' => $date,
+            'parcels' => $parcels,
+            'data' => array_map(fn ($p) => $p['per_parcel'] === null ? $p : ['amount' => round($p['per_parcel'] * $parcels, 2)] + $p, $presets),
         ]);
     }
 
@@ -90,6 +100,7 @@ class ExpenseVoucherController extends Controller
         $data = $request->validate([
             'date' => ['required', 'date_format:Y-m-d'],
             'notes' => ['nullable', 'string', 'max:2000'],
+            'above_usual_reason' => ['nullable', 'string', 'max:500'],
             ...self::particularsRules(),
         ]);
 
@@ -97,6 +108,17 @@ class ExpenseVoucherController extends Controller
         $particulars = self::cleanParticulars($data['particulars']);
         if (empty($particulars)) {
             return response()->json(['message' => 'A voucher needs at least one particular with an amount.'], 422);
+        }
+
+        // The app already on riders' phones has no box for a reason, so there
+        // the note is the reason.
+        $reason = trim((string) ($data['above_usual_reason'] ?? ($request->has('above_usual_reason') ? '' : $data['notes'] ?? '')));
+        $over = self::overTheLimit($staff, $company, $data['date'], $particulars);
+        if ($over !== null && $reason === '') {
+            return response()->json([
+                'message' => "This is more than you can claim for the day: {$over}. Lower it, or write the reason and send it for an admin to approve.",
+                'needs_reason' => true,
+            ], 422);
         }
 
         $voucher = ExpenseVoucher::create([
@@ -112,6 +134,7 @@ class ExpenseVoucherController extends Controller
             'category_id' => self::categoryFromPresets($company, $particulars),
             'status' => 'pending',
             'notes' => $data['notes'] ?? null,
+            'above_usual_reason' => $over !== null ? mb_substr($reason, 0, 500) : null,
         ]);
 
         ExpenseVoucherNumber::assign($voucher);
@@ -133,10 +156,54 @@ class ExpenseVoucherController extends Controller
                 'Date' => $voucher->date?->toDateString(),
                 'Particulars' => $voucher->particularsLine(),
                 ...($aboveUsual ? ['Above usual' => $aboveUsual] : []),
+                ...($voucher->above_usual_reason ? ['Reason' => $voucher->above_usual_reason] : []),
             ],
         );
 
         return response()->json($voucher, 201);
+    }
+
+    /**
+     * What puts a claim over the rider's limit for the day, in words, or null.
+     *
+     * A particular paid by the parcel may come to its rate for the parcels the
+     * DMS shows delivered that day, over every claim for it. Anything else may
+     * come to what the rider usually claims.
+     */
+    private static function overTheLimit(Staff $staff, Company $company, string $date, array $particulars): ?string
+    {
+        $rates = collect(self::presetsOf($company))->filter(fn ($p) => $p['per_parcel'] !== null)
+            ->keyBy(fn ($p) => mb_strtolower($p['label']));
+        [$byParcel, $rest] = collect($particulars)->partition(fn ($l) => $rates->has(mb_strtolower($l['label'])));
+        $over = [];
+
+        if ($byParcel->isNotEmpty()) {
+            $parcels = (new RiderDay($staff, $date))->deliveredCount();
+            $earlier = ExpenseVoucher::where('company_id', $company->id)->where('staff_id', $staff->id)
+                ->whereDateOn('date', $date)->where('status', '!=', 'rejected')->get()
+                ->flatMap(fn ($v) => $v->particulars ?? []);
+            foreach ($byParcel->groupBy(fn ($l) => mb_strtolower($l['label'])) as $label => $lines) {
+                $rate = $rates[$label]['per_parcel'];
+                $claimed = $lines->sum('amount') + $earlier->filter(fn ($l) => mb_strtolower((string) ($l['label'] ?? '')) === $label)->sum('amount');
+                if ($claimed > $rate * $parcels + 0.005) {
+                    $over[] = sprintf('%s Rs %s, and %d parcel(s) at Rs %s come to Rs %s', $rates[$label]['label'],
+                        number_format($claimed), $parcels, number_format($rate), number_format($rate * $parcels));
+                }
+            }
+        }
+
+        if ($rest->isNotEmpty()) {
+            // Measured before it is saved, as the last claim of the day.
+            $claim = (new ExpenseVoucher)->forceFill([
+                'id' => '~', 'company_id' => $company->id, 'staff_id' => $staff->id, 'date' => $date,
+                'particulars' => $rest->values()->all(), 'status' => 'pending', 'created_at' => now(),
+            ]);
+            if ($usual = RiderUsualExpense::describe(app(RiderUsualExpense::class)->checkOne($claim))) {
+                $over[] = $usual;
+            }
+        }
+
+        return $over === [] ? null : implode('; ', $over);
     }
 
     // ===================== Admin (user guard) =====================
@@ -861,6 +928,8 @@ class ExpenseVoucherController extends Controller
                 'label' => (string) ($preset['label'] ?? ''),
                 'amount' => isset($preset['amount']) && $preset['amount'] !== '' ? (float) $preset['amount'] : null,
                 'category_id' => $preset['category_id'] ?? null,
+                // Rupees for each parcel the DMS shows delivered that day.
+                'per_parcel' => isset($preset['per_parcel']) && (float) $preset['per_parcel'] > 0 ? (float) $preset['per_parcel'] : null,
             ])
             ->filter(fn ($preset) => $preset['label'] !== '')
             ->values()

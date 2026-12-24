@@ -88,6 +88,14 @@ Schedule::command('dms:sync-riders', ['--requested'])
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.live_sync'));
 
+// A rider who asked for their own day again while handing in their collection.
+// Nothing waiting, nothing read.
+Schedule::command('dms:check-riders')
+    ->everyMinute()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
+
 // Pull Nepal Can Move vendor orders and reconcile released COD against the
 // company's COD cashouts.
 //
