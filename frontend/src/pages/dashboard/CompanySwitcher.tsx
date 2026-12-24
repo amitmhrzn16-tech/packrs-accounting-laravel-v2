@@ -11,6 +11,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -28,7 +29,6 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { CompanyCard } from '@/components/dashboard/CompanyCard';
 import api, { fetchAllPages } from '@/lib/api';
@@ -445,8 +445,45 @@ export default function CompanySwitcher() {
         </Dialog>
       </div>
 
+      {/* Companies first: opening one is what this page is mostly for. */}
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {[1, 2].map((i) => (
+            <div key={i} className="h-40 rounded-lg border bg-card animate-pulse" />
+          ))}
+        </div>
+      ) : companies.length === 0 ? (
+        <Card>
+          <EmptyState
+            title="No companies yet"
+            action={
+              <Button onClick={() => setDialogOpen(true)}>
+                <Plus className="mr-2 h-4 w-4" /> Create Company
+              </Button>
+            }
+          >
+            Create your first company to get started
+          </EmptyState>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {(enriched.length > 0 ? enriched : companies).map((c: any) => (
+            <CompanyCard
+              key={c.id}
+              id={c.id}
+              name={c.name}
+              currency={c.currency}
+              totalIncome={Number(c.total_income ?? 0)}
+              totalExpense={Number(c.total_expense ?? 0)}
+              netBalance={Number(c.net_balance ?? 0)}
+              transactionCount={Number(c.transaction_count ?? 0)}
+            />
+          ))}
+        </div>
+      )}
+
       {/* Summary stats */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
         <StatCard
           title="Opening Balance"
           value={formatCurrency(totals.opening)}
@@ -489,7 +526,7 @@ export default function CompanySwitcher() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <CreditCard className="h-5 w-5 text-emerald-500" />
+              <CreditCard className="h-4 w-4 text-gray-400" />
               Income by Payment Channel
             </CardTitle>
           </CardHeader>
@@ -500,20 +537,20 @@ export default function CompanySwitcher() {
               <div className="space-y-3">
                 {incomeByChannel.map((pm) => (
                   <div key={pm.method} className="flex items-center justify-between py-2 border-b last:border-0">
-                    <Badge variant="outline" className="capitalize">{pm.method}</Badge>
-                    <span className="font-semibold text-emerald-600">{formatCurrency(pm.amount)}</span>
+                    <span className="text-sm capitalize">{pm.method}</span>
+                    <span className="font-medium tabular-nums">{formatCurrency(pm.amount)}</span>
                   </div>
                 ))}
-                <div className="flex items-center justify-between pt-2 border-t-2 border-emerald-200">
-                  <span className="font-bold">Total</span>
-                  <span className="font-bold text-emerald-700">{formatCurrency(totals.income)}</span>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="font-semibold">Total</span>
+                  <span className="font-semibold tabular-nums">{formatCurrency(totals.income)}</span>
                 </div>
               </div>
             )}
             {enriched.filter((c) => c.total_income > 0).length > 0 && (
               <div className="mt-4 pt-4 border-t">
-                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  By Company
+                <p className="mb-3 text-xs font-medium text-muted-foreground">
+                  By company
                 </p>
                 <div className="space-y-3">
                   {enriched
@@ -526,27 +563,27 @@ export default function CompanySwitcher() {
                       return (
                         <div
                           key={String(c.id)}
-                          className="rounded-lg border border-emerald-100 bg-emerald-50/30 p-3"
+                          className="border-t pt-3 first:border-t-0 first:pt-0"
                         >
                           <div className="mb-2 flex items-center justify-between">
-                            <span className="text-sm font-bold text-gray-800 truncate max-w-[55%]">
+                            <span className="min-w-0 truncate pr-3 text-sm font-medium">
                               {c.name}
                             </span>
-                            <span className="text-sm font-bold text-emerald-700">
+                            <span className="shrink-0 text-sm font-medium tabular-nums">
                               {formatCurrency(c.total_income, c.currency)}
                             </span>
                           </div>
                           {methods.length > 0 && (
-                            <div className="space-y-1 pl-2 border-l-2 border-emerald-200">
+                            <div className="space-y-1">
                               {methods.map((pm) => (
                                 <div
                                   key={pm.payment_method}
                                   className="flex items-center justify-between text-xs"
                                 >
-                                  <span className="capitalize text-gray-600">
+                                  <span className="capitalize text-muted-foreground">
                                     {pm.payment_method}
                                   </span>
-                                  <span className="font-medium text-emerald-600">
+                                  <span className="tabular-nums text-muted-foreground">
                                     {formatCurrency(Number(pm.income), c.currency)}
                                   </span>
                                 </div>
@@ -565,7 +602,7 @@ export default function CompanySwitcher() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <CreditCard className="h-5 w-5 text-red-500" />
+              <CreditCard className="h-4 w-4 text-gray-400" />
               Expenses by Payment Channel
             </CardTitle>
           </CardHeader>
@@ -576,20 +613,20 @@ export default function CompanySwitcher() {
               <div className="space-y-3">
                 {expenseByChannel.map((pm) => (
                   <div key={pm.method} className="flex items-center justify-between py-2 border-b last:border-0">
-                    <Badge variant="outline" className="capitalize">{pm.method}</Badge>
-                    <span className="font-semibold text-red-600">{formatCurrency(pm.amount)}</span>
+                    <span className="text-sm capitalize">{pm.method}</span>
+                    <span className="font-medium tabular-nums">{formatCurrency(pm.amount)}</span>
                   </div>
                 ))}
-                <div className="flex items-center justify-between pt-2 border-t-2 border-red-200">
-                  <span className="font-bold">Total</span>
-                  <span className="font-bold text-red-700">{formatCurrency(totals.expense)}</span>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="font-semibold">Total</span>
+                  <span className="font-semibold tabular-nums">{formatCurrency(totals.expense)}</span>
                 </div>
               </div>
             )}
             {enriched.filter((c) => c.total_expense > 0).length > 0 && (
               <div className="mt-4 pt-4 border-t">
-                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  By Company
+                <p className="mb-3 text-xs font-medium text-muted-foreground">
+                  By company
                 </p>
                 <div className="space-y-3">
                   {enriched
@@ -602,27 +639,27 @@ export default function CompanySwitcher() {
                       return (
                         <div
                           key={String(c.id)}
-                          className="rounded-lg border border-red-100 bg-red-50/30 p-3"
+                          className="border-t pt-3 first:border-t-0 first:pt-0"
                         >
                           <div className="mb-2 flex items-center justify-between">
-                            <span className="text-sm font-bold text-gray-800 truncate max-w-[55%]">
+                            <span className="min-w-0 truncate pr-3 text-sm font-medium">
                               {c.name}
                             </span>
-                            <span className="text-sm font-bold text-red-700">
+                            <span className="shrink-0 text-sm font-medium tabular-nums">
                               {formatCurrency(c.total_expense, c.currency)}
                             </span>
                           </div>
                           {methods.length > 0 && (
-                            <div className="space-y-1 pl-2 border-l-2 border-red-200">
+                            <div className="space-y-1">
                               {methods.map((pm) => (
                                 <div
                                   key={pm.payment_method}
                                   className="flex items-center justify-between text-xs"
                                 >
-                                  <span className="capitalize text-gray-600">
+                                  <span className="capitalize text-muted-foreground">
                                     {pm.payment_method}
                                   </span>
-                                  <span className="font-medium text-red-600">
+                                  <span className="tabular-nums text-muted-foreground">
                                     {formatCurrency(Number(pm.expense), c.currency)}
                                   </span>
                                 </div>
@@ -644,7 +681,7 @@ export default function CompanySwitcher() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <Truck className="h-5 w-5 text-orange-500" />
+              <Truck className="h-4 w-4 text-gray-400" />
               COD Cashout by Company
             </CardTitle>
           </CardHeader>
@@ -668,8 +705,8 @@ export default function CompanySwitcher() {
                         <td className="py-2 px-3 font-medium">{c.company_name}</td>
                         <td className="py-2 px-3 text-center">{c.total_count}</td>
                         <td className="py-2 px-3 text-right">{formatCurrency(c.total_cod_payment)}</td>
-                        <td className="py-2 px-3 text-right text-orange-600">{formatCurrency(c.total_charges)}</td>
-                        <td className="py-2 px-3 text-right font-semibold text-red-600">
+                        <td className="py-2 px-3 text-right">{formatCurrency(c.total_charges)}</td>
+                        <td className="py-2 px-3 text-right font-semibold">
                           {formatCurrency(c.total_cashout)}
                         </td>
                       </tr>
@@ -680,8 +717,8 @@ export default function CompanySwitcher() {
                     <td className="py-2 px-3">Total</td>
                     <td className="py-2 px-3 text-center">{codTotals.count}</td>
                     <td className="py-2 px-3 text-right">{formatCurrency(codTotals.cod)}</td>
-                    <td className="py-2 px-3 text-right text-orange-700">{formatCurrency(codTotals.charges)}</td>
-                    <td className="py-2 px-3 text-right text-red-700">{formatCurrency(codTotals.cashout)}</td>
+                    <td className="py-2 px-3 text-right">{formatCurrency(codTotals.charges)}</td>
+                    <td className="py-2 px-3 text-right">{formatCurrency(codTotals.cashout)}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -696,14 +733,14 @@ export default function CompanySwitcher() {
                         <p className="break-words font-medium">{c.company_name}</p>
                         <p className="text-xs text-muted-foreground tabular-nums">Entries: {c.total_count}</p>
                       </div>
-                      <p className="shrink-0 text-right font-semibold text-red-600 tabular-nums">
+                      <p className="shrink-0 text-right font-semibold tabular-nums">
                         {formatCurrency(c.total_cashout)}
                       </p>
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
                       <span>COD Payment: {formatCurrency(c.total_cod_payment)}</span>
-                      <span className="text-orange-600">Charges: {formatCurrency(c.total_charges)}</span>
-                      <span className="text-red-600">Cashout: {formatCurrency(c.total_cashout)}</span>
+                      <span>Charges: {formatCurrency(c.total_charges)}</span>
+                      <span>Cashout: {formatCurrency(c.total_cashout)}</span>
                     </div>
                   </div>
                 ))}
@@ -713,54 +750,19 @@ export default function CompanySwitcher() {
                     <p className="break-words font-bold">Total</p>
                     <p className="text-xs text-muted-foreground tabular-nums">Entries: {codTotals.count}</p>
                   </div>
-                  <p className="shrink-0 text-right font-bold text-red-700 tabular-nums">
+                  <p className="shrink-0 text-right font-bold tabular-nums">
                     {formatCurrency(codTotals.cashout)}
                   </p>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
                   <span>COD Payment: {formatCurrency(codTotals.cod)}</span>
-                  <span className="text-orange-700">Charges: {formatCurrency(codTotals.charges)}</span>
-                  <span className="text-red-700">Cashout: {formatCurrency(codTotals.cashout)}</span>
+                  <span>Charges: {formatCurrency(codTotals.charges)}</span>
+                  <span>Cashout: {formatCurrency(codTotals.cashout)}</span>
                 </div>
               </div>
             </div>
           </CardContent>
         </Card>
-      )}
-
-      {/* Company Cards */}
-      {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {[1, 2].map((i) => (
-            <div key={i} className="h-40 rounded-xl border bg-card animate-pulse" />
-          ))}
-        </div>
-      ) : companies.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed py-16">
-          <Building2 className="h-12 w-12 text-muted-foreground/50 mb-4" />
-          <h3 className="text-lg font-semibold mb-1">No companies yet</h3>
-          <p className="text-sm text-muted-foreground mb-4">
-            Create your first company to get started
-          </p>
-          <Button onClick={() => setDialogOpen(true)}>
-            <Plus className="mr-2 h-4 w-4" /> Create Company
-          </Button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {(enriched.length > 0 ? enriched : companies).map((c: any) => (
-            <CompanyCard
-              key={c.id}
-              id={c.id}
-              name={c.name}
-              currency={c.currency}
-              totalIncome={Number(c.total_income ?? 0)}
-              totalExpense={Number(c.total_expense ?? 0)}
-              netBalance={Number(c.net_balance ?? 0)}
-              transactionCount={Number(c.transaction_count ?? 0)}
-            />
-          ))}
-        </div>
       )}
     </div>
   );

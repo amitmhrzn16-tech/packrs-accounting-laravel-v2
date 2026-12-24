@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import api from '@/lib/api';
 import HrAnalyticsView from '@/components/hr/HrAnalyticsView';
 import type { HrAnalytics } from '@/lib/hrAnalytics';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 const PERIODS = [3, 6, 12, 24];
 
@@ -51,7 +52,7 @@ export default function HrAnalyticsPage() {
         </label>
       </div>
       {error && <p className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      {!data && loading && <p className="py-16 text-center text-sm text-gray-500">Loading…</p>}
+      {!data && loading && <LoadingRows />}
       {data && (
         <div className={loading ? 'opacity-60' : ''}>
           <HrAnalyticsView data={data} base={`/dashboard/companies/${companyId}`} />

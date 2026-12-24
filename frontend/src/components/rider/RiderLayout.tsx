@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, Navigate, useLocation } from 'react-router-dom';
+import { NavLink, Navigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   Coins,
@@ -16,6 +16,7 @@ import {
   Package,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { PageOutlet } from '@/components/PageOutlet';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import api from '@/lib/api';
@@ -149,7 +150,7 @@ export default function RiderLayout() {
         <button
           type="button"
           onClick={() => setSidebarOpen(false)}
-          className="lg:hidden -mr-1 flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="lg:hidden -mr-2 flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           aria-label="Close menu"
         >
           <X className="h-5 w-5" />
@@ -163,7 +164,7 @@ export default function RiderLayout() {
             end={end}
             className={({ isActive }) =>
               cn(
-                'flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors',
+                'flex items-center gap-3 rounded-md px-3 py-3 text-sm font-medium transition-colors lg:py-2',
                 isActive
                   ? 'bg-primary/10 text-primary'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -225,11 +226,11 @@ export default function RiderLayout() {
   );
 
   return (
-    <div className="flex min-h-[100svh] bg-background">
+    <div className="flex min-h-[100svh] bg-canvas">
       {/* Mobile drawer + backdrop */}
       <div
         className={cn(
-          'fixed inset-0 z-40 bg-black/40 transition-opacity lg:hidden',
+          'fixed inset-0 z-40 bg-[#14142b]/40 transition-opacity lg:hidden',
           sidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
         onClick={() => setSidebarOpen(false)}
@@ -237,7 +238,7 @@ export default function RiderLayout() {
       />
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex w-64 max-w-[85vw] flex-col border-r bg-card shadow-xl transition-transform lg:hidden',
+          'fixed inset-y-0 left-0 z-50 flex w-64 max-w-[85vw] flex-col border-r bg-card transition-transform lg:hidden',
           sidebarOpen ? 'translate-x-0' : '-translate-x-full',
         )}
         aria-hidden={!sidebarOpen}
@@ -252,11 +253,11 @@ export default function RiderLayout() {
 
       <main className="flex min-w-0 flex-1 flex-col">
         {/* Mobile top bar */}
-        <header className="sticky top-0 z-30 flex items-center gap-2 border-b bg-card/95 px-3 py-2 backdrop-blur lg:hidden">
+        <header className="sticky top-0 z-30 flex items-center gap-2 border-b bg-card px-2 py-1.5 lg:hidden">
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
-            className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
             aria-label="Open menu"
             aria-expanded={sidebarOpen}
           >
@@ -268,7 +269,7 @@ export default function RiderLayout() {
           </div>
         </header>
         <div className="flex-1 overflow-x-auto p-4 sm:p-6">
-          <Outlet />
+          <PageOutlet />
         </div>
       </main>
     </div>

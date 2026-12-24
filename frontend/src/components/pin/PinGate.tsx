@@ -82,7 +82,7 @@ export function PinGate({ children, companyId, companyName, userName }: Props) {
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setShowSetup(true)}
-                  className="text-sm font-medium text-amber-900 underline hover:text-amber-700"
+                  className="tap-text text-sm font-medium text-amber-900 underline hover:text-amber-700"
                 >
                   Set PIN Now
                 </button>

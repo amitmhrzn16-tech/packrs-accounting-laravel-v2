@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Bike, Download, TrendingUp } from 'lucide-react';
+import { Bike, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatMinutes } from '@/lib/minutes';
 import api from '@/lib/api';
@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { LoadingRows } from '@/components/ui/loading-rows';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 interface AttendanceRow {
@@ -268,30 +269,20 @@ export default function HrReportsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Hero */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 p-6 text-white shadow-xl shadow-indigo-500/30">
-        <div className="flex items-center gap-4">
-          <div className="rounded-xl bg-white/15 p-3 backdrop-blur">
-            <TrendingUp className="h-7 w-7" />
-          </div>
-          <div>
-            <h2 className="text-2xl font-bold">HR Reports</h2>
-            <p className="text-sm text-purple-100">
-              Attendance, leaves, and payroll-vs-attendance for the selected date range.
-            </p>
-          </div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">HR Reports</h1>
+          <p className="text-sm text-muted-foreground">
+            Attendance, leaves, and payroll-vs-attendance for the selected date range.
+          </p>
         </div>
-        <Button
-          variant="secondary"
-          onClick={exportCSV}
-          className="bg-white text-indigo-700 hover:bg-purple-50"
-        >
+        <Button variant="outline" onClick={exportCSV}>
           <Download className="mr-2 h-4 w-4" /> Export CSV
         </Button>
       </div>
 
       {/* Controls */}
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-100 bg-white p-4 shadow">
+      <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
         <div>
           <Label htmlFor="start_date" className="text-xs">
             From
@@ -302,7 +293,7 @@ export default function HrReportsPage() {
             value={startDate}
             max={endDate || undefined}
             onChange={(e) => setStartDate(e.target.value)}
-            className="mt-1 w-44"
+            className="mt-1 w-full sm:w-44"
           />
         </div>
         <div>
@@ -315,7 +306,7 @@ export default function HrReportsPage() {
             value={endDate}
             min={startDate || undefined}
             onChange={(e) => setEndDate(e.target.value)}
-            className="mt-1 w-44"
+            className="mt-1 w-full sm:w-44"
           />
         </div>
         <div className="flex gap-2 pb-px">
@@ -325,7 +316,7 @@ export default function HrReportsPage() {
               setStartDate(currentMonthStart());
               setEndDate(currentMonthEnd());
             }}
-            className="rounded-md border border-gray-300 px-2 py-1.5 text-xs text-gray-700 hover:bg-gray-50"
+            className="tap rounded-md border border-input px-3 py-1.5 text-xs hover:bg-accent"
           >
             This month
           </button>
@@ -340,22 +331,22 @@ export default function HrReportsPage() {
               setStartDate(start);
               setEndDate(end);
             }}
-            className="rounded-md border border-gray-300 px-2 py-1.5 text-xs text-gray-700 hover:bg-gray-50"
+            className="tap rounded-md border border-input px-3 py-1.5 text-xs hover:bg-accent"
           >
             Last month
           </button>
         </div>
 
-        <div className="ml-auto flex overflow-hidden rounded-lg border border-gray-300 text-sm">
+        <div className="flex overflow-hidden rounded-md border border-input text-sm sm:ml-auto">
           {(['all', 'staff', 'rider'] as const).map((k) => (
             <button
               key={k}
               type="button"
               onClick={() => setFilter(k)}
-              className={`px-3 py-2 capitalize transition ${
+              className={`tap px-3 py-2 capitalize transition-colors ${
                 filter === k
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-white text-gray-700 hover:bg-gray-50'
+                  ? 'bg-primary text-primary-foreground'
+                  : 'bg-card hover:bg-accent'
               }`}
             >
               {k === 'all' ? 'All' : k + 's'}
@@ -369,7 +360,7 @@ export default function HrReportsPage() {
         </p>
       )}
 
-      {loading && <div className="text-sm text-gray-500">Loading...</div>}
+      {loading && <LoadingRows rows={1} />}
 
       <Tabs defaultValue="attendance">
         <TabsList>
@@ -423,10 +414,10 @@ export default function HrReportsPage() {
             </div>
           )}
 
-          <Card className="overflow-hidden p-0 shadow-lg">
+          <Card className="overflow-hidden p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="bg-gray-50 text-left text-xs uppercase tracking-wider text-gray-500">
+                <thead className="border-b text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="px-4 py-3">#</th>
                     <th className="px-4 py-3">Rider</th>
@@ -497,10 +488,10 @@ export default function HrReportsPage() {
           )}
 
           {/* Per-staff table */}
-          <Card className="overflow-hidden p-0 shadow-lg">
+          <Card className="overflow-hidden p-0">
             <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
-                <thead className="bg-gray-50 text-left text-xs uppercase tracking-wider text-gray-500">
+                <thead className="border-b text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="px-4 py-3">Staff</th>
                     <th className="px-4 py-3">Position</th>
@@ -513,7 +504,7 @@ export default function HrReportsPage() {
                     <th className="px-4 py-3 text-right">Rate</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-200">
+                <tbody className="divide-y">
                   {filteredRows.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="p-6 text-center text-gray-500">
@@ -533,7 +524,7 @@ export default function HrReportsPage() {
                         <tr key={r.staff_id} className="hover:bg-gray-50">
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-3">
-                              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 text-xs font-semibold text-white">
+                              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
                                 {r.staff_name.charAt(0)}
                               </div>
                               <div>
@@ -578,7 +569,7 @@ export default function HrReportsPage() {
                           <td className="px-4 py-3 text-right">
                             <div className="ml-auto inline-flex min-w-[100px] flex-col items-end gap-1">
                               <span className="text-sm font-bold text-gray-900">{r.rate}%</span>
-                              <div className="h-1.5 w-24 overflow-hidden rounded-full bg-gray-200">
+                              <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
                                 <div
                                   className={`h-1.5 rounded-full ${rateColor}`}
                                   style={{ width: `${r.rate}%` }}
@@ -595,9 +586,9 @@ export default function HrReportsPage() {
             </div>
 
             {/* Mobile cards */}
-            <div className="space-y-3 p-3 sm:hidden">
+            <div className="divide-y sm:hidden">
               {filteredRows.length === 0 ? (
-                <div className="rounded-lg border bg-card p-6 text-center text-gray-500">
+                <div className="p-6 text-center text-sm text-muted-foreground">
                   No attendance data for {rangeLabel}.
                 </div>
               ) : (
@@ -610,10 +601,10 @@ export default function HrReportsPage() {
                       ? 'bg-amber-500'
                       : 'bg-rose-500';
                   return (
-                    <div key={r.staff_id} className="rounded-lg border bg-card p-3">
+                    <div key={r.staff_id} className="p-4">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-3">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 text-xs font-semibold text-white">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
                             {r.staff_name.charAt(0)}
                           </div>
                           <div className="min-w-0">
@@ -651,7 +642,7 @@ export default function HrReportsPage() {
                         <span className="text-xs text-muted-foreground">Rate</span>
                         <div className="flex flex-col items-end gap-1">
                           <span className="text-sm font-bold text-gray-900">{r.rate}%</span>
-                          <div className="h-1.5 w-24 overflow-hidden rounded-full bg-gray-200">
+                          <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
                             <div
                               className={`h-1.5 rounded-full ${rateColor}`}
                               style={{ width: `${r.rate}%` }}
@@ -709,7 +700,7 @@ export default function HrReportsPage() {
           <Card className="mt-4 overflow-hidden p-0">
             <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
-                <thead className="bg-gray-50 text-left text-xs uppercase text-gray-600">
+                <thead className="border-b text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2">Staff</th>
                     <th className="px-3 py-2 text-right">Requests</th>
@@ -736,9 +727,9 @@ export default function HrReportsPage() {
             </div>
 
             {/* Mobile cards */}
-            <div className="space-y-3 p-3 sm:hidden">
+            <div className="divide-y sm:hidden">
               {(leaves?.per_staff ?? []).map((r) => (
-                <div key={r.staff_id} className="rounded-lg border bg-card p-3">
+                <div key={r.staff_id} className="p-4">
                   <div className="flex items-start justify-between gap-3">
                     <p className="min-w-0 break-words font-medium">{r.staff_name}</p>
                     <p className="shrink-0 text-right font-semibold tabular-nums">{r.days} days</p>
@@ -750,7 +741,7 @@ export default function HrReportsPage() {
                 </div>
               ))}
               {(!leaves || leaves.per_staff.length === 0) && (
-                <div className="rounded-lg border bg-card p-6 text-center text-gray-500">
+                <div className="p-6 text-center text-sm text-muted-foreground">
                   No leaves recorded.
                 </div>
               )}
@@ -761,7 +752,7 @@ export default function HrReportsPage() {
         <TabsContent value="payroll">
           <Card className="overflow-hidden p-0">
             {pva && (
-              <div className="grid grid-cols-1 gap-2 border-b bg-gray-50 p-3 text-xs md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2 border-b p-4 text-xs md:grid-cols-3">
                 <Stat label="Attendance payable" value={formatCurrency(pva.totals.attendance_payable)} />
                 <Stat label="Salary net (recorded)" value={formatCurrency(pva.totals.salary_net)} />
                 <Stat label="Paid" value={formatCurrency(pva.totals.paid)} />
@@ -769,7 +760,7 @@ export default function HrReportsPage() {
             )}
             <div className="overflow-x-auto hidden sm:block">
               <table className="w-full text-sm">
-                <thead className="bg-gray-50 text-left text-xs uppercase text-gray-600">
+                <thead className="border-b text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2">Staff</th>
                     <th className="px-3 py-2 text-right">Base salary</th>
@@ -820,7 +811,7 @@ export default function HrReportsPage() {
             </div>
 
             {/* Mobile cards */}
-            <div className="space-y-3 p-3 sm:hidden">
+            <div className="divide-y sm:hidden">
               {(pva?.rows ?? []).map((r) => {
                 const tone =
                   r.variance === null
@@ -831,7 +822,7 @@ export default function HrReportsPage() {
                     ? 'text-emerald-600'
                     : '';
                 return (
-                  <div key={r.staff_id} className="rounded-lg border bg-card p-3">
+                  <div key={r.staff_id} className="p-4">
                     <div className="flex items-start justify-between gap-3">
                       <p className="min-w-0 break-words font-medium">{r.staff_name}</p>
                       <p className="shrink-0 text-right font-semibold tabular-nums">
@@ -860,7 +851,7 @@ export default function HrReportsPage() {
                 );
               })}
               {(!pva || pva.rows.length === 0) && (
-                <div className="rounded-lg border bg-card p-6 text-center text-gray-500">
+                <div className="p-6 text-center text-sm text-muted-foreground">
                   No data for {rangeLabel}.
                 </div>
               )}
@@ -875,7 +866,7 @@ export default function HrReportsPage() {
 function Stat({ label, value }: { label: string; value: number | string }) {
   return (
     <div>
-      <div className="text-[11px] uppercase text-gray-500">{label}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
       <div className="text-sm font-semibold tabular-nums">{value}</div>
     </div>
   );
@@ -891,21 +882,9 @@ function OverallCard({
   highlight?: boolean;
 }) {
   return (
-    <div
-      className={`rounded-xl border p-4 shadow ${
-        highlight
-          ? 'border-transparent bg-gradient-to-br from-indigo-600 to-purple-600 text-white'
-          : 'border-gray-100 bg-white text-gray-900'
-      }`}
-    >
-      <p
-        className={`text-xs uppercase tracking-wider ${
-          highlight ? 'opacity-90' : 'text-gray-500'
-        }`}
-      >
-        {label}
-      </p>
-      <p className="mt-1 text-2xl font-bold">{value}</p>
+    <div className={`rounded-lg border bg-card p-4 ${highlight ? 'border-primary/40' : ''}`}>
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className={`mt-1 break-words text-xl font-semibold tabular-nums ${highlight ? 'text-primary' : ''}`}>{value}</p>
     </div>
   );
 }

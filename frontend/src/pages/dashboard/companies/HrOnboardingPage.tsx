@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface State {
   connected: boolean;
@@ -170,7 +171,7 @@ export default function HrOnboardingPage() {
     if (companyId) load();
   }, [companyId, load]);
 
-  if (!state) return <p className="py-16 text-center text-sm text-gray-500">Loading…</p>;
+  if (!state) return <LoadingRows />;
   const waiting = forms.filter((f) => f.status === 'pending');
   const decided = forms.filter((f) => f.status !== 'pending');
 

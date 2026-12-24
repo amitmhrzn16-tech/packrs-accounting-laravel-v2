@@ -8,6 +8,7 @@ import { LeaveCoverNote } from '@/components/dashboard/LeaveCoverNote';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
@@ -157,7 +158,7 @@ export default function LeaveRequestsPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : filtered.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">No leave requests.</p>
+            <EmptyState title="No leave requests here">Requests your staff send from their app show here.</EmptyState>
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">

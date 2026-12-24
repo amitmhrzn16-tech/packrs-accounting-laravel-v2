@@ -262,7 +262,7 @@ export default function JournalEntriesPage() {
                       <div className="border-t bg-muted/20 px-3 py-2">
                         <table className="w-full text-xs">
                           <thead>
-                            <tr className="text-left uppercase text-muted-foreground">
+                            <tr className="text-left text-muted-foreground">
                               <th className="py-1">Account</th>
                               <th className="py-1">Memo</th>
                               <th className="py-1 text-right">Debit</th>

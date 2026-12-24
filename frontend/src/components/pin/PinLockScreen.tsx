@@ -115,7 +115,7 @@ export function PinLockScreen({ onVerified, onSetup, userName, companyName }: Pr
                 onChange={(e) => handleChange(i, e.target.value)}
                 onKeyDown={(e) => handleKeyDown(i, e)}
                 className={`w-14 h-14 text-center text-2xl font-bold rounded-xl border-2
-                  focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all
+                  focus:outline-none focus:ring-2 focus:ring-primary/50 transition-shadow
                   ${error ? 'border-red-400 bg-red-50' : 'border-gray-300 bg-white focus:border-primary'}`}
                 disabled={verifying}
                 autoComplete="off"
@@ -146,7 +146,7 @@ export function PinLockScreen({ onVerified, onSetup, userName, companyName }: Pr
           <div className="text-center space-y-2">
             <p className="text-xs text-muted-foreground">Enter your 4-digit security PIN</p>
             {onSetup && (
-              <button onClick={onSetup} className="text-xs text-primary hover:underline">
+              <button onClick={onSetup} className="tap-text text-xs text-primary hover:underline">
                 Set up PIN
               </button>
             )}

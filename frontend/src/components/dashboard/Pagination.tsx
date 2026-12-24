@@ -43,7 +43,7 @@ export function Pagination({
             value={String(perPage)}
             onValueChange={(v) => onPerPageChange(Number(v))}
           >
-            <SelectTrigger className="h-8 w-20">
+            <SelectTrigger className="h-10 sm:h-8 w-20">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

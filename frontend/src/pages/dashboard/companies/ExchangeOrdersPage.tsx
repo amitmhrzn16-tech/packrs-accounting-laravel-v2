@@ -20,6 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import EntryLogDialog from '@/components/EntryLogDialog';
 import ExchangePhotoCount from '@/components/dashboard/ExchangePhotoCount';
 import ExchangeOrderLog from './ExchangeOrderLog';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface ExchangeOrder {
   id: string;
@@ -293,7 +294,7 @@ export default function ExchangeOrdersPage() {
         </CardHeader>
         <CardContent>
           {loading ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : orders.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted-foreground">
               No exchange orders yet. Riders log these from their app.

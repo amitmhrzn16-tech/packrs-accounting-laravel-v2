@@ -13,6 +13,8 @@ import {
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 /** The two series colours, checked for colour blindness side by side. The same as on HR. */
 const BLUE = '#257de0';
@@ -72,7 +74,7 @@ export default function ParcelForecastPage() {
     }
   }
 
-  if (!data) return <div className="space-y-2">{[1, 2, 3].map((i) => <div key={i} className="h-12 animate-pulse rounded bg-muted" />)}</div>;
+  if (!data) return <LoadingRows />;
 
   return (
     <div className="space-y-6">
@@ -90,9 +92,9 @@ export default function ParcelForecastPage() {
       </div>
 
       {data.days.length === 0 ? (
-        <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">
+        <Card><EmptyState title="No days to show yet">
           {data.enabled ? 'The first days show after a night of reading.' : 'Start reading the DMS to see the coming days. It only reads, and does it mostly at night.'}
-        </CardContent></Card>
+        </EmptyState></Card>
       ) : (
         <>
           <BusiestDays data={data} />
@@ -133,9 +135,9 @@ function BusiestDays({ data }: { data: Forecast }) {
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {busiest(data.days).map((d) => (
-          <Card key={d.day} className="p-4">
+          <Card key={d.day} data-stat="" className="p-4">
             <p className="text-xs text-muted-foreground">{dayName(d.day)} · {formatDateBS(d.day).replace(/, \d+$/, '')}</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">{count(d.expected)}</p>
+            <p className="mt-1 text-xl font-semibold tracking-tight tabular-nums">{count(d.expected)}</p>
             <p className="text-xs text-muted-foreground">{count(d.low)} to {count(d.high)} parcels booked</p>
             <p className="text-xs text-muted-foreground">{count(d.to_riders)} for valley riders</p>
             <p className={`text-xs ${TONES[ridersLine(d).tone]}`}>{d.needed} riders needed{d.riders !== null && `, ${d.riders} usual`}</p>
@@ -161,7 +163,7 @@ function DaysChart({ data }: { data: Forecast }) {
     ...data.days.map((d) => ({ day: d.day, expected: d.expected, range: [d.low, d.high], why: d.on.map((f) => f.name).join(', ') })),
   ];
   return (
-    <Card className="p-5">
+    <Card className="p-4 sm:p-5">
       <h2 className="text-sm font-semibold">Parcels booked a day</h2>
       <p className="text-xs text-muted-foreground">The last four weeks, and what to expect. About three days in four end up inside the shaded range.</p>
       <div className="mt-3 h-72">

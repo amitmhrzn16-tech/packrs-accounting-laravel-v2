@@ -272,7 +272,7 @@ export default function LiveLocationsPage() {
           </Badge>
           <button
             onClick={load}
-            className="flex items-center gap-1 rounded-md border px-2 py-1 hover:bg-muted"
+            className="tap flex items-center gap-1 rounded-md border px-2 py-1 hover:bg-muted"
           >
             <RefreshCw className="h-3.5 w-3.5" /> Refresh
           </button>
@@ -286,7 +286,7 @@ export default function LiveLocationsPage() {
             <button
               key={t.key}
               onClick={() => setRoleFilter(t.key)}
-              className={`rounded px-3 py-1 text-sm transition-colors ${
+              className={`tap rounded px-3 py-1 text-sm transition-colors ${
                 roleFilter === t.key ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
               }`}
             >
@@ -348,7 +348,7 @@ export default function LiveLocationsPage() {
             </CardTitle>
             <button
               onClick={() => setSelectedId(null)}
-              className="rounded p-1 text-muted-foreground hover:bg-muted"
+              className="tap rounded p-1 text-muted-foreground hover:bg-muted"
               aria-label="Close"
             >
               <X className="h-4 w-4" />

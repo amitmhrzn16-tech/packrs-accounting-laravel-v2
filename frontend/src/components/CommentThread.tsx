@@ -112,7 +112,7 @@ export default function CommentThread({ transactionId, initialCount = 0, onCount
           e.stopPropagation();
           setOpen((o) => !o);
         }}
-        className="relative p-1 text-muted-foreground hover:text-primary transition-colors"
+        className="tap relative p-1 text-muted-foreground hover:text-primary transition-colors"
         title="Comments"
       >
         <MessageSquare className="h-4 w-4" />
@@ -133,7 +133,7 @@ export default function CommentThread({ transactionId, initialCount = 0, onCount
             <span className="text-sm font-semibold">Comments</span>
             <button
               onClick={() => setOpen(false)}
-              className="text-muted-foreground hover:text-foreground"
+              className="tap text-muted-foreground hover:text-foreground"
               aria-label="Close"
             >
               <X className="h-4 w-4" />
@@ -178,7 +178,7 @@ export default function CommentThread({ transactionId, initialCount = 0, onCount
               <button
                 onClick={submit}
                 disabled={!draft.trim() || loading}
-                className="flex items-center gap-1 rounded bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                className="tap flex items-center gap-1 rounded bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {loading && <Loader2 className="h-3 w-3 animate-spin" />}
                 Post

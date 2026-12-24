@@ -630,10 +630,10 @@ export default function ContraEntriesPage() {
                       <td className="py-3 px-3 text-right font-semibold">{formatCurrency(Number(entry.amount))}</td>
                       <td className="py-3 px-3 text-right">
                         <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="ghost" onClick={() => openEdit(entry)}>
+                          <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(entry)}>
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete"
                             size="sm"
                             variant="ghost"
                             className="text-red-600 hover:text-red-700"
@@ -673,10 +673,10 @@ export default function ContraEntriesPage() {
                     </div>
                   )}
                   <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
-                    <Button size="sm" variant="ghost" onClick={() => openEdit(entry)}>
+                    <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(entry)}>
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                    <Button
+                    <Button aria-label="Delete"
                       size="sm"
                       variant="ghost"
                       className="text-red-600 hover:text-red-700"
@@ -752,7 +752,7 @@ export default function ContraEntriesPage() {
                     <button
                       type="button"
                       onClick={() => openCreateBank('from')}
-                      className="text-xs font-medium text-primary hover:underline"
+                      className="tap-text text-xs font-medium text-primary hover:underline"
                     >
                       + New
                     </button>
@@ -806,7 +806,7 @@ export default function ContraEntriesPage() {
                     <button
                       type="button"
                       onClick={() => openCreateBank('to')}
-                      className="text-xs font-medium text-primary hover:underline"
+                      className="tap-text text-xs font-medium text-primary hover:underline"
                     >
                       + New
                     </button>

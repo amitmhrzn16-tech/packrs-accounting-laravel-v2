@@ -7,6 +7,7 @@ import { formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
@@ -172,7 +173,7 @@ export default function AttendanceChangeRequestsPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : filtered.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">No change requests.</p>
+            <EmptyState title="No change requests here">When someone asks to correct their attendance, it shows here.</EmptyState>
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">

@@ -30,6 +30,7 @@ import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -438,12 +439,9 @@ export default function StaffPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : filtered.length === 0 ? (
-            <div className="flex flex-col items-center py-10 text-center">
-              <UserCheck className="h-10 w-10 text-muted-foreground/40 mb-2" />
-              <p className="text-sm text-muted-foreground">
-                {staff.length === 0 ? 'No staff found. Add your first rider or staff member!' : 'No matches'}
-              </p>
-            </div>
+            <EmptyState title={staff.length === 0 ? 'No staff found.' : 'No matches'}>
+              {staff.length === 0 && 'Add your first rider or staff member!'}
+            </EmptyState>
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">
@@ -474,7 +472,7 @@ export default function StaffPage() {
                               this the only way to tell was to open each record,
                               which is how "it isn't enforcing" stays a mystery. */}
                           {s.requires_office_checkin && (
-                            <span className="ml-1 whitespace-nowrap rounded border border-blue-200 bg-blue-50 px-1 py-0.5 text-[10px] text-blue-800">
+                            <span className="ml-1 whitespace-nowrap rounded border px-1 py-0.5 text-[11px] text-muted-foreground">
                               office
                               {s.check_in_time ? ` ${String(s.check_in_time).slice(0, 5)}` : ''}
                               {s.check_out_time ? `–${String(s.check_out_time).slice(0, 5)}` : ''}
@@ -534,12 +532,12 @@ export default function StaffPage() {
                               </Button>
                             )}
                             {canEdit && (
-                              <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
+                              <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(s)}>
                                 <Pencil className="h-3.5 w-3.5" />
                               </Button>
                             )}
                             {canDelete && (
-                            <Button
+                            <Button aria-label="Delete"
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
@@ -570,7 +568,7 @@ export default function StaffPage() {
                           {s.designation && <span> · {s.designation}</span>}
                           {areaName(s) && <span> · {areaName(s)}</span>}
                           {s.requires_office_checkin && (
-                            <span className="ml-1 whitespace-nowrap rounded border border-blue-200 bg-blue-50 px-1 py-0.5 text-[10px] text-blue-800">
+                            <span className="ml-1 whitespace-nowrap rounded border px-1 py-0.5 text-[11px] text-muted-foreground">
                               office
                             </span>
                           )}
@@ -620,12 +618,12 @@ export default function StaffPage() {
                         </Button>
                       )}
                       {canEdit && (
-                        <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
+                        <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(s)}>
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
                       )}
                       {canDelete && (
-                        <Button
+                        <Button aria-label="Delete"
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
@@ -735,7 +733,7 @@ export default function StaffPage() {
                     type="button"
                     size="sm"
                     variant={form.weekly_off_days === null ? 'default' : 'outline'}
-                    className="h-7 text-xs"
+                    className="h-10 sm:h-7 text-xs"
                     onClick={() =>
                       setForm({ ...form, weekly_off_days: form.weekly_off_days === null ? [6] : null })
                     }
@@ -752,7 +750,7 @@ export default function StaffPage() {
                           type="button"
                           size="sm"
                           variant={works ? 'default' : 'outline'}
-                          className="h-7 text-xs"
+                          className="h-10 sm:h-7 text-xs"
                           aria-pressed={works}
                           // Somebody has to work at least one day.
                           disabled={works && off.length >= 6}
@@ -912,7 +910,7 @@ export default function StaffPage() {
               />
             </div>
             <div className="rounded-md border p-3 space-y-3">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 Rider Portal Login
               </div>
               <label className="flex items-center gap-2 text-sm">
@@ -938,7 +936,7 @@ export default function StaffPage() {
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    className="tap absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                     tabIndex={-1}
                   >

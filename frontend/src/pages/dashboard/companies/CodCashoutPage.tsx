@@ -16,6 +16,7 @@ import { Pagination } from '@/components/dashboard/Pagination';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -33,6 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface CodCashout {
   id: string;
@@ -746,7 +748,7 @@ export default function CodCashoutPage() {
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle className="text-base flex items-center gap-2">
-              <CalendarDays className="h-4 w-4 text-blue-500" />
+              <CalendarDays className="h-4 w-4 text-gray-400" />
               Vendor payments due
               {calendar?.is_today ? (
                 <Badge>Today</Badge>
@@ -779,7 +781,7 @@ export default function CodCashoutPage() {
           {/* A week from the selected day, so somebody can look ahead without
               a request per day. */}
           {calendar?.week && (
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-7 overflow-hidden rounded-md border sm:max-w-xl">
               {calendar.week.map((d) => {
                 const active = d.date === (calendarDate || calendar?.date);
                 return (
@@ -787,8 +789,9 @@ export default function CodCashoutPage() {
                     key={d.date}
                     type="button"
                     onClick={() => setCalendarDate(d.date)}
-                    className={`rounded-md border px-3 py-1.5 text-xs transition-colors ${
-                      active ? 'border-primary bg-primary/10 font-medium' : 'hover:bg-muted/50'
+                    aria-pressed={active}
+                    className={`border-l px-1 py-2.5 text-xs transition-colors first:border-l-0 ${
+                      active ? 'bg-primary/10 font-medium' : 'hover:bg-muted/50'
                     }`}
                   >
                     <span className="block">{d.weekday}</span>
@@ -802,14 +805,15 @@ export default function CodCashoutPage() {
           )}
 
           {calendarLoading ? (
-            <p className="text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : !calendar?.data?.length ? (
             <p className="text-sm text-muted-foreground">
               No vendor payments scheduled for {calendar ? formatDate(calendar.date) : 'this day'}.
               Payment days are set per vendor on the Vendors / Clients page.
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="hidden overflow-x-auto sm:block">
               <table className="w-full text-sm">
                 <thead className="text-xs text-muted-foreground">
                   <tr className="border-b">
@@ -857,6 +861,42 @@ export default function CodCashoutPage() {
                 </tbody>
               </table>
             </div>
+            <ul className="divide-y sm:hidden">
+              {calendar.data.map((v) => (
+                <li key={v.vendor_id} className="flex items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="break-words text-sm font-medium">{v.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {v.phone && `${v.phone} · `}
+                      {v.reasons.join(' · ')}
+                    </p>
+                    <p className="mt-0.5 text-sm tabular-nums">
+                      {v.scheduled_amount ? formatCurrency(v.scheduled_amount) : '—'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    {v.paid_today ? (
+                      <>
+                        <Badge>Paid</Badge>
+                        {v.paid_amount ? (
+                          <span className="text-xs tabular-nums text-muted-foreground">{formatCurrency(v.paid_amount)}</span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        <Badge variant="outline">{v.cashout_status || 'Due'}</Badge>
+                        {!isVendorPortal && (
+                          <Button size="sm" variant="outline" onClick={() => openCreateFor(v)}>
+                            Pay
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            </>
           )}
         </CardContent>
       </Card>
@@ -1013,25 +1053,25 @@ export default function CodCashoutPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-3 text-sm">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm md:grid-cols-3 xl:grid-cols-6">
             {[
-              { label: 'Commission', value: chargesByCategory.commission, tone: 'text-emerald-700' },
-              { label: 'Inside Valley', value: chargesByCategory.inside, tone: 'text-emerald-700' },
-              { label: 'Outside Valley', value: chargesByCategory.outside, tone: 'text-emerald-700' },
-              { label: 'Banking', value: chargesByCategory.banking, tone: 'text-emerald-700' },
-              { label: 'Cancellation', value: chargesByCategory.cancellation, tone: 'text-emerald-700' },
-              { label: 'Additional', value: chargesByCategory.additional, tone: 'text-emerald-700' },
+              { label: 'Commission', value: chargesByCategory.commission },
+              { label: 'Inside Valley', value: chargesByCategory.inside },
+              { label: 'Outside Valley', value: chargesByCategory.outside },
+              { label: 'Banking', value: chargesByCategory.banking },
+              { label: 'Cancellation', value: chargesByCategory.cancellation },
+              { label: 'Additional', value: chargesByCategory.additional },
             ].map((c) => (
-              <div key={c.label} className="rounded-md border p-3">
+              <div key={c.label}>
                 <p className="text-xs text-muted-foreground">{c.label}</p>
-                <p className={`mt-1 text-base font-semibold ${c.tone}`}>
+                <p className="mt-0.5 text-base font-semibold tabular-nums">
                   {formatCurrency(c.value)}
                 </p>
               </div>
             ))}
           </div>
-          <div className="mt-3 flex items-center justify-between rounded-md border-2 border-emerald-200 bg-emerald-50 px-3 py-2">
-            <span className="text-sm font-semibold text-emerald-900">
+          <div className="mt-4 flex items-baseline justify-between gap-4 border-t pt-3">
+            <span className="text-sm text-muted-foreground">
               {/* The same figures mean opposite things on the two sides: the
                   courier earned them, the vendor paid them. Saying "earned…
                   income" on a shop's screen contradicts its own P&L. */}
@@ -1039,7 +1079,7 @@ export default function CodCashoutPage() {
                 ? 'Charges the courier kept out of your collections'
                 : 'Earned charges (counted as income in P&L)'}
             </span>
-            <span className="text-base font-bold text-emerald-700">
+            <span className="shrink-0 text-base font-semibold tabular-nums">
               {formatCurrency(earnedCharges)}
             </span>
           </div>
@@ -1077,14 +1117,14 @@ export default function CodCashoutPage() {
       </Card>
 
       <Card>
-        <CardContent className="flex flex-wrap items-end gap-3 py-4">
+        <CardContent className="grid grid-cols-2 items-end gap-3 pt-4 sm:flex sm:flex-wrap sm:pt-5">
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Vendor</Label>
             <Combobox
               value={vendorFilter}
               onChange={setVendorFilter}
               placeholder="Search vendor…"
-              className="w-56"
+              className="sm:w-56"
               options={[
                 { value: 'all', label: 'All vendors' },
                 ...vendors.map((v) => ({ value: v.name, label: v.name })),
@@ -1094,7 +1134,7 @@ export default function CodCashoutPage() {
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Rider</Label>
             <Select value={staffFilter} onValueChange={setStaffFilter}>
-              <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="sm:w-44"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All riders</SelectItem>
                 {staffList.map((s) => (
@@ -1106,7 +1146,7 @@ export default function CodCashoutPage() {
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Status</Label>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="sm:w-36"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All</SelectItem>
                 <SelectItem value="pending">Pending</SelectItem>
@@ -1123,7 +1163,7 @@ export default function CodCashoutPage() {
               onChange={setPaymentMethodFilter}
               includeAll
               allLabel="All methods"
-              className="w-44"
+              className="sm:w-44"
             />
           </div>
           <div className="space-y-1">
@@ -1133,7 +1173,7 @@ export default function CodCashoutPage() {
               value={startDate}
               max={endDate || undefined}
               onChange={(e) => setStartDate(e.target.value)}
-              className="w-40"
+              className="sm:w-40"
             />
           </div>
           <div className="space-y-1">
@@ -1143,7 +1183,7 @@ export default function CodCashoutPage() {
               value={endDate}
               min={startDate || undefined}
               onChange={(e) => setEndDate(e.target.value)}
-              className="w-40"
+              className="sm:w-40"
             />
           </div>
           <div className="flex items-center gap-2">
@@ -1189,7 +1229,7 @@ export default function CodCashoutPage() {
               </Button>
             )}
           </div>
-          <div className="ml-auto text-xs text-muted-foreground">
+          <div className="text-xs text-muted-foreground sm:ml-auto">
             {filtersActive
               ? `${cashouts.length} match${cashouts.length === 1 ? '' : 'es'}`
               : `${cashouts.length} total`}
@@ -1209,13 +1249,14 @@ export default function CodCashoutPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : cashouts.length === 0 ? (
-            <div className="flex flex-col items-center py-10 text-center">
-              <Truck className="h-10 w-10 text-muted-foreground/40 mb-2" />
-              <p className="text-sm text-muted-foreground">No COD cashouts recorded yet</p>
-              <Button className="mt-4" onClick={openCreate}>
-                <Plus className="mr-2 h-4 w-4" /> Record First Cashout
-              </Button>
-            </div>
+            <EmptyState
+              title="No COD cashouts recorded yet"
+              action={
+                <Button onClick={openCreate}>
+                  <Plus className="mr-2 h-4 w-4" /> Record First Cashout
+                </Button>
+              }
+            />
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">
@@ -1248,14 +1289,12 @@ export default function CodCashoutPage() {
                         <td className="py-3 px-3 text-muted-foreground">{c.staff?.name || '—'}</td>
                         <td className="py-3 px-3 text-muted-foreground">{formatDate(c.date)}</td>
                         <td className="py-3 px-3 text-right">{formatCurrency(Number(c.total_cod_payment))}</td>
-                        <td className="py-3 px-3 text-right text-orange-600">{formatCurrency(charges)}</td>
+                        <td className="py-3 px-3 text-right">{formatCurrency(charges)}</td>
                         <td className="py-3 px-3 text-right font-semibold">
                           {formatCurrency(Number(c.net_payable ?? c.cashout_amount))}
                         </td>
                         <td className="py-3 px-3">
-                          <Badge variant="outline" className="capitalize">
-                            {pmLabel(c.payment_method)}
-                          </Badge>
+                          <span className="capitalize">{pmLabel(c.payment_method)}</span>
                         </td>
                         <td className="py-3 px-3">
                           <StatusBadge status={c.status} />
@@ -1284,7 +1323,7 @@ export default function CodCashoutPage() {
                               ]}
                             />
                             {!isVendorPortal && (
-                            <Button
+                            <Button aria-label="Delete"
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
@@ -1307,7 +1346,7 @@ export default function CodCashoutPage() {
                     <td className="py-3 px-3 text-right">
                       {formatCurrency(cashouts.reduce((s, c) => s + Number(c.total_cod_payment ?? 0), 0))}
                     </td>
-                    <td className="py-3 px-3 text-right text-orange-700">
+                    <td className="py-3 px-3 text-right">
                       {formatCurrency(
                         cashouts.reduce(
                           (s, c) =>
@@ -1361,12 +1400,10 @@ export default function CodCashoutPage() {
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       <span>COD Payment: {formatCurrency(Number(c.total_cod_payment))}</span>
-                      <span className="text-orange-600">Charges: {formatCurrency(charges)}</span>
+                      <span>Charges: {formatCurrency(charges)}</span>
                       <span className="flex items-center gap-1">
                         Method:{' '}
-                        <Badge variant="outline" className="capitalize">
-                          {pmLabel(c.payment_method)}
-                        </Badge>
+                        <span className="capitalize">{pmLabel(c.payment_method)}</span>
                       </span>
                       <StatusBadge status={c.status} />
                     </div>
@@ -1393,7 +1430,7 @@ export default function CodCashoutPage() {
                         ]}
                       />
                       {!isVendorPortal && (
-                        <Button
+                        <Button aria-label="Delete"
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
@@ -1618,7 +1655,7 @@ export default function CodCashoutPage() {
                 <Label>{splitMode ? 'Payment Methods' : 'Payment Method'}</Label>
                 <button
                   type="button"
-                  className="text-xs font-medium text-primary hover:underline"
+                  className="tap-text text-xs font-medium text-primary hover:underline"
                   onClick={toggleSplit}
                 >
                   {splitMode ? 'Use single method' : 'Split across methods'}
@@ -1655,7 +1692,7 @@ export default function CodCashoutPage() {
                         placeholder="Amount"
                         className="w-32"
                       />
-                      <Button
+                      <Button aria-label="Remove line"
                         type="button"
                         variant="ghost"
                         size="icon"

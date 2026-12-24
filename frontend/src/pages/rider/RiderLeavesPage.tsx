@@ -6,6 +6,7 @@ import { formatDate } from '@/lib/utils';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -153,7 +154,7 @@ export default function RiderLeavesPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : rows.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">No requests yet.</p>
+            <EmptyState title="No leave requests yet">A request you send shows here with the office’s answer.</EmptyState>
           ) : (
             <>
               <div className="overflow-x-auto hidden sm:block">

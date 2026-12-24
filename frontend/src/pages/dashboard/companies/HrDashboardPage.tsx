@@ -16,6 +16,9 @@ import {
 } from 'lucide-react';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { StatCard } from '@/components/dashboard/StatCard';
+import { Button } from '@/components/ui/button';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface Overview {
   headcount: number;
@@ -180,28 +183,24 @@ export default function HrDashboardPage() {
         title: 'Total Headcount',
         value: overview.headcount,
         icon: Users,
-        gradient: 'from-indigo-500 to-purple-600',
         sub: `${Math.max(0, overview.active - overview.riders)} staff · ${overview.riders} riders`,
       },
       {
         title: 'Present Today',
         value: presentTotal,
         icon: UserCheck,
-        gradient: 'from-emerald-500 to-teal-600',
         sub: `${overview.today.present} present · ${overview.today.half_day} half day`,
       },
       {
         title: 'Absent / Off',
         value: absentTotal,
         icon: UserX,
-        gradient: 'from-rose-500 to-red-600',
         sub: `${overview.today.absent} absent · ${overview.today.on_leave} on leave`,
       },
       {
         title: 'Pending Leave Requests',
         value: overview.pending_leaves,
         icon: Plane,
-        gradient: 'from-amber-500 to-orange-600',
         sub: overview.pending_leaves > 0 ? 'Awaiting your review' : 'All clear',
       },
     ];
@@ -218,70 +217,40 @@ export default function HrDashboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Hero */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 p-8 text-white shadow-xl shadow-indigo-500/30">
-        <div className="absolute right-0 top-0 h-64 w-64 rounded-full bg-white/10 blur-3xl" />
-        <div className="absolute bottom-0 left-0 h-48 w-48 rounded-full bg-pink-500/20 blur-3xl" />
-        <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-purple-100">
-              {new Date().toLocaleDateString(undefined, {
-                weekday: 'long',
-                year: 'numeric',
-                month: 'long',
-                day: 'numeric',
-              })}
-            </p>
-            <h2 className="mt-1 text-3xl font-bold">HR Management Center</h2>
-            <p className="mt-1 text-lg text-purple-100">
-              Track attendance, review leave requests, and manage your staff & riders.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <Link
-              to={`/dashboard/companies/${companyId}/attendance`}
-              className="flex items-center gap-2 rounded-xl bg-white/15 px-4 py-2.5 font-medium backdrop-blur transition hover:bg-white/25"
-            >
-              <CalendarDays className="h-5 w-5" /> Mark Attendance
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">HR Management Center</h1>
+          <p className="text-sm text-muted-foreground">
+            {new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" asChild>
+            <Link to={`/dashboard/companies/${companyId}/attendance`}>
+              <CalendarDays className="mr-2 h-4 w-4" /> Mark Attendance
             </Link>
-            <Link
-              to={`/dashboard/companies/${companyId}/leave-requests`}
-              className="flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 font-medium text-indigo-700 shadow-lg transition hover:bg-purple-50"
-            >
-              <Plane className="h-5 w-5" /> Review Leaves
+          </Button>
+          <Button asChild>
+            <Link to={`/dashboard/companies/${companyId}/leave-requests`}>
+              <Plane className="mr-2 h-4 w-4" /> Review Leaves
             </Link>
-          </div>
+          </Button>
         </div>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-        {(stats ?? []).map((s) => {
-          const Icon = s.icon;
-          return (
-            <div
-              key={s.title}
-              className="rounded-xl border border-gray-100 bg-white p-6 shadow-lg transition-all duration-300 hover:-translate-y-0.5 hover:shadow-2xl"
-            >
-              <div
-                className={`flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br ${s.gradient} shadow-md`}
-              >
-                <Icon className="h-6 w-6 text-white" />
-              </div>
-              <p className="mt-4 text-sm text-gray-600">{s.title}</p>
-              <p className="mt-1 text-3xl font-bold text-gray-900">{loading ? '—' : s.value}</p>
-              <p className="mt-1 text-xs text-gray-500">{s.sub}</p>
-            </div>
-          );
-        })}
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {(stats ?? []).map((s) => (
+          <StatCard key={s.title} title={s.title} value={loading ? '—' : String(s.value)} icon={<s.icon />} subtitle={s.sub} />
+        ))}
       </div>
 
       {/* Today's attendance + leave queue */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-lg lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-gradient-to-r from-indigo-50/50 to-purple-50/50 p-6">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="overflow-hidden rounded-lg border bg-card lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b p-4 sm:p-5">
             <div>
-              <h3 className="text-lg font-semibold text-gray-900">Today's Attendance</h3>
+              <h3 className="font-semibold">Today's Attendance</h3>
               <p className="text-xs text-gray-500">Snapshot for {overview?.today.date ?? ''}</p>
             </div>
             <div className="flex items-center gap-3">
@@ -290,7 +259,7 @@ export default function HrDashboardPage() {
                 <select
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value as AttendanceStatusFilter)}
-                  className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="h-10 rounded-md border border-input bg-card px-2.5 text-sm sm:h-8 sm:text-xs"
                 >
                   {ATTENDANCE_STATUS_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -301,17 +270,17 @@ export default function HrDashboardPage() {
               </label>
               <Link
                 to={`/dashboard/companies/${companyId}/attendance`}
-                className="text-sm font-medium text-indigo-600 hover:text-indigo-700"
+                className="tap-text text-sm font-medium text-primary hover:underline"
               >
                 Open attendance →
               </Link>
             </div>
           </div>
-          <div className="divide-y divide-gray-200">
+          <div className="divide-y">
             {attendanceLoading ? (
-              <div className="p-6 text-sm text-gray-500">Loading…</div>
+              <div className="px-4"><LoadingRows /></div>
             ) : todayAttendance.length === 0 ? (
-              <div className="p-6 text-sm text-gray-500">
+              <div className="p-4 text-sm text-muted-foreground sm:p-5">
                 {statusFilter === 'all'
                   ? 'No attendance recorded yet today.'
                   : `No "${ATTENDANCE_STATUS_OPTIONS.find((o) => o.value === statusFilter)?.label.toLowerCase()}" entries today.`}
@@ -319,7 +288,7 @@ export default function HrDashboardPage() {
             ) : (
               todayAttendance.map((a) => (
                 <div key={a.id} className="flex items-center gap-4 p-4">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 font-semibold text-white">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 font-semibold text-primary">
                     {(a.staff?.name ?? '?').charAt(0)}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -357,7 +326,7 @@ export default function HrDashboardPage() {
                     )}
                   </div>
                   <span
-                    className={`rounded-full px-3 py-1 text-xs font-semibold ${STATUS_BADGE[a.status] ?? ''}`}
+                    className={`rounded-md px-2 py-0.5 text-xs font-medium capitalize ${STATUS_BADGE[a.status] ?? ''}`}
                   >
                     {a.status.replace('_', ' ')}
                   </span>
@@ -367,21 +336,21 @@ export default function HrDashboardPage() {
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-lg">
-          <div className="flex items-center justify-between border-b border-gray-200 bg-gradient-to-r from-amber-50 to-orange-50 p-6">
-            <h3 className="text-lg font-semibold text-gray-900">Pending Leave Requests</h3>
+        <div className="overflow-hidden rounded-lg border bg-card">
+          <div className="flex items-center justify-between border-b p-4 sm:p-5">
+            <h3 className="font-semibold">Pending Leave Requests</h3>
             <Link
               to={`/dashboard/companies/${companyId}/leave-requests`}
-              className="text-sm font-medium text-indigo-600 hover:text-indigo-700"
+              className="tap-text text-sm font-medium text-primary hover:underline"
             >
               All →
             </Link>
           </div>
-          <div className="divide-y divide-gray-200">
+          <div className="divide-y">
             {loading ? (
-              <div className="p-6 text-sm text-gray-500">Loading…</div>
+              <div className="px-4"><LoadingRows /></div>
             ) : pending.length === 0 ? (
-              <div className="p-6 text-sm text-gray-500">No pending leave requests.</div>
+              <div className="p-4 text-sm text-muted-foreground sm:p-5">No pending leave requests.</div>
             ) : (
               pending.map((l) => (
                 <div key={l.id} className="p-4">
@@ -399,7 +368,7 @@ export default function HrDashboardPage() {
                       </p>
                     </div>
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${STATUS_BADGE[l.status] ?? ''}`}
+                      className={`rounded-md px-2 py-0.5 text-xs font-medium capitalize ${STATUS_BADGE[l.status] ?? ''}`}
                     >
                       {l.status === 'approved' ? (
                         <span className="inline-flex items-center gap-1">
@@ -424,34 +393,32 @@ export default function HrDashboardPage() {
       </div>
 
       {/* Quick role breakdown */}
-      <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <RoleBreakdown
           title="Staff"
           icon={Users}
           count={totalStaff}
           present={presentStaffCount}
-          gradient="from-indigo-500 to-purple-600"
         />
         <RoleBreakdown
           title="Riders"
           icon={Bike}
           count={totalRiders}
           present={presentRiderCount}
-          gradient="from-orange-500 to-rose-600"
         />
       </div>
 
       {/* Payroll summary */}
       {overview && (
-        <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-lg">
+        <div className="rounded-lg border bg-card p-4 sm:p-5">
           <div className="flex items-center justify-between">
-            <h3 className="flex items-center gap-2 text-lg font-semibold text-gray-900">
+            <h3 className="flex items-center gap-2 font-semibold">
               <Banknote className="h-5 w-5 text-emerald-600" />
               Payroll — {overview.payroll.month}
             </h3>
             <Link
               to={`/dashboard/companies/${companyId}/salary`}
-              className="text-sm font-medium text-indigo-600 hover:text-indigo-700"
+              className="tap-text text-sm font-medium text-primary hover:underline"
             >
               Open payroll →
             </Link>
@@ -481,35 +448,31 @@ function RoleBreakdown({
   icon: Icon,
   count,
   present,
-  gradient,
 }: {
   title: string;
   icon: typeof Users;
   count: number;
   present: number;
-  gradient: string;
 }) {
   const pct = count === 0 ? 0 : Math.round((present / count) * 100);
   return (
-    <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-lg">
+    <div className="rounded-lg border bg-card p-4 sm:p-5">
       <div className="flex items-center gap-3">
-        <div
-          className={`flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br ${gradient} shadow`}
-        >
-          <Icon className="h-5 w-5 text-white" />
+        <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary/10">
+          <Icon className="h-5 w-5 text-primary" />
         </div>
         <div className="flex-1">
           <p className="text-sm text-gray-500">{title}</p>
-          <p className="text-xl font-bold text-gray-900">{count}</p>
+          <p className="text-xl font-semibold tabular-nums">{count}</p>
         </div>
         <div className="text-right">
           <p className="text-xs text-gray-500">Today</p>
           <p className="text-lg font-semibold text-emerald-600">{pct}%</p>
         </div>
       </div>
-      <div className="mt-4 h-2.5 w-full rounded-full bg-gray-200">
+      <div className="mt-4 h-2 w-full rounded-full bg-muted">
         <div
-          className={`h-2.5 rounded-full bg-gradient-to-r ${gradient} transition-all duration-500`}
+          className="h-2 rounded-full bg-emerald-500"
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -531,7 +494,7 @@ function PayrollStat({
 }) {
   return (
     <div>
-      <div className="text-xs uppercase tracking-wider text-gray-500">{label}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
       <div className={`mt-1 text-lg font-semibold tabular-nums ${tone ?? 'text-gray-900'}`}>
         {value}
       </div>

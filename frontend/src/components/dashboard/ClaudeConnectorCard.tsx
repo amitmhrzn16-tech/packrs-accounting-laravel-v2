@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface Connection {
   id: string;
@@ -279,7 +280,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
         </CardHeader>
         <CardContent>
           {loading ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : connections.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
               None yet. Issue one above.

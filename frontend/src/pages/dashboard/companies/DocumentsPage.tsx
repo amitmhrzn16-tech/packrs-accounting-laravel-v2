@@ -14,6 +14,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import DocumentPrint from '@/components/DocumentPrint';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface Field {
   key: string;
@@ -321,7 +322,7 @@ export default function DocumentsPage() {
           </CardHeader>
           <CardContent className="space-y-5">
             {isLoading ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
+              <LoadingRows />
             ) : !template ? (
               <p className="py-6 text-center text-sm text-muted-foreground">
                 No templates are available for this company yet.
@@ -329,7 +330,7 @@ export default function DocumentsPage() {
             ) : (
               groups.map((g) => (
                 <div key={g.name} className="space-y-3">
-                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  <h4 className="text-xs font-medium text-muted-foreground">
                     {g.name}
                   </h4>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -451,11 +452,11 @@ export default function DocumentsPage() {
                       <td className="px-3 py-2 font-medium">{d.subject_name || d.title}</td>
                       <td className="px-3 py-2">{formatDate(d.created_at)}</td>
                       <td className="px-3 py-2 text-right">
-                        <Button size="sm" variant="ghost" onClick={() => openIssued(d.id)}>
+                        <Button aria-label="Print" size="sm" variant="ghost" onClick={() => openIssued(d.id)}>
                           <Printer className="h-4 w-4" />
                         </Button>
                         {canDelete && (
-                          <Button size="sm" variant="ghost" onClick={() => removeIssued(d.id)}>
+                          <Button aria-label="Delete" size="sm" variant="ghost" onClick={() => removeIssued(d.id)}>
                             <Trash2 className="h-4 w-4 text-red-500" />
                           </Button>
                         )}

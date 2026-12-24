@@ -27,6 +27,7 @@ import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -53,6 +54,7 @@ import {
   type ParticularLine,
   type VoucherPreset,
 } from '@/components/VoucherParticularsEditor';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface Voucher extends PrintableVoucher {
   staff_id?: string | null;
@@ -84,9 +86,9 @@ interface LogRow {
 }
 
 const VERIFICATION_STYLES: Record<string, string> = {
-  pending: 'bg-slate-100 text-slate-700 border-slate-200',
-  verified: 'bg-sky-100 text-sky-800 border-sky-200',
-  failed: 'bg-red-100 text-red-800 border-red-200',
+  pending: 'border-transparent bg-secondary text-secondary-foreground',
+  verified: '',
+  failed: 'border-transparent bg-red-100 text-red-800',
 };
 
 const VERIFICATION_LABELS: Record<string, string> = {
@@ -153,12 +155,6 @@ const emptyForm = {
   payment_method: '',
   category_id: '',
   notes: '',
-};
-
-const STATUS_STYLES: Record<string, string> = {
-  pending: 'bg-amber-100 text-amber-800 border-amber-200',
-  approved: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-  rejected: 'bg-red-100 text-red-800 border-red-200',
 };
 
 export default function ExpenseVouchersPage() {
@@ -497,6 +493,109 @@ export default function ExpenseVouchersPage() {
   const pendingRows = vouchers.filter((v) => v.status === 'pending');
   const approvedRows = vouchers.filter((v) => v.status === 'approved');
 
+  /** Drawn in the table, and in the phone list under it. */
+  const stateBadges = (v: Voucher) => (
+    <div className="flex flex-wrap items-start gap-1 sm:flex-col">
+      <Badge variant="outline">
+        {v.status}
+      </Badge>
+      {/* Only meaningful while it is still a request: once
+          approved, the chain is history and the slip and
+          the log carry it. */}
+      {v.status === 'pending' && (
+        <Badge
+          variant="outline"
+          className={VERIFICATION_STYLES[v.verification_status ?? 'pending'] ?? ''}
+          title={v.verification_note ?? undefined}
+        >
+          {VERIFICATION_LABELS[v.verification_status ?? 'pending']}
+        </Badge>
+      )}
+      {v.status === 'pending' && v.usual_check?.above_usual && (
+        <Badge
+          variant="outline"
+          className="border-transparent bg-orange-100 text-orange-800"
+          title={aboveUsualText(v.usual_check) ?? undefined}
+        >
+          Above usual: needs an admin
+        </Badge>
+      )}
+    </div>
+  );
+
+  const rowActions = (v: Voucher) => (
+    <div className="flex flex-wrap items-center justify-end gap-1 sm:flex-nowrap">
+      <AttachmentManager entityType="expense_vouchers" entityId={v.id} compact />
+      <Button
+        variant="ghost"
+        size="sm"
+        title="Print voucher"
+        onClick={() => setPrinting(v)}
+      >
+        <Printer className="h-4 w-4" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        title="History"
+        onClick={() => openLog(v)}
+      >
+        <History className="h-4 w-4" />
+      </Button>
+      {canVerify && v.status === 'pending' && v.verification_status !== 'verified' && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setVerifyNote('');
+            setVerifyFor(v);
+          }}
+        >
+          Check
+        </Button>
+      )}
+      {canApprove && v.status === 'pending' && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={v.verification_status !== 'verified'}
+          title={
+            v.verification_status === 'failed'
+              ? `Failed verification: ${v.verification_note ?? 'no reason given'}`
+              : v.verification_status !== 'verified'
+                ? 'This has to be verified by someone else first'
+                : undefined
+          }
+          onClick={() => openDecision(v)}
+        >
+          Decide
+        </Button>
+      )}
+      {canDelete && v.status !== 'approved' && (
+        <Button
+          variant="ghost"
+          size="sm"
+          title="Delete"
+          onClick={() => remove(v)}
+        >
+          <Trash2 className="h-4 w-4 text-red-600" />
+        </Button>
+      )}
+    </div>
+  );
+
+  const tickBox = (v: Voucher) => (
+    <input
+      type="checkbox"
+      className="h-5 w-5 align-middle sm:h-4 sm:w-4"
+      aria-label={`Select ${v.voucher_no ?? 'voucher'}`}
+      title={approvalBlock(v, viewer) ?? undefined}
+      disabled={!approvableIds.has(v.id)}
+      checked={approvableIds.has(v.id) && selectedIds.has(v.id)}
+      onChange={(e) => setTicked([v.id], e.target.checked)}
+    />
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
@@ -554,9 +653,9 @@ export default function ExpenseVouchersPage() {
           <CardTitle className="flex items-center gap-2 text-base">
             <ReceiptText className="h-4 w-4" /> Vouchers
           </CardTitle>
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             <Select value={filterStatus} onValueChange={setFilterStatus}>
-              <SelectTrigger className="w-[175px]">
+              <SelectTrigger className="sm:w-[175px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -569,7 +668,7 @@ export default function ExpenseVouchersPage() {
               </SelectContent>
             </Select>
             <Select value={filterStaff} onValueChange={setFilterStaff}>
-              <SelectTrigger className="w-[180px]">
+              <SelectTrigger className="sm:w-[180px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -584,7 +683,7 @@ export default function ExpenseVouchersPage() {
             {/* The staff filter above is who the money is for; this is who
                 handled the paperwork — raised, checked or released it. */}
             <Select value={filterUser} onValueChange={setFilterUser}>
-              <SelectTrigger className="w-[190px]" title="Raised, verified or approved by">
+              <SelectTrigger className="col-span-2 sm:w-[190px]" title="Raised, verified or approved by">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -596,13 +695,13 @@ export default function ExpenseVouchersPage() {
                 ))}
               </SelectContent>
             </Select>
-            <div className="flex items-center gap-1">
+            <div className="col-span-2 flex items-center gap-1">
               <Input
                 type="date"
                 value={fromDate}
                 max={toDate || undefined}
                 onChange={(e) => setFromDate(e.target.value)}
-                className="w-[150px]"
+                className="min-w-0 sm:w-[150px]"
                 aria-label="From date"
               />
               <span className="text-xs text-muted-foreground">to</span>
@@ -611,7 +710,7 @@ export default function ExpenseVouchersPage() {
                 value={toDate}
                 min={fromDate || undefined}
                 onChange={(e) => setToDate(e.target.value)}
-                className="w-[150px]"
+                className="min-w-0 sm:w-[150px]"
                 aria-label="To date"
               />
               {(fromDate || toDate || filterUser !== 'all' || filterStatus !== 'all'
@@ -642,12 +741,11 @@ export default function ExpenseVouchersPage() {
               ))}
             </div>
           ) : filtered.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              {filterStatus !== 'all' || filterStaff !== 'all' || filterUser !== 'all'
-                || fromDate || toDate
-                ? 'No vouchers match these filters.'
-                : 'No vouchers yet. Riders raise these from their portal.'}
-            </p>
+            filterStatus !== 'all' || filterStaff !== 'all' || filterUser !== 'all' || fromDate || toDate ? (
+              <EmptyState title="No vouchers match these filters." />
+            ) : (
+              <EmptyState title="No vouchers yet.">Riders raise these from their portal.</EmptyState>
+            )
           ) : (
             <>
               {selected.length > 0 && (
@@ -659,7 +757,7 @@ export default function ExpenseVouchersPage() {
                     {selected.length < approvable.length && (
                       <button
                         type="button"
-                        className="text-primary underline-offset-2 hover:underline"
+                        className="tap-text text-primary underline-offset-2 hover:underline"
                         onClick={() => setTicked(approvable.map((v) => v.id), true)}
                       >
                         Select all {approvable.length} that can be approved
@@ -667,7 +765,7 @@ export default function ExpenseVouchersPage() {
                     )}
                     <button
                       type="button"
-                      className="text-muted-foreground underline-offset-2 hover:underline"
+                      className="tap-text text-muted-foreground underline-offset-2 hover:underline"
                       onClick={() => setSelectedIds(new Set())}
                     >
                       Clear
@@ -699,10 +797,10 @@ export default function ExpenseVouchersPage() {
                   )}
                 </div>
               )}
-              <div className="overflow-x-auto">
+              <div className="hidden overflow-x-auto sm:block">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                    <tr className="border-b text-left text-xs text-muted-foreground">
                       {canApprove && (
                         <th className="w-8 px-2 py-2">
                           <input
@@ -739,17 +837,7 @@ export default function ExpenseVouchersPage() {
                       <tr key={v.id} className="border-b last:border-0">
                         {canApprove && (
                           <td className="px-2 py-2">
-                            {v.status === 'pending' && (
-                              <input
-                                type="checkbox"
-                                className="h-4 w-4 align-middle"
-                                aria-label={`Select ${v.voucher_no ?? 'voucher'}`}
-                                title={approvalBlock(v, viewer) ?? undefined}
-                                disabled={!approvableIds.has(v.id)}
-                                checked={approvableIds.has(v.id) && selectedIds.has(v.id)}
-                                onChange={(e) => setTicked([v.id], e.target.checked)}
-                              />
-                            )}
+                            {v.status === 'pending' && tickBox(v)}
                           </td>
                         )}
                         <td className="px-2 py-2 font-mono text-xs">{v.voucher_no || '—'}</td>
@@ -767,97 +855,38 @@ export default function ExpenseVouchersPage() {
                           {formatCurrency(Number(v.amount))}
                         </td>
                         <td className="px-2 py-2">
-                          <div className="flex flex-col items-start gap-1">
-                            <Badge variant="outline" className={STATUS_STYLES[v.status] ?? ''}>
-                              {v.status}
-                            </Badge>
-                            {/* Only meaningful while it is still a request: once
-                                approved, the chain is history and the slip and
-                                the log carry it. */}
-                            {v.status === 'pending' && (
-                              <Badge
-                                variant="outline"
-                                className={VERIFICATION_STYLES[v.verification_status ?? 'pending'] ?? ''}
-                                title={v.verification_note ?? undefined}
-                              >
-                                {VERIFICATION_LABELS[v.verification_status ?? 'pending']}
-                              </Badge>
-                            )}
-                            {v.status === 'pending' && v.usual_check?.above_usual && (
-                              <Badge
-                                variant="outline"
-                                className="border-orange-200 bg-orange-100 text-orange-800"
-                                title={aboveUsualText(v.usual_check) ?? undefined}
-                              >
-                                Above usual: needs an admin
-                              </Badge>
-                            )}
-                          </div>
+                          {stateBadges(v)}
                         </td>
                         <td className="px-2 py-2">
-                          <div className="flex items-center justify-end gap-1">
-                            <AttachmentManager entityType="expense_vouchers" entityId={v.id} compact />
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              title="Print voucher"
-                              onClick={() => setPrinting(v)}
-                            >
-                              <Printer className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              title="History"
-                              onClick={() => openLog(v)}
-                            >
-                              <History className="h-4 w-4" />
-                            </Button>
-                            {canVerify && v.status === 'pending' && v.verification_status !== 'verified' && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => {
-                                  setVerifyNote('');
-                                  setVerifyFor(v);
-                                }}
-                              >
-                                Check
-                              </Button>
-                            )}
-                            {canApprove && v.status === 'pending' && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={v.verification_status !== 'verified'}
-                                title={
-                                  v.verification_status === 'failed'
-                                    ? `Failed verification: ${v.verification_note ?? 'no reason given'}`
-                                    : v.verification_status !== 'verified'
-                                      ? 'This has to be verified by someone else first'
-                                      : undefined
-                                }
-                                onClick={() => openDecision(v)}
-                              >
-                                Decide
-                              </Button>
-                            )}
-                            {canDelete && v.status !== 'approved' && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                title="Delete"
-                                onClick={() => remove(v)}
-                              >
-                                <Trash2 className="h-4 w-4 text-red-600" />
-                              </Button>
-                            )}
-                          </div>
+                          {rowActions(v)}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+              </div>
+              {/* On a phone: a row for each voucher, with its buttons in reach. */}
+              <div className="space-y-3 sm:hidden">
+                {pageRows.map((v) => (
+                  <div key={v.id} className="rounded-lg border bg-card p-3">
+                    <div className="flex items-start gap-3">
+                      {canApprove && v.status === 'pending' && tickBox(v)}
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words font-medium">{v.staff_name ?? v.staff?.name ?? '—'}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {(v.particulars ?? []).map((l) => l.label).join(', ') || '—'}
+                          {v.category_name && ` · ${v.category_name}`}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {v.voucher_no || '—'} · {v.date ? formatDate(v.date) : '—'}
+                        </p>
+                      </div>
+                      <p className="shrink-0 font-semibold tabular-nums">{formatCurrency(Number(v.amount))}</p>
+                    </div>
+                    <div className="mt-2">{stateBadges(v)}</div>
+                    <div className="mt-1">{rowActions(v)}</div>
+                  </div>
+                ))}
               </div>
               <Pagination
                 page={page}
@@ -1245,7 +1274,7 @@ export default function ExpenseVouchersPage() {
           </DialogHeader>
 
           {logRows === null ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : logRows.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">Nothing recorded yet.</p>
           ) : (

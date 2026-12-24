@@ -134,24 +134,16 @@ export default function RiderDashboardPage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard title="Pending submissions" value={String(pendingCollections)} icon={<Clock className="h-4 w-4 text-amber-500" />} />
-        <StatCard title="Approved" value={String(approvedCollections)} icon={<CheckCircle2 className="h-4 w-4 text-emerald-500" />} />
-        <StatCard title="Rejected" value={String(rejectedCollections)} icon={<XCircle className="h-4 w-4 text-red-500" />} />
-        <StatCard title="Total handed in" value={formatCurrency(lifetimeIn)} icon={<Coins className="h-4 w-4 text-blue-500" />} />
-      </div>
-
-      <MonthSummary />
-
-      <div className="flex flex-wrap gap-2">
+      {/* What a rider opens this for, before the figures. */}
+      <div className="grid grid-cols-2 gap-2 sm:flex">
+        <Button asChild className="col-span-2">
+          <Link to="/r/collections">
+            <Coins className="mr-2 h-4 w-4" /> Submit Daily Collection
+          </Link>
+        </Button>
         <Button asChild variant="outline">
           <Link to="/r/parcels">
             <Package className="mr-2 h-4 w-4" /> My Parcels
-          </Link>
-        </Button>
-        <Button asChild>
-          <Link to="/r/collections">
-            <Coins className="mr-2 h-4 w-4" /> Submit Daily Collection
           </Link>
         </Button>
         <Button asChild variant="outline">
@@ -160,6 +152,15 @@ export default function RiderDashboardPage() {
           </Link>
         </Button>
       </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard title="Pending submissions" value={String(pendingCollections)} icon={<Clock className="h-4 w-4 text-amber-500" />} />
+        <StatCard title="Approved" value={String(approvedCollections)} icon={<CheckCircle2 className="h-4 w-4 text-emerald-500" />} />
+        <StatCard title="Rejected" value={String(rejectedCollections)} icon={<XCircle className="h-4 w-4 text-red-500" />} />
+        <StatCard title="Total handed in" value={formatCurrency(lifetimeIn)} icon={<Coins className="h-4 w-4 text-blue-500" />} />
+      </div>
+
+      <MonthSummary />
 
       <Card>
         <CardHeader>

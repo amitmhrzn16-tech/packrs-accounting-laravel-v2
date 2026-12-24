@@ -100,9 +100,9 @@ export default function ChatWidget() {
               <Users className="h-4 w-4 text-primary" />
               <span className="text-sm font-semibold">Company Chat</span>
             </div>
-            <button
+            <button aria-label="Close"
               onClick={() => setOpen(false)}
-              className="text-muted-foreground hover:text-foreground"
+              className="tap text-muted-foreground hover:text-foreground"
             >
               <X className="h-4 w-4" />
             </button>

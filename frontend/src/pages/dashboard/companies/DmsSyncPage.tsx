@@ -610,7 +610,7 @@ export default function DmsSyncPage() {
                   required
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="dms_username">Username</Label>
                   <Input
@@ -657,7 +657,7 @@ export default function DmsSyncPage() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="auth_mode">Vendor access</Label>
                   <select
@@ -694,7 +694,7 @@ export default function DmsSyncPage() {
                   </p>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="dms_login_path">Login path</Label>
                   <Input
@@ -742,7 +742,7 @@ export default function DmsSyncPage() {
                   those endpoints.
                 </p>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="branch_id">Branch ID</Label>
                   <Input
