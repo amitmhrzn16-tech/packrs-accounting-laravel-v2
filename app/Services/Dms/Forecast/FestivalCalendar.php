@@ -59,6 +59,15 @@ final class FestivalCalendar
         return true;
     }
 
+    /**
+     * Whether a past day shows what a festival does: not on a day something
+     * else shut the city, and for a small one not within Dashain or Tihar.
+     */
+    public function teaches(string $day, bool $great): bool
+    {
+        return ! isset($this->oneOff[$day]) && ($great || ! ($this->near($day)[0]['moves'] ?? false));
+    }
+
     /** @return list<string> the days a festival fell on before this one, the newest first */
     public function earlier(string $key, string $before): array
     {

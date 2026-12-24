@@ -6,9 +6,9 @@ namespace App\Services\Dms\Forecast;
  * How many parcels vendors will book on each coming day.
  *
  * A day is: the level of the last weeks, times what its weekday usually is,
- * times what the season did in earlier years, times what its festival did in
- * earlier years. Plain averages, so every figure can be explained to the person
- * reading it, and no service is asked.
+ * times what its festival did in earlier years. Plain averages, so every figure
+ * can be explained to the person reading it, and no service is asked. What the
+ * season did in earlier years was tried on 2023 to 2026 and made it no better.
  *
  * It only ever looks at days before the one it is asked from, which is what
  * lets ForecastTest ask it about the past and compare.
@@ -20,16 +20,22 @@ final class ParcelForecaster
     /** Plain days the level is read from, and how fast an older one fades. */
     private const LEVEL_DAYS = 42;
 
-    private const LEVEL_HALF_LIFE = 9.0;
+    private const LEVEL_HALF_LIFE = 14.0;
 
     /** Plain days the weekdays are read from. */
     private const WEEKDAY_DAYS = 98;
 
-    /** How much of last years' change of season to expect again. */
-    private const SEASON_WEIGHT = 0.5;
-
     /** A small festival seen once says little: n years count n / (n + this). */
     private const DOUBT = 1.5;
+
+    /** Below this share of an ordinary day, nobody was working. */
+    private const DAY_OFF = 0.3;
+
+    /** The most a festival multiplies a day by. */
+    private const MOST = 2.5;
+
+    /** What a festival's own day counts, beside one for the day before and after. */
+    private const OWN_DAY = 2;
 
     /** @var array<string, bool> */
     private array $plain = [];
@@ -55,7 +61,7 @@ final class ParcelForecaster
         for ($i = $skip; $i < $skip + $days; $i++) {
             $day = FestivalCalendar::add($today, $i);
             [$factor, $festival, $years] = $this->festivalOn($day, $today);
-            $normal = $now['level'] * $this->season($today, $day) * $now['weekdays'][FestivalCalendar::weekday($day)];
+            $normal = $now['level'] * $now['weekdays'][FestivalCalendar::weekday($day)];
             $out[] = ['day' => $day, 'expected' => $normal * $factor, 'factor' => $factor, 'festival' => $festival, 'years' => $years];
         }
 
@@ -107,49 +113,6 @@ final class ParcelForecaster
         return $this->known[$day] = ['level' => $sum / $weight, 'weekdays' => $weekdays];
     }
 
-    /** What the season did between these two days in earlier years, half believed. */
-    private function season(string $today, string $day): float
-    {
-        $ahead = FestivalCalendar::daysBetween($today, $day);
-        if ($ahead < 7) {
-            return 1.0;
-        }
-        $changes = [];
-        foreach ([364, 728, 1092] as $back) {
-            $then = $this->around(FestivalCalendar::add($today, -$back - 7));
-            $later = $this->around(FestivalCalendar::add($day, -$back));
-            if ($then !== null && $later !== null) {
-                $changes[] = log($later / $then);
-            }
-        }
-
-        return $changes === [] ? 1.0 : exp(self::SEASON_WEIGHT * min(1, $ahead / 28) * array_sum($changes) / count($changes));
-    }
-
-    /** The level of the plain days within two weeks of a day long past. */
-    private function around(string $day): ?float
-    {
-        $sums = $n = array_fill(0, 7, 0);
-        for ($i = -14; $i <= 14; $i++) {
-            $d = FestivalCalendar::add($day, $i);
-            if (isset($this->counts[$d]) && $this->isPlain($d)) {
-                $w = FestivalCalendar::weekday($d);
-                $sums[$w] += $this->counts[$d];
-                $n[$w]++;
-            }
-        }
-        $total = $seen = 0;
-        foreach ($n as $w => $count) {
-            // Saturdays left out: the rest of the week decides.
-            if ($count > 0 && $w !== 6) {
-                $total += $sums[$w] / $count;
-                $seen++;
-            }
-        }
-
-        return $seen === 6 && $total > 0 ? $total / 6 : null;
-    }
-
     /** @return array{0: float, 1: ?string, 2: int} times what, by which festival, seen in how many years */
     private function festivalOn(string $day, string $today): array
     {
@@ -157,24 +120,38 @@ final class ParcelForecaster
         $by = null;
         $years = 0;
         foreach ($this->calendar->near($day) as $f) {
-            $seen = [];
+            $came = $usual = $weeks = 0.0;
+            $n = 0;
             foreach ($this->calendar->earlier($f['key'], $f['anchor']) as $anchor) {
-                $then = FestivalCalendar::add($anchor, $f['offset']);
-                if ($then >= $today || ! isset($this->counts[$then])) {
+                $before = $this->knownBy($this->calendar->opens($f['key'], $anchor));
+                if ($before === null) {
                     continue;
                 }
-                $before = $this->knownBy($this->calendar->opens($f['key'], $anchor));
-                if ($before !== null) {
-                    $seen[] = $this->counts[$then] / ($before['level'] * $before['weekdays'][FestivalCalendar::weekday($then)]);
+                $has = false;
+                // The days beside it steady a figure from one Saturday.
+                foreach ($f['moves'] ? [0 => self::OWN_DAY, -1 => 1, 1 => 1] : [0 => 1] as $beside => $counts) {
+                    $then = FestivalCalendar::add($anchor, $f['offset'] + $beside);
+                    if ($then >= $today || ! isset($this->counts[$then]) || ! $this->calendar->teaches($then, $f['moves'])) {
+                        continue;
+                    }
+                    $weekday = $before['weekdays'][FestivalCalendar::weekday($then)];
+                    $came += $counts * $this->counts[$then];
+                    $usual += $counts * $before['level'] * $weekday;
+                    if ($beside === 0) {
+                        $has = true;
+                        $weeks += min(1.0, $weekday);
+                    }
                 }
+                $n += $has ? 1 : 0;
             }
-            if ($seen === []) {
+            if ($n === 0 || $usual <= 0) {
                 continue;
             }
-            $n = count($seen);
-            $mean = min(3.0, array_sum($seen) / $n);
-            if (! $f['moves']) {
-                $mean = 1 + ($mean - 1) * $n / ($n + self::DOUBT);
+            $mean = min(self::MOST, $came / $usual);
+            // A working day everyone was off is off again. Any other small
+            // change seen once may have been chance.
+            if (! $f['moves'] && ($mean > self::DAY_OFF || $weeks < 0.7)) {
+                $mean = 1 + ($mean - 1) * $weeks / ($weeks + self::DOUBT);
             }
             // One festival a day: the one that changes most, unless a great one is on.
             if ($by === null || (! $f['moves'] && abs($mean - 1) > abs($factor - 1))) {

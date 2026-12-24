@@ -8,7 +8,8 @@ namespace App\Services\Dms\Forecast;
  * Each week of the past it is asked for the days ahead with nothing later than
  * that morning known, and its answers are laid beside what really came. So is
  * the simplest guess there is: the average of the last four same weekdays.
- * The misses also set the range shown around a coming day.
+ * The misses also set the range shown around a coming day, but for days a
+ * protest or an election shut: nobody can say when the next one comes.
  */
 final class ForecastTest
 {
@@ -17,16 +18,16 @@ final class ForecastTest
 
     private const MONTH = 28;
 
-    /** Fewer parcels than this and a miss in percent means nothing. */
-    private const WORTH_MEASURING = 50;
+    /** Below this share of a usual day a miss in percent means nothing. */
+    private const WORTH_MEASURING = 0.25;
 
-    /** A range that holds four days in five. */
+    /** A range without the lowest and the highest tenth of the misses. */
     private const LOW = 0.1;
 
     private const HIGH = 0.9;
 
     /**
-     * @param  list<array{day: string, ahead: int, expected: float, simple: ?float, real: int, festival: bool}>  $tries
+     * @param  list<array{day: string, ahead: int, expected: float, simple: ?float, real: int, festival: bool, odd: bool}>  $tries
      */
     private function __construct(public readonly array $tries) {}
 
@@ -47,7 +48,7 @@ final class ForecastTest
                 $tries[] = [
                     'day' => $f['day'], 'ahead' => FestivalCalendar::daysBetween($morning, $f['day']), 'expected' => $f['expected'],
                     'simple' => self::simple($counts, $morning, $f['day']), 'real' => $counts[$f['day']],
-                    'festival' => self::greatOne($calendar, $f['day']),
+                    'festival' => self::greatOne($calendar, $f['day']), 'odd' => ! $calendar->teaches($f['day'], true),
                 ];
             }
         }
@@ -103,7 +104,7 @@ final class ForecastTest
         ];
     }
 
-    /** @return array{0: float, 1: float} where four days in five like it ended up */
+    /** @return array{0: float, 1: float} where most days like it ended up */
     public function range(float $expected, int $ahead, bool $festival): array
     {
         [$low, $high] = $this->spread($ahead, $festival);
@@ -120,10 +121,11 @@ final class ForecastTest
         $band = $ahead < self::NEAR ? 0 : ($ahead < self::MONTH ? 1 : 2);
 
         return $this->spreads[$band.($festival ? 'f' : '')] ??= (function () use ($band, $festival) {
+            $worth = self::WORTH_MEASURING * array_sum(array_column($this->tries, 'real')) / max(1, count($this->tries));
             $ratios = [];
             foreach ($this->tries as $t) {
                 $its = $t['ahead'] < self::NEAR ? 0 : ($t['ahead'] < self::MONTH ? 1 : 2);
-                if ($its === $band && $t['festival'] === $festival && $t['expected'] >= self::WORTH_MEASURING) {
+                if ($its === $band && $t['festival'] === $festival && ! $t['odd'] && $t['expected'] >= max(1, $worth)) {
                     $ratios[] = $t['real'] / $t['expected'];
                 }
             }

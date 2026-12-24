@@ -74,23 +74,40 @@ class ParcelForecasterTest extends TestCase
         };
         $ahead = array_column((new ParcelForecaster($this->parcels('2024-01-01', '2026-10-10', $rush), $calendar))->from('2026-10-11', 20), null, 'day');
 
-        // Ten days before Dashami, a Sunday, and the day itself.
-        $this->assertEqualsWithDelta(208, $ahead['2026-10-11']['expected'], 12);
-        $this->assertSame(['dashain', 2], [$ahead['2026-10-11']['festival'], $ahead['2026-10-11']['years']]);
+        // Eight days before Dashami, a Tuesday, and the day itself.
+        $this->assertEqualsWithDelta(176, $ahead['2026-10-13']['expected'], 10);
+        $this->assertSame(['dashain', 2], [$ahead['2026-10-13']['festival'], $ahead['2026-10-13']['years']]);
         $this->assertEqualsWithDelta(0, $ahead['2026-10-21']['expected'], 0.5);
         // Past its reach, an ordinary day again.
         $this->assertEqualsWithDelta(130, $ahead['2026-10-25']['expected'], 6);
         $this->assertSame([['name' => 'Dashain (Bijaya Dashami)', 'nepali' => 'Kartik 4, 2083']], $calendar->on('2026-10-21'));
     }
 
+    private function holi(int|float $share, string $day = '2026-03-02', array $more = [], array $oneOff = []): float
+    {
+        $holi = ['holi' => ['name' => 'Holi', 'before' => 0, 'after' => 0, 'days' => [$day => 'Falgun 18, 2082', '2027-03-21' => 'Chaitra 7, 2083']]];
+        $counts = $this->parcels('2025-10-01', '2027-03-14', fn ($d, $n) => $d === $day ? $n * $share : $n);
+
+        return array_column((new ParcelForecaster($counts, $this->calendar($holi + $more, $oneOff)))->from('2027-03-15', 10), null, 'day')['2027-03-21']['expected'];
+    }
+
     public function test_a_small_festival_seen_once_is_only_half_believed(): void
     {
-        $holi = ['holi' => ['name' => 'Holi', 'before' => 0, 'after' => 0, 'days' => ['2026-03-02' => 'Falgun 18, 2082', '2027-03-21' => 'Chaitra 7, 2083']]];
-        $counts = $this->parcels('2025-10-01', '2027-03-14', fn ($d, $n) => $d === '2026-03-02' ? 0 : $n);
+        $this->assertEqualsWithDelta(130 * 0.8, $this->holi(0.5), 3);
+    }
 
-        $day = array_column((new ParcelForecaster($counts, $this->calendar($holi)))->from('2027-03-15', 10), null, 'day')['2027-03-21'];
+    public function test_a_working_day_everyone_was_off_is_off_again(): void
+    {
+        $this->assertEqualsWithDelta(0, $this->holi(0), 0.5);
+        // A quiet Saturday is no proof of it.
+        $this->assertGreaterThan(100, $this->holi(0, '2026-02-28'));
+    }
 
-        $this->assertEqualsWithDelta(130 * 0.6, $day['expected'], 4);
+    public function test_a_day_something_else_changed_teaches_nothing(): void
+    {
+        $this->assertEqualsWithDelta(130, $this->holi(0.2, oneOff: ['2026-03-02' => 'Curfew']), 3);
+        $dashain = ['dashain' => ['days' => ['2026-03-07' => 'Falgun 23, 2082']] + $this->dashain()['dashain']];
+        $this->assertEqualsWithDelta(130, $this->holi(1.8, more: $dashain), 3);
     }
 
     public function test_a_day_that_was_not_read_is_not_a_quiet_day(): void

@@ -15,12 +15,11 @@ reads. Nothing is sent, assigned or changed.
 
 ## How a day is predicted
 
-The level of the last weeks, times what that weekday usually is, times half of
-what the season did in earlier years, times what the festival did in earlier
-years, counted in days from the festival and not by date. `ParcelForecaster`
-is plain averages, with no AI and no cost.
+The level of the last weeks, times what that weekday usually is, times what the
+festival did in earlier years, counted in days from the festival and not by
+date. `ParcelForecaster` is plain averages, with no AI and no cost.
 
-The page shows a range that four days in five end up in. It comes from
+The page shows a range that about three days in four end up in. It comes from
 `ForecastTest`, which asks for every week of the last year with only the days
 before it known and lays the answers beside what came. The same table shows how
 a plain average of the last four same weekdays would have done.
@@ -43,3 +42,17 @@ Vendors' Instagram and TikTok pages could tell of a sale before the parcels
 come. That would be one more thing a day is multiplied by, in
 `ParcelForecaster::from`, tried in `ForecastTest` first and kept only if the
 misses get smaller.
+
+## Tried on the real past
+
+Asked on 25 December 2026 about the year before it, with counts back to August
+2023 (off by, as a share of the parcels):
+
+| Asked | Busy Days | Average of the last four same weekdays |
+|---|---|---|
+| Up to a week ahead | 13% | 21% |
+| One to four weeks ahead | 13% | 22% |
+| Four to eight weeks ahead | 14% | 23% |
+| Around Dashain and Tihar | 21% | 59% |
+
+The page works this out again from its own counts every day.

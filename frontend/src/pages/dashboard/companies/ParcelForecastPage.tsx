@@ -158,7 +158,7 @@ function DaysChart({ data }: { data: Forecast }) {
   return (
     <Card className="p-5">
       <h2 className="text-sm font-semibold">Parcels booked a day</h2>
-      <p className="text-xs text-muted-foreground">The last four weeks, and what to expect. Four days in five should end up inside the shaded range.</p>
+      <p className="text-xs text-muted-foreground">The last four weeks, and what to expect. About three days in four end up inside the shaded range.</p>
       <div className="mt-3 h-72">
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={rows} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
