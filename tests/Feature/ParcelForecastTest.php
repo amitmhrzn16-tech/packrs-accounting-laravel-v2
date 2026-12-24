@@ -12,6 +12,7 @@ use App\Models\DeliveryArea;
 use App\Models\DmsRiderAssignment;
 use App\Models\DmsSyncConfig;
 use App\Models\LeaveRequest;
+use App\Models\McpConnection;
 use App\Models\ParcelForecastSetting;
 use App\Models\RiderLocationPing;
 use App\Models\Staff;
@@ -223,6 +224,70 @@ class ParcelForecastTest extends TestCase
         $this->assertCount(28, $page['past']);
         $this->assertLessThan(0.05, $page['trust']['week']['miss']);
         $this->assertSame([30, '2027-04-13'], [$page['per_rider'], $page['calendar_until']]);
+    }
+
+    public function test_hr_says_who_is_away_and_who_came_without_cash(): void
+    {
+        $this->steadyWeeks();
+        $riders = array_map(fn ($i) => $this->rider("Rider {$i}"), range(1, 6));
+        $office = Staff::create(['company_id' => $this->company->id, 'name' => 'Desk', 'position' => 'Office', 'is_active' => true, 'created_by' => $this->admin->id]);
+        // Fridays, on the device or in the app. The office is not a rider.
+        foreach (['2026-12-04', '2026-12-11', '2026-12-18'] as $friday) {
+            foreach ([...$riders, $office] as $r) {
+                Attendance::create(['company_id' => $this->company->id, 'staff_id' => $r->id, 'date' => $friday, 'status' => 'present']);
+            }
+        }
+        // One takes Fridays off from now on, one is marked away tomorrow, a Friday.
+        $riders[0]->update(['weekly_off_days' => [5]]);
+        Attendance::create(['company_id' => $this->company->id, 'staff_id' => $riders[1]->id, 'date' => '2026-12-25', 'status' => 'leave']);
+        // Only half of yesterday's cash is in: it says nothing yet.
+        DailyCollection::create(['company_id' => $this->company->id, 'staff_id' => $riders[2]->id, 'date' => '2026-12-23',
+            'total_parcels' => 20, 'delivery_count' => 20, 'cash_in' => 0, 'fonepay_in' => 0, 'status' => 'pending']);
+
+        $page = $this->getJson($this->url)->assertOk()->json();
+        $days = array_column($page['days'], null, 'day');
+
+        $this->assertSame([4, 1, 1], [$days['2026-12-25']['riders'], $days['2026-12-25']['on_leave'], $days['2026-12-25']['day_off']]);
+        $this->assertSame([5, 0, 1], [$days['2027-01-01']['riders'], $days['2027-01-01']['on_leave'], $days['2027-01-01']['day_off']]);
+        $this->assertNull($days['2026-12-30']['riders']);
+        // 360 parcels for riders on a Friday, among six.
+        $this->assertSame(60, $page['each']);
+        $this->assertArrayNotHasKey('to_riders', $page);
+    }
+
+    public function test_the_morning_message_is_answered_through_the_connector(): void
+    {
+        $token = McpConnection::issue($this->company->id, $this->admin->id, 'laptop')['token'];
+        $ask = fn () => json_decode($this->withHeaders(['Authorization' => 'Bearer '.$token])->postJson('/api/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => ['name' => 'dms_and_ncm', 'arguments' => ['view' => 'busy_days']],
+        ])->assertOk()->json('result.content.0.text'), true);
+
+        $this->assertSame([false, 'Nobody has pressed Start reading the DMS on Busy Days.'], [$ask()['ready'], $ask()['why']]);
+
+        $this->steadyWeeks();
+        $asha = $this->rider('Asha');
+        foreach (['2026-12-03', '2026-12-10', '2026-12-17', '2026-12-24'] as $thursday) {
+            Attendance::create(['company_id' => $this->company->id, 'staff_id' => $asha->id, 'date' => $thursday, 'status' => 'present']);
+        }
+        DB::table('dms_day_counts')->where('day', '2026-12-23')->update(['booked' => 760]);
+        DB::table('dispatch_hour_counts')->insert(array_map(fn ($h) => ['company_id' => $this->company->id, 'day' => '2026-12-20', 'step' => 'given',
+            'hour' => $h, 'place' => '', 'parcels' => $h === 14 ? 8 : 1], [13, 14, 15]));
+
+        $day = $ask();
+
+        $this->assertTrue($day['ready']);
+        $this->assertTrue($day['yesterday_read_whole']);
+        $this->assertSame(['2026-12-24', 'Thursday', 1, 1], [$day['today']['date'], $day['today']['weekday'], $day['today']['riders_expected'], $day['today']['riders_checked_in']]);
+        $this->assertSame($day['today']['parcels'], $day['today']['valley'] + $day['today']['outside']);
+        $this->assertSame('2026-12-25', $day['tomorrow']['date']);
+        // One rider on Thursdays is never enough, so the next Thursday is the busy one.
+        $this->assertSame('2026-12-31', $day['next_busy_day']['date']);
+        $this->assertEqualsWithDelta(700, $day['yesterday']['parcels'], 15);
+        $this->assertSame(760, $day['yesterday']['came']);
+        $this->assertSame(['from' => '13:00', 'to' => '15:00', 'share' => 0.9], $day['busiest_hours']['given']);
+        $this->assertCount(14, $day['next_two_weeks']);
+        $this->assertStringNotContainsString('Asha', json_encode($day));
     }
 
     public function test_the_hours_of_a_nights_sample_and_where_riders_were(): void

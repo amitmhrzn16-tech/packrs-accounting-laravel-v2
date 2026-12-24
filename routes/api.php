@@ -622,6 +622,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/parcel-sorting', [ParcelSortingController::class, 'index'])->middleware('feature:dms_sync,view');
                 // Busy days ahead and the riders for them. Served from stored counts.
                 Route::get('/parcel-forecast', [ParcelForecastController::class, 'index'])->middleware('feature:dms_sync,view');
+                Route::get('/parcel-forecast/daily', [ParcelForecastController::class, 'daily'])->middleware('feature:dms_sync,view');
                 Route::get('/parcel-forecast/hours', [ParcelForecastController::class, 'hours'])->middleware('feature:dms_sync,view');
                 Route::get('/label-entry', [LabelEntryController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/rider-assignments', [DmsRiderController::class, 'assignments'])->middleware('feature:dms_sync,view');

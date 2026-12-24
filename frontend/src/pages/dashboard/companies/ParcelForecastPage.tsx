@@ -114,7 +114,7 @@ export default function ParcelForecastPage() {
               <p className="text-xs text-muted-foreground">
                 All parcels includes those going outside the valley, which need no rider of ours at the door. Riders needed counts only the parcels
                 for valley riders, at {data.per_rider} each, the limit set on Parcel Sorting. Riders usually in are those who
-                delivered on the same weekday in the last eight weeks, less approved leave.
+                delivered or checked in on the same weekday in the last eight weeks, less leave and days off in HR.{data.each != null && ` Lately a rider got about ${data.each} a day.`}
                 Festival dates are known up to {formatDate(data.calendar_until)}.
               </p>
             </CardContent>
@@ -142,6 +142,9 @@ function BusiestDays({ data }: { data: Forecast }) {
           </Card>
         ))}
       </div>
+      {data.yesterday && (
+        <p className="text-sm text-muted-foreground">Yesterday {count(data.yesterday.parcels)} were expected and {count(data.yesterday.came)} came.</p>
+      )}
       {short.length > 0 && (
         <p className="flex items-start gap-2 text-sm">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
@@ -202,7 +205,9 @@ function DayRow({ d }: { d: ForecastDay }) {
       <span className="tabular-nums md:text-right">
         <span className="mr-2 text-muted-foreground md:hidden">Riders needed</span>{d.needed}{d.riders !== null && <span className="text-muted-foreground"> ({d.riders} usual)</span>}
       </span>
-      <span className={TONES[riders.tone]}>{riders.text}{d.on_leave > 0 && <span className="block text-xs text-muted-foreground">{d.on_leave} on leave</span>}</span>
+      <span className={TONES[riders.tone]}>{riders.text}{(d.on_leave > 0 || d.day_off > 0) && (
+        <span className="block text-xs text-muted-foreground">{[d.on_leave > 0 && `${d.on_leave} on leave`, d.day_off > 0 && `${d.day_off} on a day off`].filter(Boolean).join(', ')}</span>
+      )}</span>
     </div>
   );
 }

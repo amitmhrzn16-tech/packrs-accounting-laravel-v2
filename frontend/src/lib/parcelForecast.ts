@@ -22,6 +22,8 @@ export interface ForecastDay {
   /** Null when nothing says who works that weekday. */
   riders: number | null;
   on_leave: number;
+  /** Riders whose own weekly day off it is. */
+  day_off: number;
   short: number | null;
 }
 
@@ -43,6 +45,10 @@ export interface Forecast {
   days: ForecastDay[];
   past: { day: string; booked: number }[];
   today_so_far?: number | null;
+  /** Yesterday morning's answer beside what came. */
+  yesterday?: { date: string; parcels: number; came: number } | null;
+  /** Parcels a rider usually gets on a day. */
+  each?: number | null;
   trust: { week: Score; month: Score; later: Score; festivals: Score } | null;
   calendar_until: string;
 }

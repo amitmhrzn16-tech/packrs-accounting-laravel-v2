@@ -166,6 +166,9 @@ final class ScreenReads
                     drop: ['staff_choices', 'candidates'], paged: false),
                 new ScreenView('rider_parcels', 'the parcels behind a rider\'s day.', '/dms-sync/rider-assignments',
                     ['date' => 'date', 'rider' => 'rider', 'staff_id' => 'staff_id']),
+                new ScreenView('busy_days', 'how many parcels to expect today, tomorrow and on the next busy day, with the festival, the valley and'
+                    .' outside parts, the riders needed and expected, and yesterday\'s prediction beside what came. ready says whether it can answer,'
+                    .' yesterday_read_whole whether it has all of yesterday. Counts only.', '/parcel-forecast/daily', paged: false),
                 new ScreenView('dms_sync_history', 'when the DMS was last read, and what failed.', '/dms-sync/logs'),
                 new ScreenView('ncm_orders', 'orders sent through Nepal Can Move. status: in_transit, cod_pending, released, cancelled, unknown.',
                     '/ncm/orders', self::FROM_TO + ['status' => 'bucket', 'search' => 'search']),
