@@ -19,6 +19,12 @@ class ParcelForecastController extends Controller
         return response()->json(ForecastPage::forCompany(Company::findOrFail($companyId)));
     }
 
+    /** GET …/parcel-forecast/daily: the day's prediction in short, for the morning message. */
+    public function daily(string $companyId): JsonResponse
+    {
+        return response()->json(ForecastPage::daily(Company::findOrFail($companyId)));
+    }
+
     /** GET …/parcel-forecast/hours */
     public function hours(string $companyId): JsonResponse
     {

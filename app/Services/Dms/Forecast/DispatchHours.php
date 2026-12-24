@@ -68,6 +68,28 @@ final class DispatchHours
         ];
     }
 
+    /**
+     * The two hours each step is busiest in, with the share of the parcels in them.
+     *
+     * @return array<string, array{from: string, to: string, share: float}>|null null before any were read
+     */
+    public static function busiest(Company $company): ?array
+    {
+        $rows = DB::table('dispatch_hour_counts')->where('company_id', $company->id)->where('step', '!=', '')
+            ->where('day', '>=', $company->now()->subDays(self::DAYS)->toDateString())
+            ->groupBy('step', 'hour')->selectRaw('step, hour, sum(parcels) as parcels')->get();
+        $steps = [];
+        foreach ($rows as $r) {
+            $steps[$r->step][(int) $r->hour] = (int) $r->parcels;
+        }
+        $busiest = [];
+        foreach (self::busiestHours($steps) as $s) {
+            $busiest[$s['area']] = ['from' => sprintf('%02d:00', $s['hour']), 'to' => sprintf('%02d:00', $s['hour'] + 2), 'share' => $s['share']];
+        }
+
+        return $busiest === [] ? null : $busiest;
+    }
+
     /** @return list<array{area: string, parcels: int, hour: int, share: float}> each area and the two hours it gets the most */
     private static function busiestHours(array $areas): array
     {

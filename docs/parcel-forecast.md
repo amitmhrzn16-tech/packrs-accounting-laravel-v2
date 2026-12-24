@@ -7,7 +7,7 @@ reads. Nothing is sent, assigned or changed.
 |---|---|
 | Parcels a day | the DMS dashboard's own count of any past day (`dms_day_counts`) |
 | Festivals | `config/nepali_festivals.php`, on the Nepali calendar |
-| Riders usually in | who handed in or delivered five parcels or more on that weekday in the last eight weeks, less approved leave |
+| Riders usually in | who handed in or delivered five parcels or more, or checked in, on that weekday in the last eight weeks, less approved leave, their own day off and anyone HR has marked away |
 | Riders needed | parcels set ready for valley riders, at the limit on Parcel Sorting |
 | Hours | the status logs of about 80 valley parcels a night, picked by chance |
 | Where riders are | locations the rider app sent in the last seven days, by square kilometre |
@@ -30,6 +30,14 @@ Three years are about 1,200 small answers, two seconds each, read between 9 PM
 and 6 AM by `dms:count-places`, one after the other with the other night
 reading. By day only today is read, once an hour. Counts are kept, never a
 parcel, a vendor, a receiver or an address.
+
+## The morning message
+
+`GET parcel-forecast/daily` is the day in short, counts only: today, tomorrow,
+the next busy day, yesterday beside what came, and the busiest hours. A
+connector reads it as `busy_days` in `dms_and_ncm`. It is worked out when asked,
+from counts read up to then: yesterday is read once more after midnight, before
+6 AM, and `yesterday_read_whole` says that it was.
 
 ## Every spring
 
