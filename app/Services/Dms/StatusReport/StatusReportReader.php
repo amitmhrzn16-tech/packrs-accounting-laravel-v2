@@ -22,6 +22,8 @@ class StatusReportReader
 {
     private const PATH = '/dmsadmin/package';
 
+    private const STATS_PATH = '/dmsadmin/dashboard/stats';
+
     private const PAGE_SIZE = 100;
 
     private const MAX_PAGES = 30;
@@ -164,6 +166,43 @@ class StatusReportReader
         $this->signIn($config, $to);
 
         return $this->search([], $from, $to, ['match_with' => 'created', 'pickup_rider_id' => $rider]);
+    }
+
+    /**
+     * What the panel's own dashboard says of one day: one small answer, however
+     * long ago the day was.
+     *
+     * @return array{booked: int, to_riders: int} booked that day, and set Ready to Deliver that day
+     */
+    public function dayCounts(DmsSyncConfig $config, DateTimeImmutable $day): array
+    {
+        $this->signIn($config, $day);
+        $stats = json_decode($this->get($this->base().self::STATS_PATH, 'totalPackages', ['date' => $day->format('Y-m-d')]), true);
+        if (! is_numeric($stats['totalPackages'] ?? null) || ! is_numeric($stats['totalReadyToDeliver'] ?? null)) {
+            throw new StatusReportPageException('The DMS dashboard answered without its counts, so the page may have changed.');
+        }
+
+        return ['booked' => (int) $stats['totalPackages'], 'to_riders' => (int) $stats['totalReadyToDeliver']];
+    }
+
+    /**
+     * The status log of some parcels, the newest entry first. One page each.
+     *
+     * @param  StatusReportPackage[]  $packages
+     * @return array<string, list<array{by: string, status: string, remark: string, at: string}>> by tracking
+     */
+    public function logs(array $packages): array
+    {
+        $logs = [];
+        foreach ($packages as $package) {
+            $url = $this->detailUrl($package);
+            $log = $url === null ? null : $this->parser->log($this->get($url, 'Package Status'));
+            if ($log !== null) {
+                $logs[$package->tracking] = $log;
+            }
+        }
+
+        return $logs;
     }
 
     /** One sign-in for searches made one after the other. */

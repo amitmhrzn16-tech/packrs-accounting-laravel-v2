@@ -73,6 +73,7 @@ use App\Http\Controllers\Api\NcmController;
 use App\Http\Controllers\Api\NcmWebhookController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OnboardingInboxController;
+use App\Http\Controllers\Api\ParcelForecastController;
 use App\Http\Controllers\Api\ParcelSortingController;
 use App\Http\Controllers\Api\PaymentBalanceController;
 use App\Http\Controllers\Api\PaymentMethodController;
@@ -619,6 +620,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/dms-sync/rider-settlements', [DmsRiderController::class, 'settlements'])->middleware('feature:dms_sync,view');
                 // New parcels sorted to riders by area. Stored rows only.
                 Route::get('/parcel-sorting', [ParcelSortingController::class, 'index'])->middleware('feature:dms_sync,view');
+                // Busy days ahead and the riders for them. Served from stored counts.
+                Route::get('/parcel-forecast', [ParcelForecastController::class, 'index'])->middleware('feature:dms_sync,view');
+                Route::get('/parcel-forecast/hours', [ParcelForecastController::class, 'hours'])->middleware('feature:dms_sync,view');
                 Route::get('/label-entry', [LabelEntryController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/rider-assignments', [DmsRiderController::class, 'assignments'])->middleware('feature:dms_sync,view');
                 // Nepal Can Move vendor API — read-only pull + COD reconciliation.
@@ -695,6 +699,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/riders/run', [DmsRiderController::class, 'run'])->middleware('feature:dms_sync,edit');
+                Route::put('/parcel-forecast', [ParcelForecastController::class, 'update'])->middleware('feature:dms_sync,edit');
                 Route::put('/parcel-sorting/settings', [ParcelSortingController::class, 'updateSettings'])->middleware('feature:dms_sync,edit');
                 Route::put('/parcel-sorting/learn', [ParcelSortingController::class, 'learn'])->middleware('feature:dms_sync,edit');
                 Route::post('/parcel-sorting/run', [ParcelSortingController::class, 'run'])->middleware('feature:dms_sync,edit');
