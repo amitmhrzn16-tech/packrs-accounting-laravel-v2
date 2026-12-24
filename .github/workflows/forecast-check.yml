@@ -1,0 +1,33 @@
+# Temporary, for this branch only: taken out before it is merged.
+name: Forecast check
+on:
+  push:
+    branches: [ "feature/parcel-forecast" ]
+permissions:
+  contents: read
+jobs:
+  php:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.2'
+        extensions: mbstring, dom, fileinfo, mysql, sqlite, gd, zip
+        coverage: none
+    - run: composer install --prefer-dist --no-progress
+    - run: cp .env.example .env && php artisan key:generate --ansi
+    - run: php artisan test --filter='ParcelForecast|DeliveryAreas|StatusReport'
+    - run: vendor/bin/pint --test app/Services/Dms/Forecast app/Http/Controllers/Api/ParcelForecastController.php app/Models/ParcelForecastSetting.php config/nepali_festivals.php database/migrations/2026_12_25_000020_create_parcel_forecast_tables.php tests/Unit/ParcelForecasterTest.php tests/Feature/ParcelForecastTest.php app/Services/Dms/StatusReport/StatusReportReader.php || true
+  page:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-node@v5
+      with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+    - run: npm ci
+      working-directory: frontend
+    - run: npm run test
+      working-directory: frontend
+    - run: npm run build
+      working-directory: frontend
