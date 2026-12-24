@@ -15,12 +15,15 @@ class ParcelSortingSetting extends Model
         'company_id', 'enabled', 'max_per_rider',
         'slack_enabled', 'slack_channel_id', 'slack_at', 'slack_posted_on',
         'run_requested_at', 'last_run_at', 'last_run_note', 'count_year', 'count_note',
+        'learn_from', 'learn_to', 'learn_note',
         'dispatch_mode', 'dispatch_sure', 'dispatch_daily_limit',
     ];
 
     protected $casts = [
         'enabled' => 'boolean',
         'count_year' => 'boolean',
+        'learn_from' => 'date:Y-m-d',
+        'learn_to' => 'date:Y-m-d',
         'dispatch_sure' => 'float',
         'dispatch_daily_limit' => 'integer',
         'max_per_rider' => 'integer',

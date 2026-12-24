@@ -26,6 +26,10 @@ interface Settings {
   dispatch_mode: 'off' | 'practice';
   dispatch_sure: number;
   dispatch_daily_limit: number;
+  learn_months: string;
+  learn_from: string | null;
+  learn_to: string | null;
+  learn_note: string | null;
   run_requested: boolean;
   last_run_at: string | null;
   last_run_note: string | null;
@@ -44,6 +48,7 @@ interface Payload {
     same: number;
     different: Array<{ tracking: string; day: string; area: string | null; ours: string | null; theirs: string | null }>;
   };
+  lessons: { parcels: number; riders: number; from: string | null; to: string | null };
   parcels: SortedParcel[];
 }
 
@@ -87,6 +92,19 @@ export default function ParcelSortingPage() {
       const res = await api.put(`/companies/${companyId}/parcel-sorting/settings`, change);
       setSettings(res.data);
       toast.success('Saved');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function learn(learning: boolean) {
+    try {
+      setSaving(true);
+      const res = await api.put(`/companies/${companyId}/parcel-sorting/learn`, { learning });
+      setSettings(res.data);
+      toast.success(learning ? 'It reads them at night' : 'Stopped');
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save');
     } finally {
@@ -165,6 +183,35 @@ export default function ParcelSortingPage() {
                 onChange={(e) => save({ slack_enabled: e.target.checked })} />
               Ask the team in Slack at {settings.slack_at}
             </label>
+          </CardContent>
+        </Card>
+      )}
+
+      {settings && data && canEdit && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Learn each rider&apos;s places</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Reads the valley packages of {settings.learn_months} from the DMS, with the rider who took each, so
+              sorting and dispatch know who delivers where. It only reads, and works at night.
+            </p>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center gap-4 text-sm">
+            <Button variant="outline" disabled={saving} onClick={() => learn(true)}>
+              Learn from {settings.learn_months}
+            </Button>
+            {settings.learn_from && (
+              <Button variant="ghost" disabled={saving} onClick={() => learn(false)}>Stop reading</Button>
+            )}
+            <div>
+              {data.lessons.parcels > 0 && data.lessons.from && data.lessons.to && (
+                <p>
+                  {data.lessons.parcels.toLocaleString()} packages of {data.lessons.riders} riders, booked{' '}
+                  {formatDate(data.lessons.from)} to {formatDate(data.lessons.to)}.
+                </p>
+              )}
+              {settings.learn_note && <p className="text-muted-foreground">{settings.learn_note}</p>}
+            </div>
           </CardContent>
         </Card>
       )}

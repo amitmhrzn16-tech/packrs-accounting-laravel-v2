@@ -696,6 +696,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/riders/run', [DmsRiderController::class, 'run'])->middleware('feature:dms_sync,edit');
                 Route::put('/parcel-sorting/settings', [ParcelSortingController::class, 'updateSettings'])->middleware('feature:dms_sync,edit');
+                Route::put('/parcel-sorting/learn', [ParcelSortingController::class, 'learn'])->middleware('feature:dms_sync,edit');
                 Route::post('/parcel-sorting/run', [ParcelSortingController::class, 'run'])->middleware('feature:dms_sync,edit');
                 Route::put('/parcel-sorting/parcels/{id}', [ParcelSortingController::class, 'choose'])->middleware('feature:dms_sync,edit');
                 Route::post('/parcel-sorting/parcels/{id}/call', [ParcelSortingController::class, 'call'])->middleware('feature:dms_sync,edit');
