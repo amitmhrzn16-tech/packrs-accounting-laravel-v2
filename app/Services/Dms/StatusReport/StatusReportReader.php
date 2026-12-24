@@ -4,6 +4,7 @@ namespace App\Services\Dms\StatusReport;
 
 use App\Models\DmsSyncConfig;
 use App\Services\Dms\ScrapingDmsClient;
+use App\Services\Dms\VendorName;
 use DateTimeImmutable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
@@ -27,6 +28,8 @@ class StatusReportReader
     private const MAX_PAGES = 30;
 
     private const INSIDE_VALLEY = '1';
+
+    private const OUTSIDE_VALLEY = '2';
 
     /**
      * The panel's status codes. Kept to one family per search: asked for codes
@@ -113,12 +116,52 @@ class StatusReportReader
      */
     public function notYetSorted(DmsSyncConfig $config, DateTimeImmutable $now, int $days = 14): array
     {
-        $this->config = $config;
-        $this->parser = new StatusReportParser($now->getTimezone());
-        $this->deadline = microtime(true) + self::BUDGET_SECONDS;
-        $this->session = $this->panel->openSession($config);
+        $this->signIn($config, $now);
 
         return $this->search(self::NOT_WITH_A_RIDER, $now->modify("-{$days} days"), $now);
+    }
+
+    /**
+     * Outside-valley parcels no courier has yet, in the same statuses.
+     *
+     * @return StatusReportPackage[]
+     */
+    public function outsideNotYetSent(DmsSyncConfig $config, DateTimeImmutable $now, int $days = 14): array
+    {
+        $this->signIn($config, $now);
+
+        return $this->search(self::NOT_WITH_A_RIDER, $now->modify("-{$days} days"), $now, ['package_type' => self::OUTSIDE_VALLEY]);
+    }
+
+    /**
+     * Outside-valley parcels the DMS changed on these days and has given to
+     * one courier company, by its name on the search form.
+     *
+     * @return StatusReportPackage[]
+     */
+    public function sentWith(DmsSyncConfig $config, string $courier, DateTimeImmutable $from, DateTimeImmutable $to): array
+    {
+        $this->signIn($config, $to);
+        $page = $this->get($this->base().self::PATH, 'packages-list', ['action' => 'search', 'package_id' => 'none', 'limit' => 1]);
+        $ids = array_keys(array_filter($this->parser->options($page, 'courier'), fn (string $name) => VendorName::same($name, $courier)));
+        if (count($ids) !== 1) {
+            throw new RuntimeException("The DMS has no single courier called {$courier}.");
+        }
+
+        return $this->search([], $from, $to, [
+            'package_type' => self::OUTSIDE_VALLEY, 'courier' => (string) $ids[0], 'match_with' => 'modified',
+        ]);
+    }
+
+    /** One sign-in for searches made one after the other. */
+    private function signIn(DmsSyncConfig $config, DateTimeImmutable $now): void
+    {
+        if ($this->session === null || $this->config->isNot($config)) {
+            $this->config = $config;
+            $this->session = $this->panel->openSession($config);
+        }
+        $this->parser = new StatusReportParser($now->getTimezone());
+        $this->deadline = microtime(true) + self::BUDGET_SECONDS;
     }
 
     /**

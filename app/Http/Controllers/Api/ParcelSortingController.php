@@ -12,6 +12,7 @@ use App\Models\SortedParcel;
 use App\Models\Staff;
 use App\Services\Dms\Sorting\DispatchPractice;
 use App\Services\Dms\Sorting\LoadPlanner;
+use App\Services\Dms\Sorting\NcmPractice;
 use App\Services\Dms\Sorting\RidersIn;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,7 +27,7 @@ use Illuminate\Validation\Rule;
 class ParcelSortingController extends Controller
 {
     /** GET /api/companies/{companyId}/parcel-sorting */
-    public function index(Request $request, DispatchPractice $dispatch, string $companyId): JsonResponse
+    public function index(Request $request, DispatchPractice $dispatch, NcmPractice $ncm, string $companyId): JsonResponse
     {
         $company = Company::findOrFail($companyId);
         $data = $request->validate(['date' => ['nullable', 'date_format:Y-m-d']]);
@@ -48,6 +49,7 @@ class ParcelSortingController extends Controller
             'areas' => DeliveryArea::where('company_id', $companyId)->count(),
             'agreement' => $this->agreement($companyId),
             'dispatch' => $dispatch->score($companyId),
+            'ncm' => $ncm->score($companyId),
             'parcels' => $parcels->map(fn (SortedParcel $p) => $this->row($p)),
         ]);
     }
@@ -66,6 +68,8 @@ class ParcelSortingController extends Controller
             'dispatch_mode' => ['sometimes', Rule::in([DispatchPractice::OFF, DispatchPractice::PRACTICE])],
             'dispatch_sure' => ['sometimes', 'numeric', 'between:0.8,1'],
             'dispatch_daily_limit' => ['sometimes', 'integer', 'between:1,300'],
+            'ncm_mode' => ['sometimes', Rule::in([NcmPractice::OFF, NcmPractice::PRACTICE])],
+            'ncm_daily_limit' => ['sometimes', 'integer', 'between:1,300'],
         ], ['slack_channel_id.regex' => 'That is not a channel id. It looks like C04GKNVFP2R.']);
 
         $setting = ParcelSortingSetting::for($companyId)->fill($data);
@@ -214,6 +218,7 @@ class ParcelSortingController extends Controller
             'enabled' => $s->enabled, 'max_per_rider' => $s->max_per_rider,
             'slack_enabled' => $s->slack_enabled, 'slack_channel_id' => $s->slack_channel_id, 'slack_at' => $s->slack_at,
             'dispatch_mode' => $s->dispatch_mode, 'dispatch_sure' => $s->dispatch_sure, 'dispatch_daily_limit' => $s->dispatch_daily_limit,
+            'ncm_mode' => $s->ncm_mode, 'ncm_daily_limit' => $s->ncm_daily_limit,
             'run_requested' => $s->run_requested_at !== null,
             'last_run_at' => $s->last_run_at?->toIso8601String(), 'last_run_note' => $s->last_run_note,
         ];

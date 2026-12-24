@@ -26,6 +26,8 @@ interface Settings {
   dispatch_mode: 'off' | 'practice';
   dispatch_sure: number;
   dispatch_daily_limit: number;
+  ncm_mode: 'off' | 'practice';
+  ncm_daily_limit: number;
   run_requested: boolean;
   last_run_at: string | null;
   last_run_note: string | null;
@@ -43,6 +45,13 @@ interface Payload {
     checked: number;
     same: number;
     different: Array<{ tracking: string; day: string; area: string | null; ours: string | null; theirs: string | null }>;
+  };
+  ncm: {
+    picked: number;
+    checked: number;
+    same: number;
+    different: Array<{ tracking: string; day: string; vendor: string | null; town: string }>;
+    note: string | null;
   };
   parcels: SortedParcel[];
 }
@@ -219,6 +228,57 @@ export default function ParcelSortingPage() {
                     <span className="font-medium">{d.tracking}</span>
                     <span className="text-muted-foreground">{formatDate(d.day)}{d.area ? `, ${d.area}` : ''}</span>
                     <span>The app: {d.ours ?? 'nobody'}. Your team: {d.theirs ?? 'nobody'}.</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {settings && data && (canEdit || settings.ncm_mode === 'practice') && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Automatic NCM dispatch: practice</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Marks the outside-valley parcels the app would send with NCM by itself, then checks them against what
+              your team did. It sends nothing to NCM and changes nothing in the DMS. Clients set to another way on
+              WhatsApp Labels are left out.
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {canEdit && (
+              <div className="flex flex-wrap items-end gap-4">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={settings.ncm_mode === 'practice'} disabled={saving || !settings.enabled}
+                    onChange={(e) => save({ ncm_mode: e.target.checked ? 'practice' : 'off' })} />
+                  Practise NCM{!settings.enabled && ' (needs hourly sorting)'}
+                </label>
+                <div className="space-y-1">
+                  <Label htmlFor="ncm-limit">Most a day</Label>
+                  <Input id="ncm-limit" type="number" min={1} max={300} className="w-28"
+                    key={settings.ncm_daily_limit} defaultValue={settings.ncm_daily_limit}
+                    onBlur={(e) => {
+                      const limit = Number(e.target.value);
+                      if (limit !== data.settings.ncm_daily_limit) save({ ncm_daily_limit: limit });
+                    }} />
+                </div>
+              </div>
+            )}
+            {data.ncm.picked > 0 && (
+              <p className="text-sm">
+                In 14 days it picked {data.ncm.picked} parcels. Of {data.ncm.checked} that have left since,{' '}
+                {data.ncm.same} went with NCM.
+              </p>
+            )}
+            {data.ncm.note && <p className="text-sm text-muted-foreground">Last run: {data.ncm.note}</p>}
+            {data.ncm.different.length > 0 && (
+              <ul className="divide-y rounded-md border text-sm">
+                {data.ncm.different.map((d) => (
+                  <li key={d.tracking} className="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2">
+                    <span className="font-medium">{d.tracking}</span>
+                    <span className="text-muted-foreground">{formatDate(d.day)}, {d.town}</span>
+                    <span>{d.vendor ?? 'No client'}: did not go with NCM.</span>
                   </li>
                 ))}
               </ul>

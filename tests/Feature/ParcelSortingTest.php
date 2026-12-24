@@ -10,7 +10,10 @@ use App\Models\DeliveryArea;
 use App\Models\DmsRiderAssignment;
 use App\Models\DmsStatusReport;
 use App\Models\DmsSyncConfig;
+use App\Models\LabelClient;
+use App\Models\LabelEntrySetting;
 use App\Models\LeaveRequest;
+use App\Models\NcmDispatch;
 use App\Models\ParcelSortingSetting;
 use App\Models\RiderAreaPeriod;
 use App\Models\RiderDispatch;
@@ -28,6 +31,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\Sanctum;
+use Mockery;
 use Tests\TestCase;
 
 /**
@@ -403,5 +407,53 @@ class ParcelSortingTest extends TestCase
         $this->getJson($url)->assertOk()->assertJsonPath('dispatch.checked', 2)->assertJsonPath('dispatch.same', 1)
             ->assertJsonPath('dispatch.different.0.tracking', 'P2')->assertJsonPath('dispatch.different.0.ours', 'Bina')
             ->assertJsonPath('dispatch.different.0.theirs', 'Chandra');
+    }
+
+    public function test_ncm_practice_follows_the_clients_way_and_scores_itself(): void
+    {
+        LabelEntrySetting::create(['company_id' => $this->company->id, 'form_lists' => ['towns' => ['11' => 'POKHARA', '12' => 'BIRATNAGAR']]]);
+        LabelClient::create(['company_id' => $this->company->id, 'chat_key' => 'a', 'chat_name' => 'A', 'dms_vendor_id' => '1', 'dms_vendor_name' => 'Other Way (Chabahil)', 'outside_by_ncm' => false]);
+        LabelClient::create(['company_id' => $this->company->id, 'chat_key' => 'b', 'chat_name' => 'B', 'dms_vendor_id' => '2', 'dms_vendor_name' => 'By Hand', 'by_hand' => true]);
+        $out = fn (string $t, string $at, string $shop = 'Shop') => new StatusReportPackage(
+            tracking: $t, status: 'Receive', createdAt: new \DateTimeImmutable('2026-12-21'), vendor: $shop, address: $at,
+        );
+        $outside = [
+            $out('N1', 'Lakeside Pokhara'), $out('N2', 'Biratnagar'), $out('N3', 'Pokhara', 'OTHER WAY'),
+            $out('N4', 'Pokhara', 'By Hand'), $out('N5', 'somewhere far'),
+        ];
+        $reader = app(StatusReportReader::class);
+        $reader->shouldReceive('outsideNotYetSent')->andReturnUsing(function () use (&$outside) {
+            return $outside;
+        });
+        $reader->shouldReceive('sentWith')->with(Mockery::any(), 'NCM', Mockery::any(), Mockery::any())
+            ->andReturnUsing(fn () => [$out('N1', 'Lakeside Pokhara')]);
+        $url = "/api/companies/{$this->company->id}/parcel-sorting";
+
+        $this->sortNow();
+        $this->assertSame(0, NcmDispatch::count(), 'off until somebody switches it on');
+
+        $this->putJson("{$url}/settings", ['ncm_mode' => 'live'])->assertStatus(422);
+        $this->putJson("{$url}/settings", ['ncm_mode' => 'practice'])->assertOk();
+        $this->sortNow();
+        $this->sortNow();
+        $this->assertSame(['N1' => 'POKHARA', 'N2' => 'BIRATNAGAR'], NcmDispatch::orderBy('tracking')->pluck('town', 'tracking')->all());
+        $this->getJson($url)->assertJsonPath('ncm.picked', 2)->assertJsonPath('ncm.checked', 0);
+
+        // Both have left: one the DMS shows with NCM, one it does not.
+        $outside = [];
+        $this->sortNow();
+        $this->getJson($url)->assertJsonPath('ncm.checked', 2)->assertJsonPath('ncm.same', 1)
+            ->assertJsonPath('ncm.different.0.tracking', 'N2');
+        $this->assertSame([], $this->slack, 'nothing was sent anywhere');
+    }
+
+    public function test_a_failed_ncm_read_leaves_the_sort_as_it_was(): void
+    {
+        $this->newParcel('P1', 'suryabinayak');
+        ParcelSortingSetting::query()->update(['ncm_mode' => 'practice']);
+        app(StatusReportReader::class)->shouldReceive('outsideNotYetSent')->andThrow(new \RuntimeException('The DMS did not answer in time.'));
+        $this->sortNow();
+        $this->assertSame('Asha', $this->parcel('P1')->staff->name);
+        $this->assertSame('Stopped: The DMS did not answer in time.', ParcelSortingSetting::sole()->ncm_note);
     }
 }

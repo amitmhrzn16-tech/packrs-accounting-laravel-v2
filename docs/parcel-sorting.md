@@ -64,3 +64,16 @@ needs its own check and undo as well.
 
 Assigning in the DMS itself is not built: its request has to be tried on one
 parcel first.
+
+## Practising NCM for outside-valley parcels
+
+**Practise NCM** on Parcel Sorting, off as well. Each hourly sort then also
+reads the outside-valley parcels no courier has yet, and marks the ones it
+would have sent with NCM. A parcel is left to the team when its address does
+not name exactly one town, or when its client sends outside parcels another way
+or is entered by hand. That is set per client on WhatsApp Labels and nowhere
+else.
+
+Once a parcel has left, the DMS is asked which ones NCM has. Nothing is sent to
+NCM: in the DMS, giving a parcel to NCM seems to make the order there at once,
+so the first real one needs the owner's yes.

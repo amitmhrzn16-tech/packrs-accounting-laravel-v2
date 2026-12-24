@@ -477,6 +477,34 @@ class DmsStatusReportTest extends TestCase
             .($rows ?: '<tr><td colspan="12">No Package Found</td></tr>').'<tr><th>Total</th><th>0</th></tr></tbody></table>');
     }
 
+    public function test_the_parcels_one_courier_has_are_asked_for_by_its_name(): void
+    {
+        $asked = [];
+        // A fresh one: the first fake to answer wins.
+        Http::swap(new \Illuminate\Http\Client\Factory);
+        Http::fake(function (Request $request) use (&$asked) {
+            $path = (string) parse_url($request->url(), PHP_URL_PATH);
+            if ($path !== '/dmsadmin/package') {
+                return $this->answer($request);
+            }
+            parse_str((string) parse_url($request->url(), PHP_URL_QUERY), $q);
+            $asked[] = $q;
+
+            return Http::response('<select name="courier"><option value="">Select Courier</option><option value="6">NCM (Head Office)</option>'
+                .'<option value="9">Another (Head Office)</option></select>'
+                .'<table class="table packages-list"><tr><th>Package ID</th><th>Status</th></tr>'
+                .(($q['courier'] ?? '') === '6' ? '<tr data-href="x"><td>OUT1</td><td>Dispatched</td></tr>' : '').'</table>');
+        });
+        $reader = app(\App\Services\Dms\StatusReport\StatusReportReader::class);
+        $day = new \DateTimeImmutable('2026-12-22');
+
+        $this->assertSame(['OUT1'], array_map(fn ($p) => $p->tracking, $reader->sentWith($this->report->dmsConfig(), 'NCM', $day, $day)));
+        $this->assertSame(['2', 'modified', '2026-12-22'], [$asked[1]['package_type'], $asked[1]['match_with'], $asked[1]['from_date']]);
+
+        $this->expectExceptionMessage('no single courier called Nobody');
+        $reader->sentWith($this->report->dmsConfig(), 'Nobody', $day, $day);
+    }
+
     private function slack(Request $request, string $host)
     {
         if ($host === 'files.slack.com') {

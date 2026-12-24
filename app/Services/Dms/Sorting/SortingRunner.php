@@ -30,6 +30,7 @@ class SortingRunner
         private readonly StatusReportReader $reader,
         private readonly ParcelSorter $sorter,
         private readonly DispatchPractice $dispatch,
+        private readonly NcmPractice $ncm,
     ) {}
 
     /** @return list<string> what was done, a line each */
@@ -78,6 +79,7 @@ class SortingRunner
     {
         // First, so a read that fails waits its turn instead of trying every
         // five minutes against a panel that is already struggling.
+        $before = $setting->last_run_at;
         $setting->update(['run_requested_at' => null, 'last_run_at' => $now]);
 
         $config = (new DmsStatusReport(['company_id' => $setting->company_id]))->dmsConfig()
@@ -92,6 +94,14 @@ class SortingRunner
             $note .= " Practice: {$picked} it would have given to a rider by itself.";
         }
         $setting->update(['last_run_note' => $note]);
+
+        // After the sort is stored: a failure here must not lose it.
+        try {
+            $this->ncm->run($setting, $local, $before);
+        } catch (\Throwable $e) {
+            Log::warning('NCM practice failed', ['company' => $setting->company_id, 'error' => $e->getMessage()]);
+            $setting->update(['ncm_note' => mb_substr('Stopped: '.$e->getMessage(), 0, 500)]);
+        }
 
         return $note;
     }
