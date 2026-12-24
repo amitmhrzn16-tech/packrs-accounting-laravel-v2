@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Coins, CalendarOff, CheckCircle2, Clock, XCircle, Banknote, HandCoins } from 'lucide-react';
+import { Package, Coins, CalendarOff, CheckCircle2, Clock, XCircle, Banknote, HandCoins } from 'lucide-react';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { MonthSummary } from '@/components/rider/MonthSummary';
 import { StatCard } from '@/components/dashboard/StatCard';
 
 interface Collection {
@@ -140,7 +141,14 @@ export default function RiderDashboardPage() {
         <StatCard title="Total handed in" value={formatCurrency(lifetimeIn)} icon={<Coins className="h-4 w-4 text-blue-500" />} />
       </div>
 
-      <div className="flex gap-2">
+      <MonthSummary />
+
+      <div className="flex flex-wrap gap-2">
+        <Button asChild variant="outline">
+          <Link to="/r/parcels">
+            <Package className="mr-2 h-4 w-4" /> My Parcels
+          </Link>
+        </Button>
         <Button asChild>
           <Link to="/r/collections">
             <Coins className="mr-2 h-4 w-4" /> Submit Daily Collection

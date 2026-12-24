@@ -89,7 +89,7 @@ interface CompanySettings {
   address?: string;
   payroll_default_deductions?: Array<{ label: string; amount: number }>;
   payroll_default_bonuses?: Array<{ label: string; amount: number }>;
-  voucher_particulars?: Array<{ label: string; amount?: number | null; category_id?: string | null }>;
+  voucher_particulars?: Array<{ label: string; amount?: number | null; per_parcel?: number | null; category_id?: string | null }>;
   office_lat?: number | string | null;
   office_lng?: number | string | null;
   office_radius_m?: number | null;
@@ -121,6 +121,8 @@ interface LineItem {
 interface VoucherPresetRow {
   label: string;
   amount: string;
+  /** Rupees for each parcel delivered that day. Empty: a plain amount. */
+  per_parcel: string;
   category_id: string;
 }
 
@@ -372,6 +374,7 @@ export default function SettingsPage() {
           ? data.voucher_particulars.map((p: any) => ({
               label: p.label ?? '',
               amount: p.amount == null ? '' : String(p.amount),
+              per_parcel: p.per_parcel == null ? '' : String(p.per_parcel),
               category_id: p.category_id ?? '',
             }))
           : []
@@ -440,6 +443,7 @@ export default function SettingsPage() {
             // A preset with no usual amount is a label the rider fills in
             // themselves, which is different from one that costs nothing.
             amount: p.amount === '' ? null : parseFloat(p.amount) || 0,
+            per_parcel: parseFloat(p.per_parcel) || null,
             category_id: p.category_id || null,
           })),
         // The API rejects these from anyone who can't approve advances, so
@@ -1144,7 +1148,9 @@ export default function SettingsPage() {
                 What riders can pick from when they raise an expense voucher. Naming the
                 category a particular books to means their &ldquo;Fuel&rdquo; arrives already
                 classified instead of waiting for somebody to work it out. The usual amount is
-                a starting figure they can change.
+                a starting figure they can change. An amount per parcel is worked out from the
+                parcels the rider delivered that day, and more than that needs a reason and an
+                admin.
               </p>
 
               <div className="space-y-2">
@@ -1155,7 +1161,7 @@ export default function SettingsPage() {
                   </p>
                 )}
                 {voucherParticulars.map((row, i) => (
-                  <div key={i} className="grid gap-2 sm:grid-cols-[1fr_120px_1fr_auto]">
+                  <div key={i} className="grid gap-2 sm:grid-cols-[1fr_110px_120px_1fr_auto]">
                     <Input
                       value={row.label}
                       placeholder="Particular, e.g. Fuel"
@@ -1173,10 +1179,27 @@ export default function SettingsPage() {
                       step="0.01"
                       value={row.amount}
                       placeholder="Usual amt"
+                      disabled={row.per_parcel !== ''}
                       onChange={(e) =>
                         setVoucherParticulars(
                           voucherParticulars.map((r, idx) =>
                             idx === i ? { ...r, amount: e.target.value } : r,
+                          ),
+                        )
+                      }
+                    />
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={row.per_parcel}
+                      placeholder="Per parcel"
+                      onChange={(e) =>
+                        setVoucherParticulars(
+                          voucherParticulars.map((r, idx) =>
+                            idx === i
+                              ? { ...r, per_parcel: e.target.value, amount: e.target.value ? '' : r.amount }
+                              : r,
                           ),
                         )
                       }
@@ -1225,7 +1248,7 @@ export default function SettingsPage() {
                 onClick={() =>
                   setVoucherParticulars([
                     ...voucherParticulars,
-                    { label: '', amount: '', category_id: '' },
+                    { label: '', amount: '', per_parcel: '', category_id: '' },
                   ])
                 }
               >

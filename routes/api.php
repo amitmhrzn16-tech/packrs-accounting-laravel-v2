@@ -80,6 +80,7 @@ use App\Http\Controllers\Api\PhoneBalanceLinkController;
 use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RiderAttendanceController;
+use App\Http\Controllers\Api\RiderParcelController;
 use App\Http\Controllers\Api\RiderSelfController;
 use App\Http\Controllers\Api\SalaryPaymentController;
 use App\Http\Controllers\Api\ScheduledPaymentController;
@@ -301,6 +302,11 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     // Who to ring before setting off: the rider's own parcels for today.
     Route::get('/rider/call-list', [ParcelSortingController::class, 'riderCallList']);
     Route::post('/rider/call-list/{id}', [ParcelSortingController::class, 'riderCall']);
+    // The rider's own parcels by date, their month, and what a collection should come to.
+    Route::get('/rider/parcels', [RiderParcelController::class, 'index']);
+    Route::get('/rider/summary', [RiderParcelController::class, 'summary']);
+    Route::get('/rider/collection-figures', [RiderParcelController::class, 'collection']);
+    Route::post('/rider/dms-check', [RiderParcelController::class, 'checkAgain'])->middleware('throttle:api-write');
     Route::get('/rider/complaints', [ComplaintController::class, 'riderIndex']);
     Route::post('/rider/complaints', [ComplaintController::class, 'riderStore']);
     Route::get('/rider/exchange-orders', [ExchangeOrderController::class, 'riderIndex']);
@@ -691,6 +697,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::post('/parcel-sorting/run', [ParcelSortingController::class, 'run'])->middleware('feature:dms_sync,edit');
                 Route::put('/parcel-sorting/parcels/{id}', [ParcelSortingController::class, 'choose'])->middleware('feature:dms_sync,edit');
                 Route::post('/parcel-sorting/parcels/{id}/call', [ParcelSortingController::class, 'call'])->middleware('feature:dms_sync,edit');
+                Route::put('/dms-sync/collection-match', [DmsRiderController::class, 'collectionMatch'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/rider-links', [DmsRiderController::class, 'link'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/test-connection', [DmsVendorController::class, 'testConnection'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/cod-report/refresh', [DmsCodReportController::class, 'refresh'])->middleware('feature:dms_sync,edit');

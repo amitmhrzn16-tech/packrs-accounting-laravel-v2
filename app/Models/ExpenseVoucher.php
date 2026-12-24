@@ -44,6 +44,7 @@ class ExpenseVoucher extends Model
         'rejected_by',
         'rejected_at',
         'rejection_reason',
+        'above_usual_reason',
     ];
 
     protected $casts = [

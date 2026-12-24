@@ -83,6 +83,7 @@ class UpdateCompanySettingsRequest extends FormRequest
             'voucher_particulars' => ['sometimes', 'nullable', 'array', 'max:100'],
             'voucher_particulars.*.label' => ['required_with:voucher_particulars', 'string', 'max:255'],
             'voucher_particulars.*.amount' => ['nullable', 'numeric', 'min:0'],
+            'voucher_particulars.*.per_parcel' => ['nullable', 'numeric', 'min:0'],
             // Where the office is, when it opens, and how late is late. Left
             // null the whole scheme is off: nothing is geofenced and nobody is
             // late, which is how a company that has not filled these in keeps

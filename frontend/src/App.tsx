@@ -68,6 +68,7 @@ import DeletedEntriesPage from '@/pages/dashboard/companies/DeletedEntriesPage';
 // Rider portal
 import RiderLayout from '@/components/rider/RiderLayout';
 import RiderDashboardPage from '@/pages/rider/RiderDashboardPage';
+import RiderParcelsPage from '@/pages/rider/RiderParcelsPage';
 import RiderCollectionsPage from '@/pages/rider/RiderCollectionsPage';
 import RiderLeavesPage from '@/pages/rider/RiderLeavesPage';
 import RiderCallListPage from '@/pages/rider/RiderCallListPage';
@@ -171,6 +172,7 @@ export default function App() {
         {/* Rider portal */}
         <Route path="/r" element={<RiderLayout />}>
           <Route index element={<RiderDashboardPage />} />
+          <Route path="parcels" element={<RiderParcelsPage />} />
           <Route path="collections" element={<RiderCollectionsPage />} />
           <Route path="leaves" element={<RiderLeavesPage />} />
           <Route path="call-list" element={<RiderCallListPage />} />
