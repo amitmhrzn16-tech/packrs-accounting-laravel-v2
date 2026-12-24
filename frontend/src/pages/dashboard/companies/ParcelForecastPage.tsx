@@ -102,8 +102,8 @@ export default function ParcelForecastPage() {
             <CardContent className="space-y-3 text-sm">
               <div className={`${COLUMNS} hidden border-b pb-2 font-medium text-muted-foreground md:grid`}>
                 <span>Day</span><span>Festival</span>
-                <span className="text-right">Parcels booked</span>
-                <span className="text-right" title="Set ready for valley riders">For riders</span>
+                <span className="text-right" title="Every parcel, inside and outside the valley">All parcels</span>
+                <span className="text-right">Valley riders</span>
                 <span className="text-right" title={`At ${data.per_rider} parcels a rider, and how many are usually in`}>Riders needed</span>
                 <span>Enough?</span>
               </div>
@@ -112,7 +112,8 @@ export default function ParcelForecastPage() {
                 <Button variant="outline" onClick={() => setAll(!all)}>{all ? 'Show two weeks' : `Show all ${data.days.length} days`}</Button>
               )}
               <p className="text-xs text-muted-foreground">
-                Riders needed is the parcels for riders at {data.per_rider} each, the limit set on Parcel Sorting. Riders usually in are those who
+                All parcels includes those going outside the valley, which need no rider of ours at the door. Riders needed counts only the parcels
+                for valley riders, at {data.per_rider} each, the limit set on Parcel Sorting. Riders usually in are those who
                 delivered on the same weekday in the last eight weeks, less approved leave.
                 Festival dates are known up to {formatDate(data.calendar_until)}.
               </p>
@@ -135,7 +136,8 @@ function BusiestDays({ data }: { data: Forecast }) {
           <Card key={d.day} className="p-4">
             <p className="text-xs text-muted-foreground">{dayName(d.day)} · {formatDateBS(d.day).replace(/, \d+$/, '')}</p>
             <p className="mt-1 text-2xl font-semibold tabular-nums">{count(d.expected)}</p>
-            <p className="text-xs text-muted-foreground">{count(d.low)} to {count(d.high)} parcels</p>
+            <p className="text-xs text-muted-foreground">{count(d.low)} to {count(d.high)} parcels booked</p>
+            <p className="text-xs text-muted-foreground">{count(d.to_riders)} for valley riders</p>
             <p className={`text-xs ${TONES[ridersLine(d).tone]}`}>{d.needed} riders needed{d.riders !== null && `, ${d.riders} usual`}</p>
           </Card>
         ))}
@@ -193,10 +195,10 @@ function DayRow({ d }: { d: ForecastDay }) {
         {why && <span className="block text-xs text-muted-foreground">{why}</span>}
       </span>
       <span className="tabular-nums md:text-right">
-        <span className="mr-2 text-muted-foreground md:hidden">Parcels booked</span>
+        <span className="mr-2 text-muted-foreground md:hidden">All parcels</span>
         <span className="font-medium">{count(d.expected)}</span> <span className="text-xs text-muted-foreground md:block">{count(d.low)} to {count(d.high)}</span>
       </span>
-      <span className="tabular-nums md:text-right"><span className="mr-2 text-muted-foreground md:hidden">For riders</span>{count(d.to_riders)}</span>
+      <span className="tabular-nums md:text-right"><span className="mr-2 text-muted-foreground md:hidden">For valley riders</span>{count(d.to_riders)}</span>
       <span className="tabular-nums md:text-right">
         <span className="mr-2 text-muted-foreground md:hidden">Riders needed</span>{d.needed}{d.riders !== null && <span className="text-muted-foreground"> ({d.riders} usual)</span>}
       </span>
