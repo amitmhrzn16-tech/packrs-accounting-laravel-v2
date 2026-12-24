@@ -196,6 +196,14 @@ Schedule::command('dms:sort-parcels')
     ->withoutOverlapping(45)
     ->runInBackground();
 
+// A year of parcels counted by place, for the Delivery Areas page. Off for a
+// company until an admin switches it on. It works only at night, a few days of
+// parcels at a time, and once the year is in it reads one day a night.
+Schedule::command('dms:count-places')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(45)
+    ->runInBackground();
+
 // Exchange order photos go seven days after the entry. The entry stays.
 //
 // Daily, so a photo is gone within a day of its seventh. The files cannot be

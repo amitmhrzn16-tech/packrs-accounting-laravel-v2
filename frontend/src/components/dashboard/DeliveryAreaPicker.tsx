@@ -1,46 +1,34 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { coversAfterPick, placesLine, suggestedAreaName, type DeliveryArea, type RiderPlaces } from '@/lib/parcelSorting';
+import { placesLine, suggestedAreaName, type DeliveryArea, type RiderPlaces } from '@/lib/parcelSorting';
+import { Chip } from '@/components/dashboard/Chip';
 import { Button } from '@/components/ui/button';
 import { Combobox } from '@/components/ui/combobox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 /**
- * A rider's one area, with a suggestion from where they really deliver.
+ * A rider's areas, with a line on where they really deliver.
  *
- * The suggestion only fills the box in. Nothing is set until the form is saved.
+ * Nothing is set until the form is saved, except a new area, which is added to
+ * the list at once.
  */
-export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChange, onCreated, relief, onRelief, onUpdated }: {
+export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChange, onCreated, relief, onRelief }: {
   companyId?: string;
   areas: DeliveryArea[];
-  value: string;
+  value: string[];
   suggestion?: RiderPlaces;
-  onChange: (id: string) => void;
+  onChange: (ids: string[]) => void;
   onCreated: (area: DeliveryArea) => void;
   relief: boolean;
   onRelief: (relief: boolean) => void;
-  onUpdated: (area: DeliveryArea) => void;
 }) {
   const [name, setName] = useState('');
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
   const seen = placesLine(suggestion);
-  const area = areas.find((a) => a.id === value);
-
-  async function setCover(place: number, id: string) {
-    if (!area) return;
-    try {
-      const res = await api.put(`/companies/${companyId}/delivery-areas/${area.id}`, {
-        cover_area_ids: coversAfterPick(area.cover_area_ids, place, id),
-      });
-      onUpdated(res.data);
-      toast.success('Saved');
-    } catch (err: any) {
-      toast.error(err?.response?.data?.message || 'Failed to save the cover');
-    }
-  }
 
   async function create() {
     if (!name.trim()) return;
@@ -48,8 +36,7 @@ export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChan
       setSaving(true);
       const res = await api.post(`/companies/${companyId}/delivery-areas`, { name: name.trim() });
       onCreated(res.data);
-      onRelief(false);
-      onChange(res.data.id);
+      onChange([...value, res.data.id]);
       setAdding(false);
       setName('');
     } catch (err: any) {
@@ -61,56 +48,52 @@ export function DeliveryAreaPicker({ companyId, areas, value, suggestion, onChan
 
   return (
     <div className="space-y-2 rounded-md border p-3">
-      <Label>Delivery area</Label>
-      <Combobox
-        value={relief ? 'relief' : value || 'none'}
-        onChange={(v) => { onRelief(v === 'relief'); onChange(v === 'none' || v === 'relief' ? '' : v); }}
-        options={[
-          { value: 'none', label: 'No area' },
-          { value: 'relief', label: 'Relief rider: covers whoever is away' },
-          ...areas.map((a) => ({
-            value: a.id,
-            label: a.riders.length ? `${a.name} (${a.riders.join(', ')})` : a.name,
-          })),
-        ]}
-      />
+      <Label>Delivery areas</Label>
+      {!relief && (
+        <>
+          <div className="flex flex-wrap gap-1.5">
+            {value.length === 0 && <span className="text-sm text-muted-foreground">No area yet</span>}
+            {value.map((id) => {
+              const areaName = areas.find((a) => a.id === id)?.name ?? '…';
+              return (
+                <Chip key={id} label={areaName} onRemove={() => onChange(value.filter((v) => v !== id))}>{areaName}</Chip>
+              );
+            })}
+          </div>
+          <Combobox
+            value=""
+            placeholder="Add an area"
+            onChange={(id) => id && onChange([...value, id])}
+            options={areas.filter((a) => !value.includes(a.id)).map((a) => ({
+              value: a.id,
+              label: a.riders.length ? `${a.name} (${a.riders.join(', ')})` : a.name,
+            }))}
+          />
+          {adding ? (
+            <div className="flex gap-2">
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Suryabinayak, Balkot" />
+              <Button type="button" size="sm" onClick={create} disabled={saving || !name.trim()}>Add</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
+            </div>
+          ) : (
+            <Button
+              type="button" size="sm" variant="outline"
+              onClick={() => { setName(suggestedAreaName(suggestion)); setAdding(true); }}
+            >
+              Make a new area
+            </Button>
+          )}
+        </>
+      )}
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={relief} onChange={(e) => onRelief(e.target.checked)} />
+        Relief rider: no area, covers whoever is away
+      </label>
       {seen && <p className="text-xs text-muted-foreground">Delivers most: {seen}</p>}
-      {area && !relief && (
-        <div className="space-y-1">
-          <Label className="text-xs">When nobody is in, parcels go first to</Label>
-          {/* One box more than is filled in, up to three. */}
-          {Array.from({ length: Math.min(3, area.cover_area_ids.length + 1) }, (_, i) => (
-            <Combobox
-              key={i}
-              value={area.cover_area_ids[i] ?? 'auto'}
-              onChange={(id) => setCover(i, id)}
-              options={[
-                { value: 'auto', label: i === 0 ? 'The nearest areas, worked out from past parcels' : 'Nobody else by hand' },
-                ...areas
-                  .filter((a) => a.id !== area.id && !area.cover_area_ids.some((c, at) => c === a.id && at !== i))
-                  .map((a) => ({ value: a.id, label: a.name })),
-              ]}
-            />
-          ))}
-        </div>
-      )}
-      {adding ? (
-        <div className="flex gap-2">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Suryabinayak, Balkot" />
-          <Button type="button" size="sm" onClick={create} disabled={saving || !name.trim()}>Add</Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>
-        </div>
-      ) : (
-        <Button
-          type="button" size="sm" variant="outline"
-          onClick={() => { setName(suggestedAreaName(suggestion)); setAdding(true); }}
-        >
-          Add a new area
-        </Button>
-      )}
-      <p className="text-xs text-muted-foreground">{relief
-        ? 'Takes over a whole area when its rider is on leave.'
-        : 'New parcels in this area are sorted to this rider.'}</p>
+      <p className="text-xs text-muted-foreground">
+        Places and covers are on the{' '}
+        <Link className="underline" to={`/dashboard/companies/${companyId}/delivery-areas`}>Delivery Areas</Link> page.
+      </p>
     </div>
   );
 }

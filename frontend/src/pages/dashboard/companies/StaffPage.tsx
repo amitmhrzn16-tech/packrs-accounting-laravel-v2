@@ -75,7 +75,7 @@ interface Staff {
   last_salary_month?: string | null;
   can_login?: boolean;
   last_login_at?: string | null;
-  delivery_area_id?: string | null;
+  areas?: { id: string; name: string }[];
   is_relief_rider?: boolean;
 }
 
@@ -102,7 +102,7 @@ const emptyForm = {
   check_out_time: '',
   // Null is the company's days off.
   weekly_off_days: null as number[] | null,
-  delivery_area_id: '',
+  area_ids: [] as string[],
   is_relief_rider: false,
 };
 
@@ -148,7 +148,7 @@ export default function StaffPage() {
     setAreas(res?.data?.data ?? []);
   }
 
-  const areaName = (s: Staff) => s.is_relief_rider ? 'Relief rider' : areas.find((a) => a.id === s.delivery_area_id)?.name;
+  const areaName = (s: Staff) => s.is_relief_rider ? 'Relief rider' : (s.areas ?? []).map((a) => a.name).join(', ');
 
   async function loadStaff() {
     try {
@@ -205,7 +205,7 @@ export default function StaffPage() {
       check_in_time: ((s as any).check_in_time ?? '').slice(0, 5),
       check_out_time: ((s as any).check_out_time ?? '').slice(0, 5),
       weekly_off_days: s.weekly_off_days ?? null,
-      delivery_area_id: s.delivery_area_id ?? '',
+      area_ids: (s.areas ?? []).map((a) => a.id),
       is_relief_rider: !!s.is_relief_rider,
       designation: s.designation || '',
       salary: String(s.salary),
@@ -248,7 +248,7 @@ export default function StaffPage() {
         check_in_time: form.check_in_time || null,
         check_out_time: form.check_out_time || null,
         weekly_off_days: form.weekly_off_days,
-        delivery_area_id: form.position === 'Rider' ? form.delivery_area_id || null : null,
+        area_ids: form.position === 'Rider' && !form.is_relief_rider ? form.area_ids : [],
         is_relief_rider: form.position === 'Rider' && form.is_relief_rider,
       };
       if (form.password) payload.password = form.password;
@@ -679,12 +679,11 @@ export default function StaffPage() {
               <DeliveryAreaPicker
                 companyId={companyId}
                 areas={areas}
-                value={form.delivery_area_id}
+                value={form.area_ids}
                 suggestion={editingId ? riderPlaces[String(editingId)] : undefined}
-                onChange={(id) => setForm((f) => ({ ...f, delivery_area_id: id }))}
+                onChange={(ids) => setForm((f) => ({ ...f, area_ids: ids }))}
                 relief={form.is_relief_rider}
                 onRelief={(relief) => setForm((f) => ({ ...f, is_relief_rider: relief }))}
-                onUpdated={(area) => setAreas((all) => all.map((a) => (a.id === area.id ? area : a)))}
                 onCreated={(area) => setAreas((all) => [...all, area])}
               />
             )}

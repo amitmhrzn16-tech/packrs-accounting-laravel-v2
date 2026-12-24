@@ -65,7 +65,7 @@ final class ParcelSorter
         $plan = LoadPlanner::plan(
             $asked,
             array_map(fn ($r) => [
-                'id' => $r['id'], 'area' => $r['area'],
+                'id' => $r['id'], 'areas' => $r['areas'],
                 'room' => max(1, ($r['half'] ? intdiv($max, 2) : $max) - (int) ($taken[$r['id']] ?? 0)),
             ], $riders->in),
             $history->neighbours,
@@ -152,7 +152,7 @@ final class ParcelSorter
             return ucfirst($m->reason()).'.';
         }
 
-        $away = array_column(array_filter($riders->away, fn ($r) => $r['area'] === $m->area), 'name');
+        $away = array_column(array_filter($riders->away, fn ($r) => in_array($m->area, $r['areas'], true)), 'name');
         $why = $away === []
             ? 'No rider holds '.$areaName($m->area).'.'
             : implode(' and ', $away).(count($away) > 1 ? ' are' : ' is').' away.';

@@ -72,7 +72,7 @@ class ParcelSortingController extends Controller
         }
         if ($setting->enabled && ($data['enabled'] ?? false)) {
             abort_unless(
-                Staff::where('company_id', $companyId)->where('is_active', true)->whereNotNull('delivery_area_id')->exists(),
+                Staff::where('company_id', $companyId)->where('is_active', true)->whereHas('areas')->exists(),
                 422, 'Give riders their areas on the Staff & Riders page first.',
             );
         }

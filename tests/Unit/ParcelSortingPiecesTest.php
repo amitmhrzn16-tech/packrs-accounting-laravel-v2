@@ -5,6 +5,7 @@ namespace Tests\Unit;
 use App\Services\Dms\Sorting\AreaHistory;
 use App\Services\Dms\Sorting\AreaMatcher;
 use App\Services\Dms\Sorting\LoadPlanner;
+use App\Services\Dms\Sorting\PlaceFinder;
 use App\Services\Dms\Sorting\PlaceWords;
 use PHPUnit\Framework\TestCase;
 
@@ -108,7 +109,7 @@ class ParcelSortingPiecesTest extends TestCase
     {
         $plan = LoadPlanner::plan(
             [$this->parcel('1', 'a'), $this->parcel('2', null), $this->parcel('3', 'a')],
-            [['id' => 'asha', 'area' => 'a', 'room' => 1]], [],
+            [['id' => 'asha', 'areas' => ['a'], 'room' => 1]], [],
         );
 
         // Over the limit too: the limit is on covering, not on their own area.
@@ -121,9 +122,9 @@ class ParcelSortingPiecesTest extends TestCase
     {
         $parcels = array_map(fn ($i) => $this->parcel((string) $i, 'gone'), range(1, 9));
         $plan = LoadPlanner::plan($parcels, [
-            ['id' => 'near', 'area' => 'n', 'room' => 5],
-            ['id' => 'nearer', 'area' => 'm', 'room' => 2],
-            ['id' => 'far', 'area' => 'f', 'room' => 50],
+            ['id' => 'near', 'areas' => ['n'], 'room' => 5],
+            ['id' => 'nearer', 'areas' => ['m'], 'room' => 2],
+            ['id' => 'far', 'areas' => ['f'], 'room' => 50],
         ], ['gone' => ['n' => 0.1, 'm' => 0.2]]);
 
         $by = array_count_values(array_map(fn ($p) => $p['rider'] ?? 'waits', $plan));
@@ -138,7 +139,7 @@ class ParcelSortingPiecesTest extends TestCase
         // a and b cover each other, and both are away.
         $plan = LoadPlanner::plan(
             [$this->parcel('1', 'a'), $this->parcel('2', 'b')],
-            [['id' => 'chandra', 'area' => 'c', 'room' => 10]],
+            [['id' => 'chandra', 'areas' => ['c'], 'room' => 10]],
             ['a' => ['b' => 0.5, 'c' => 0.05], 'b' => ['a' => 0.5]],
         );
 
@@ -155,8 +156,8 @@ class ParcelSortingPiecesTest extends TestCase
             }
         }
         $plan = LoadPlanner::plan($parcels, [
-            ['id' => 'relief', 'area' => '', 'room' => 30],
-            ['id' => 'near', 'area' => 'n', 'room' => 30],
+            ['id' => 'relief', 'areas' => [], 'room' => 30],
+            ['id' => 'near', 'areas' => ['n'], 'room' => 30],
         ], ['big' => ['n' => 0.1], 'small' => ['n' => 0.1]]);
 
         foreach ($plan as $id => $p) {
@@ -174,7 +175,7 @@ class ParcelSortingPiecesTest extends TestCase
                 $this->parcel('waited', 'gone', ['waited' => 1]),
                 $this->parcel('waited-too', 'gone', ['waited' => 1]),
             ],
-            [['id' => 'asha', 'area' => 'a', 'room' => 1]],
+            [['id' => 'asha', 'areas' => ['a'], 'room' => 1]],
             ['gone' => ['a' => 0.3]],
         );
 
@@ -188,11 +189,36 @@ class ParcelSortingPiecesTest extends TestCase
     {
         $plan = LoadPlanner::plan(
             array_map(fn ($i) => $this->parcel((string) $i, 'gone'), range(1, 4)),
-            [['id' => 'chosen', 'area' => 'c', 'room' => 3], ['id' => 'usual', 'area' => 'u', 'room' => 9]],
+            [['id' => 'chosen', 'areas' => ['c'], 'room' => 3], ['id' => 'usual', 'areas' => ['u'], 'room' => 9]],
             ['gone' => ['u' => 0.9]],
             ['gone' => ['c']],
         );
 
         $this->assertSame(['chosen' => 3, 'usual' => 1], array_count_values(array_column($plan, 'rider')));
+    }
+
+    public function test_a_rider_with_two_areas_gets_both_and_one_full_load(): void
+    {
+        $plan = LoadPlanner::plan(
+            [$this->parcel('1', 'a'), $this->parcel('2', 'b'), $this->parcel('3', 'gone')],
+            [['id' => 'asha', 'areas' => ['a', 'b'], 'room' => 2], ['id' => 'bina', 'areas' => ['c'], 'room' => 2]],
+            ['gone' => ['a' => 0.5, 'c' => 0.1]],
+        );
+
+        $this->assertSame(['asha', 'asha'], [$plan['1']['rider'], $plan['2']['rider']]);
+        // Nearer, but her two areas have filled her day.
+        $this->assertSame('bina', $plan['3']['rider']);
+    }
+
+    public function test_an_address_is_counted_under_the_nearest_place_it_names(): void
+    {
+        $finder = new PlaceFinder(['Naya Thimi', 'balkot', 'nakhipot', 'thimi', 'jawalakhel'], ['bhaktapur', 'lalitpur']);
+
+        foreach ([
+            'nayathimi, bhaktapur' => 'Naya Thimi', 'thimi, naya' => 'thimi', 'Lalitpur nakhipot' => 'nakhipot',
+            'jawlakhel chowk' => 'jawalakhel', 'near temple, Bhaktapur' => 'bhaktapur', 'xyzzy tower' => null,
+        ] as $address => $place) {
+            $this->assertSame($place, $finder->find($address), $address);
+        }
     }
 }

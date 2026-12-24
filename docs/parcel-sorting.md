@@ -16,11 +16,32 @@ past parcels went (`dms_rider_assignments`, 75 days, older ones count less).
 Tried on 2,719 parcels of 15 to 23 December 2026: about 6 in 10 were sorted
 without a person, and 9 in 10 of those to the rider who really had them.
 
+A rider can hold several areas. One that has no rider in is covered whole, and
+a rider's limit is for all their areas together.
+
+## The Delivery Areas page
+
+Every area with its parcels over the last year, a day now, the change against
+the 90 days before, its places and its riders. Riders and places are added and
+removed there, and saved at once. A place is in one area: added to another, it
+moves there and takes its year with it.
+
+**Count the last year** reads the DMS between 9 PM and 6 AM, a day of parcels at
+a time and the newest first, so a year takes about two nights. After that it
+reads one day a night. Only counts are kept (`delivery_place_days`: day, place,
+parcels, amount), never an address. About 9 in 10 addresses name a place we
+know. The rest are shown as such.
+
+Who holds an area is `rider_area_periods` with no last day. `staff.delivery_area_id`
+is no longer read.
+
 ## Setting it up
 
-1. Parcel Sorting: press **Fill in areas and riders**. It adds the 20 areas in
-   `config/delivery_areas.php` with their riders and covers. It works once.
-2. Staff & Riders: check each rider's area. Set the riders the button named.
+1. Delivery Areas: press **Fill in areas and riders**. It adds the 20 areas in
+   `config/delivery_areas.php` with their covers, and gives each rider the area
+   most of their parcels went to. It works once.
+2. On the same page: set the riders the button named, and give the places in no
+   area to one. Press **Count the last year**.
 3. Parcel Sorting: tick **Sort new parcels every hour**.
 4. For the 1:30 PM Slack post: the bot token is the one under Settings > DMS
    status report. Invite the bot to the channel, type the channel id, tick the box.
