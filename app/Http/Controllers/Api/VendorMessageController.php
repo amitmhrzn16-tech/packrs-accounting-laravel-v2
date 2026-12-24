@@ -7,6 +7,7 @@ use App\Models\DmsVendorAccount;
 use App\Models\VendorChat;
 use App\Models\VendorMessage;
 use App\Models\VendorMessageSettings;
+use App\Services\VendorMessages\EveningCount;
 use App\Services\VendorMessages\Inbox;
 use App\Services\VendorMessages\MessageRefused;
 use App\Services\VendorMessages\Notices;
@@ -45,7 +46,7 @@ class VendorMessageController extends Controller
             'replies_on' => ['sometimes', 'boolean'],
             'day_on' => ['sometimes', 'boolean'],
             'paid_on' => ['sometimes', 'boolean'],
-            'day_hour' => ['sometimes', 'integer', 'between:16,20'],
+            'day_hour' => ['sometimes', 'integer', 'between:19,20'],
             'send_by' => ['sometimes', Rule::in([VendorMessageSettings::BOTH, VendorMessageSettings::SMS_ONLY])],
             'whatchimp_token' => ['sometimes', 'nullable', 'string', 'max:255'],
             'whatchimp_phone_number_id' => ['sometimes', 'nullable', 'regex:/^\d{6,30}$/'],
@@ -222,10 +223,24 @@ class VendorMessageController extends Controller
                 ? 'Save the WhatChimp key and the phone number ID first.' : null,
             $s->replies_on && $s->webhook_last_at === null
                 ? 'No message has come in from WhatChimp yet. Put the two web addresses into WhatChimp, then write to the number once.' : null,
+            // Two counts: the first only says what there was already.
+            $s->day_on ? $this->uncounted($s) : null,
             $notices && blank($s->aakash_token) ? 'Save the Aakash key first.' : null,
             ($notices || $s->replies_on) && ! DmsVendorAccount::where('company_id', $s->company_id)->whereNotNull('phone')->exists()
                 ? 'Read the vendor numbers from the DMS first.' : null,
         ]));
+    }
+
+    /** Why the evening report has no figures to send: NCM's deliveries and prepaid parcels are only in the evening count. */
+    private function uncounted(VendorMessageSettings $s): ?string
+    {
+        $yesterday = EveningCount::daysBefore($s->company->now()->toDateString(), 1);
+
+        return match (true) {
+            $s->count_problem !== null => $s->count_problem,
+            $s->count_before_on === null || $s->counted_on?->toDateString() < $yesterday => 'The evening report needs two evening counts first, with NCM\'s deliveries in them. Leave it switched on in Practice for two evenings.',
+            default => null,
+        };
     }
 
     /** @return array<string, mixed> */
@@ -237,8 +252,9 @@ class VendorMessageController extends Controller
 
         return $s->only([
             'mode', 'replies_on', 'day_on', 'paid_on', 'day_hour', 'send_by', 'whatchimp_phone_number_id', 'test_phone',
-            'whatsapp_daily_limit', 'sms_daily_limit', 'webhook_last_at', 'webhook_unread', 'last_problem',
+            'whatsapp_daily_limit', 'sms_daily_limit', 'webhook_last_at', 'webhook_unread', 'last_problem', 'counted_at',
         ]) + [
+            'count_problem' => $s->day_on ? $this->uncounted($s) : null,
             'has_whatchimp_token' => filled($s->getRawOriginal('whatchimp_token')),
             'has_aakash_token' => filled($s->getRawOriginal('aakash_token')),
             'facts' => collect(VendorMessageSettings::FACTS)->map(fn ($_, $name) => $s->fact($name)),

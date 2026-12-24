@@ -5,8 +5,10 @@ namespace App\Services\VendorMessages;
 use App\Models\CodCashout;
 use App\Models\DmsVendorAccount;
 use App\Models\VendorMessageSettings;
+use App\Models\VendorParcel;
 use App\Services\Dms\RiderCodGroup;
 use App\Services\Dms\VendorName;
+use Illuminate\Support\Collection;
 
 /**
  * What to answer a vendor. Fixed words and rules, no AI and no cost per
@@ -98,12 +100,16 @@ class ReplyBook
                 return $this->cod($s, $vendor, $say, $to);
 
             case 'day':
-                return $just('day', $this->today($s, $vendor, $say));
+                $yesterday = EveningCount::daysBefore($s->company->now()->toDateString(), 1);
+
+                return $s->counted_on?->toDateString() >= $yesterday && EveningCount::ready($s, $s->counted_on->toDateString())
+                    ? $just('day', $this->today($s, $vendor, $say))
+                    : $to('day', 'Asks for the report, and there is no count to answer from.');
 
             case 'track':
                 return $just('track', $say(
-                    'Parcel number pathaunus na hai (jastai 09LYELP7), ani status bhanchau. Aaja ko sabai herna HISAB lekhnus.',
-                    'Please send the parcel number (like 09LYELP7) and we will tell you its status. Write REPORT to see all of today.',
+                    'Parcel number pathaunus na hai (jastai AB12CD34), ani status bhanchau. Aaja ko sabai herna HISAB lekhnus.',
+                    'Please send the parcel number (like AB12CD34) and we will tell you its status. Write REPORT to see all of today.',
                 ));
 
             case 'hello':
@@ -146,7 +152,7 @@ class ReplyBook
         $lines = [];
         $found = collect();
         foreach (array_slice($numbers, 0, 10) as $number) {
-            $p = $this->day->parcels($vendor, '', $number)->first();
+            $p = $this->day->parcel($vendor, $number);
             if ($p === null) {
                 // The same words whether the number is wrong or another shop's.
                 $lines[] = ["{$number}: tapai ko account ma bhetiyena", "{$number}: not found in your account"];
@@ -154,13 +160,10 @@ class ReplyBook
                 continue;
             }
             $found->push($p);
-            // Nepal Can Move carries it, and only its own word says where it is.
-            $where = LateParcels::inTransit($p['status'])
-                ? ($this->day->late->ncm($vendor->company_id, [$p['number']])[$p['number']] ?? $p['status']) : $p['status'];
-            $lines[] = array_map(fn ($status) => "{$p['number']}: {$status}", self::status($where));
+            $lines[] = array_map(fn ($status) => "{$p['number']}: {$status}", self::status($p['status']));
         }
 
-        // More than the number itself: "09LYELP7 bholi pathaunus" is a decision,
+        // More than the number itself: "AB12CD34 bholi pathaunus" is a decision,
         // and a person has to pass it to the rider.
         $extra = trim((string) preg_replace('/\W+/u', ' ', str_ireplace($numbers, '', $words)));
         $waits = $found->whereIn('group', VendorDay::DECIDE)->isNotEmpty();
@@ -190,21 +193,21 @@ class ReplyBook
         ));
     }
 
+    /** The last evening count, with the evening it was made: nothing here is counted live. */
     private function today(VendorMessageSettings $s, DmsVendorAccount $vendor, \Closure $say): string
     {
-        $now = $s->company->now();
-        $d = $this->day->summary($vendor, $now->toDateString());
+        $d = $this->day->summary($s, $vendor);
         $cod = number_format($d['cod']);
-        $waiting = fn (int $i) => $d['decide']->isEmpty() ? '' : "\n".$d['decide']->take(15)
-            ->map(fn ($p) => "{$p['number']}: ".self::status($p['status'])[$i])->implode("\n");
-        // The ones above are not listed twice.
-        $late = ($d['late'] ?? collect())->whereNotIn('number', $d['decide']->pluck('number'));
-        $slow = fn (string $title, int $i) => $late->isEmpty() ? '' : "\n{$title}: {$late->count()}\n".$late->take(15)
-            ->map(fn ($p) => "{$p['number']}: ".self::status($p['status'])[$i])->implode("\n");
+        $list = fn (Collection $parcels, int $i) => $parcels->take(15)->map(fn (VendorParcel $p) => "\n{$p->package_number}: ".self::status($p->status)[$i])->implode('');
+        // The ones waiting for an answer are not listed twice.
+        $late = ($d['late'] ?? collect())->whereNotIn('package_number', $d['decide']->pluck('package_number'));
+        $slow = fn (string $title, int $i) => $late->isEmpty() ? '' : "\n{$title}: {$late->count()}".$list($late, $i);
+        $to = $s->counted_on->format('j M').' '.$s->counted_at->setTimezone($s->company->timezoneName())->format('g:i A');
+        $from = $s->count_before_on->format('j M');
 
         return $say(
-            "{$vendor->vendor_name}, {$now->format('j M')}\nNaya parcel: {$d['entered']}\nDeliver bhayo: {$d['delivered']}, COD Rs {$cod}\nTapai ko jawaf chahine: {$d['decide']->count()}{$waiting(0)}{$slow('2 din dekhi ustai', 0)}",
-            "{$vendor->vendor_name}, {$now->format('j M')}\nNew parcels: {$d['entered']}\nDelivered: {$d['delivered']}, COD Rs {$cod}\nWaiting for your answer: {$d['decide']->count()}{$waiting(1)}{$slow('No change for 2 days', 1)}",
+            "{$vendor->vendor_name}, {$from} beluka dekhi {$to} samma\nNaya parcel: {$d['entered']}\nDeliver bhayo: {$d['delivered']}, COD Rs {$cod}\nTapai ko jawaf chahine: {$d['decide']->count()}{$list($d['decide'], 0)}{$slow('2 din dekhi ustai', 0)}",
+            "{$vendor->vendor_name}, from the evening of {$from} to {$to}\nNew parcels: {$d['entered']}\nDelivered: {$d['delivered']}, COD Rs {$cod}\nWaiting for your answer: {$d['decide']->count()}{$list($d['decide'], 1)}{$slow('No change for 2 days', 1)}",
         );
     }
 

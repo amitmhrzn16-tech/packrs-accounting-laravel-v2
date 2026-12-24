@@ -77,6 +77,9 @@ return [
         // instead; a web request still gets the limit above.
         'rider_budget_seconds' => (int) env('DMS_RIDER_BUDGET_SECONDS', 900),
 
+        // The vendors' evening count reads about 35 pages, one at a time.
+        'vendor_count_budget_seconds' => (int) env('DMS_VENDOR_COUNT_BUDGET_SECONDS', 1500),
+
         // Hourly scheduled sync. Runs only for companies with sync_enabled and
         // a configured credential; set false to leave sync manual-only.
         'schedule_enabled' => env('DMS_SCHEDULE_ENABLED', true),

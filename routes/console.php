@@ -214,11 +214,11 @@ Schedule::command('vendors:messages')
     ->withoutOverlapping(15)
     ->runInBackground();
 
-// Which parcels are still open, for the late ones in the evening report: at 18:07
-// in Kathmandu, and again at 18:37 if that failed. Clear of the DMS reads at :00,
-// :15 and :30. Skips itself once the day is read, and while the switches are off.
-foreach (['12:22', '12:52'] as $time) {
-    Schedule::command('vendors:messages', ['--open'])
+// The count behind the evening report, at 17:52 in Kathmandu, and again at 18:22
+// if that failed. About 35 pages one after the other, so it takes some ten
+// minutes. Skips itself once the day is counted, and while the switches are off.
+foreach (['12:07', '12:37'] as $time) {
+    Schedule::command('vendors:messages', ['--count'])
         ->dailyAt($time)
         ->withoutOverlapping(30)
         ->runInBackground()

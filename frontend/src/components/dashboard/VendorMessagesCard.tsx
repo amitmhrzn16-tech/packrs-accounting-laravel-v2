@@ -27,6 +27,8 @@ interface Settings {
   webhook_last_at: string | null;
   webhook_unread: string | null;
   last_problem: string | null;
+  counted_at: string | null;
+  count_problem: string | null;
   timezone: string;
   vendors: number;
   vendors_with_phone: number;
@@ -52,7 +54,7 @@ const MODES: { value: Mode; label: string; hint: string }[] = [
 
 const SWITCHES: { key: 'replies_on' | 'day_on' | 'paid_on'; label: string; hint: string }[] = [
   { key: 'replies_on', label: 'Answer vendors on WhatsApp', hint: 'After the team has had two minutes to answer.' },
-  { key: 'day_on', label: 'Evening report', hint: 'New parcels, delivered, COD, and parcels waiting for the vendor.' },
+  { key: 'day_on', label: 'Evening report', hint: 'New parcels, delivered and COD with NCM included, late parcels, and those waiting for the vendor.' },
   { key: 'paid_on', label: 'COD paid', hint: 'Ten minutes after a cash-out is completed.' },
 ];
 
@@ -248,7 +250,7 @@ export default function VendorMessagesCard({ companyId }: { companyId: string })
                 act('day_hour', () => api.put(url, { day_hour }), 'Saved');
               }}
             >
-              {[16, 17, 18, 19, 20].map((h) => (
+              {[19, 20].map((h) => (
                 <option key={h} value={h}>
                   {h - 12} PM
                 </option>
@@ -305,8 +307,9 @@ export default function VendorMessagesCard({ companyId }: { companyId: string })
         ))}
       </div>
 
-      {(report.length > 0 || settings.last_problem) && (
+      {(report.length > 0 || settings.last_problem || settings.count_problem) && (
         <ul className="list-disc space-y-1 rounded bg-muted p-2 pl-6 text-xs">
+          {settings.count_problem && <li>{settings.count_problem}</li>}
           {settings.last_problem && <li className="text-red-600">{settings.last_problem}</li>}
           {report.map((line) => (
             <li key={line}>{line}</li>
