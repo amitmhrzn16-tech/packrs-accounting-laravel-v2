@@ -214,11 +214,11 @@ function Trust({ data }: { data: NonNullable<Forecast['trust']> }) {
       <CardHeader><CardTitle className="text-base">How right it would have been</CardTitle></CardHeader>
       <CardContent className="space-y-2 text-sm">
         <p className="text-muted-foreground">Asked every week of the last year with only the days before it known, then laid beside what came.</p>
-        <div className="grid grid-cols-[1fr_5rem_7rem_6rem] gap-x-4 border-b pb-2 font-medium text-muted-foreground">
+        <div className="grid grid-cols-[1fr_3.5rem_4.5rem_4rem] gap-x-2 sm:grid-cols-[1fr_5rem_7rem_6rem] sm:gap-x-4 border-b pb-2 font-medium text-muted-foreground">
           <span>Asked</span><span className="text-right">Off by</span><span className="text-right" title="The average of the last four same weekdays">A plain average</span><span className="text-right">In the range</span>
         </div>
         {rows.filter(([, s]) => s.days > 0).map(([name, s]) => (
-          <div key={name} className="grid grid-cols-[1fr_5rem_7rem_6rem] gap-x-4 tabular-nums">
+          <div key={name} className="grid grid-cols-[1fr_3.5rem_4.5rem_4rem] gap-x-2 sm:grid-cols-[1fr_5rem_7rem_6rem] sm:gap-x-4 tabular-nums">
             <span>{name}</span><span className="text-right font-medium">{percent(s.miss)}</span>
             <span className="text-right text-muted-foreground">{percent(s.simple_miss)}</span><span className="text-right">{percent(s.in_range)}</span>
           </div>
