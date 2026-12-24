@@ -51,7 +51,7 @@ export default function DashboardLayout() {
   }, [companyId]);
 
   const content = (
-    <div className="flex min-h-screen bg-background">
+    <div className="flex min-h-screen bg-canvas">
       <Sidebar
         companyId={companyId}
         companyName={companyName}
@@ -63,22 +63,23 @@ export default function DashboardLayout() {
       {/* Backdrop behind the mobile drawer */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+          className="fixed inset-0 z-30 bg-[#14142b]/40 lg:hidden"
           aria-hidden="true"
           onClick={() => setMobileOpen(false)}
         />
       )}
       <MainContent>
-        <div className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-card/80 px-4 backdrop-blur sm:px-6">
+        <div className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-card px-4 sm:px-6">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="-ml-1 rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:hidden"
+            className="-ml-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:hidden"
             aria-label="Open menu"
           >
             <Menu className="h-5 w-5" />
           </button>
-          <div className="flex-1" />
+          {/* Whose books these are, in view while the page scrolls. */}
+          <p className="min-w-0 flex-1 truncate text-sm font-medium">{companyId ? companyName : 'All companies'}</p>
           <NotificationBell />
         </div>
         {/* pb-24 keeps the last row (e.g. pagination) clear of the floating chat FAB */}

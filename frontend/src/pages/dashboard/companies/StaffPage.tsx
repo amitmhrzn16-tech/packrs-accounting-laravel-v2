@@ -30,6 +30,7 @@ import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -438,12 +439,9 @@ export default function StaffPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : filtered.length === 0 ? (
-            <div className="flex flex-col items-center py-10 text-center">
-              <UserCheck className="h-10 w-10 text-muted-foreground/40 mb-2" />
-              <p className="text-sm text-muted-foreground">
-                {staff.length === 0 ? 'No staff found. Add your first rider or staff member!' : 'No matches'}
-              </p>
-            </div>
+            <EmptyState title={staff.length === 0 ? 'No staff found.' : 'No matches'}>
+              {staff.length === 0 && 'Add your first rider or staff member!'}
+            </EmptyState>
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">
@@ -474,7 +472,7 @@ export default function StaffPage() {
                               this the only way to tell was to open each record,
                               which is how "it isn't enforcing" stays a mystery. */}
                           {s.requires_office_checkin && (
-                            <span className="ml-1 whitespace-nowrap rounded border border-blue-200 bg-blue-50 px-1 py-0.5 text-[10px] text-blue-800">
+                            <span className="ml-1 whitespace-nowrap rounded border px-1 py-0.5 text-[11px] text-muted-foreground">
                               office
                               {s.check_in_time ? ` ${String(s.check_in_time).slice(0, 5)}` : ''}
                               {s.check_out_time ? `–${String(s.check_out_time).slice(0, 5)}` : ''}
@@ -570,7 +568,7 @@ export default function StaffPage() {
                           {s.designation && <span> · {s.designation}</span>}
                           {areaName(s) && <span> · {areaName(s)}</span>}
                           {s.requires_office_checkin && (
-                            <span className="ml-1 whitespace-nowrap rounded border border-blue-200 bg-blue-50 px-1 py-0.5 text-[10px] text-blue-800">
+                            <span className="ml-1 whitespace-nowrap rounded border px-1 py-0.5 text-[11px] text-muted-foreground">
                               office
                             </span>
                           )}

@@ -91,7 +91,7 @@ export default function AttachmentManager({ entityType, entityId, compact }: Pro
             e.stopPropagation();
             setOpen((o) => !o);
           }}
-          className="relative p-1 text-muted-foreground hover:text-primary transition-colors"
+          className="relative p-3 text-muted-foreground hover:text-primary transition-colors sm:p-1"
           title={`${files.length} file${files.length === 1 ? '' : 's'}`}
         >
           <Paperclip className="h-4 w-4" />
@@ -104,7 +104,7 @@ export default function AttachmentManager({ entityType, entityId, compact }: Pro
         {open && (
           <div
             ref={panelRef}
-            className="absolute right-0 top-7 z-40 w-72 rounded-lg border bg-card shadow-xl"
+            className="fixed inset-x-4 bottom-4 z-40 rounded-lg border bg-card shadow-lg sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-7 sm:w-72"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b px-3 py-2">

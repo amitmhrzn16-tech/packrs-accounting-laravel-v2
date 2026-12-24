@@ -23,11 +23,14 @@ export function CompanyCard({
   transactionCount,
 }: CompanyCardProps) {
   return (
-    <Link to={`/dashboard/companies/${id}`}>
-      <Card className="transition-all hover:shadow-md hover:border-primary/30 cursor-pointer">
-        <CardHeader className="flex flex-row items-center justify-between pb-2">
+    <Link
+      to={`/dashboard/companies/${id}`}
+      className="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+    >
+      <Card className="h-full cursor-pointer transition-colors hover:border-primary/50">
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3 sm:pb-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary/10">
               <Building2 className="h-5 w-5 text-primary" />
             </div>
             <div>
@@ -40,12 +43,13 @@ export function CompanyCard({
           <ArrowRight className="h-4 w-4 text-muted-foreground" />
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-3 gap-4">
+          {/* A line each on a phone, where three lakh figures do not fit side by side. */}
+          <div className="space-y-1.5 sm:grid sm:grid-cols-3 sm:gap-4 sm:space-y-0 [&>div]:flex [&>div]:items-baseline [&>div]:justify-between sm:[&>div]:block">
             <div>
               <p className="text-xs text-muted-foreground flex items-center gap-1">
                 <TrendingUp className="h-3 w-3 text-emerald-500" /> Income
               </p>
-              <p className="text-sm font-semibold text-emerald-600">
+              <p className="text-sm font-medium tabular-nums">
                 {formatCurrency(totalIncome, currency)}
               </p>
             </div>
@@ -53,14 +57,14 @@ export function CompanyCard({
               <p className="text-xs text-muted-foreground flex items-center gap-1">
                 <TrendingDown className="h-3 w-3 text-red-500" /> Expense
               </p>
-              <p className="text-sm font-semibold text-red-600">
+              <p className="text-sm font-medium tabular-nums">
                 {formatCurrency(totalExpense, currency)}
               </p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Net</p>
               <p
-                className={`text-sm font-semibold ${
+                className={`text-sm font-semibold tabular-nums ${
                   netBalance >= 0 ? 'text-emerald-600' : 'text-red-600'
                 }`}
               >

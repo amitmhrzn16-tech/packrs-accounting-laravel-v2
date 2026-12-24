@@ -4,29 +4,35 @@
 
 @layer base {
   :root {
+    /* One ink, one brand colour (the indigo of the Packrs icon), white panels on
+       a faint canvas, and thin lines instead of shadows. Green, amber and red
+       only ever mean a state or the direction money moved.
+       The rules: .claude/skills/packrs-design/SKILL.md */
+    --canvas: 240 20% 97.5%;
     --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    --foreground: 240 24% 13%;
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 240 24% 13%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 221.2 83.2% 53.3%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 221.2 83.2% 53.3%;
-    --radius: 0.5rem;
+    --popover-foreground: 240 24% 13%;
+    --primary: 243 64% 50%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 14% 95%;
+    --secondary-foreground: 240 20% 20%;
+    --muted: 240 14% 95%;
+    --muted-foreground: 240 8% 40%;
+    --accent: 240 14% 95%;
+    --accent-foreground: 240 24% 13%;
+    --destructive: 4 66% 44%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 240 11% 89%;
+    --input: 240 9% 76%;
+    --ring: 243 64% 50%;
+    --radius: 0.625rem;
   }
 
   .dark {
+    --canvas: 222.2 84% 4.9%;
     --background: 222.2 84% 4.9%;
     --foreground: 210 40% 98%;
     --card: 222.2 84% 4.9%;
@@ -57,8 +63,71 @@
     margin: 0;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    @apply bg-background text-foreground;
+    @apply bg-canvas text-foreground;
   }
+
+  h1 { letter-spacing: -0.015em; }
+  input[type='checkbox'], input[type='radio'] { accent-color: hsl(var(--primary)); }
+
+  /* Figures line up under each other in every table. */
+  table { font-variant-numeric: tabular-nums; }
+
+  /* Column heads name the column and then get out of the way. The printed slips
+     carry no w-full text-sm pair, so they keep their own look. */
+  table.w-full.text-sm > thead th { font-size: 0.8125rem; text-transform: none; white-space: nowrap; }
+  table.w-full.text-sm > tbody > tr { transition: background-color 120ms; }
+  :where(table.w-full.text-sm > tbody > tr:hover) { background-color: hsl(var(--muted) / 0.6); }
+}
+
+/*
+ * Shapes that some fifty pages repeat. Written once here, so those pages keep
+ * their own code and still look alike. A browser too old for :has() shows
+ * separate cards, as before.
+ */
+@layer components {
+  /* A row of figures is one panel split by thin lines, not a card for each. */
+  .grid:has(> [data-stat]):not(:has(> :not([data-stat]))) {
+    gap: 0;
+    overflow: hidden;
+    border: 1px solid hsl(var(--border));
+    border-radius: var(--radius);
+    background-color: hsl(var(--card));
+  }
+  .grid:has(> [data-stat]):not(:has(> :not([data-stat]))) > [data-stat] {
+    border: 0;
+    border-radius: 0;
+    /* Up and left, so each cell draws over the one before it. */
+    box-shadow: -1px 0 0 0 hsl(var(--border)), 0 -1px 0 0 hsl(var(--border));
+  }
+
+  @media (max-width: 639.98px) {
+    /* A page's buttons go under its title on a phone instead of squeezing it. */
+    .flex.items-start.justify-between:has(> div > h1),
+    .flex.items-center.justify-between:has(> div > h1) { flex-wrap: wrap; row-gap: 0.75rem; }
+    .flex.items-start.justify-between > div:first-child:has(> h1),
+    .flex.items-center.justify-between > div:first-child:has(> h1) { flex: 1 1 100%; }
+
+    .flex.items-start.justify-between:has(> div > h1) > div,
+    .flex.items-center.justify-between:has(> div > h1) > div { flex-wrap: wrap; }
+
+    /* Records are rows with a line between them, edge to edge, not cards in a card. */
+    [data-card-content]:not(.p-0) > .space-y-3.sm\:hidden { margin: 0 -1rem; }
+    [data-card-content]:not(.p-0) > .space-y-3.sm\:hidden > .rounded-lg.border {
+      margin-top: 0;
+      padding: 0.875rem 1rem;
+      border-width: 1px 0 0;
+      border-radius: 0;
+    }
+  }
+}
+
+/* The one brighter line in the drawing: whatever is nearest the pointer. */
+.line-figure [data-parcel] { transition: color 160ms; }
+.line-figure [data-near] { color: hsl(var(--primary)); }
+.line-figure.on-brand [data-near] { color: #fff; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition-duration: 0.01ms !important; }
 }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
