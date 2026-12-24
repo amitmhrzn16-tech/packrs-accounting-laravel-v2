@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Building2, TrendingUp, TrendingDown, ArrowRight } from 'lucide-react';
+import { TrendingUp, TrendingDown, ArrowRight } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatCurrency } from '@/lib/utils';
 
@@ -11,6 +11,12 @@ interface CompanyCardProps {
   totalExpense: number;
   netBalance: number;
   transactionCount: number;
+}
+
+/** Two letters to know a company by: "Hill Top Shoes" is HT. */
+function initials(name: string) {
+  const words = name.split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w));
+  return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? name).slice(0, 2)).toUpperCase();
 }
 
 export function CompanyCard({
@@ -30,8 +36,8 @@ export function CompanyCard({
       <Card className="h-full cursor-pointer transition-colors hover:border-primary/50">
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3 sm:pb-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary/10">
-              <Building2 className="h-5 w-5 text-primary" />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary text-sm font-semibold text-primary-foreground" aria-hidden="true">
+              {initials(name)}
             </div>
             <div>
               <CardTitle className="text-base">{name}</CardTitle>

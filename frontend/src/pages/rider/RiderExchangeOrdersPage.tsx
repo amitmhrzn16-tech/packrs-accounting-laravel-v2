@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Combobox } from '@/components/ui/combobox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface ExchangeOrder {
   id: string;
@@ -203,7 +204,7 @@ export default function RiderExchangeOrdersPage() {
         </CardHeader>
         <CardContent>
           {loading ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : orders.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
               No exchange entries yet. Tap “New Exchange” after collecting one.

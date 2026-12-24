@@ -54,6 +54,7 @@ import {
   type ParticularLine,
   type VoucherPreset,
 } from '@/components/VoucherParticularsEditor';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface Voucher extends PrintableVoucher {
   staff_id?: string | null;
@@ -756,7 +757,7 @@ export default function ExpenseVouchersPage() {
                     {selected.length < approvable.length && (
                       <button
                         type="button"
-                        className="text-primary underline-offset-2 hover:underline"
+                        className="tap-text text-primary underline-offset-2 hover:underline"
                         onClick={() => setTicked(approvable.map((v) => v.id), true)}
                       >
                         Select all {approvable.length} that can be approved
@@ -764,7 +765,7 @@ export default function ExpenseVouchersPage() {
                     )}
                     <button
                       type="button"
-                      className="text-muted-foreground underline-offset-2 hover:underline"
+                      className="tap-text text-muted-foreground underline-offset-2 hover:underline"
                       onClick={() => setSelectedIds(new Set())}
                     >
                       Clear
@@ -799,7 +800,7 @@ export default function ExpenseVouchersPage() {
               <div className="hidden overflow-x-auto sm:block">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                    <tr className="border-b text-left text-xs text-muted-foreground">
                       {canApprove && (
                         <th className="w-8 px-2 py-2">
                           <input
@@ -1273,7 +1274,7 @@ export default function ExpenseVouchersPage() {
           </DialogHeader>
 
           {logRows === null ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : logRows.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">Nothing recorded yet.</p>
           ) : (

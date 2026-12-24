@@ -171,7 +171,7 @@ export default function AuditLogPage() {
             <div className="space-y-1">
               <Label className="text-xs">Module</Label>
               <Select value={moduleFilter} onValueChange={(v) => { setModuleFilter(v); setPage(1); }}>
-                <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-10 sm:h-8"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All modules</SelectItem>
                   {facets.modules.map((m) => (
@@ -183,7 +183,7 @@ export default function AuditLogPage() {
             <div className="space-y-1">
               <Label className="text-xs">Action</Label>
               <Select value={actionFilter} onValueChange={(v) => { setActionFilter(v); setPage(1); }}>
-                <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-10 sm:h-8"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All actions</SelectItem>
                   {facets.actions.map((a) => (
@@ -195,7 +195,7 @@ export default function AuditLogPage() {
             <div className="space-y-1">
               <Label className="text-xs">User</Label>
               <Select value={userFilter} onValueChange={(v) => { setUserFilter(v); setPage(1); }}>
-                <SelectTrigger className="h-8"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-10 sm:h-8"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All users</SelectItem>
                   {facets.users.map((u) => (

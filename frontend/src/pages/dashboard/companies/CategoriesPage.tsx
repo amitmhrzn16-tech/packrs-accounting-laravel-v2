@@ -158,7 +158,7 @@ export default function CategoriesPage() {
             key={tab}
             onClick={() => setActiveTab(tab)}
             className={cn(
-              'px-4 py-2 text-sm font-medium border-b-2 transition-colors',
+              'px-4 py-2.5 text-sm font-medium border-b-2 transition-colors',
               activeTab === tab
                 ? 'border-primary text-primary'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -307,10 +307,10 @@ function CategoryTree({
               <span className="text-sm font-medium">{cat.name}</span>
             </div>
             <div className="flex items-center gap-1">
-              <Button size="sm" variant="ghost" onClick={() => onEdit(cat)}>
+              <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => onEdit(cat)}>
                 <Pencil className="h-3.5 w-3.5" />
               </Button>
-              <Button
+              <Button aria-label="Delete"
                 size="sm"
                 variant="ghost"
                 className="text-red-600 hover:text-red-700"

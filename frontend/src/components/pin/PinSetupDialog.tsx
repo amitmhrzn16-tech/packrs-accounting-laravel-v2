@@ -148,7 +148,7 @@ export function PinSetupDialog({ open, onOpenChange, onComplete, requireCurrentP
             onChange={(e) => handleDigit(pins, setPins, refs, i, e.target.value, onFull)}
             onKeyDown={(e) => handleKey(pins, setPins, refs, i, e)}
             className={`w-14 h-14 text-center text-2xl font-bold rounded-xl border-2
-              focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all
+              focus:outline-none focus:ring-2 focus:ring-primary/50 transition-shadow
               ${error ? 'border-red-400 bg-red-50' : 'border-gray-300 bg-white focus:border-primary'}`}
             disabled={saving}
             autoComplete="off"

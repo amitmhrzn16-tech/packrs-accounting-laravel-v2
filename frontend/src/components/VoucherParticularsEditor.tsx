@@ -69,7 +69,7 @@ export function ParticularsEditor({
               variant="outline"
               size="sm"
               disabled={disabled}
-              className="h-7 text-xs"
+              className="h-10 sm:h-7 text-xs"
               onClick={() => addPreset(preset)}
             >
               <Plus className="mr-1 h-3 w-3" />

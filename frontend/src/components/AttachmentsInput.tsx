@@ -110,7 +110,7 @@ export default function AttachmentsInput({ entityType, entityId, pendingFiles, o
           type="button"
           onClick={() => inputRef.current?.click()}
           disabled={converting}
-          className="flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted/50 disabled:opacity-50"
+          className="tap flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted/50 disabled:opacity-50"
         >
           {converting ? (
             <>
@@ -160,7 +160,7 @@ export default function AttachmentsInput({ entityType, entityId, pendingFiles, o
                   type="button"
                   onClick={() => removeExisting(f.id)}
                   disabled={deletingId === f.id}
-                  className="text-muted-foreground hover:text-red-600 disabled:opacity-50"
+                  className="tap text-muted-foreground hover:text-red-600 disabled:opacity-50"
                   title="Remove"
                 >
                   {deletingId === f.id ? (
@@ -194,7 +194,7 @@ export default function AttachmentsInput({ entityType, entityId, pendingFiles, o
               <button
                 type="button"
                 onClick={() => removePending(i)}
-                className="text-muted-foreground hover:text-red-600"
+                className="tap text-muted-foreground hover:text-red-600"
                 title="Remove"
               >
                 <X className="h-3.5 w-3.5" />

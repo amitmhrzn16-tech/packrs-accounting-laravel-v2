@@ -34,7 +34,7 @@ const TONES = {
 
 const STATES: Record<string, keyof typeof TONES> = {
   approved: "settled", completed: "settled", paid: "settled", active: "settled", verified: "settled",
-  resolved: "settled", posted: "settled", matched: "settled", present: "settled", success: "settled",
+  resolved: "settled", posted: "settled", matched: "settled", present: "settled", success: "settled", delivered: "settled",
   pending: "waiting", due: "waiting", "awaiting check": "waiting", open: "waiting", running: "waiting",
   rejected: "wrong", failed: "wrong", interrupted: "wrong", absent: "wrong", error: "wrong",
   inactive: "off", closed: "off", cancelled: "off", draft: "off",

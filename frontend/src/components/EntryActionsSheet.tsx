@@ -147,7 +147,7 @@ export default function EntryActionsSheet({
           {/* Summary details */}
           {details.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-semibold uppercase text-muted-foreground">Details</p>
+              <p className="text-xs font-medium text-muted-foreground">Details</p>
               <div className="rounded-md border divide-y">
                 {details.map((d, i) => (
                   <div key={i} className="flex items-start justify-between gap-3 px-3 py-2 text-sm">
@@ -171,7 +171,7 @@ export default function EntryActionsSheet({
               {extraAttachments.map((att, i) => (
                 att.entityId == null || att.entityId === '' ? null : (
                   <div key={i} className="space-y-1.5">
-                    <p className="text-xs font-semibold uppercase text-muted-foreground">
+                    <p className="text-xs font-medium text-muted-foreground">
                       {att.label}
                     </p>
                     <AttachmentsList

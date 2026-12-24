@@ -67,6 +67,18 @@
   }
 
   h1 { letter-spacing: -0.015em; }
+  h1, h2, h3 { text-wrap: balance; }
+  p, li, dd { text-wrap: pretty; }
+
+  /* A card's icon is the thing the eye finds first, so it takes the brand colour
+     unless the page gave it one. */
+  :where([data-card-title] > svg:first-child) { color: hsl(var(--primary)); }
+
+  /* Plain buttons and links show the keyboard where it is, as Button does. */
+  :where(button, a, summary, [tabindex='0']):focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+
+  /* A pale receipt does not melt into a white panel. */
+  :where([data-card-content] img) { outline: 1px solid rgb(0 0 0 / 0.1); outline-offset: -1px; }
   input[type='checkbox'], input[type='radio'] { accent-color: hsl(var(--primary)); }
 
   /* Figures line up under each other in every table. */
@@ -76,6 +88,8 @@
      carry no w-full text-sm pair, so they keep their own look. */
   table.w-full.text-sm > thead th { font-size: 0.8125rem; text-transform: none; white-space: nowrap; }
   table.w-full.text-sm > tbody > tr { transition: background-color 120ms; }
+  /* An amount never leaves its currency behind on another line. */
+  :where(td.tabular-nums, td.text-right) { white-space: nowrap; }
   :where(table.w-full.text-sm > tbody > tr:hover) { background-color: hsl(var(--muted) / 0.6); }
 }
 
@@ -100,7 +114,18 @@
     box-shadow: -1px 0 0 0 hsl(var(--border)), 0 -1px 0 0 hsl(var(--border));
   }
 
+  /* Room for a thumb: small icons and text links, on a phone or any touch
+     screen. tap-text keeps its line where it was and only reaches further. */
+  @media (max-width: 639.98px), (pointer: coarse) {
+    .tap, .tap-text { display: inline-flex; align-items: center; min-width: 40px; min-height: 40px; }
+    .tap { justify-content: center; }
+    .tap-text { margin-block: -8px; }
+  }
+
   @media (max-width: 639.98px) {
+    /* An odd figure out at the end takes the whole line instead of leaving a hole. */
+    .grid-cols-2:has(> [data-stat]) > [data-stat]:last-child:nth-child(odd) { grid-column: span 2; }
+
     /* A page's buttons go under its title on a phone instead of squeezing it. */
     .flex.items-start.justify-between:has(> div > h1),
     .flex.items-center.justify-between:has(> div > h1) { flex-wrap: wrap; row-gap: 0.75rem; }
@@ -121,13 +146,27 @@
   }
 }
 
+/* Boxes to tick, at a size a thumb can hit. */
+@media (max-width: 639.98px), (pointer: coarse) {
+  input[type='checkbox'], input[type='radio'] { width: 20px; height: 20px; }
+}
+
+/* A zero drawn before the page's reads are back is a figure still on its way. */
+[data-settling] [data-zero] {
+  width: 7ch;
+  border-radius: 6px;
+  color: transparent;
+  background-color: hsl(var(--muted));
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
 /* The one brighter line in the drawing: whatever is nearest the pointer. */
 .line-figure [data-parcel] { transition: color 160ms; }
 .line-figure [data-near] { color: hsl(var(--primary)); }
 .line-figure.on-brand [data-near] { color: #fff; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after { transition-duration: 0.01ms !important; }
+  *, ::before, ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }

@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { StatCard } from '@/components/dashboard/StatCard';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 /** One vendor's line of the panel's COD report, as the panel names its fields. */
 interface Row {
@@ -371,7 +372,7 @@ export default function DmsCodReportPage() {
         </CardHeader>
         <CardContent>
           {isLoading ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : rows.length === 0 ? (
             <div className="space-y-2 py-8 text-center text-sm text-muted-foreground">
               <p>

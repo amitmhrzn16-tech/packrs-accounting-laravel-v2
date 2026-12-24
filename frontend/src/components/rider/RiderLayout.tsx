@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, Navigate, useLocation } from 'react-router-dom';
+import { NavLink, Navigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   Coins,
@@ -16,6 +16,7 @@ import {
   Package,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { PageOutlet } from '@/components/PageOutlet';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import api from '@/lib/api';
@@ -268,7 +269,7 @@ export default function RiderLayout() {
           </div>
         </header>
         <div className="flex-1 overflow-x-auto p-4 sm:p-6">
-          <Outlet />
+          <PageOutlet />
         </div>
       </main>
     </div>

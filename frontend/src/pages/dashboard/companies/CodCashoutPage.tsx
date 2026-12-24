@@ -34,6 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface CodCashout {
   id: string;
@@ -804,7 +805,7 @@ export default function CodCashoutPage() {
           )}
 
           {calendarLoading ? (
-            <p className="text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : !calendar?.data?.length ? (
             <p className="text-sm text-muted-foreground">
               No vendor payments scheduled for {calendar ? formatDate(calendar.date) : 'this day'}.
@@ -1322,7 +1323,7 @@ export default function CodCashoutPage() {
                               ]}
                             />
                             {!isVendorPortal && (
-                            <Button
+                            <Button aria-label="Delete"
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
@@ -1429,7 +1430,7 @@ export default function CodCashoutPage() {
                         ]}
                       />
                       {!isVendorPortal && (
-                        <Button
+                        <Button aria-label="Delete"
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
@@ -1654,7 +1655,7 @@ export default function CodCashoutPage() {
                 <Label>{splitMode ? 'Payment Methods' : 'Payment Method'}</Label>
                 <button
                   type="button"
-                  className="text-xs font-medium text-primary hover:underline"
+                  className="tap-text text-xs font-medium text-primary hover:underline"
                   onClick={toggleSplit}
                 >
                   {splitMode ? 'Use single method' : 'Split across methods'}
@@ -1691,7 +1692,7 @@ export default function CodCashoutPage() {
                         placeholder="Amount"
                         className="w-32"
                       />
-                      <Button
+                      <Button aria-label="Remove line"
                         type="button"
                         variant="ghost"
                         size="icon"

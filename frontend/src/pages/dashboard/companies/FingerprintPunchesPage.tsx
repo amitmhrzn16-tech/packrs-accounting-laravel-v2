@@ -392,6 +392,7 @@ export default function FingerprintPunchesPage() {
               <div className="flex gap-2">
                 <Input readOnly value={newToken} className="font-mono text-xs" onFocus={(e) => e.target.select()} />
                 <Button
+                  aria-label="Copy"
                   variant="outline"
                   onClick={() => navigator.clipboard.writeText(newToken).then(() => toast.success('Copied'))}
                 >

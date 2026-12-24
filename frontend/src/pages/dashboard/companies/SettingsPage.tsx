@@ -53,6 +53,7 @@ import { SUPPORTED_CURRENCIES } from '@/lib/utils';
 import { FEATURE_LABELS } from '@/lib/company-features';
 import { BankAccountsManager } from '@/components/dashboard/BankAccountsManager';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 /** The same names as CompanyProfile::LABELS, which the dashboard prints. */
 const COMPANY_KINDS = [
@@ -1089,7 +1090,7 @@ export default function SettingsPage() {
                           type="button"
                           size="sm"
                           variant={on ? 'default' : 'outline'}
-                          className="h-7 text-xs"
+                          className="h-10 sm:h-7 text-xs"
                           onClick={() =>
                             setForm({
                               ...form,
@@ -1325,7 +1326,7 @@ export default function SettingsPage() {
                     <div className="flex gap-2 text-xs">
                       <button
                         type="button"
-                        className="text-primary underline"
+                        className="tap-text text-primary underline"
                         onClick={() => setForm({ ...form, slack_modules: defaultSlackModules() })}
                       >
                         Enable all
@@ -1333,7 +1334,7 @@ export default function SettingsPage() {
                       <span className="text-muted-foreground">·</span>
                       <button
                         type="button"
-                        className="text-primary underline"
+                        className="tap-text text-primary underline"
                         onClick={() => setForm({
                           ...form,
                           slack_modules: SLACK_MODULES.reduce<Record<string, boolean>>((acc, m) => {
@@ -1692,7 +1693,7 @@ function ModulesTab({ companyId }: { companyId: string }) {
       </CardHeader>
       <CardContent className="space-y-4">
         {loading ? (
-          <p className="text-sm text-muted-foreground">Loading modules…</p>
+          <LoadingRows />
         ) : (
           <>
             <p className="text-xs text-muted-foreground">
@@ -1905,14 +1906,14 @@ function PermissionsTab({ companyId }: { companyId: string }) {
                           <Zap className="h-3.5 w-3.5" />
                         </Button>
                       )}
-                      <Button
+                      <Button aria-label="Edit"
                         size="sm"
                         variant="ghost"
                         onClick={() => setEditingUser(r)}
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button
+                      <Button aria-label="Delete"
                         size="sm"
                         variant="ghost"
                         className="text-red-600 hover:text-red-700"
@@ -1964,14 +1965,14 @@ function PermissionsTab({ companyId }: { companyId: string }) {
                       <Zap className="h-3.5 w-3.5" />
                     </Button>
                   )}
-                  <Button
+                  <Button aria-label="Edit"
                     size="sm"
                     variant="ghost"
                     onClick={() => setEditingUser(r)}
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
-                  <Button
+                  <Button aria-label="Delete"
                     size="sm"
                     variant="ghost"
                     className="text-red-600 hover:text-red-700"
@@ -2152,7 +2153,7 @@ function RolesManager({
                     <div className="flex items-center gap-1">
                       {!r.is_system && (
                         <>
-                          <Button
+                          <Button aria-label="Edit"
                             size="sm"
                             variant="ghost"
                             onClick={() => {
@@ -2162,7 +2163,7 @@ function RolesManager({
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete"
                             size="sm"
                             variant="ghost"
                             className="text-red-600 hover:text-red-700"
@@ -2797,7 +2798,7 @@ function CategoryList({
 }) {
   return (
     <div className="rounded-md border">
-      <div className="border-b bg-muted/40 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <div className="border-b bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground">
         {title} ({rows.length})
       </div>
       {rows.length === 0 ? (
@@ -2827,7 +2828,7 @@ function CategoryList({
                     locked
                   </span>
                 ) : (
-                  <Button
+                  <Button aria-label="Delete"
                     size="sm"
                     variant="ghost"
                     className="text-red-600 hover:text-red-700"
@@ -3110,10 +3111,10 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
                         </Badge>
                       </td>
                       <td className="py-3 px-3 text-right">
-                        <Button size="sm" variant="ghost" onClick={() => openEdit(m)}>
+                        <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(m)}>
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete"
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
@@ -3214,10 +3215,10 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
                     {m.bank_account && <span>Bank: {bankLabel(m.bank_account)}</span>}
                   </div>
                   <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
-                    <Button size="sm" variant="ghost" onClick={() => openEdit(m)}>
+                    <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(m)}>
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                    <Button
+                    <Button aria-label="Delete"
                       size="sm"
                       variant="ghost"
                       className="text-red-600 hover:text-red-700"
@@ -3288,7 +3289,7 @@ function LineItemEditor({
                 value={item.amount}
                 onChange={(e) => updateItem(i, 'amount', e.target.value)}
               />
-              <Button
+              <Button aria-label="Delete"
                 type="button"
                 size="sm"
                 variant="ghost"

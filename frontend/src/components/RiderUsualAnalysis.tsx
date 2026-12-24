@@ -4,6 +4,7 @@ import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { usualRange, type RiderUsualRow } from '@/lib/riderUsual';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface Analysis {
   from_date: string;
@@ -73,7 +74,7 @@ export default function RiderUsualAnalysis({ companyId, fromDate, toDate, staffI
             The analysis could not be loaded.
           </p>
         ) : !analysis ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
+          <LoadingRows />
         ) : rows.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
             No rider vouchers in this period.
@@ -82,7 +83,7 @@ export default function RiderUsualAnalysis({ companyId, fromDate, toDate, staffI
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                <tr className="border-b text-left text-xs text-muted-foreground">
                   <th className="px-2 py-2">Rider</th>
                   <th className="px-2 py-2">Expense</th>
                   <th className="px-2 py-2 text-right">Vouchers</th>

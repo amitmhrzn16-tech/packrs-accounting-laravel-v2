@@ -60,7 +60,7 @@ function ChartCard({ title, note, head, rows, empty, wide, children }: {
           <button
             type="button"
             onClick={() => setTable(!table)}
-            className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-900"
+            className="tap flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-900"
           >
             {table ? <BarChart3 className="h-3.5 w-3.5" /> : <Table2 className="h-3.5 w-3.5" />}
             {table ? 'Chart' : 'Table'}

@@ -391,7 +391,7 @@ export default function RiderCodCheckPage() {
                             {canEdit && r.linked && (
                               <button
                                 type="button"
-                                className="text-xs text-blue-600 underline"
+                                className="tap-text text-xs text-blue-600 underline"
                                 disabled={linking === r.id}
                                 onClick={(e) => {
                                   e.stopPropagation();

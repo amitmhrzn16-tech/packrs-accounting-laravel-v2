@@ -260,7 +260,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
   return (
     <aside
       className={cn(
-        'fixed left-0 top-0 z-40 h-screen border-r bg-card transition-all duration-300',
+        'fixed left-0 top-0 z-40 h-screen border-r bg-card transition-[width,transform] duration-300',
         collapsed ? 'w-16' : 'w-64',
         // Mobile: off-canvas drawer that slides in. Desktop (lg+): always visible rail.
         mobileOpen ? 'translate-x-0' : '-translate-x-full',
@@ -290,7 +290,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
           {!collapsed && (
             <button
               onClick={toggleSidebar}
-              className="hidden rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors lg:block"
+              className="tap hidden rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors lg:inline-flex"
               title="Collapse sidebar"
             >
               <PanelLeftClose className="h-4 w-4" />
@@ -302,7 +302,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
           <div className="flex justify-center py-2">
             <button
               onClick={toggleSidebar}
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              className="tap rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
               title="Expand sidebar"
             >
               <PanelLeft className="h-4 w-4" />

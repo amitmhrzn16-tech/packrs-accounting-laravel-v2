@@ -899,7 +899,7 @@ export default function VendorsPage() {
                             {v.expense_total ? (
                               <button
                                 type="button"
-                                className="font-medium text-primary hover:underline"
+                                className="tap-text font-medium text-primary hover:underline"
                                 onClick={() => openStatement(v)}
                                 title={`${v.expense_entries} expense${v.expense_entries === 1 ? '' : 's'}`}
                               >
@@ -1001,12 +1001,12 @@ export default function VendorsPage() {
                               </Button>
                             )}
                             {canEdit && (
-                              <Button size="sm" variant="ghost" onClick={() => openEdit(v)}>
+                              <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(v)}>
                                 <Pencil className="h-3.5 w-3.5" />
                               </Button>
                             )}
                             {canDelete && (
-                              <Button
+                              <Button aria-label="Delete"
                                 size="sm"
                                 variant="ghost"
                                 className="text-red-600 hover:text-red-700"
@@ -1127,12 +1127,12 @@ export default function VendorsPage() {
                         </Button>
                       )}
                       {canEdit && (
-                        <Button size="sm" variant="ghost" onClick={() => openEdit(v)}>
+                        <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(v)}>
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
                       )}
                       {canDelete && (
-                        <Button
+                        <Button aria-label="Delete"
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
@@ -1459,7 +1459,7 @@ export default function VendorsPage() {
             </div>
 
             <div className="rounded-md border p-3 space-y-3">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 Payment Days (weekday)
               </div>
               <div className="grid grid-cols-4 gap-2 text-xs">
@@ -1491,7 +1491,7 @@ export default function VendorsPage() {
             </div>
 
             <div className="rounded-md border p-3 space-y-3">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 Banking Details
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -1527,7 +1527,7 @@ export default function VendorsPage() {
             </div>
 
             <div className="rounded-md border p-3 space-y-3">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 Khalti Wallet
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -1549,7 +1549,7 @@ export default function VendorsPage() {
             </div>
 
             <div className="rounded-md border p-3 space-y-3">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 Citizenship Details
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -1579,7 +1579,7 @@ export default function VendorsPage() {
             </div>
 
             <div className="rounded-md border p-3 space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 Attachments
               </div>
               <AttachmentsInput
@@ -2044,7 +2044,7 @@ export default function VendorsPage() {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="rounded-md border p-3 space-y-1.5">
-      <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <div className="text-xs font-medium text-muted-foreground">
         {title}
       </div>
       {children}

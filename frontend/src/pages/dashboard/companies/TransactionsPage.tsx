@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/select';
 import CommentThread from '@/components/CommentThread';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface Transaction {
   id: number;
@@ -492,7 +493,7 @@ export default function TransactionsPage() {
                           <Button size="sm" variant="ghost" onClick={() => openHistory(t)} title="Change log">
                             <History className="h-3.5 w-3.5" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete"
                             size="sm"
                             variant="ghost"
                             className="text-red-600 hover:text-red-700"
@@ -549,7 +550,7 @@ export default function TransactionsPage() {
                     <Button size="sm" variant="ghost" onClick={() => openHistory(t)} title="Change log">
                       <History className="h-3.5 w-3.5" />
                     </Button>
-                    <Button
+                    <Button aria-label="Delete"
                       size="sm"
                       variant="ghost"
                       className="text-red-600 hover:text-red-700"
@@ -707,7 +708,7 @@ export default function TransactionsPage() {
             <DialogTitle>Change Log — {historyTx?.particulars || 'Transaction'}</DialogTitle>
           </DialogHeader>
           {historyLoading ? (
-            <div className="py-8 text-center text-sm text-muted-foreground">Loading…</div>
+            <LoadingRows />
           ) : historyLogs.length === 0 ? (
             <div className="py-6 text-center text-sm text-muted-foreground">No history entries.</div>
           ) : (

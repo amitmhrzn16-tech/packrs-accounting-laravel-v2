@@ -532,12 +532,12 @@ export default function StaffPage() {
                               </Button>
                             )}
                             {canEdit && (
-                              <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
+                              <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(s)}>
                                 <Pencil className="h-3.5 w-3.5" />
                               </Button>
                             )}
                             {canDelete && (
-                            <Button
+                            <Button aria-label="Delete"
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
@@ -618,12 +618,12 @@ export default function StaffPage() {
                         </Button>
                       )}
                       {canEdit && (
-                        <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
+                        <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(s)}>
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
                       )}
                       {canDelete && (
-                        <Button
+                        <Button aria-label="Delete"
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
@@ -733,7 +733,7 @@ export default function StaffPage() {
                     type="button"
                     size="sm"
                     variant={form.weekly_off_days === null ? 'default' : 'outline'}
-                    className="h-7 text-xs"
+                    className="h-10 sm:h-7 text-xs"
                     onClick={() =>
                       setForm({ ...form, weekly_off_days: form.weekly_off_days === null ? [6] : null })
                     }
@@ -750,7 +750,7 @@ export default function StaffPage() {
                           type="button"
                           size="sm"
                           variant={works ? 'default' : 'outline'}
-                          className="h-7 text-xs"
+                          className="h-10 sm:h-7 text-xs"
                           aria-pressed={works}
                           // Somebody has to work at least one day.
                           disabled={works && off.length >= 6}
@@ -910,7 +910,7 @@ export default function StaffPage() {
               />
             </div>
             <div className="rounded-md border p-3 space-y-3">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 Rider Portal Login
               </div>
               <label className="flex items-center gap-2 text-sm">
@@ -936,7 +936,7 @@ export default function StaffPage() {
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    className="tap absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                     tabIndex={-1}
                   >

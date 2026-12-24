@@ -23,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface User {
   id: number;
@@ -471,7 +472,7 @@ export default function UsersPage() {
             <DialogTitle>Companies — {assignUser?.name}</DialogTitle>
           </DialogHeader>
           {assignLoading ? (
-            <div className="py-8 text-center text-sm text-muted-foreground">Loading…</div>
+            <LoadingRows />
           ) : (
             <div className="space-y-6">
               <div>
@@ -491,7 +492,7 @@ export default function UsersPage() {
                             Role: <Badge variant="secondary">{c.user_role}</Badge>
                           </div>
                         </div>
-                        <Button
+                        <Button aria-label="Remove from this company"
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
@@ -650,7 +651,7 @@ export default function UsersPage() {
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
                         {u.id !== (currentUser as any)?.id && (
-                          <Button
+                          <Button aria-label="Delete"
                             size="sm"
                             variant="ghost"
                             className="text-red-600 hover:text-red-700"
@@ -717,7 +718,7 @@ export default function UsersPage() {
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
                     {u.id !== (currentUser as any)?.id && (
-                      <Button
+                      <Button aria-label="Delete"
                         size="sm"
                         variant="ghost"
                         className="text-red-600 hover:text-red-700"

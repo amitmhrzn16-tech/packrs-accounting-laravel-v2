@@ -7,7 +7,7 @@ export function Chip({ children, onRemove, label }: { children: ReactNode; onRem
     <span className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs">
       {children}
       {onRemove && (
-        <button type="button" onClick={onRemove} aria-label={`Remove ${label}`} className="text-muted-foreground hover:text-destructive">
+        <button type="button" onClick={onRemove} aria-label={`Remove ${label}`} className="tap text-muted-foreground hover:text-destructive">
           <X className="h-3 w-3" />
         </button>
       )}

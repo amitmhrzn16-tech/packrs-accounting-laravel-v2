@@ -308,7 +308,7 @@ function Matches({ title, about, matches, all, warn, canEdit, saving, onConfirm,
                 {m.state === 'differs' && `. The bank shows ${formatCurrency(Math.abs(m.difference))} ${m.difference > 0 ? 'more' : 'less'}`}
               </p>
               {canEdit && (
-                <Button type="button" size="sm" variant="outline" className="h-8" disabled={saving} onClick={() => onConfirm(m)}>
+                <Button type="button" size="sm" variant="outline" className="h-10 sm:h-8" disabled={saving} onClick={() => onConfirm(m)}>
                   {needsNote(m) ? 'Match with a note' : 'Confirm'}
                 </Button>
               )}
@@ -347,7 +347,7 @@ function Lines({ lines, canEdit, onChoose }: { lines: StatementLine[]; canEdit: 
             <LineText line={l} />
             {canEdit && l.debit > 0 && (
               <div className="mt-1 flex justify-end">
-                <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => onChoose(l)}>Choose settlement</Button>
+                <Button type="button" size="sm" variant="outline" className="h-10 sm:h-8" onClick={() => onChoose(l)}>Choose settlement</Button>
               </div>
             )}
           </div>

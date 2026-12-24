@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Combobox } from '@/components/ui/combobox';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface LogRow {
   id: string;
@@ -185,7 +186,7 @@ export default function ExchangeOrderLog({ companyId, reviewers }: Props) {
         </CardHeader>
         <CardContent>
           {loading ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : rows.length === 0 ? (
             <p className="py-10 text-center text-sm text-muted-foreground">
               {filtered

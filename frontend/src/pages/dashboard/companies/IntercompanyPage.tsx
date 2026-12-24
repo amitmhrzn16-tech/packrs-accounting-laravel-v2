@@ -18,6 +18,7 @@ import { Pagination } from '@/components/dashboard/Pagination';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -249,7 +250,7 @@ export default function IntercompanyPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : transfers.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">No intercompany transfers yet</p>
+            <EmptyState title="No transfers between companies yet">A transfer you record shows here for both companies.</EmptyState>
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">
@@ -311,10 +312,10 @@ export default function IntercompanyPage() {
                               <CheckCircle2 className="h-3.5 w-3.5" />
                             </Button>
                           )}
-                          <Button size="sm" variant="ghost" onClick={() => openEdit(t)}>
+                          <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(t)}>
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete"
                             size="sm"
                             variant="ghost"
                             className="text-red-600 hover:text-red-700"
@@ -383,10 +384,10 @@ export default function IntercompanyPage() {
                         <CheckCircle2 className="h-3.5 w-3.5" />
                       </Button>
                     )}
-                    <Button size="sm" variant="ghost" onClick={() => openEdit(t)}>
+                    <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(t)}>
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                    <Button
+                    <Button aria-label="Delete"
                       size="sm"
                       variant="ghost"
                       className="text-red-600 hover:text-red-700"

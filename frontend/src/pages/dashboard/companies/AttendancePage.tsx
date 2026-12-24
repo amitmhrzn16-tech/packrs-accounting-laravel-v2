@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 type Status = 'present' | 'absent' | 'half_day' | 'leave' | 'holiday' | 'weekend';
 type HalfPeriod = 'first_half' | 'second_half';
@@ -388,7 +389,7 @@ export default function AttendancePage() {
       <Card className="p-0 overflow-hidden">
         <div className="overflow-x-auto hidden sm:block">
           <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-left text-xs uppercase text-gray-600">
+            <thead className="border-b text-left text-xs text-muted-foreground">
               <tr>
                 <th className="px-3 py-2">Staff</th>
                 <th className="px-3 py-2">Position</th>
@@ -444,7 +445,7 @@ export default function AttendancePage() {
                               })
                             }
                           >
-                            <SelectTrigger className="h-8 w-32">
+                            <SelectTrigger className="h-10 sm:h-8 w-32">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -466,7 +467,7 @@ export default function AttendancePage() {
                               value={row?.half_day_period ?? 'first_half'}
                               onValueChange={(v) => setRow(s.id, { half_day_period: v as HalfPeriod })}
                             >
-                              <SelectTrigger className="h-8 w-24">
+                              <SelectTrigger className="h-10 sm:h-8 w-24">
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
@@ -577,7 +578,7 @@ export default function AttendancePage() {
 
         <div className="space-y-3 p-3 sm:hidden">
           {loading ? (
-            <div className="p-6 text-center text-gray-500">Loading...</div>
+            <LoadingRows />
           ) : staff.length === 0 ? (
             <div className="p-6 text-center text-gray-500">No active staff.</div>
           ) : (
@@ -613,7 +614,7 @@ export default function AttendancePage() {
                             })
                           }
                         >
-                          <SelectTrigger className="h-8 w-32">
+                          <SelectTrigger className="h-10 sm:h-8 w-32">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -639,7 +640,7 @@ export default function AttendancePage() {
                             value={row?.half_day_period ?? 'first_half'}
                             onValueChange={(v) => setRow(s.id, { half_day_period: v as HalfPeriod })}
                           >
-                            <SelectTrigger className="h-8 w-full">
+                            <SelectTrigger className="h-10 sm:h-8 w-full">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -757,7 +758,7 @@ export default function AttendancePage() {
                     value={draft.status}
                     onValueChange={(v) => setDraft({ ...draft, status: v as Status })}
                   >
-                    <SelectTrigger className="h-9">
+                    <SelectTrigger className="h-11 sm:h-9">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -776,7 +777,7 @@ export default function AttendancePage() {
                       value={draft.half_day_period}
                       onValueChange={(v) => setDraft({ ...draft, half_day_period: v as HalfPeriod })}
                     >
-                      <SelectTrigger className="h-9">
+                      <SelectTrigger className="h-11 sm:h-9">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -894,10 +895,10 @@ function OvertimeCell({
               className="h-7 w-16 text-xs"
               aria-label="Overtime minutes to approve"
             />
-            <Button size="sm" className="h-7 px-2 text-xs" disabled={busy || !valid} onClick={() => review('approve')}>
+            <Button size="sm" className="h-10 sm:h-7 px-2 text-xs" disabled={busy || !valid} onClick={() => review('approve')}>
               Approve
             </Button>
-            <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy} onClick={() => review('reject')}>
+            <Button size="sm" variant="outline" className="h-10 sm:h-7 px-2 text-xs" disabled={busy} onClick={() => review('reject')}>
               Reject
             </Button>
           </div>

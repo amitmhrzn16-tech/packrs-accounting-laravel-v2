@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { useParams, useLocation, Outlet } from 'react-router-dom';
+import { useParams, useLocation } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { Sidebar } from './Sidebar';
+import { PageOutlet } from '@/components/PageOutlet';
 import { MainContent } from './MainContent';
 import { PinGate } from '@/components/pin/PinGate';
 import NotificationBell from '@/components/NotificationBell';
@@ -84,7 +85,7 @@ export default function DashboardLayout() {
         </div>
         {/* pb-24 keeps the last row (e.g. pagination) clear of the floating chat FAB */}
         <div className="p-4 pb-24 sm:p-6 sm:pb-24">
-          <Outlet />
+          <PageOutlet />
         </div>
       </MainContent>
       <ChatWidget />

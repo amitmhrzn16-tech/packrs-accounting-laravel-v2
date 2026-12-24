@@ -15,6 +15,7 @@ import {
 import ExpenseVoucherPrint, { type PrintableVoucher } from '@/components/ExpenseVoucherPrint';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -224,9 +225,7 @@ export default function RiderExpenseVouchersPage() {
               ))}
             </div>
           ) : rows.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              No vouchers yet. Tap New when you spend on the job.
-            </p>
+            <EmptyState title="No vouchers yet">Tap New when you spend on the job.</EmptyState>
           ) : (
             <>
               <div className="space-y-2">
@@ -264,7 +263,7 @@ export default function RiderExpenseVouchersPage() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="h-7 px-2 text-xs"
+                          className="h-10 sm:h-7 px-2 text-xs"
                           onClick={() => setPrinting(v)}
                         >
                           <Printer className="mr-1 h-3 w-3" /> Slip

@@ -420,12 +420,12 @@ export default function FixedAssetsPage() {
                           <td className="py-2 px-3 text-right">
                             <div className="flex justify-end gap-1">
                               {canEdit && (
-                                <Button size="sm" variant="ghost" onClick={() => openEditCategory(c)}>
+                                <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEditCategory(c)}>
                                   <Pencil className="h-3.5 w-3.5" />
                                 </Button>
                               )}
                               {canDelete && (
-                                <Button
+                                <Button aria-label="Delete"
                                   size="sm"
                                   variant="ghost"
                                   className="text-red-600 hover:text-red-700"
@@ -462,12 +462,12 @@ export default function FixedAssetsPage() {
                       {(canEdit || canDelete) && (
                         <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
                           {canEdit && (
-                            <Button size="sm" variant="ghost" onClick={() => openEditCategory(c)}>
+                            <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEditCategory(c)}>
                               <Pencil className="h-3.5 w-3.5" />
                             </Button>
                           )}
                           {canDelete && (
-                            <Button
+                            <Button aria-label="Delete"
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
@@ -552,7 +552,7 @@ export default function FixedAssetsPage() {
                           <div className="flex justify-end gap-1">
                             {canEdit && !a.disposed_at && (
                               <>
-                                <Button size="sm" variant="ghost" onClick={() => openEditAsset(a)}>
+                                <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEditAsset(a)}>
                                   <Pencil className="h-3.5 w-3.5" />
                                 </Button>
                                 <Button
@@ -566,7 +566,7 @@ export default function FixedAssetsPage() {
                               </>
                             )}
                             {canDelete && (
-                              <Button
+                              <Button aria-label="Delete"
                                 size="sm"
                                 variant="ghost"
                                 className="text-red-600 hover:text-red-700"
@@ -618,7 +618,7 @@ export default function FixedAssetsPage() {
                       <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
                         {canEdit && !a.disposed_at && (
                           <>
-                            <Button size="sm" variant="ghost" onClick={() => openEditAsset(a)}>
+                            <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEditAsset(a)}>
                               <Pencil className="h-3.5 w-3.5" />
                             </Button>
                             <Button
@@ -632,7 +632,7 @@ export default function FixedAssetsPage() {
                           </>
                         )}
                         {canDelete && (
-                          <Button
+                          <Button aria-label="Delete"
                             size="sm"
                             variant="ghost"
                             className="text-red-600 hover:text-red-700"
@@ -690,7 +690,7 @@ export default function FixedAssetsPage() {
                   <button
                     type="button"
                     onClick={openCreateCategory}
-                    className="text-xs font-medium text-primary hover:underline"
+                    className="tap-text text-xs font-medium text-primary hover:underline"
                   >
                     + New Category
                   </button>

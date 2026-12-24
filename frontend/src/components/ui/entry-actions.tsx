@@ -82,10 +82,10 @@ export function EntryActions({
 
   return (
     <div className="relative">
-      <button
+      <button aria-label="More actions"
         ref={btnRef}
         onClick={handleOpen}
-        className="p-1 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-800 transition-colors"
+        className="tap p-1 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-800 transition-colors"
       >
         <MoreHorizontal className="h-4 w-4" />
       </button>
@@ -99,7 +99,7 @@ export function EntryActions({
             {onView && (
               <button
                 onClick={() => { setOpen(false); onView(); }}
-                className="flex items-center gap-2 w-full px-3 py-2 hover:bg-blue-50 text-blue-700"
+                className="flex items-center gap-2 w-full px-3 py-3 sm:py-2 hover:bg-blue-50 text-blue-700"
               >
                 <Eye className="h-3.5 w-3.5" /> View Details
               </button>
@@ -107,7 +107,7 @@ export function EntryActions({
             {canEdit && onEdit && (
               <button
                 onClick={() => { setOpen(false); onEdit(); }}
-                className="flex items-center gap-2 w-full px-3 py-2 hover:bg-gray-50 text-gray-700"
+                className="flex items-center gap-2 w-full px-3 py-3 sm:py-2 hover:bg-gray-50 text-gray-700"
               >
                 <Edit2 className="h-3.5 w-3.5" /> Edit
               </button>
@@ -115,7 +115,7 @@ export function EntryActions({
             {canApprove && approvalStatus === "pending" && onApprove && (
               <button
                 onClick={() => { setOpen(false); onApprove(); }}
-                className="flex items-center gap-2 w-full px-3 py-2 hover:bg-green-50 text-green-700"
+                className="flex items-center gap-2 w-full px-3 py-3 sm:py-2 hover:bg-green-50 text-green-700"
               >
                 <CheckCircle className="h-3.5 w-3.5" /> Approve
               </button>
@@ -123,7 +123,7 @@ export function EntryActions({
             {canApprove && approvalStatus === "pending" && onReject && (
               <button
                 onClick={() => { setOpen(false); onReject(); }}
-                className="flex items-center gap-2 w-full px-3 py-2 hover:bg-red-50 text-red-600"
+                className="flex items-center gap-2 w-full px-3 py-3 sm:py-2 hover:bg-red-50 text-red-600"
               >
                 <XCircle className="h-3.5 w-3.5" /> Reject
               </button>
@@ -131,7 +131,7 @@ export function EntryActions({
             {onViewLog && (
               <button
                 onClick={() => { setOpen(false); onViewLog(); }}
-                className="flex items-center gap-2 w-full px-3 py-2 hover:bg-blue-50 text-blue-700"
+                className="flex items-center gap-2 w-full px-3 py-3 sm:py-2 hover:bg-blue-50 text-blue-700"
               >
                 <History className="h-3.5 w-3.5" /> View Log
               </button>
@@ -141,7 +141,7 @@ export function EntryActions({
                 <div className="border-t my-1" />
                 <button
                   onClick={() => { setOpen(false); onDelete(); }}
-                  className="flex items-center gap-2 w-full px-3 py-2 hover:bg-red-50 text-red-600"
+                  className="flex items-center gap-2 w-full px-3 py-3 sm:py-2 hover:bg-red-50 text-red-600"
                 >
                   <Trash2 className="h-3.5 w-3.5" /> Delete
                 </button>
@@ -225,7 +225,7 @@ export function EntryLogViewer({ logs: propLogs, loading: propLoading, onClose, 
             <History className="h-4 w-4 text-blue-600" />
             <h3 className="font-semibold text-gray-900">{title}</h3>
           </div>
-          <button onClick={onClose} className="p-1 rounded hover:bg-gray-200"><X className="h-4 w-4" /></button>
+          <button aria-label="Close" onClick={onClose} className="tap p-1 rounded hover:bg-gray-200"><X className="h-4 w-4" /></button>
         </div>
         <div className="overflow-y-auto max-h-[calc(80vh-56px)] p-4">
           {loading ? (
@@ -348,7 +348,7 @@ export function TransactionDetailViewer({ title = "Transaction Details", fields,
             <Eye className="h-4 w-4 text-blue-600" />
             <h3 className="font-semibold text-gray-900">{title}</h3>
           </div>
-          <button onClick={onClose} className="p-1 rounded hover:bg-gray-200"><X className="h-4 w-4" /></button>
+          <button aria-label="Close" onClick={onClose} className="tap p-1 rounded hover:bg-gray-200"><X className="h-4 w-4" /></button>
         </div>
         <div className="overflow-y-auto max-h-[calc(90vh-56px)]">
           {/* Fields */}

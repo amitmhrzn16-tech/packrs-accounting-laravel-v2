@@ -83,10 +83,10 @@ export function FileUpload({
             <span className="text-sm truncate flex-1">
               {fileName || currentUrl?.split("/").pop() || "Attached file"}
             </span>
-            <button
+            <button aria-label="Remove file"
               type="button"
               onClick={handleClear}
-              className="text-red-500 hover:text-red-700 p-0.5"
+              className="tap text-red-500 hover:text-red-700 p-0.5"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -171,7 +171,7 @@ export function AttachmentViewer({ url, onClose }: AttachmentViewerProps) {
             >
               Open Full
             </a>
-            <button onClick={onClose} className="rounded p-1 hover:bg-gray-200">
+            <button aria-label="Close" onClick={onClose} className="tap rounded p-1 hover:bg-gray-200">
               <X className="h-4 w-4" />
             </button>
           </div>

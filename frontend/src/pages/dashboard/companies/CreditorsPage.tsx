@@ -8,6 +8,7 @@ import AttachmentsInput, { uploadPendingAttachments } from '@/components/Attachm
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -349,7 +350,7 @@ export default function CreditorsPage() {
             <span>Entries</span>
             <div className="flex gap-2">
               <Select value={statusFilter} onValueChange={(v: any) => setStatusFilter(v)}>
-                <SelectTrigger className="h-8 w-[160px]">
+                <SelectTrigger className="h-10 sm:h-8 w-[160px]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -360,7 +361,7 @@ export default function CreditorsPage() {
                 </SelectContent>
               </Select>
               <Select value={vendorFilter} onValueChange={setVendorFilter}>
-                <SelectTrigger className="h-8 w-[200px]">
+                <SelectTrigger className="h-10 sm:h-8 w-[200px]">
                   <SelectValue placeholder="Vendor" />
                 </SelectTrigger>
                 <SelectContent>
@@ -379,7 +380,7 @@ export default function CreditorsPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : entries.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">No creditor entries yet.</p>
+            <EmptyState title="No creditor entries yet">Money you owe shows here once it is entered.</EmptyState>
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">

@@ -32,6 +32,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -1174,7 +1175,7 @@ export default function SalaryPage() {
               ))}
             </div>
           ) : salaries.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">No salary records</p>
+            <EmptyState title="No salary payments for this month">Pick another month above, or pay the staff listed as pending.</EmptyState>
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">
@@ -1270,7 +1271,7 @@ export default function SalaryPage() {
                             </Button>
                           )}
                           {canDelete && (
-                            <Button
+                            <Button aria-label="Delete"
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
@@ -1381,7 +1382,7 @@ export default function SalaryPage() {
                       </Button>
                     )}
                     {canDelete && (
-                      <Button
+                      <Button aria-label="Delete"
                         size="sm"
                         variant="ghost"
                         className="text-red-600 hover:text-red-700"
@@ -1587,7 +1588,7 @@ export default function SalaryPage() {
                     )}
                   </div>
                   <div className="text-right">
-                    <div className="text-xs uppercase text-muted-foreground">Suggested deduction</div>
+                    <div className="text-xs text-muted-foreground">Suggested deduction</div>
                     <div className="text-lg font-semibold">{formatCurrency(attendanceTotal)}</div>
                     {(attendanceInfo.absence_fine ?? 0) > 0 && (
                       <div className="text-xs text-muted-foreground">
@@ -1930,7 +1931,7 @@ function LineItemBlock({
                 value={item.amount}
                 onChange={(e) => updateItem(i, 'amount', e.target.value)}
               />
-              <Button
+              <Button aria-label="Delete"
                 type="button"
                 size="sm"
                 variant="ghost"
