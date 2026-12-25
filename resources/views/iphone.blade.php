@@ -36,10 +36,9 @@
       <section class="panel" aria-label="Steps">
         <ol>
           <li><div>
-            Tap <strong>Share</strong>
+            In Safari, tap <strong>•••</strong> at the bottom right, then <strong>Share</strong>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg>
-            in Safari
-            <span>If you don't see it, tap the menu button beside the web address, then Share.</span>
+            <span>On an older iPhone there is no •••. Share is at the bottom of the screen.</span>
           </div></li>
           <li><div>
             Scroll down and tap <strong>Add to Home Screen</strong>
