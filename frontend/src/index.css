@@ -99,6 +99,15 @@
  * separate cards, as before.
  */
 @layer components {
+  /* Space inside a card. Here and not as sm: classes, so a card's own p-0 or
+     pt-6 wins at every width. */
+  .card-header {
+    @apply p-4 pb-3 sm:p-5 sm:pb-3;
+  }
+  .card-content {
+    @apply p-4 pt-0 sm:p-5 sm:pt-0;
+  }
+
   /* A row of figures is one panel split by thin lines, not a card for each. */
   .grid:has(> [data-stat]):not(:has(> :not([data-stat]))) {
     gap: 0;
