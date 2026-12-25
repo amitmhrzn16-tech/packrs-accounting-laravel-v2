@@ -42,7 +42,7 @@ class LabelParcel extends Model
     protected $fillable = [
         'company_id', 'label_client_id', 'label_photo_id', 'bag', 'posted_at', 'label',
         'customer_name', 'phone', 'second_phone', 'address', 'state', 'reason',
-        'side', 'town_id', 'town', 'delivery_type', 'amount', 'package_number', 'entered_at', 'compared', 'handled_by',
+        'side', 'town_id', 'town', 'delivery_type', 'amount', 'package_number', 'entered_at', 'compared', 'looked_at', 'handled_by', 'chat',
     ];
 
     protected $casts = [
@@ -52,6 +52,8 @@ class LabelParcel extends Model
         'amount' => 'integer',
         'entered_at' => 'datetime',
         'compared' => 'array',
+        'looked_at' => 'datetime',
+        'chat' => 'array',
     ];
 
     public function reading(): Reading
@@ -63,6 +65,32 @@ class LabelParcel extends Model
     public function phones(): array
     {
         return array_values(array_filter([$this->phone, $this->second_phone]));
+    }
+
+    /** What the customer owes by the label, or null when it doesn't say. */
+    public function owed(): ?int
+    {
+        $label = $this->reading();
+
+        return $this->amount ?? ($label->plusCharge ? null : ($label->paid ? 0 : $label->amount));
+    }
+
+    /** What the DMS should say: the client's last word on it, or else the label. */
+    public function expected(): ?int
+    {
+        return $this->chat['cod'] ?? $this->owed();
+    }
+
+    /** Whether it is in the DMS: in, differs, missing, or unknown while nobody looked. */
+    public function inDms(): ?string
+    {
+        return match (true) {
+            $this->state === self::REPEAT => null,
+            in_array($this->state, [self::ENTERED, self::ALREADY], true) => 'in',
+            (bool) ($this->compared['found'] ?? false) => $this->compared['differs'] === [] ? 'in' : 'differs',
+            $this->compared !== null || $this->looked_at !== null => 'missing',
+            default => 'unknown',
+        };
     }
 
     public function client(): BelongsTo

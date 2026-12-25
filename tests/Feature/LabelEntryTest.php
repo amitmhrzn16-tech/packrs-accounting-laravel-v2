@@ -9,6 +9,7 @@ use App\Models\DmsSyncConfig;
 use App\Models\LabelClient;
 use App\Models\LabelEntrySetting;
 use App\Models\LabelParcel;
+use App\Models\LabelReport;
 use App\Models\McpConnection;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
@@ -117,6 +118,8 @@ class LabelEntryTest extends TestCase
 
             return Http::response('<div class="alert-success">New Package added successfully</div>');
         }
+        // By phone it answers for any day, as the panel does.
+        $phone = $r['customer_phone'] ?? null;
         if ($path === '/dmsadmin/package/add') {
             return Http::response($this->form());
         }
@@ -126,9 +129,13 @@ class LabelEntryTest extends TestCase
             return Http::response("<select name='to_location'><option value='{$p['town']}' selected>x</option></select><select name='delivery_type' data-default='{$p['delivery']}'></select>");
         }
         $rows = '';
+        $only = ['77' => 'Test Shop', '78' => 'Other Shop'][$r['vendor'] ?? ''] ?? null;
         foreach ($this->dms as $i => $p) {
+            if (($only !== null && $only !== $p['vendor']) || ($phone !== null && ! str_contains($p['phone'], $phone))) {
+                continue;
+            }
             $rows .= "<tr data-href='https://dms.example.test/dmsadmin/package/view/{$i}'><td>{$p['id']}</td><td>Receive</td><td>{$p['side']}</td>"
-                ."<td>{$p['date']}</td><td>Test Shop</td><td>{$p['name']}</td><td>{$p['phone']}</td><td>x</td><td>{$p['amount']}</td></tr>";
+                ."<td>{$p['date']}</td><td>{$p['vendor']}</td><td>{$p['name']}</td><td>{$p['phone']}</td><td>x</td><td>{$p['amount']}</td></tr>";
         }
 
         return Http::response('<table class="table packages-list"><tr><th>Package ID</th><th>Status</th><th>Package Type</th><th>Created Date</th>'
@@ -144,15 +151,15 @@ class LabelEntryTest extends TestCase
         }
 
         return "{$above}<form><input name=\"csrf_test_name\" value=\"tok\">{$inputs}<input type=\"checkbox\" name=\"is_paid\" value=\"1\">"
-            .'<select name="branch"><option value="2">Chabahil</option></select><select name="vendor"><option value="77">Test Shop</option></select>'
+            .'<select name="branch"><option value="2">Chabahil</option></select><select name="vendor"><option value="77">Test Shop</option><option value="78">Other Shop (Head Office)</option></select>'
             .'<select name="from_location"><option value="260">CHABAHIL</option></select>'
             .'<select name="to_location"><option value="">Select</option><option value="1">POKHARA</option></select></form>';
     }
 
     private function inDms(string $id, string $phone, string $amount, string $name = 'Asha Test', string $side = 'Inside Valley',
-        string $town = '', string $delivery = '', string $date = '2026-12-24'): void
+        string $town = '', string $delivery = '', string $date = '2026-12-24', string $vendor = 'Test Shop'): void
     {
-        $this->dms[] = compact('id', 'phone', 'amount', 'name', 'side', 'town', 'delivery', 'date');
+        $this->dms[] = compact('id', 'phone', 'amount', 'name', 'side', 'town', 'delivery', 'date', 'vendor');
     }
 
     private function call_(string $tool, array $arguments = []): TestResponse
@@ -364,7 +371,8 @@ class LabelEntryTest extends TestCase
 
         $tools = $this->withHeaders(['Authorization' => 'Bearer '.$this->token])
             ->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->json('result.tools');
-        $this->assertSame(['labels_to_read', 'add_labels'], array_column($tools, 'name'));
+        $this->assertSame(['labels_to_read', 'add_labels', 'add_chat_notes'], array_column($tools, 'name'));
+        $this->assertSame([], $next['ask_the_chats']);
         $this->call_('dms_and_ncm')->assertJsonPath('error.code', -32602);
 
         McpConnection::query()->update(['can_write' => false]);
@@ -386,6 +394,89 @@ class LabelEntryTest extends TestCase
         $this->assertSame('practice', LabelEntrySetting::value('mode'));
     }
 
+    /** @param list<int> $numbers the last digits of the labels' phones */
+    private function newGroup(string $name, int ...$numbers): LabelClient
+    {
+        $photo = ['group' => 'g2', 'group_name' => $name]
+            + $this->photo(...array_map(fn ($n) => ['name' => "Test {$n}", 'phones' => ["980000001{$n}"]], $numbers));
+        $this->call_('add_labels', ['photos' => [$photo]])->assertOk()->assertJsonPath('result.isError', false);
+
+        return LabelClient::where('chat_key', 'g2')->first();
+    }
+
+    public function test_a_new_group_finds_its_client_from_what_the_office_typed(): void
+    {
+        LabelEntrySetting::query()->update(['mode' => 'practice']);
+        $group = $this->newGroup('Packers and us', 1, 2, 3, 4);
+        $this->run_();
+        $this->assertSame([null, ['staff']], [$group->refresh()->dms_vendor_id, array_unique($this->states())]);
+
+        foreach ([1, 2, 3] as $n) {
+            $this->inDms("O{$n}", "980000001{$n}", '1,500', "Test {$n}", vendor: 'Other Shop');
+        }
+        $note = $this->run_();
+
+        $group->refresh();
+        $this->assertSame(['78', 'Other Shop', 'app'], [$group->dms_vendor_id, $group->dms_vendor_name, $group->matched_by]);
+        $this->assertStringContainsString('matched to their client: 1.', $note);
+        // Decided again under that client, and looked for in the DMS, in the same run.
+        $this->assertSame([], $this->sent);
+        $this->assertSame(['would', 'would', 'would', 'would'], $this->states());
+        $this->assertSame(['in', 'in', 'in', 'missing'], LabelParcel::orderBy('bag')->get()->map->inDms()->all());
+    }
+
+    public function test_a_group_that_could_be_two_waits_for_a_person_whose_choice_stays(): void
+    {
+        LabelEntrySetting::query()->update(['mode' => 'practice']);
+        $group = $this->newGroup('Packers and us', 1, 2);
+        foreach (['Other Shop', 'Test Shop'] as $vendor) {
+            $this->inDms('A'.$vendor[0], '9800000011', '1,500', vendor: $vendor);
+        }
+        $this->run_();
+        $this->assertNull($group->refresh()->dms_vendor_id);
+        $this->assertEqualsCanonicalizing(['77', '78'], array_column($group->offers, 'id'));
+
+        Sanctum::actingAs($this->admin);
+        $url = "/api/companies/{$this->company->id}/label-entry";
+        $this->getJson($url)->assertOk()->assertJsonPath('parcels.0.in_dms', 'unknown');
+        $this->putJson("{$url}/clients/{$group->id}", ['dms_vendor_id' => '78'])->assertOk()->assertJsonPath('matched_by', 'person');
+        $this->putJson("{$url}/clients/{$group->id}", ['dms_vendor_id' => null])->assertOk();
+
+        // Cleared by a person: it stays so, however sure the parcels are.
+        foreach ([1, 2, 3, 4] as $n) {
+            $this->inDms("O{$n}", "980000001{$n}", '1,500', vendor: 'Other Shop');
+        }
+        app('auth')->forgetGuards();
+        $this->newGroup('Packers and us', 3, 4);
+        $this->run_();
+        $this->assertNull($group->refresh()->dms_vendor_id);
+    }
+
+    public function test_labels_left_for_staff_say_whether_they_are_in_the_dms(): void
+    {
+        $unclear = ['unclear' => true];
+        $this->handIn($unclear, ['name' => 'Bina Test', 'phones' => ['9800000002'], 'cod' => 700] + $unclear,
+            ['name' => 'Chandra Test', 'phones' => ['9800000003'], 'cod' => 800] + $unclear, ['name' => 'Dev Test', 'phones' => ['9800000024']] + $unclear);
+        $this->inDms('A1', '9800000001', '1,500');
+        $this->inDms('A2', '9800000001', '1,500');
+        $this->inDms('B', '9800000002', '900', 'Bina');
+        $this->inDms('C', '9800000008', '800', 'Chandra');
+        $this->run_();
+
+        $rows = LabelParcel::orderBy('bag')->get();
+        $this->assertSame([], $this->sent);
+        $this->assertSame(['staff', 'staff', 'staff', 'staff'], $this->states());
+        $this->assertSame(['in', 'differs', 'differs', 'missing'], $rows->map->inDms()->all());
+        $this->assertSame(['A1', 'A2'], $rows[0]->compared['tracking']);
+        $this->assertSame([['COD'], ['phone']], [$rows[1]->compared['differs'], $rows[2]->compared['differs']]);
+
+        // Staff correct one and type the missing one: it shows without anybody asking.
+        $this->dms[2]['amount'] = '700';
+        $this->inDms('D', '9800000024', '1,500', 'Dev');
+        $this->run_();
+        $this->assertSame(['in', 'in', 'differs', 'in'], LabelParcel::orderBy('bag')->get()->map->inDms()->all());
+    }
+
     public function test_choosing_the_client_decides_its_labels_again(): void
     {
         $client = LabelClient::first();
@@ -399,5 +490,58 @@ class LabelEntryTest extends TestCase
             ->assertOk()->assertJsonPath('dms_vendor_name', 'Test Shop');
         $this->run_();
         $this->assertSame(['entered'], $this->states());
+    }
+
+    public function test_a_check_says_what_is_missing_and_what_the_rules_would_do_and_does_nothing(): void
+    {
+        LabelEntrySetting::query()->update(['mode' => 'practice']);
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 11:20', 'Asia/Kathmandu')->utc());
+        $this->handIn(
+            ['name' => 'Asha Test', 'phones' => ['9800000001']],
+            ['name' => 'Bina Test', 'phones' => ['9800000002'], 'cod' => null, 'note' => 'Red bag'],
+            ['name' => 'Chandra Test', 'phones' => ['9800000003'], 'cod' => 800],
+            ['name' => 'Dev Test', 'phones' => ['98000000041']],
+            ['name' => 'Esha Test', 'phones' => ['9800000005'], 'cod' => 900],
+        );
+        $this->inDms('C', '9800000073', '800', 'Chandra');
+        $this->inDms('E', '9800000005', '0', 'Esha');
+        $this->inDms('OLD', '9800000001', '1,500', date: '2026-12-10');
+        $this->run_();
+        $this->assertSame(0, LabelReport::count());
+
+        // Before noon the reader is asked to look in the chats.
+        $ask = collect(json_decode($this->call_('labels_to_read')->json('result.content.0.text'), true)['ask_the_chats']);
+        $notes = ['Bina Test' => 3600, 'Esha Test' => 0];
+        $this->assertContains('Bina Test', $ask->pluck('name')->all());
+        $this->call_('add_chat_notes', ['notes' => LabelParcel::whereIn('customer_name', array_keys($notes))->get()
+            ->map(fn ($p) => ['label' => $p->id, 'cod' => $notes[$p->customer_name], 'phone' => null, 'new_parcel' => true])->all()])
+            ->assertJsonPath('result.isError', false);
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 12:01', 'Asia/Kathmandu')->utc());
+        $this->run_();
+        $this->run_();
+        $report = LabelReport::sole();
+        $this->assertSame('12:00', $report->slot);
+        $c = $report->clients[0];
+        // The older parcel is no new one, and Esha's COD was changed as asked.
+        $this->assertSame([4, 2, 1, 1, []], [$c['labels'], $c['entered'], count($c['older']), count($c['ask']), $c['cod']]);
+        $this->assertStringContainsString('Bina Test, Baneshwor, COD Rs 3,600 from the chat, phone ending 0002', implode($c['missing']));
+        $this->assertEquals([['name' => 'Chandra Test', 'number' => 'C', 'from' => '9800000073', 'to' => '9800000003']], $c['changes']);
+        $this->assertStringNotContainsString('9800000003', implode($report->messages));
+        $this->assertSame([], $this->sent);
+
+        Sanctum::actingAs($this->admin);
+        $this->getJson("/api/companies/{$this->company->id}/label-entry")->assertOk()
+            ->assertJsonPath('report.open.0.phone', '9800000002')->assertJsonPath('report.open.0.amount', 3600)
+            ->assertJsonPath('report.open.0.note', 'Red bag')->assertJsonPath('report.texts.0.client', 'Test Shop');
+
+        // Staff type it in: the next check says so.
+        app('auth')->forgetGuards();
+        $this->inDms('B', '9800000002', '3,600', 'Bina');
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 15:01', 'Asia/Kathmandu')->utc());
+        $this->run_();
+        $next = LabelReport::where('slot', '15:00')->sole();
+        $this->assertSame(['Bina Test, Baneshwor.'], $next->clients[0]['since']);
+        $this->assertSame([], $this->sent);
     }
 }

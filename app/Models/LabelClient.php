@@ -12,8 +12,14 @@ class LabelClient extends Model
 {
     use HasUuids;
 
+    /** Who chose the DMS client. A person's choice stays, an empty one too. */
+    public const BY_APP = 'app';
+
+    public const BY_PERSON = 'person';
+
     protected $fillable = [
         'company_id', 'chat_key', 'chat_name', 'dms_vendor_id', 'dms_vendor_name',
+        'matched_by', 'match_why', 'offers',
         'inside_by_packrs', 'outside_by_ncm', 'outside_delivery', 'charge', 'by_hand', 'changed_by',
     ];
 
@@ -22,6 +28,7 @@ class LabelClient extends Model
         'outside_by_ncm' => 'boolean',
         'charge' => 'integer',
         'by_hand' => 'boolean',
+        'offers' => 'array',
     ];
 
     protected $attributes = ['inside_by_packrs' => true, 'outside_by_ncm' => true, 'by_hand' => false];

@@ -6,6 +6,7 @@ use App\Models\DmsVendorAccount;
 use App\Models\VendorChat;
 use App\Models\VendorMessage;
 use App\Models\VendorMessageSettings;
+use App\Services\Pickups\PickupDay;
 use App\Support\PhoneNormalizer;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
@@ -42,7 +43,7 @@ class Inbox
 
     private const ID = ['wa_message_id', 'message_id', 'wamid'];
 
-    public function __construct(private readonly Outbox $outbox, private readonly ReplyBook $book) {}
+    public function __construct(private readonly Outbox $outbox, private readonly ReplyBook $book, private readonly PickupDay $pickups) {}
 
     /** @param array<string, mixed> $post */
     public function received(VendorMessageSettings $s, array $post, bool $fromTeam): void
@@ -76,7 +77,7 @@ class Inbox
             return;
         }
         try {
-            VendorMessage::create([
+            $message = VendorMessage::create([
                 'company_id' => $s->company_id, 'phone' => $phone, 'vendor_name' => $chat->vendor_name, 'direction' => 'in',
                 'channel' => VendorMessage::WHATSAPP, 'kind' => 'vendor',
                 'status' => VendorMessage::WAITING, 'body' => mb_substr($text, 0, 4000), 'provider_id' => $id,
@@ -85,6 +86,19 @@ class Inbox
             return;
         }
         $chat->update(['last_in_at' => now()] + (ReplyBook::isStart($text) ? ['stopped_at' => null] : []));
+
+        // "Yes, morning" to this morning's question needs no other answer.
+        $say = $this->pickups->heard($s->company, $vendors, $text);
+        if ($say !== null) {
+            $message->update(['status' => VendorMessage::ANSWERED]);
+        }
+        if (filled($say)) {
+            try {
+                $this->outbox->reply($s, $vendors->first(), $say.ReplyBook::SIGN);
+            } catch (MessageRefused) {
+                // The answer is written down. Only the thank-you is lost.
+            }
+        }
     }
 
     /** Answer whoever the team has not, once a minute. */
