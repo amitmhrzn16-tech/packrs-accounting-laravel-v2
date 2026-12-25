@@ -6,6 +6,7 @@ use App\Models\Company;
 use App\Models\DeliveryArea;
 use App\Models\LabelPhoto;
 use App\Models\RiderLocationPing;
+use App\Models\Staff;
 use App\Services\Dms\Sorting\PlaceFinder;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -29,7 +30,7 @@ final class DispatchHours
     private const MAX_ACCURACY_M = 200;
 
     /** @return array<string, mixed> */
-    public static function forCompany(Company $company): array
+    public static function forCompany(Company $company, bool $nameRiders = false): array
     {
         $today = CarbonImmutable::parse($company->now()->toDateString());
         $rows = DB::table('dispatch_hour_counts')->where('company_id', $company->id)
@@ -63,7 +64,7 @@ final class DispatchHours
         return [
             'parcels' => $sampled, 'days' => $days, 'steps' => $steps,
             'areas' => self::busiestHours($areas),
-            'locations' => self::locations($company, $today),
+            'locations' => self::locations($company, $today, $nameRiders),
             'photos' => self::photos($company, $today),
         ];
     }
@@ -111,11 +112,12 @@ final class DispatchHours
     }
 
     /**
-     * Riders by hour and square, a middle day. No name and no route.
+     * Riders by hour and square, a middle day. No route. With names, `usual`
+     * marks the one square a rider was in on the most days at that hour.
      *
-     * @return array{days: int, riders: int, hours: array<int, list<array{lat: float, lng: float, riders: float}>>}
+     * @return array{days: int, riders: int, named: bool, hours: array<int, list<array{lat: float, lng: float, riders: float, who?: list<array{name: string, days: int, usual: bool}>}>>}
      */
-    private static function locations(Company $company, CarbonImmutable $today): array
+    private static function locations(Company $company, CarbonImmutable $today, bool $nameRiders): array
     {
         $zone = $company->timezoneName();
         $from = CarbonImmutable::parse($today->subDays(self::LOCATION_DAYS)->toDateString(), $zone)->utc();
@@ -128,19 +130,36 @@ final class DispatchHours
             $at = CarbonImmutable::parse($p->recorded_at, 'UTC')->setTimezone($zone);
             $day = $at->toDateString();
             $days[$day] = $riders[$p->staff_id] = true;
-            $seen[$at->hour][round((float) $p->lat, self::SQUARE).'|'.round((float) $p->lng, self::SQUARE)][$day.$p->staff_id] = true;
+            $seen[$at->hour][round((float) $p->lat, self::SQUARE).'|'.round((float) $p->lng, self::SQUARE)][$p->staff_id][$day] = true;
         }
 
+        $names = $nameRiders ? Staff::where('company_id', $company->id)->whereIn('id', array_keys($riders))->pluck('name', 'id')->all() : [];
         $hours = [];
         ksort($seen);
         foreach ($seen as $hour => $squares) {
+            $usual = [];
+            foreach ($squares as $square => $who) {
+                foreach ($who as $id => $on) {
+                    if (count($on) > ($usual[$id][1] ?? 0)) {
+                        $usual[$id] = [$square, count($on)];
+                    }
+                }
+            }
             foreach ($squares as $square => $who) {
                 [$lat, $lng] = explode('|', $square);
-                $hours[$hour][] = ['lat' => (float) $lat, 'lng' => (float) $lng, 'riders' => round(count($who) / count($days), 1)];
+                $spot = ['lat' => (float) $lat, 'lng' => (float) $lng, 'riders' => round(array_sum(array_map(count(...), $who)) / count($days), 1)];
+                if ($nameRiders) {
+                    $spot['who'] = [];
+                    foreach ($who as $id => $on) {
+                        $spot['who'][] = ['name' => $names[$id] ?? 'Unknown', 'days' => count($on), 'usual' => $usual[$id][0] === $square];
+                    }
+                    usort($spot['who'], fn ($a, $b) => [$b['days'], $a['name']] <=> [$a['days'], $b['name']]);
+                }
+                $hours[$hour][] = $spot;
             }
         }
 
-        return ['days' => count($days), 'riders' => count($riders), 'hours' => $hours];
+        return ['days' => count($days), 'riders' => count($riders), 'named' => $nameRiders, 'hours' => $hours];
     }
 
     /** Parcel photos vendors posted in their WhatsApp groups, by hour. Counts only. */

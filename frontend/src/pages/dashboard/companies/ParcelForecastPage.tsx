@@ -8,7 +8,8 @@ import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatDate, formatDateBS } from '@/lib/utils';
 import {
-  busiest, count, dayName, festivalLine, hourName, percent, readingLine, ridersLine, type Forecast, type ForecastDay, type Hours, type Score,
+  apart, busiest, count, dayName, festivalLine, hourName, percent, readingLine, ridersAt, ridersLine, spotLabel,
+  type Forecast, type ForecastDay, type Hours, type RiderSpot, type Score,
 } from '@/lib/parcelForecast';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Button } from '@/components/ui/button';
@@ -311,35 +312,88 @@ function HourBars({ name, hours }: { name: string; hours: number[] }) {
   );
 }
 
+const VALLEY = L.latLngBounds([27.55, 85.15], [27.85, 85.6]);
+
+/** Names that would cover another one wait until the map is zoomed in. */
+function thinLabels(circles: L.CircleMarker[]) {
+  const boxes = circles.map((c) => c.getTooltip()?.getElement());
+  const show = apart(boxes.map((b) => b?.getBoundingClientRect() ?? { left: 0, right: 0, top: 0, bottom: 0 }));
+  boxes.forEach((b, i) => { if (b) b.style.visibility = show[i] ? '' : 'hidden'; });
+}
+
+/** Lines as elements: a name is text, never markup. */
+function textBox(lines: string[]): HTMLElement {
+  const box = document.createElement('div');
+  for (const text of lines) {
+    const row = document.createElement('div');
+    row.textContent = text;
+    box.append(row);
+  }
+  return box;
+}
+
+function spotDetails(spot: RiderSpot, hour: number, days: number): HTMLElement {
+  const box = textBox([
+    `${hourName(hour)} to ${hourName(hour + 1)}: ${spot.riders} ${spot.riders === 1 ? 'rider' : 'riders'} a day`,
+    ...(spot.who ?? []).map((w) => `${w.name}, ${w.days} of ${days} ${days === 1 ? 'day' : 'days'}`),
+  ]);
+  (box.firstChild as HTMLElement).style.fontWeight = '600';
+  return box;
+}
+
 function RiderMap({ locations }: { locations: Hours['locations'] }) {
   const known = useMemo(() => Object.keys(locations.hours).map(Number).sort((a, b) => a - b), [locations]);
   const [hour, setHour] = useState(() => (known.includes(14) ? 14 : known[0]));
   const box = useRef<HTMLDivElement | null>(null);
   const map = useRef<L.Map | null>(null);
   const spots = useRef<L.LayerGroup | null>(null);
+  const labels = useRef<L.CircleMarker[]>([]);
+  const circles = useRef<L.CircleMarker[]>([]);
+  const here = useMemo(() => [...(locations.hours[String(hour)] ?? [])].sort((a, b) => b.riders - a.riders), [hour, locations]);
+  const names = useMemo(() => ridersAt(here), [here]);
 
   useEffect(() => {
     if (!box.current) return;
     const m = L.map(box.current, { scrollWheelZoom: false }).setView([27.7, 85.33], 11);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap contributors', maxZoom: 19 }).addTo(m);
     spots.current = L.layerGroup().addTo(m);
+    m.on('zoomend', () => thinLabels(labels.current));
     map.current = m;
     return () => { m.remove(); map.current = null; };
   }, []);
 
   useEffect(() => {
-    if (!spots.current) return;
+    if (!spots.current || !map.current) return;
     spots.current.clearLayers();
-    for (const s of locations.hours[String(hour)] ?? []) {
-      L.circleMarker([s.lat, s.lng], { radius: 5 + 5 * Math.sqrt(s.riders), color: '#ffffff', weight: 2, fillColor: BLUE, fillOpacity: 0.7 })
-        .bindTooltip(`${s.riders} riders a day, ${hourName(hour)} to ${hourName(hour + 1)}`).addTo(spots.current);
+    labels.current = [];
+    circles.current = [];
+    // One rider far away must not shrink the valley to a dot.
+    const near = here.filter((s) => VALLEY.contains([s.lat, s.lng]));
+    const shown = near.length > 0 ? near : here;
+    if (shown.length > 0) map.current.fitBounds(L.latLngBounds(shown.map((s) => [s.lat, s.lng])), { padding: [55, 55], maxZoom: 14, animate: false });
+    for (const s of here) {
+      const circle = L.circleMarker([s.lat, s.lng], { radius: 5 + 5 * Math.sqrt(s.riders), color: '#ffffff', weight: 2, fillColor: BLUE, fillOpacity: 0.7 })
+        .bindPopup(spotDetails(s, hour, locations.days)).addTo(spots.current);
+      circles.current.push(circle);
+      const label = spotLabel(s);
+      if (label.length === 0) continue;
+      circle.bindTooltip(textBox(label), { permanent: true, direction: 'top', offset: [0, -4] });
+      labels.current.push(circle);
     }
-  }, [hour, locations]);
+    thinLabels(labels.current);
+  }, [here, hour, locations.days]);
+
+  function find(spot: number) {
+    const circle = circles.current[spot];
+    map.current?.setView(circle.getLatLng(), 14, { animate: false });
+    circle.openPopup();
+  }
 
   return (
     <div className="space-y-3">
       <p className="text-muted-foreground">
         {locations.riders} {locations.riders === 1 ? 'rider' : 'riders'} over {locations.days} {locations.days === 1 ? 'day' : 'days'}, added up by square kilometre. A bigger circle is more riders.
+        {locations.named && ' A name stands where that rider usually is at that hour. Tap a circle for everyone there, or a name below the map to find that rider.'}
       </p>
       <div className="flex flex-wrap gap-1.5">
         {known.map((h) => (
@@ -347,6 +401,11 @@ function RiderMap({ locations }: { locations: Hours['locations'] }) {
         ))}
       </div>
       <div ref={box} className="z-0 h-80 w-full rounded-md border" />
+      {names.length > 0 && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Riders at ${hourName(hour)}`}>
+          {names.map((n, i) => <Button key={i} size="sm" variant="outline" onClick={() => find(n.spot)}>{n.name}</Button>)}
+        </div>
+      )}
     </div>
   );
 }
