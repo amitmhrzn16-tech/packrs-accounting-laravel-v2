@@ -102,6 +102,14 @@ class DmsPackageRecord
         return trim((string) preg_replace('/\s+/u', ' ', $status));
     }
 
+    /** The number the panel hangs off "Invoiced # 24638"; null for any other status. */
+    public function invoiceNumber(): ?string
+    {
+        return $this->statusLabel() === 'invoiced' && preg_match('/#\s*(\d{1,40})(?!\d)/', (string) $this->status, $found)
+            ? $found[1]
+            : null;
+    }
+
     /**
      * The same package, attributed to the vendor whose report it came from.
      *
