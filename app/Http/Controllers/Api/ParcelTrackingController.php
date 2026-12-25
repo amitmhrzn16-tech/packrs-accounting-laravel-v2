@@ -50,7 +50,7 @@ class ParcelTrackingController extends Controller
         $ncm = $numbers === [] ? [] : $evening->ncm($link->company_id, $numbers);
         $handed = $this->handedToNcm($link->company_id, $numbers);
         $parcels = $found
-            ->map(fn (TrackedParcel $p) => $this->parcel($p, $ncm[$p->package_number]['status'] ?? null) + ($handed[$p->package_number] ?? ['ncm_id' => null, 'ncm_branch' => null]))
+            ->map(fn (TrackedParcel $p) => $this->parcel($p, $ncm[$p->package_number]['status'] ?? null) + ($handed[$p->package_number] ?? ['ncm_id' => null, 'ncm_branch' => null, 'ncm_status' => null, 'ncm_on' => null]))
             ->reject(fn (array $p) => $p['delivered_on'] !== null && $p['delivered_on'] < $fresh)
             // Named one by one: nothing added to the table later can end up here by accident.
             ->map(fn (array $p) => array_diff_key($p, ['delivered_on' => 1]))
@@ -63,10 +63,13 @@ class ParcelTrackingController extends Controller
     }
 
     /**
-     * Nepal Can Move's own number for each parcel and the branch it goes to, so
-     * the customer can call that branch. The return's "-RTV" twin is not theirs.
+     * Nepal Can Move's own number for each parcel, the branch it goes to, so the
+     * customer can call that branch, and the order's status in NCM's words.
      *
-     * @return array<string, array{ncm_id: string, ncm_branch: ?string}>
+     * A parcel on its way back has a second order under the same number with
+     * "-RTV" added. The number stays the plain one; the status is the return's.
+     *
+     * @return array<string, array{ncm_id: string, ncm_branch: ?string, ncm_status: ?string, ncm_on: ?string}>
      */
     private function handedToNcm(string $companyId, array $numbers): array
     {
@@ -74,11 +77,25 @@ class ParcelTrackingController extends Controller
             return [];
         }
 
-        return NcmOrder::where('company_id', $companyId)->whereIn('vendor_order_ref', $numbers)->orderBy('created_at')
+        $orders = NcmOrder::where('company_id', $companyId)->whereIn('vendor_order_ref', $numbers)->orderBy('created_at')
             ->get(['ncm_order_id', 'vendor_order_ref', 'destination_branch', 'ncm_status'])
-            ->reject(fn (NcmOrder $o) => ! ctype_digit((string) $o->ncm_order_id) || preg_match('/cancel/i', (string) $o->ncm_status))
+            ->reject(fn (NcmOrder $o) => preg_match('/cancel|return stopped/i', (string) $o->ncm_status));
+        $returns = $orders->filter(fn (NcmOrder $o) => preg_match('/-RTV$/i', $o->ncm_order_id))
+            ->keyBy(fn (NcmOrder $o) => substr($o->ncm_order_id, 0, -4));
+
+        return $orders->filter(fn (NcmOrder $o) => ctype_digit((string) $o->ncm_order_id))
             ->keyBy('vendor_order_ref')
-            ->map(fn (NcmOrder $o) => ['ncm_id' => $o->ncm_order_id, 'ncm_branch' => filled($o->destination_branch) ? trim($o->destination_branch) : null])
+            ->map(function (NcmOrder $o) use ($returns) {
+                $back = $returns->get($o->ncm_order_id);
+                [$status, $on] = ParcelStep::ncmWords($back->ncm_status ?? $o->ncm_status);
+
+                return [
+                    'ncm_id' => $o->ncm_order_id,
+                    'ncm_branch' => filled($o->destination_branch) ? trim($o->destination_branch) : null,
+                    'ncm_status' => $back && $status !== null ? "Return: {$status}" : $status,
+                    'ncm_on' => $on,
+                ];
+            })
             ->all();
     }
 
