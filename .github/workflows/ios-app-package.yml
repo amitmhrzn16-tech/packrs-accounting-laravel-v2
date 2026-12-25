@@ -1,0 +1,50 @@
+name: iPhone app package
+# Makes the ready-to-upload Xcode project as a zip. On its own branch, so it
+# only runs when somebody pushes here. "[release]" in the commit message puts
+# the zip on a pre-release.
+on:
+  push:
+    branches: [ ios-app-package ]
+concurrency: { group: ios-app-package, cancel-in-progress: true }
+permissions:
+  contents: write
+jobs:
+  package:
+    strategy: { fail-fast: false, matrix: { os: [ macos-26, macos-26-intel ] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-node@v5
+      with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+    - run: npm ci && npm run cap:ios
+      working-directory: frontend
+    - name: The pages talk to the live server
+      run: |
+        grep -rlq 'https://accounts.packrscourier.com.np/api' frontend/ios/App/App/public/assets
+        ! grep -rq 'localhost:8000' frontend/ios/App/App/public
+        cat frontend/ios/App/CapApp-SPM/Package.swift frontend/ios/App/App/capacitor.config.json
+        test -z "$(find frontend/ios -type l)" || { echo "links out of the folder:"; find frontend/ios -type l; exit 1; }
+    - name: Zip the project
+      run: |
+        mkdir -p /tmp/out/packrs-iphone-app
+        cp -R frontend/ios /tmp/out/packrs-iphone-app/ios
+        cp docs/iphone-app.md /tmp/out/packrs-iphone-app/README.md
+        cd /tmp/out && zip -qry packrs-iphone-app.zip packrs-iphone-app && ls -la && shasum -a 256 packrs-iphone-app.zip
+    # From the unzipped copy, somewhere else, as the person who gets it would.
+    - name: Build the zip's project for a real iPhone, unsigned
+      run: |
+        mkdir -p /tmp/try && cd /tmp/try && unzip -q /tmp/out/packrs-iphone-app.zip
+        xcodebuild -version
+        xcodebuild archive -project packrs-iphone-app/ios/App/App.xcodeproj -scheme App -configuration Release -destination 'generic/platform=iOS' -archivePath /tmp/try/App.xcarchive CODE_SIGNING_ALLOWED=NO > /tmp/a.log 2>&1 || { grep -E "error:" /tmp/a.log | sort -u | head -30; tail -5 /tmp/a.log; exit 1; }
+        grep -E "warning:" /tmp/a.log | grep -E "App/App/|Info.plist|AppIcon" | sort -u | head
+        P=/tmp/try/App.xcarchive/Products/Applications/App.app
+        for k in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion CFBundleDisplayName MinimumOSVersion DTSDKName UIBackgroundModes; do echo "$k: $(/usr/libexec/PlistBuddy -c "Print :$k" $P/Info.plist | tr '\n' ' ')"; done
+        ls $P; du -sh $P; lipo -archs $P/App
+    - name: Put it on a pre-release
+      if: contains(github.event.head_commit.message, '[release]')
+      env: { GH_TOKEN: '${{ github.token }}' }
+      run: |
+        T=iphone-v1.5.2
+        gh release view $T > /dev/null 2>&1 || gh release create $T --prerelease --latest=false --target ios-app --title "Packrs iPhone app 1.5.2 (Xcode project)" --notes "Unzip, then follow README.md. It needs a Mac with Xcode 26 and an Apple Developer account."
+        gh release upload $T /tmp/out/packrs-iphone-app.zip --clobber
