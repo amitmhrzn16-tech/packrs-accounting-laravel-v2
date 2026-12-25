@@ -103,16 +103,22 @@ class DmsForm
         return $found;
     }
 
-    /** @return StatusReportPackage[] */
-    private function search(array $also, DateTimeImmutable $from, DateTimeImmutable $to, int $pages): array
+    /** @return StatusReportPackage[] every parcel with this phone, made on any day */
+    public function withPhone(string $phone): array
     {
-        $parser = new StatusReportParser($from->getTimezone());
+        return $this->search(['customer_phone' => $phone], null, null, 1);
+    }
+
+    /** @return StatusReportPackage[] */
+    private function search(array $also, ?DateTimeImmutable $from, ?DateTimeImmutable $to, int $pages): array
+    {
+        $parser = new StatusReportParser($from?->getTimezone() ?: new \DateTimeZone('Asia/Kathmandu'));
         $found = [];
 
         for ($page = 1; $page <= $pages; $page++) {
             $res = $this->ask(fn (PendingRequest $s) => $s->get($this->base.self::PATH, [
                 'action' => 'search', ...$also,
-                'from_date' => $from->format('Y-m-d'), 'to_date' => $to->format('Y-m-d'),
+                ...($from !== null && $to !== null ? ['from_date' => $from->format('Y-m-d'), 'to_date' => $to->format('Y-m-d')] : []),
                 'limit' => self::PAGE_SIZE, 'page' => $page,
             ]));
             $rows = $parser->packages($res->body())

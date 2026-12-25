@@ -4,8 +4,8 @@ import { Check, MessageSquare, RefreshCw, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import {
-  DELIVERY_LABELS, IN_DMS_LABELS, STATE_LABELS, dmsLine, dmsSummary, liveQuestion, practiceLine, wayLine,
-  type InDms, type LabelClient, type LabelParcel, type LabelState, type Mode, type Practice,
+  DELIVERY_LABELS, IN_DMS_LABELS, STATE_LABELS, codLine, dmsLine, dmsSummary, liveQuestion, practiceLine, slackPlain, wayLine,
+  type InDms, type LabelClient, type LabelParcel, type LabelReport, type LabelState, type Mode, type Practice,
 } from '@/lib/labelEntry';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Pagination } from '@/components/dashboard/Pagination';
@@ -32,6 +32,7 @@ interface Payload {
   settings: Settings;
   choices: Record<'vendors' | 'branches' | 'from', Record<string, string>>;
   practice: Practice;
+  report: LabelReport | null;
   parcels: LabelParcel[];
   clients: LabelClient[];
 }
@@ -195,6 +196,8 @@ export default function LabelEntryPage() {
         </CardContent>
       </Card>
 
+      <LatestCheck report={data.report} />
+
       <Card>
         <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
           <CardTitle className="flex items-center gap-2 text-base"><MessageSquare className="h-4 w-4" /> Labels</CardTitle>
@@ -328,5 +331,66 @@ export default function LabelEntryPage() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+function LatestCheck({ report }: { report: LabelReport | null }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Latest check against the DMS</CardTitle>
+        <p className="text-sm text-muted-foreground">
+          Made at 12, 3 and 6 PM, and with Run now. For now it only shows here: nothing goes to Slack or to a client,
+          and nothing is changed in the DMS.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-6 text-sm">
+        {!report && <p className="text-muted-foreground">No check has been made yet.</p>}
+        {report && report.open.length > 0 && (
+          <section className="space-y-3">
+            <h3 className="font-medium">To type in, from the labels</h3>
+            {report.open.map((p) => (
+              <div key={p.id} className="grid gap-3 rounded-lg border p-3 md:grid-cols-[1.2fr_2fr_1fr]">
+                <div className="min-w-0">
+                  <p className="font-medium">{p.client ?? p.group}</p>
+                  <p className="text-xs text-muted-foreground">Photo in {p.group}, {p.posted_at}</p>
+                </div>
+                <div className="min-w-0">
+                  <p>{p.customer_name || 'No name'} · {[p.phone, p.second_phone].filter(Boolean).join(', ') || 'no phone'}</p>
+                  <p className="break-words text-muted-foreground">{p.address || 'No address'}</p>
+                  {p.note && <p className="break-words text-muted-foreground">{p.note}</p>}
+                </div>
+                <div className="min-w-0">
+                  <p className="tabular-nums">{codLine(p)}</p>
+                  <p className="text-muted-foreground">{wayLine(p)}</p>
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
+        {report && report.changes.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="font-medium">Phones it would correct in the DMS</h3>
+            {report.changes.map((c) => (
+              <p key={`${c.number}${c.to}`} className="tabular-nums">{c.name} ({c.number}): {c.from} would become {c.to}</p>
+            ))}
+          </section>
+        )}
+        {report && report.texts.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="font-medium">What clients would be sent, in their own chat with Packrs</h3>
+            {report.texts.map((t) => <p key={t.text} className="break-words"><b>{t.client}:</b> {t.text}</p>)}
+          </section>
+        )}
+        {report && (
+          <section className="space-y-2">
+            <h3 className="font-medium">The Slack message, {time(report.made_at)}</h3>
+            {report.messages.map((m, i) => (
+              <pre key={i} className="whitespace-pre-wrap break-words rounded-lg bg-muted p-3 font-sans">{slackPlain(m)}</pre>
+            ))}
+          </section>
+        )}
+      </CardContent>
+    </Card>
   );
 }

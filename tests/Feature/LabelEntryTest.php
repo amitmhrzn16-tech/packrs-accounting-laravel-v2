@@ -9,6 +9,7 @@ use App\Models\DmsSyncConfig;
 use App\Models\LabelClient;
 use App\Models\LabelEntrySetting;
 use App\Models\LabelParcel;
+use App\Models\LabelReport;
 use App\Models\McpConnection;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
@@ -117,6 +118,8 @@ class LabelEntryTest extends TestCase
 
             return Http::response('<div class="alert-success">New Package added successfully</div>');
         }
+        // By phone it answers for any day, as the panel does.
+        $phone = $r['customer_phone'] ?? null;
         if ($path === '/dmsadmin/package/add') {
             return Http::response($this->form());
         }
@@ -128,7 +131,7 @@ class LabelEntryTest extends TestCase
         $rows = '';
         $only = ['77' => 'Test Shop', '78' => 'Other Shop'][$r['vendor'] ?? ''] ?? null;
         foreach ($this->dms as $i => $p) {
-            if ($only !== null && $only !== $p['vendor']) {
+            if (($only !== null && $only !== $p['vendor']) || ($phone !== null && ! str_contains($p['phone'], $phone))) {
                 continue;
             }
             $rows .= "<tr data-href='https://dms.example.test/dmsadmin/package/view/{$i}'><td>{$p['id']}</td><td>Receive</td><td>{$p['side']}</td>"
@@ -368,7 +371,8 @@ class LabelEntryTest extends TestCase
 
         $tools = $this->withHeaders(['Authorization' => 'Bearer '.$this->token])
             ->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->json('result.tools');
-        $this->assertSame(['labels_to_read', 'add_labels'], array_column($tools, 'name'));
+        $this->assertSame(['labels_to_read', 'add_labels', 'add_chat_notes'], array_column($tools, 'name'));
+        $this->assertSame([], $next['ask_the_chats']);
         $this->call_('dms_and_ncm')->assertJsonPath('error.code', -32602);
 
         McpConnection::query()->update(['can_write' => false]);
@@ -486,5 +490,58 @@ class LabelEntryTest extends TestCase
             ->assertOk()->assertJsonPath('dms_vendor_name', 'Test Shop');
         $this->run_();
         $this->assertSame(['entered'], $this->states());
+    }
+
+    public function test_a_check_says_what_is_missing_and_what_the_rules_would_do_and_does_nothing(): void
+    {
+        LabelEntrySetting::query()->update(['mode' => 'practice']);
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 11:20', 'Asia/Kathmandu')->utc());
+        $this->handIn(
+            ['name' => 'Asha Test', 'phones' => ['9800000001']],
+            ['name' => 'Bina Test', 'phones' => ['9800000002'], 'cod' => null, 'note' => 'Red bag'],
+            ['name' => 'Chandra Test', 'phones' => ['9800000003'], 'cod' => 800],
+            ['name' => 'Dev Test', 'phones' => ['98000000041']],
+            ['name' => 'Esha Test', 'phones' => ['9800000005'], 'cod' => 900],
+        );
+        $this->inDms('C', '9800000073', '800', 'Chandra');
+        $this->inDms('E', '9800000005', '0', 'Esha');
+        $this->inDms('OLD', '9800000001', '1,500', date: '2026-12-10');
+        $this->run_();
+        $this->assertSame(0, LabelReport::count());
+
+        // Before noon the reader is asked to look in the chats.
+        $ask = collect(json_decode($this->call_('labels_to_read')->json('result.content.0.text'), true)['ask_the_chats']);
+        $notes = ['Bina Test' => 3600, 'Esha Test' => 0];
+        $this->assertContains('Bina Test', $ask->pluck('name')->all());
+        $this->call_('add_chat_notes', ['notes' => LabelParcel::whereIn('customer_name', array_keys($notes))->get()
+            ->map(fn ($p) => ['label' => $p->id, 'cod' => $notes[$p->customer_name], 'phone' => null, 'new_parcel' => true])->all()])
+            ->assertJsonPath('result.isError', false);
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 12:01', 'Asia/Kathmandu')->utc());
+        $this->run_();
+        $this->run_();
+        $report = LabelReport::sole();
+        $this->assertSame('12:00', $report->slot);
+        $c = $report->clients[0];
+        // The older parcel is no new one, and Esha's COD was changed as asked.
+        $this->assertSame([4, 2, 1, 1, []], [$c['labels'], $c['entered'], count($c['older']), count($c['ask']), $c['cod']]);
+        $this->assertStringContainsString('Bina Test, Baneshwor, COD Rs 3,600 from the chat, phone ending 0002', implode($c['missing']));
+        $this->assertEquals([['name' => 'Chandra Test', 'number' => 'C', 'from' => '9800000073', 'to' => '9800000003']], $c['changes']);
+        $this->assertStringNotContainsString('9800000003', implode($report->messages));
+        $this->assertSame([], $this->sent);
+
+        Sanctum::actingAs($this->admin);
+        $this->getJson("/api/companies/{$this->company->id}/label-entry")->assertOk()
+            ->assertJsonPath('report.open.0.phone', '9800000002')->assertJsonPath('report.open.0.amount', 3600)
+            ->assertJsonPath('report.open.0.note', 'Red bag')->assertJsonPath('report.texts.0.client', 'Test Shop');
+
+        // Staff type it in: the next check says so.
+        app('auth')->forgetGuards();
+        $this->inDms('B', '9800000002', '3,600', 'Bina');
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 15:01', 'Asia/Kathmandu')->utc());
+        $this->run_();
+        $next = LabelReport::where('slot', '15:00')->sole();
+        $this->assertSame(['Bina Test, Baneshwor.'], $next->clients[0]['since']);
+        $this->assertSame([], $this->sent);
     }
 }
