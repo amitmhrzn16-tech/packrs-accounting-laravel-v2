@@ -20,7 +20,9 @@ Off until an admin ticks **Riders' collections have to match the DMS** on Rider
 COD Check. It then applies to collections from that day on.
 
 - Picking the date fills in total parcels, parcel amount, delivered, returned
-  and returned amount. The rider enters cash and Fonepay.
+  and returned amount. The rider enters cash and Fonepay. A parcel still out
+  (Ready to Deliver, Postponed, Call Not Received, Location Change) is on a
+  line of its own and in none of those figures.
 - Cash plus Fonepay has to equal the COD the DMS shows delivered that date. A
   parcel the DMS shows on a day close by can be ticked to go with it.
 - **Check again** reads that rider's day from the DMS within a minute or two

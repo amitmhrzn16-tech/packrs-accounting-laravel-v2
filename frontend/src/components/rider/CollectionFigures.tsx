@@ -39,7 +39,8 @@ export function CollectionFigures({
     return <p className="text-xs text-red-700">The DMS figures could not be loaded. Check your internet and open this again.</p>;
   }
   if (!figures) return <p className="text-xs text-muted-foreground">Getting your parcels…</p>;
-  if (!figures.must_match && figures.total_parcels === 0) return null;
+  const out = figures.out_count ?? 0;
+  if (!figures.must_match && figures.total_parcels === 0 && out === 0) return null;
 
   const difference = +(handedIn - figures.cod_amount).toFixed(2);
   const matches = Math.abs(difference) < 0.01;
@@ -71,6 +72,15 @@ export function CollectionFigures({
           {figures.checking ? 'Checking…' : 'Check again'}
         </Button>
       </div>
+
+      {out > 0 && (
+        <p className="text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">
+            Still out: {out} {out === 1 ? 'parcel' : 'parcels'}, {formatCurrency(figures.out_amount ?? 0)}.
+          </span>{' '}
+          Not counted until the DMS shows them delivered or returned.
+        </p>
+      )}
 
       {!figures.linked && (
         <p className="text-xs text-amber-800">

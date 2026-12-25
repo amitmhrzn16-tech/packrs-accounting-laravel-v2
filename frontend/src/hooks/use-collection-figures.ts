@@ -18,6 +18,9 @@ export interface Figures {
   return_count: number;
   return_amount: number;
   cod_amount: number;
+  /** Not delivered and not returned: in none of the figures above. */
+  out_count?: number;
+  out_amount?: number;
 }
 
 const POLL_MS = 10_000;
