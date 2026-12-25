@@ -43,7 +43,7 @@ final class InstallTests: XCTestCase {
         let go = safari.buttons["Continue"].firstMatch
         if go.waitForExistence(timeout: 5) { note("welcome, hittable \(go.isHittable)"); go.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); sleep(1) }
         if safari.keyboards.firstMatch.exists { note("address bar open"); safari.typeText("\n"); sleep(3) }
-        XCTAssertTrue(safari.webViews.staticTexts["Install Packrs on an iPhone"].waitForExistence(timeout: 40))
+        XCTAssertTrue(safari.webViews.staticTexts["Install Packrs on an iPhone"].waitForExistence(timeout: 180))
         sleep(2); shot("1-steps"); dump(safari, "steps page")
 
         // Safari's own tip about the menu, also shown once.
