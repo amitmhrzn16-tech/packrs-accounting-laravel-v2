@@ -17,7 +17,7 @@ final class InstallTests: XCTestCase {
         let p = NSPredicate(format: "label IN %@ OR identifier IN %@", labels, labels)
         let end = Date().addingTimeInterval(wait)
         while Date() < end {
-            for q in [app.buttons, app.cells, app.collectionViews.otherElements, app.staticTexts] {
+            for q in [app.buttons, app.cells, app.collectionViews.buttons] {
                 let e = q.matching(p).firstMatch
                 if e.exists && e.isHittable { note("tap \(e.label)"); e.tap(); return true }
             }
@@ -44,7 +44,7 @@ final class InstallTests: XCTestCase {
             sleep(1); shot("2-menu")
             if !tap(safari, ["Share", "ShareButton"], wait: 5) { dump(safari, "no share in menu") }
         }
-        sleep(2); shot("3-share")
+        sleep(2); shot("3-share"); dump(safari, "share sheet")
         var added = false
         for i in 0..<5 {
             if tap(safari, ["Add to Home Screen"], wait: 2) { added = true; break }
@@ -52,7 +52,7 @@ final class InstallTests: XCTestCase {
             safari.swipeUp()
         }
         if !added { dump(safari, "no add to home screen"); shot("3-share-fail"); XCTFail("no Add to Home Screen"); return }
-        sleep(3); shot("4-add")
+        sleep(3); shot("4-add"); dump(safari, "add sheet")
         note("switch shown: \(safari.switches.firstMatch.exists) value \(safari.switches.firstMatch.exists ? String(describing: safari.switches.firstMatch.value) : "-")")
         note("name: \(safari.textFields.firstMatch.exists ? String(describing: safari.textFields.firstMatch.value) : "-")")
         if !tap(safari, ["Add"]) { dump(safari, "no Add"); XCTFail("no Add"); return }

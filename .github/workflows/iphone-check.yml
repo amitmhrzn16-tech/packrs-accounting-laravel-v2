@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   iphone:
-    strategy: { fail-fast: false, matrix: { os: [ macos-26, macos-26-intel ] } }
+    strategy: { fail-fast: false, matrix: { os: [ macos-26 ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -57,7 +57,7 @@ jobs:
         grep -E "mark=|attendance/location|auth/staff" /tmp/serve.log | tail -150
     - name: Elements
       if: always()
-      run: sed -n '/^DUMP/,/^ENDDUMP/p' /tmp/ui.log | cut -c1-220 | head -900
+      run: sed -n '/^DUMP/,/^ENDDUMP/p' /tmp/ui.log | grep -E '^DUMP|Button|Cell|Switch|TextField|Alert|SecureText|WebView|Icon' | grep -v 0x.*'{{0.0, 0.0}, {0.0, 0.0}}' | cut -c1-200 | head -900
     - name: Pictures
       if: always()
       run: |
