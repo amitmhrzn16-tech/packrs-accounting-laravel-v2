@@ -29,6 +29,10 @@ pages' host. A signature works once, for five minutes. The password is passed on
 logged here. Only one company can hold the connection. Everything asked after that goes straight to
 the server too (`OnboardingSystem::ask`): sent out to the pages' host and back in, it was refused.
 
+The pages people open are on Vercel. `deploy-onboarding.sh` looks for them under
+`jobs.packrscourier.com.np` too. The first deploy that finds them there moves everything to that
+name: new links, the sign-in address and this connection. Links sent before keep opening.
+
 For an onboarding system anywhere else, or with no such file:
 
 1. Here: HR, Onboarding, Connect by hand. Give the address the onboarding system shows under Settings, Packrs accounting, and your PIN.

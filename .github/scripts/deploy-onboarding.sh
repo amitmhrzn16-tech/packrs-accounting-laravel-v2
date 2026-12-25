@@ -13,11 +13,22 @@
 set -eu
 
 REPO="git@github.com:amitmhrzn16-tech/packrs-onboarding-funnel.git"
-PAGES="https://frontend-peach-alpha-40.vercel.app"
+FIRST="https://frontend-peach-alpha-40.vercel.app" # where Vercel publishes the pages
+OWN="https://jobs.packrscourier.com.np"            # the same pages under our own name
 MINE="https://accounts.packrscourier.com.np" # vercel.json there names it too
 HERE="$(cd "$DEPLOY_PATH" && pwd)"
 DOOR="$HERE/public/onboarding-server"
 [ -f "$HERE/artisan" ] || { echo "Onboarding: DEPLOY_PATH is not the accounting app."; exit 1; }
+
+# Our own name, from the first run that finds the pages under it. Kept after that,
+# so a name that does not answer for a minute does not send new links back.
+FILE="$HERE/storage/app/private/onboarding-set-up.json"
+PAGES="$FIRST"
+if grep -qF "\"pages\":\"$OWN\"" "$FILE" 2>/dev/null \
+  || curl -s --max-time 20 "$OWN/login" 2>/dev/null | grep -qF '<title>Packrs Onboarding</title>'; then
+  PAGES="$OWN"
+fi
+echo "Onboarding's pages: $PAGES"
 
 # Outside anything the web server shows. Kept once chosen.
 APP=""
@@ -88,8 +99,7 @@ esac
 # What HR > Onboarding here signs a set-up with (App\Services\Hr\OnboardingSetUp).
 # For the web server's group and nobody else. Never print it: these logs are read.
 KEY="$(sed -n 's/^SETUP_KEY=//p' "$APP/.env")"
-FILE="$HERE/storage/app/private/onboarding-set-up.json"
-if [ -n "$KEY" ] && (umask 077; printf '{"server":"%s","pages":"%s","key":"%s"}' "$MINE/onboarding-server" "$PAGES" "$KEY" > "$FILE.new") \
+if [ -n "$KEY" ] && (umask 077; printf '{"server":"%s","pages":"%s","was":["%s"],"key":"%s"}' "$MINE/onboarding-server" "$PAGES" "$FIRST" "$KEY" > "$FILE.new") \
   && chgrp www-data "$FILE.new" && chmod 640 "$FILE.new"; then
   mv -f "$FILE.new" "$FILE"
   echo "Onboarding can be set up from HR, Onboarding."
