@@ -181,7 +181,8 @@ final class StatusReportParser
         return trim((string) preg_replace('/[\s\x{00A0}]+/u', ' ', $text));
     }
 
-    private function date(string $value): ?DateTimeImmutable
+    /** A day or a time as the panel writes them, on its own clock. */
+    public function date(string $value): ?DateTimeImmutable
     {
         if ($value === '') {
             return null;
