@@ -8,6 +8,7 @@ use App\Models\LabelEntrySetting;
 use App\Models\LabelParcel;
 use App\Models\LabelPhoto;
 use App\Services\Dms\StatusReport\StatusReportPackage;
+use App\Services\Dms\VendorName;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -24,6 +25,10 @@ use RuntimeException;
  *
  * In practice mode it stops short of entering, and compares what it would have
  * entered with what the office typed.
+ *
+ * In both, a new WhatsApp group is matched to its DMS client when its parcels
+ * show which it is, and every label left for staff is looked for in the DMS.
+ * That only reads.
  */
 class LabelEntryRunner
 {
@@ -41,6 +46,9 @@ class LabelEntryRunner
 
     private const KEEP_DAYS = 45;
 
+    /** How long a label is still looked for in the DMS. */
+    private const LOOK_DAYS = 3;
+
     private const MAX_MINUTES = 18;
 
     /** The DMS turning down this many in a row is not about the parcels. */
@@ -48,6 +56,12 @@ class LabelEntryRunner
 
     /** @var array<string, list<StatusReportPackage>> */
     private array $lists = [];
+
+    /** @var list<StatusReportPackage>|null everybody's parcels of the last days, read once a run */
+    private ?array $everybodys = null;
+
+    /** @var array<string, list<StatusReportPackage>> the same, by client */
+    private array $byClient = [];
 
     private CarbonImmutable $now;
 
@@ -94,7 +108,8 @@ class LabelEntryRunner
 
     private function run(LabelEntrySetting $setting): string
     {
-        $this->lists = [];
+        $this->lists = $this->byClient = [];
+        $this->everybodys = null;
         LabelPhoto::where('company_id', $setting->company_id)
             ->where('posted_at', '<', $this->now->subDays(self::KEEP_DAYS))->delete();
 
@@ -106,11 +121,104 @@ class LabelEntryRunner
         // Left by a run that was cut off. Nobody knows whether these were saved.
         $this->settle($this->rows($setting, LabelParcel::SENDING), 'The last run was cut off while entering this.');
 
+        $matched = $this->matchGroups($setting);
         $counts = $this->judge($setting);
 
-        return $setting->mode === LabelEntrySetting::LIVE
+        $note = $setting->mode === LabelEntrySetting::LIVE
             ? $this->enter($setting)." {$counts['staff']} left for staff."
             : $this->practise($setting)." {$counts['staff']} would be left for staff.";
+        $this->lookForTheRest($setting);
+
+        return $note.($matched > 0 ? " New groups matched to their client: {$matched}." : '');
+    }
+
+    /**
+     * Give each new group its DMS client when its parcels leave no doubt, and
+     * otherwise keep the likely ones for a person to choose from.
+     *
+     * @return int how many were matched
+     */
+    private function matchGroups(LabelEntrySetting $setting): int
+    {
+        $groups = LabelClient::where('company_id', $setting->company_id)->whereNull('dms_vendor_id')->where('by_hand', false)
+            ->whereHas('parcels', fn ($q) => $q->where('posted_at', '>=', $this->now->subDays(self::LOOK_DAYS)))
+            ->with(['parcels' => fn ($q) => $q->where('posted_at', '>=', $this->now->subDays(self::LOOK_DAYS))])->get();
+        if ($groups->isEmpty()) {
+            return 0;
+        }
+
+        $match = new GroupMatch($setting->list('vendors'), $this->everybodys());
+        $found = $groups->map(fn (LabelClient $g) => [$g, $match->of((string) $g->chat_name, $g->parcels->map->phones()->all())]);
+        // Two groups for one client can be right, but a person should say so.
+        $taken = LabelClient::where('company_id', $setting->company_id)->whereNotNull('dms_vendor_id')->pluck('dms_vendor_id')
+            ->concat($found->filter(fn ($f) => $f[1]['sure'])->map(fn ($f) => $f[1]['offers'][0]['id']))->countBy();
+
+        $matched = 0;
+        foreach ($found as [$group, ['sure' => $sure, 'offers' => $offers]]) {
+            // Cleared by a person: not chosen again behind their back.
+            if (! $sure || $group->matched_by === LabelClient::BY_PERSON || $taken[$offers[0]['id']] > 1) {
+                $group->update(['offers' => $offers]);
+
+                continue;
+            }
+            // Asked in the same breath, in case somebody chose while the DMS was read.
+            $matched += $done = LabelClient::whereKey($group->id)->whereNull('dms_vendor_id')->whereNull('matched_by')->update([
+                'dms_vendor_id' => $offers[0]['id'], 'dms_vendor_name' => $offers[0]['name'],
+                'matched_by' => LabelClient::BY_APP, 'match_why' => $offers[0]['why'], 'offers' => null,
+            ]);
+            if ($done) {
+                self::askAgain($group);
+            }
+        }
+
+        return $matched;
+    }
+
+    /**
+     * Labels a person has or had to enter: whether they are in the DMS by now.
+     * Looked at again each run, so a parcel typed or corrected since shows.
+     */
+    private function lookForTheRest(LabelEntrySetting $setting): void
+    {
+        $rows = LabelParcel::with('client')->where('company_id', $setting->company_id)
+            ->whereIn('state', [LabelParcel::STAFF, LabelParcel::DONE])
+            ->where('posted_at', '>=', $this->now->subDays(self::LOOK_DAYS))
+            ->whereHas('client', fn ($q) => $q->whereNotNull('dms_vendor_id'))->get();
+
+        foreach ($rows as $row) {
+            $row->update(['compared' => $this->compare($row, $setting), 'looked_at' => $this->now]);
+        }
+    }
+
+    /** @return array{found: true, differs: list<string>, tracking: list<string>}|null */
+    private function compare(LabelParcel $row, LabelEntrySetting $setting): ?array
+    {
+        $since = $this->day($row->posted_at)->subDay();
+        $theirs = $this->recentOf($row, $setting);
+        $owed = $row->owed();
+        $found = SameParcel::byPhone($row->phones(), $theirs, $since);
+        $close = $found === [] ? $this->almost($row, $owed, $theirs, $since) : null;
+        if ($found === [] && $close === null) {
+            return null;
+        }
+        // Of several, the one with the same amount.
+        $parcel = $close ?? collect($found)->first(fn ($p) => SameParcel::amount($p) === $owed, $found[0]);
+        $differs = [];
+        if ($close !== null || SameParcel::phoneIsOff($parcel)) {
+            $differs[] = 'phone';
+        }
+        if ($owed !== null && SameParcel::amount($parcel) !== $owed) {
+            $differs[] = 'COD';
+        }
+
+        return ['found' => true, 'differs' => $differs, 'tracking' => array_column($found ?: [$parcel], 'tracking')];
+    }
+
+    /** @param list<StatusReportPackage> $theirs */
+    private function almost(LabelParcel $row, ?int $owed, array $theirs, CarbonImmutable $since): ?StatusReportPackage
+    {
+        return SameParcel::nearly($row->phones(), (string) $row->customer_name, $owed, $theirs, $since)
+            ?? SameParcel::byName((string) $row->customer_name, $owed, $theirs, $since);
     }
 
     /** @return array{ready: int, staff: int} */
@@ -354,13 +462,15 @@ class LabelEntryRunner
                 break;
             }
             $since = $this->day($row->posted_at)->subDay();
-            $parcel = SameParcel::byPhone($row->phones(), $this->listOf($row), $since)[0]
-                ?? SameParcel::byName((string) $row->customer_name, $row->amount, $this->listOf($row), $since);
+            $theirs = $this->recentOf($row, $setting);
+            $parcel = SameParcel::byPhone($row->phones(), $theirs, $since)[0] ?? $this->almost($row, $row->amount, $theirs, $since);
+            $row->looked_at = $this->now;
             if ($parcel === null) {
                 // The office may still be typing. After two days it isn't coming.
                 if ($row->posted_at->lt($this->now->subDays(2))) {
-                    $row->update(['compared' => ['found' => false, 'differs' => []]]);
+                    $row->compared = ['found' => false, 'differs' => []];
                 }
+                $row->save();
 
                 continue;
             }
@@ -410,6 +520,31 @@ class LabelEntryRunner
         );
     }
 
+    /**
+     * Everybody's parcels in one go: fewer questions to the DMS than a list for
+     * each client. Not what decides whether one is entered, which asks afresh.
+     *
+     * @return list<StatusReportPackage>
+     */
+    private function everybodys(): array
+    {
+        return $this->everybodys ??= $this->dms->parcels($this->local->subDays(self::LOOK_DAYS + 1), $this->local);
+    }
+
+    /** @return list<StatusReportPackage> the client's parcels of the last days */
+    private function recentOf(LabelParcel $row, LabelEntrySetting $setting): array
+    {
+        if ($this->byClient === []) {
+            foreach ($this->everybodys() as $parcel) {
+                $this->byClient[VendorName::key($parcel->vendor)][] = $parcel;
+            }
+        }
+        // The name as the DMS has it now: the list says whose a parcel is by name.
+        $name = $setting->list('vendors')[$row->client->dms_vendor_id ?? ''] ?? $row->client->dms_vendor_name;
+
+        return $this->byClient[VendorName::key($name)] ?? [];
+    }
+
     private function leave(LabelParcel $row, string $why): void
     {
         $row->update(['state' => LabelParcel::STAFF, 'reason' => mb_substr($why, 0, 500)]);
@@ -425,6 +560,6 @@ class LabelEntryRunner
     {
         LabelParcel::where('label_client_id', $client->id)->where('state', LabelParcel::STAFF)
             ->whereNull('package_number')->where('posted_at', '>=', now()->subHours(self::TOO_OLD_HOURS))
-            ->update(['state' => LabelParcel::FRESH, 'reason' => null]);
+            ->update(['state' => LabelParcel::FRESH, 'reason' => null, 'compared' => null, 'looked_at' => null]);
     }
 }

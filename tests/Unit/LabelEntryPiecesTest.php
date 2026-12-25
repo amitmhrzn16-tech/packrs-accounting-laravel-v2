@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Services\Dms\LabelEntry\ClientRule;
+use App\Services\Dms\LabelEntry\GroupMatch;
 use App\Services\Dms\LabelEntry\LabelJudge;
 use App\Services\Dms\LabelEntry\PlaceAnswer;
 use App\Services\Dms\LabelEntry\PlaceRule;
@@ -149,5 +150,55 @@ class LabelEntryPiecesTest extends TestCase
         // Two of that name and amount: no telling which.
         $this->assertNull(SameParcel::byName('Asha Test', 1500, $list, $since));
         $this->assertSame('P2026-12-24', SameParcel::byName('Asha Test', 1500, [$list[2]], $since)?->tracking);
+    }
+
+    private function booked(string $phone, string $vendor = 'Shop', string $name = 'Asha', string $amount = '1,500'): StatusReportPackage
+    {
+        return new StatusReportPackage('P'.$phone, 'Receive', 'Inside Valley', new \DateTimeImmutable('2026-12-24'), $vendor, $name, $phone, '', $amount);
+    }
+
+    public function test_a_phone_a_digit_off_is_the_same_parcel_when_name_or_amount_agree(): void
+    {
+        $since = CarbonImmutable::parse('2026-12-22');
+        $near = fn (array $list, string $name = 'Asha Test', ?int $amount = 1500) => SameParcel::nearly(['9800000001'], $name, $amount, $list, $since)?->phone;
+
+        $this->assertSame('9800000071', $near([$this->booked('9800000071')], 'Somebody Else'));
+        $this->assertSame('980000001', $near([$this->booked('980000001', amount: '900')]));
+        // Neither the name nor the amount, three digits off, or two that fit.
+        $this->assertNull($near([$this->booked('9800000071', amount: '900')], 'Somebody Else'));
+        $this->assertNull($near([$this->booked('9800000222')]));
+        $this->assertNull($near([$this->booked('9800000071'), $this->booked('9800000081')]));
+
+        $this->assertTrue(SameParcel::phoneIsOff($this->booked('980000001')));
+        $this->assertTrue(SameParcel::phoneIsOff($this->booked('98000000011')));
+        $this->assertFalse(SameParcel::phoneIsOff($this->booked('980-0000001')));
+        $this->assertFalse(SameParcel::phoneIsOff($this->booked('9800000001 / 9800000002')));
+    }
+
+    public function test_a_group_is_matched_only_when_one_client_is_well_ahead(): void
+    {
+        $match = new GroupMatch(['1' => 'bright shopp', '2' => 'Gift House', '3' => 'Twin', '4' => 'Twin'], [
+            $this->booked('9800000001', 'bright shopp'), $this->booked('9800000002', 'Gift House (Head Office)'),
+            $this->booked('9800000003', 'Gift House'), $this->booked('9800000004', 'Gift House'),
+            $this->booked('9800000005', 'Gift House'), $this->booked('9800000005', 'bright shopp'),
+            $this->booked('9800000006', 'Twin'), $this->booked('9800000007', 'Twin'), $this->booked('9800000008', 'Twin'),
+        ]);
+        $of = function (string $group, string ...$last) use ($match) {
+            $said = $match->of($group, array_map(fn ($d) => ["980000000{$d}"], $last));
+
+            return [$said['sure'], array_column($said['offers'], 'id')];
+        };
+
+        // Called the same: one label is enough, unless it is another client's too.
+        $this->assertSame([true, ['1']], $of('Bright Shop X packrs', '1'));
+        $this->assertSame([false, ['2', '1']], $of('Bright Shop X packrs', '5'));
+        // Called something else: three labels, and not the same one three times.
+        $this->assertSame([true, ['2']], $of('Packers and us', '2', '3', '4'));
+        $this->assertSame([false, ['2']], $of('Packers and us', '2', '3', '3'));
+        $this->assertSame([false, ['2', '1']], $of('Packers and us', '1', '2', '3', '4'));
+        // The name alone only offers, and so do two clients of one name.
+        $this->assertSame([false, ['2']], $of('Gift House orders', '9'));
+        $this->assertSame([false, ['3', '4']], $of('Packers and us', '6', '7', '8'));
+        $this->assertSame([false, []], $of('Somebody new'));
     }
 }
