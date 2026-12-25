@@ -66,6 +66,14 @@ Schedule::command('dms:track-parcels')
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
 
+// The first reading, whatever the hour: until it is done the website tells every
+// customer that they have no parcel. With no new link it reads one row and stops.
+Schedule::command('dms:track-parcels', ['--new'])
+    ->everyMinute()
+    ->withoutOverlapping(45)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
 // Which rider has which parcel, from the DMS Deliveries report, and each
 // rider's day settled against what they handed in. Today and yesterday, so a
 // late delivery or a late handover is picked up on the next hour.

@@ -219,6 +219,26 @@ class ParcelTrackingTest extends TestCase
         $this->assertStringContainsString('DMS Sync', ParcelTrackingLink::first()->problem);
     }
 
+    public function test_the_first_reading_does_not_wait_and_is_not_repeated(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-25 17:40:00', 'UTC')); // 11:25 PM in Kathmandu
+        $this->changed['2026-12-25'] = [$this->parcel('AAA1', 'In Transit')];
+        $this->artisan('dms:track-parcels --new')->assertSuccessful();
+        Http::assertNothingSent();
+
+        $key = $this->makeLink();
+        $this->artisan('dms:track-parcels --new')->assertSuccessful();
+        $this->ask($key, '9812345678')->assertJsonCount(1, 'parcels');
+
+        $sent = count(Http::recorded());
+        $this->artisan('dms:track-parcels --new')->assertSuccessful();
+        $this->assertCount($sent, Http::recorded());
+
+        ParcelTrackingLink::query()->update(['read_at' => null, 'problem' => 'The DMS did not answer.']);
+        $this->artisan('dms:track-parcels --new')->assertSuccessful();
+        $this->assertCount($sent, Http::recorded());
+    }
+
     public function test_the_whole_way_with_times_and_why_it_is_late(): void
     {
         $key = $this->makeLink();
