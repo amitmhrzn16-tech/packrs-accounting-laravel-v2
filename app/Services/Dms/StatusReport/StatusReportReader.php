@@ -142,6 +142,18 @@ class StatusReportReader
     }
 
     /**
+     * Every parcel somebody changed on one day, inside the valley and outside.
+     *
+     * @return StatusReportPackage[]
+     */
+    public function changedOn(DmsSyncConfig $config, DateTimeImmutable $day): array
+    {
+        $this->signIn($config, $day);
+
+        return $this->search([], $day, $day, ['match_with' => 'modified', 'package_type' => null]);
+    }
+
+    /**
      * The panel's riders, from the search form.
      *
      * @return array<string, string> the panel's id => name

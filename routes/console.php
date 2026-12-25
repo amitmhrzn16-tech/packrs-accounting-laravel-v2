@@ -55,6 +55,17 @@ Schedule::command('dms:follow-parcels')
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
 
+// The parcels customers may track by mobile number on the website. Nothing is
+// read until a tracking link is made under DMS Sync. Offset from the other
+// readings, because each is a sign-in at the same DMS.
+Schedule::command('dms:track-parcels')
+    ->timezone('Asia/Kathmandu')
+    ->hourlyAt(45)
+    ->between('7:00', '23:00')
+    ->withoutOverlapping(45)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
 // Which rider has which parcel, from the DMS Deliveries report, and each
 // rider's day settled against what they handed in. Today and yesterday, so a
 // late delivery or a late handover is picked up on the next hour.
