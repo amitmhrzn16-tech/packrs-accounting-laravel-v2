@@ -42,6 +42,7 @@
           </div></li>
           <li><div>
             Scroll down and tap <strong>Add to Home Screen</strong>
+            <span>If you don't see it, tap View More first.</span>
           </div></li>
           <li><div>
             Leave <strong>Open as Web App</strong> on, then tap <strong>Add</strong>
