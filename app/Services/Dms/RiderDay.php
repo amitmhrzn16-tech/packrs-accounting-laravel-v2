@@ -47,15 +47,19 @@ final class RiderDay
     /**
      * What the collection form fills in by itself.
      *
+     * A parcel still out is neither delivered nor returned, so it is counted
+     * on its own and not in the total, the parcel amount or what came back.
+     *
      * @param  list<string>  $also  parcels from other days handed in with this one
-     * @return array{parcels: Collection, total_parcels: int, parcel_amount: float, delivery_count: int, return_count: int, return_amount: float, cod_amount: float}
+     * @return array{parcels: Collection, total_parcels: int, parcel_amount: float, delivery_count: int, return_count: int, return_amount: float, cod_amount: float, out_count: int, out_amount: float}
      */
     public function collection(array $also = []): array
     {
         $day = $this->parcels()->whereNull('daily_collection_id');
         $also = $this->nearby()->whereIn('package_number', $also);
         $delivered = $day->filter(fn ($p) => self::state($p) === 'delivered')->concat($also);
-        $back = $day->filter(fn ($p) => self::state($p) !== 'delivered');
+        $back = $day->filter(fn ($p) => self::state($p) === 'back');
+        $out = $day->filter(fn ($p) => self::state($p) === 'out');
         $cod = round($delivered->sum(fn ($p) => self::cash($p)), 2);
         $returned = round($back->sum(fn ($p) => (float) $p->cod_amount), 2);
 
@@ -67,6 +71,8 @@ final class RiderDay
             'return_count' => $back->count(),
             'return_amount' => $returned,
             'cod_amount' => $cod,
+            'out_count' => $out->count(),
+            'out_amount' => round($out->sum(fn ($p) => (float) $p->cod_amount), 2),
         ];
     }
 
