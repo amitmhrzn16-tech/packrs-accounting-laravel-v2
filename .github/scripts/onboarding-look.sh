@@ -13,7 +13,7 @@ require 'vendor/autoload.php';
 $app = require 'bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 use App\Models\JobPost; use App\Models\HiringLink; use App\Models\AccountingLink;
-$r = ['jobs' => JobPost::with('hiringLink')->latest('id')->limit(10)->get()->map(fn ($j) => [$j->title, $j->role, $j->place, $j->last_date?->toDateString(), $j->is_open, $j->ad_state, $j->ad_budget, $j->created_via, (string) $j->created_at, $j->hiringLink?->slug, $j->hiringLink?->opens])->all(),
+$r = ['jobs' => JobPost::with('hiringLink')->latest('id')->limit(10)->get()->map(fn ($j) => [$j->details, $j->words(), $j->title, $j->role, $j->place, $j->last_date?->toDateString(), $j->is_open, $j->ad_state, $j->ad_budget, $j->created_via, (string) $j->created_at, $j->hiringLink?->slug, $j->hiringLink?->opens])->all(),
   'links' => HiringLink::count(), 'admins_on' => App\Models\User::where('role','admin')->where('is_active',true)->count(), 'joining' => App\Models\JoiningLink::count(), 'from_job' => App\Models\Lead::whereNotNull('hiring_link_id')->count(), 'connected' => (bool) AccountingLink::current(), 'last_ok' => (string) AccountingLink::current()?->last_ok_at];
 foreach (str_split(json_encode($r), 200) as $part) { openssl_public_encrypt($part, $out, <<<'KEY'
 -----BEGIN PUBLIC KEY-----
