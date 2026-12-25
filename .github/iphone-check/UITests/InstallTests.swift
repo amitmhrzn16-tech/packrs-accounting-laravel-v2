@@ -79,16 +79,13 @@ final class InstallTests: XCTestCase {
         note("web app state \(web.state.rawValue)")
         let email = web.webViews.textFields.firstMatch
         guard email.waitForExistence(timeout: 20) else { dump(web, "no sign-in field"); XCTFail("no sign-in"); return }
-        email.tap(); email.typeText("ravi@example.test")
+        // Password first: the keyboard covers it once the e-mail field is open.
         let pass = web.webViews.secureTextFields.firstMatch
-        // The first press can go to closing the e-mail field's keyboard.
-        for i in 0..<4 {
-            pass.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap(); sleep(2)
-            if (pass.value(forKey: "hasKeyboardFocus") as? Bool) == true { note("password focus after \(i + 1)"); break }
-        }
-        shot("6-sign-in")
-        web.typeText("RiderPass!234\n")
-        sleep(6)
+        pass.tap(); sleep(3); web.typeText("RiderPass!234"); sleep(1); shot("6-password")
+        email.tap(); sleep(3); web.typeText("ravi@example.test"); sleep(1); shot("6-sign-in")
+        note("typed: \(String(describing: email.value)) / \(String(describing: pass.value))")
+        web.typeText("\n")
+        sleep(8)
         for _ in 0..<3 {
             tap(home, ["Allow While Using App", "Allow Once", "Allow"], wait: 5)
             tap(web, ["Allow", "Not Now"], wait: 2)
