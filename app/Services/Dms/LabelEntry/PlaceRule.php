@@ -157,6 +157,18 @@ final class PlaceRule
             : $this->unsure('No place we know is in the address.');
     }
 
+    /** The place an address names, for a person to recognise it by. Empty when we know none. */
+    public function named(string $address): string
+    {
+        foreach (self::parts($address) as $key => $said) {
+            if (isset($this->valley[$key]) || isset($this->towns[$key]) || isset($this->districts[$key])) {
+                return ucwords($said);
+            }
+        }
+
+        return '';
+    }
+
     private function unsure(string $why): PlaceAnswer
     {
         return new PlaceAnswer(PlaceAnswer::UNSURE, $why);

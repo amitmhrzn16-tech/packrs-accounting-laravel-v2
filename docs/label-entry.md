@@ -46,6 +46,35 @@ digit or two off counts as found when the client, and the name or amount, are th
 same, and is shown as differing. Labels left for staff are looked for again each
 half hour for three days, so what staff type or correct shows. This only reads.
 
+## The check, three times a day
+
+At 12, 3 and 6 PM, and with **Run now**, the labels since yesterday's last check
+are summed up by client: how many are in the DMS, which aren't, and which were
+entered since the check before. It shows on the page as the Slack message it
+would be. **Nothing posts it, writes to a client or changes the DMS yet.**
+
+A photo counts as a new parcel unless something speaks against it (`LabelKind`):
+our staff sent it, it answers another message, the picture was there before, the
+client wrote beside it, or the DMS made the parcel on an earlier day. Then it is
+listed as about an older parcel, or as not sure.
+
+What the check would do about differences is in `LabelRules`:
+
+- **Phone:** put right in the DMS from the label, when both readings agree, no
+  digit is unclear, it is a digit or two off, the parcel isn't delivered, and the
+  client gave no other number in the chat. Otherwise it is for staff.
+- **Wrong number of digits on the label:** the client would be asked for the right one,
+  in their own chat with Packrs. WhatsApp allows no automatic messages in groups.
+- **COD:** never changed. It is shown, unless the client asked for the change and
+  the DMS has it. Asked for and not made yet is listed on its own.
+
+What clients wrote comes from the reader, shortly before each check and only for
+labels that don't agree with the DMS: an amount, a phone, or that it is new. The
+words themselves are not kept.
+
+Slack would show the last four digits of a phone and the area. The full details
+of a label still to type in are on the page.
+
 ## What goes to staff
 
 A label marked unclear, a phone or amount read differently the second time, no
@@ -76,8 +105,8 @@ that no longer has the fields this was written for.
 ## Setting it up
 
 1. Settings > Claude: issue a connector for **Label reader** and press **Allow
-   changes** on it. It can ask which photos to read and hand in labels, and
-   nothing else.
+   changes** on it. It can ask which photos to read, hand in labels and
+   what clients wrote about them, and nothing else.
 2. Set up the reader on the Mac with that connector.
 3. WhatsApp Labels: press **Practice**. The first run fills the lists of clients
    and branches. Choose the branch and where parcels leave from, and answer for the
@@ -88,7 +117,8 @@ that no longer has the fields this was written for.
 ## Where things are
 
 `app/Services/Dms/LabelEntry/`: `LabelJudge`, `PlaceRule` and `SameParcel` decide
-and need no database. `DmsForm` is the only class that writes a parcel to the DMS.
+and need no database. `LabelKind`, `LabelRules` and
+`LabelReportText` make the check, also without one. `DmsForm` is the only class that writes a parcel to the DMS.
 `LabelEntryRunner` puts them together (`dms:enter-labels`, every five minutes,
 working each half hour from 8 AM to 8 PM). `LabelIntake` takes what the reader
 hands in, through `app/Mcp/LabelTools.php`.

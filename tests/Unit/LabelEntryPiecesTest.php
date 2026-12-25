@@ -5,6 +5,9 @@ namespace Tests\Unit;
 use App\Services\Dms\LabelEntry\ClientRule;
 use App\Services\Dms\LabelEntry\GroupMatch;
 use App\Services\Dms\LabelEntry\LabelJudge;
+use App\Services\Dms\LabelEntry\LabelKind;
+use App\Services\Dms\LabelEntry\LabelReportText;
+use App\Services\Dms\LabelEntry\LabelRules;
 use App\Services\Dms\LabelEntry\PlaceAnswer;
 use App\Services\Dms\LabelEntry\PlaceRule;
 use App\Services\Dms\LabelEntry\Reading;
@@ -200,5 +203,84 @@ class LabelEntryPiecesTest extends TestCase
         $this->assertSame([false, ['2']], $of('Gift House orders', '9'));
         $this->assertSame([false, ['3', '4']], $of('Packers and us', '6', '7', '8'));
         $this->assertSame([false, []], $of('Somebody new'));
+    }
+
+    private function phoneRule(string $inDms, array $label = [], string $status = 'Warehouse', ?string $chat = null): ?array
+    {
+        return LabelRules::phone(Reading::from($this->label($label)), $inDms, $status, $chat);
+    }
+
+    public function test_a_phone_is_put_right_only_from_a_certain_label(): void
+    {
+        $change = fn (int $digits) => ['do' => 'change', 'to' => '9800000001', 'digits' => $digits];
+        $this->assertSame($change(1), $this->phoneRule('9800000007'));
+        $this->assertSame($change(1), $this->phoneRule('980000001'));
+        // The stroke between two numbers typed as a 1.
+        $this->assertSame($change(1), $this->phoneRule('98000000011', ['phones' => ['9800000001', '9811111111']]));
+        $this->assertNull($this->phoneRule('9811111111', ['phones' => ['9800000001', '9811111111']]));
+        $this->assertNull($this->phoneRule('9800000001'));
+        $this->assertNull($this->phoneRule('9800000001/9811111111'));
+
+        $this->assertSame('staff', $this->phoneRule('9811122201')['do']);
+        $this->assertSame('staff', $this->phoneRule('9800000007', ['unclear' => true])['do']);
+        $this->assertSame('staff', $this->phoneRule('9800000007', ['second_look' => ['phones' => ['9800000007'], 'cod' => 1500, 'paid' => false]])['do']);
+        // Somebody reached the customer on it, or the client said so.
+        foreach (['Delivered', 'Invoiced # 5', 'Verified', 'Cancelled'] as $over) {
+            $this->assertNull($this->phoneRule('9800000007', [], $over));
+        }
+        $this->assertNull($this->phoneRule('9800000007', [], 'Warehouse', '9800000007'));
+        $this->assertSame('staff', $this->phoneRule('9800000007', [], 'Warehouse', '9822222222')['do']);
+    }
+
+    public function test_a_label_with_a_wrong_number_of_digits_is_a_question_for_the_client(): void
+    {
+        $this->assertSame(['do' => 'ask', 'digits' => 11], $this->phoneRule('98000000011', ['phones' => ['98000000011']]));
+        $this->assertSame(['do' => 'ask', 'digits' => 9], $this->phoneRule('', ['phones' => ['980000001']]));
+        $this->assertSame('staff', $this->phoneRule('', ['phones' => ['980000001'], 'unclear' => true])['do']);
+        $this->assertSame('Hello, the phone number on the label of Asha (AB1) has 11 digits: 98000000011. A mobile number has 10. Please send us the right number.',
+            LabelRules::askForPhone('Asha', '98000000011', 'AB1'));
+    }
+
+    public function test_a_cod_is_shown_unless_the_client_asked_and_it_was_done(): void
+    {
+        $this->assertSame(['asked' => false, 'should' => 1500], LabelRules::cod(1500, null, 0));
+        $this->assertNull(LabelRules::cod(1500, null, 1500));
+        $this->assertNull(LabelRules::cod(null, null, 700));
+        $this->assertNull(LabelRules::cod(1500, 0, 0));
+        $this->assertSame(['asked' => true, 'should' => 0], LabelRules::cod(1500, 0, 1500));
+    }
+
+    public function test_a_photo_is_missing_only_when_nothing_speaks_against_a_new_parcel(): void
+    {
+        $kind = fn (array $sent, bool $in = false, ?string $made = null, bool $new = false, bool $clear = true) => LabelKind::of($sent, $clear, $in, $made, '2026-12-24', $new)->kind;
+        $this->assertSame('missing', $kind([]));
+        $this->assertSame('entered', $kind([], true, '2026-12-24'));
+        $this->assertSame('older', $kind([], true, '2026-12-22'));
+        $this->assertSame('older', $kind(['seen_before' => true], true, '2026-12-24'));
+        foreach (['by_staff', 'reply', 'seen_before', 'words_near'] as $what) {
+            $this->assertSame('unsure', $kind([$what => true]));
+        }
+        $this->assertSame('missing', $kind(['words_near' => true], new: true));
+        $this->assertSame('unsure', $kind(['by_staff' => true], new: true));
+        $this->assertSame('unsure', $kind([], clear: false));
+    }
+
+    public function test_the_report_leads_with_what_is_missing_and_says_no_more_than_text(): void
+    {
+        $none = array_fill_keys(['missing', 'since', 'phones', 'ask', 'asked', 'cod', 'fix', 'older', 'unsure'], []);
+        $of = fn (array ...$clients) => LabelReportText::of('Check 1 of 3.', $clients, ['labels' => 0, 'groups' => 0], 'https://app.test/labels');
+
+        [$main, $cod] = $of(
+            ['name' => 'Shop A', 'labels' => 3, 'entered' => 2, 'missing' => ['Asha.'], 'cod' => ['Bina: check.']] + $none,
+            ['name' => 'Shop B', 'labels' => 1, 'entered' => 1] + $none);
+        $this->assertStringContainsString("*1 new parcel isn't in the DMS.* Check 1 of 3.\n4 new labels from 2 clients: 3 in the DMS, 1 not entered, 0 not sure.", $main);
+        $this->assertStringContainsString("*Shop A*: 3 labels, 2 entered\n• Not entered: Asha.", $main);
+        $this->assertStringContainsString('1 other client: every new label is entered.', $main);
+        $this->assertSame("*COD to check, nothing is changed* (1)\n• *Shop A*: Bina: check.", $cod);
+
+        $this->assertStringContainsString('*Every new parcel is in the DMS.*', $of(['name' => 'B', 'labels' => 1, 'entered' => 1] + $none)[0]);
+        $this->assertSame('*No new parcel labels yet.* Check 1 of 3.', $of()[0]);
+        $this->assertSame('&lt;!channel&gt; Asha', LabelReportText::plain("*<!channel>*\n _Asha_"));
+        $this->assertSame(41, substr_count($of(['name' => 'A', 'labels' => 90, 'entered' => 0, 'missing' => array_fill(0, 90, 'x')] + $none)[0], "\n") + 1);
     }
 }

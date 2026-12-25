@@ -124,6 +124,30 @@ export function dmsSummary(parcels: Pick<LabelParcel, 'in_dms'>[]): string {
   return `${same + differs} of ${looked} labels are in the DMS${off}. ${missing} not in it yet.${waiting}`;
 }
 
+/** The latest check, as it would go to Slack. Nothing in it was sent or changed. */
+export interface LabelReport {
+  made_at: string;
+  messages: string[];
+  changes: { name: string; number: string | null; from: string; to: string }[];
+  texts: { client: string; text: string }[];
+  open: (LabelParcel & { from_chat: boolean; note: string })[];
+}
+
+/** Slack's marks taken off, for showing a message on the page. */
+export function slackPlain(message: string): string {
+  return message
+    .replace(/<[^|>]*\|([^>]*)>/g, '$1')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+/** What to collect for a label that has to be typed in. */
+export function codLine(p: Pick<LabelReport['open'][number], 'amount' | 'from_chat'>): string {
+  if (p.amount === null) return 'No COD on the label';
+  const amount = p.amount === 0 ? 'Paid' : `COD Rs ${p.amount.toLocaleString('en-IN')}`;
+  return p.from_chat ? `${amount}, from the chat` : amount;
+}
+
 /** What to ask before the switch is moved to live. */
 export function liveQuestion(p: Practice): string {
   return `${practiceLine(p)}\n\nFrom now on, labels read with certainty are entered in the DMS every half hour. Switch it on?`;

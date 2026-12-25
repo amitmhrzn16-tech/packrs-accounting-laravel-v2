@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dmsLine, dmsSummary, liveQuestion, practiceLine, wayLine } from '../labelEntry';
+import { codLine, dmsLine, dmsSummary, liveQuestion, practiceLine, slackPlain, wayLine } from '../labelEntry';
 
 describe('WhatsApp labels', () => {
   it('says how a parcel goes', () => {
@@ -27,6 +27,18 @@ describe('WhatsApp labels', () => {
       .toBe('In the DMS: AB1, with another phone and COD');
     expect(dmsLine({ ...row, in_dms: 'in', compared: { found: true, differs: [], tracking: ['AB1', 'AB2'] } }))
       .toBe('In the DMS 2 times: AB1, AB2');
+  });
+
+  it('shows a Slack message as plain words', () => {
+    expect(slackPlain('*2 new parcels aren\'t in the DMS.* A &amp; B\n<https://x.test/p|Open the page>'))
+      .toBe('2 new parcels aren\'t in the DMS. A & B\nOpen the page');
+    expect(slackPlain('Size 2*3 &lt;b&gt;')).toBe('Size 2*3 <b>');
+  });
+
+  it('says what to collect, and where the amount is from', () => {
+    expect(codLine({ amount: null, from_chat: false })).toBe('No COD on the label');
+    expect(codLine({ amount: 0, from_chat: false })).toBe('Paid');
+    expect(codLine({ amount: 3600, from_chat: true })).toBe('COD Rs 3,600, from the chat');
   });
 
   it('counts what is in the DMS, without the labels nobody looked for', () => {

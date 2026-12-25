@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\LabelClient;
 use App\Models\LabelEntrySetting;
 use App\Models\LabelParcel;
+use App\Models\LabelReport;
 use App\Services\Dms\LabelEntry\LabelEntryRunner;
 use App\Services\Dms\LabelEntry\Verdict;
 use Illuminate\Http\JsonResponse;
@@ -52,10 +53,32 @@ class LabelEntryController extends Controller
                 'from' => (object) $setting->list('from'),
             ],
             'practice' => $this->practice($companyId),
+            'report' => $this->report($company),
             'parcels' => $parcels->map(fn (LabelParcel $p) => $this->row($p, $company))->values(),
             'clients' => $clients->map(fn (LabelClient $c) => $this->client($c)
                 + ['labels' => $c->parcels_count, 'photos' => $c->photos_count])->values(),
         ]);
+    }
+
+    /** The latest check, as it would go to Slack, and the labels to type in. */
+    private function report(Company $company): ?array
+    {
+        $report = LabelReport::where('company_id', $company->id)->latest('made_at')->first();
+        if ($report === null) {
+            return null;
+        }
+        $open = LabelParcel::with(['client', 'photo:id,labels'])->where('company_id', $company->id)
+            ->whereKey($report->open)->orderBy('posted_at')->orderBy('bag')->get();
+
+        return [
+            'made_at' => $report->made_at,
+            'messages' => $report->messages,
+            'changes' => array_merge([], ...array_column($report->clients, 'changes')),
+            'texts' => array_merge([], ...array_map(fn (array $c) => array_map(
+                fn (string $text) => ['client' => $c['name'], 'text' => $text], $c['texts']), $report->clients)),
+            'open' => $open->map(fn (LabelParcel $p) => ['amount' => $p->expected(), 'from_chat' => isset($p->chat['cod']),
+                'note' => $p->reading()->note] + $this->row($p, $company))->values(),
+        ];
     }
 
     /** PUT …/label-entry/settings */
