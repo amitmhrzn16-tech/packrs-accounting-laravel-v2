@@ -240,6 +240,15 @@ Schedule::command('dms:fill-cashouts')
     ->withoutOverlapping(15)
     ->runInBackground();
 
+// The DMS, riders' entries, Fonepay and the bank side by side, at nine in the
+// evening on the company's clock. Every minute so that Check now answers soon.
+// Off for a company until somebody switches it on, and it reads stored rows
+// only: nothing is asked of the DMS or a bank, and no entry is changed.
+Schedule::command('money:check')
+    ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
 // Past parcels counted by day (Busy Days), read by rider (Parcel Sorting) and
 // counted by place (Delivery Areas). Each is off for a company until an admin
 // switches it on. The long reading is done at night, a few minutes at a time;

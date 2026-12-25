@@ -68,6 +68,7 @@ use App\Http\Controllers\Api\MarketingCodCashoutController;
 use App\Http\Controllers\Api\MarketingVendorController;
 use App\Http\Controllers\Api\McpConnectionController;
 use App\Http\Controllers\Api\McpController;
+use App\Http\Controllers\Api\MoneyCheckController;
 use App\Http\Controllers\Api\NcmBalanceLinkController;
 use App\Http\Controllers\Api\NcmCodTransferController;
 use App\Http\Controllers\Api\NcmController;
@@ -946,6 +947,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/bank-accounts', [BankAccountController::class, 'index'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-accounts/{id}', [BankAccountController::class, 'show'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-reconciliation', [BankReconciliationController::class, 'index'])->middleware('feature:bank_recon,view');
+                    // What did not agree between the DMS, riders' entries, Fonepay and the bank. Its own list only.
+                    Route::get('/money-check', [MoneyCheckController::class, 'index'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-reconciliation/review', [BankMatchController::class, 'review'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-reconciliation/sort-preview', [BankSortController::class, 'preview'])->middleware('feature:bank_recon,view');
                     Route::get('/cod-cashouts', [CodCashoutController::class, 'index'])->middleware('feature:cod_cashout,view');
@@ -973,6 +976,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::delete('/bank-reconciliation/imports/{batchId}', [BankSortController::class, 'removeImport'])->middleware('feature:bank_recon,delete');
                     Route::post('/bank-reconciliation/sort', [BankSortController::class, 'sort'])->middleware('feature:bank_recon,edit');
                     Route::delete('/bank-reconciliation/sorts/{sortId}', [BankSortController::class, 'undoSort'])->middleware('feature:bank_recon,edit');
+                    Route::put('/money-check/settings', [MoneyCheckController::class, 'updateSettings'])->middleware('feature:bank_recon,edit');
+                    Route::post('/money-check/run', [MoneyCheckController::class, 'run'])->middleware('feature:bank_recon,edit');
+                    Route::put('/money-check/gaps/{id}', [MoneyCheckController::class, 'explain'])->middleware('feature:bank_recon,edit');
                     Route::post('/bank-reconciliation/confirm', [BankMatchController::class, 'confirm'])->middleware('feature:bank_recon,edit');
                     Route::delete('/bank-reconciliation/confirmed/{matchId}', [BankMatchController::class, 'undo'])->middleware('feature:bank_recon,edit');
                     Route::post('/bank-reconciliation/{id}/convert', [BankReconciliationController::class, 'convert'])->middleware('feature:bank_recon,edit');
