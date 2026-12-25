@@ -35,7 +35,8 @@ class ParcelTrackingController extends Controller
             return response()->json(['message' => 'Not found.'], 404, $headers);
         }
 
-        $phone = PhoneNormalizer::canonical((string) $request->input('phone'));
+        $typed = $request->input('phone');
+        $phone = is_scalar($typed) ? PhoneNormalizer::canonical((string) $typed) : null;
         if ($phone === null) {
             return response()->json(['message' => 'Give a 10-digit mobile number.'], 422, $headers);
         }

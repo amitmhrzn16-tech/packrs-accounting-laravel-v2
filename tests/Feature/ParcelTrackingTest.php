@@ -139,6 +139,7 @@ class ParcelTrackingTest extends TestCase
         $this->ask($key, '9841111111')->assertJsonCount(1, 'parcels');
         $this->ask($key, '9855555555')->assertOk()->assertJsonCount(0, 'parcels');
         $this->ask($key, '12345')->assertUnprocessable();
+        $this->withToken($key)->postJson('/api/parcel-tracking', ['phone' => ['x']])->assertUnprocessable();
     }
 
     public function test_paperwork_keeps_the_delivery_day_and_older_days_never_win(): void
