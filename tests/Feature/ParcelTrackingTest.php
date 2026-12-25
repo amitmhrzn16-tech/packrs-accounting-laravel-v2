@@ -153,9 +153,11 @@ class ParcelTrackingTest extends TestCase
         $booked = ['step' => 'booked', 'status' => null, 'at' => '2026-12-23', 'why' => null, 'until' => null];
         $answer->assertJsonPath('parcels', [
             ['shop' => 'Girliyapa', 'step' => 'with_rider', 'status' => 'Ready to Deliver', 'partner' => null, 'since' => '2026-12-25', 'booked_on' => '2026-12-23', 'why' => null, 'until' => null,
-                'journey' => [$booked, ['step' => 'with_rider', 'status' => 'Ready to Deliver', 'at' => '2026-12-25', 'why' => null, 'until' => null]]],
+                'journey' => [$booked, ['step' => 'with_rider', 'status' => 'Ready to Deliver', 'at' => '2026-12-25', 'why' => null, 'until' => null]],
+                'ncm_id' => null, 'ncm_branch' => null],
             ['shop' => 'Girliyapa', 'step' => 'delivered', 'status' => 'Invoiced', 'partner' => null, 'since' => null, 'booked_on' => '2026-12-23', 'why' => null, 'until' => null,
-                'journey' => [$booked, ['step' => 'delivered', 'status' => 'Invoiced', 'at' => null, 'why' => null, 'until' => null]]],
+                'journey' => [$booked, ['step' => 'delivered', 'status' => 'Invoiced', 'at' => null, 'why' => null, 'until' => null]],
+                'ncm_id' => null, 'ncm_branch' => null],
         ]);
         foreach (['Sita', 'Hidden', '4321', '9812345678', 'AAA1', '27215'] as $private) {
             $this->assertStringNotContainsString($private, $answer->getContent());
@@ -294,9 +296,12 @@ class ParcelTrackingTest extends TestCase
         $this->changed['2026-12-25'] = [$this->parcel('AAA1', 'In Transit')];
         $this->artisan('dms:track-parcels')->assertSuccessful();
         $order = NcmOrder::create(['company_id' => $this->company->id, 'ncm_order_id' => '77', 'vendor_order_ref' => 'AAA1',
-            'ncm_status' => 'Arrived', 'payment_bucket' => 'in_transit', 'match_status' => 'unmatched']);
+            'destination_branch' => 'BHAIRAHAWA', 'ncm_status' => 'Arrived', 'payment_bucket' => 'in_transit', 'match_status' => 'unmatched']);
+        NcmOrder::create(['company_id' => $this->company->id, 'ncm_order_id' => '78', 'vendor_order_ref' => 'AAA1',
+            'destination_branch' => 'DAMAK', 'ncm_status' => 'Cancelled', 'payment_bucket' => 'cancelled', 'match_status' => 'unmatched']);
         // The status stays what the DMS says.
         $this->ask($key, '9812345678')->assertJsonPath('parcels.0.status', 'In Transit')->assertJsonPath('parcels.0.partner', 'at_branch')
+            ->assertJsonPath('parcels.0.ncm_id', '77')->assertJsonPath('parcels.0.ncm_branch', 'BHAIRAHAWA')
             ->assertJsonCount(2, 'parcels.0.journey');
         $order->update(['ncm_status' => 'Delivered 25/12/2026', 'payment_bucket' => 'cod_pending']);
         $this->ask($key, '9812345678')->assertJsonPath('parcels.0.status', 'In Transit')->assertJsonPath('parcels.0.partner', 'delivered');

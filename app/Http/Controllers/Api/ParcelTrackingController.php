@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Company;
+use App\Models\NcmOrder;
 use App\Models\ParcelTrackingLink;
 use App\Models\TrackedParcel;
 use App\Services\Dms\Tracking\ParcelStep;
@@ -45,9 +46,11 @@ class ParcelTrackingController extends Controller
         $fresh = now()->subDays(self::DELIVERED_DAYS)->format('Y-m-d');
         $found = TrackedParcel::where('company_id', $link->company_id)->where('phone', $phone)
             ->orderByDesc('changed_on')->orderByDesc('booked_on')->limit(50)->get();
-        $ncm = $found->isEmpty() ? [] : $evening->ncm($link->company_id, $found->pluck('package_number')->all());
+        $numbers = $found->pluck('package_number')->all();
+        $ncm = $numbers === [] ? [] : $evening->ncm($link->company_id, $numbers);
+        $handed = $this->handedToNcm($link->company_id, $numbers);
         $parcels = $found
-            ->map(fn (TrackedParcel $p) => $this->parcel($p, $ncm[$p->package_number]['status'] ?? null))
+            ->map(fn (TrackedParcel $p) => $this->parcel($p, $ncm[$p->package_number]['status'] ?? null) + ($handed[$p->package_number] ?? ['ncm_id' => null, 'ncm_branch' => null]))
             ->reject(fn (array $p) => $p['delivered_on'] !== null && $p['delivered_on'] < $fresh)
             // Named one by one: nothing added to the table later can end up here by accident.
             ->map(fn (array $p) => array_diff_key($p, ['delivered_on' => 1]))
@@ -57,6 +60,26 @@ class ParcelTrackingController extends Controller
             'read_at' => $link->read_at?->utc()->format('Y-m-d\TH:i:s\Z'),
             'parcels' => $parcels,
         ], 200, $headers);
+    }
+
+    /**
+     * Nepal Can Move's own number for each parcel and the branch it goes to, so
+     * the customer can call that branch. The return's "-RTV" twin is not theirs.
+     *
+     * @return array<string, array{ncm_id: string, ncm_branch: ?string}>
+     */
+    private function handedToNcm(string $companyId, array $numbers): array
+    {
+        if ($numbers === []) {
+            return [];
+        }
+
+        return NcmOrder::where('company_id', $companyId)->whereIn('vendor_order_ref', $numbers)->orderBy('created_at')
+            ->get(['ncm_order_id', 'vendor_order_ref', 'destination_branch', 'ncm_status'])
+            ->reject(fn (NcmOrder $o) => ! ctype_digit((string) $o->ncm_order_id) || preg_match('/cancel/i', (string) $o->ncm_status))
+            ->keyBy('vendor_order_ref')
+            ->map(fn (NcmOrder $o) => ['ncm_id' => $o->ncm_order_id, 'ncm_branch' => filled($o->destination_branch) ? trim($o->destination_branch) : null])
+            ->all();
     }
 
     /** Nothing here but the shop, the steps, their times and a reason from our own list. */
