@@ -2,6 +2,10 @@
 
 use Illuminate\Support\Facades\Route;
 
+// How to put the app on an iPhone, which takes no install file. A plain page, so
+// it opens fast and before signing in. Must stay above the catch-all below.
+Route::view('/iphone', 'iphone');
+
 // Serve the React SPA for all non-API routes. The HTML response itself
 // must never be cached — if the browser holds onto an older copy that
 // references a stale hashed bundle filename, users get the old UI forever.

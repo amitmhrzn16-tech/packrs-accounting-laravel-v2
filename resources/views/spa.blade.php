@@ -8,6 +8,7 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <title>Packrs Accounting</title>
+    @include('partials.iphone-app')
     @php
       $manifestPath = public_path('build/.vite/manifest.json');
       $manifest = file_exists($manifestPath)
