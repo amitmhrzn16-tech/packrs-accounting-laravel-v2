@@ -15,6 +15,7 @@ use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Accounting\OpeningBalanceService;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
+use App\Support\NepaliFiscalYear;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -170,15 +171,25 @@ class CompanyController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
+        $validated = $request->validate(['fiscal_year' => NepaliFiscalYear::rule()]);
+
         $company = Company::findOrFail($id);
 
-        $totalIncome = (float) Transaction::where('company_id', $id)
-            ->where('type', 'income')->sum('amount');
-        $totalExpense = (float) Transaction::where('company_id', $id)
-            ->where('type', 'expense')->sum('amount');
-        $txnCount = Transaction::where('company_id', $id)->count();
+        // One fiscal year, always. Reading the whole history added every year
+        // the company has traded into one "total income".
+        $year = NepaliFiscalYear::forCompany($company, $validated['fiscal_year'] ?? null);
+        $from = $year->start->toDateString();
+        $to = $year->end->toDateString();
 
-        $byMethod = Transaction::where('company_id', $id)
+        $inYear = fn () => Transaction::where('company_id', $id)
+            ->whereDateFrom('date', $from)
+            ->whereDateUpTo('date', $to);
+
+        $totalIncome = (float) $inYear()->where('type', 'income')->sum('amount');
+        $totalExpense = (float) $inYear()->where('type', 'expense')->sum('amount');
+        $txnCount = $inYear()->count();
+
+        $byMethod = $inYear()
             ->selectRaw("COALESCE(NULLIF(payment_method, ''), 'unspecified') as method, type, SUM(amount) as total, COUNT(*) as cnt")
             ->groupBy('method', 'type')
             ->get();
@@ -206,13 +217,33 @@ class CompanyController extends Controller
             ->map(fn ($v) => (float) $v)
             ->filter(fn ($v) => $v != 0)
             ->toArray();
-        $openingTotal = array_sum($openingByMethod);
+        // What the year opened with: the balances entered when the books began,
+        // and the income less expense of every year since. One total for those
+        // years, so a year's net balance is the next year's opening balance.
+        $firstEntry = Transaction::where('company_id', $id)->min('date');
+        $booksBegan = $firstEntry === null || substr((string) $firstEntry, 0, 10) <= $to;
+
+        $before = Transaction::where('company_id', $id)
+            ->whereDateBefore('date', $from)
+            ->whereIn('type', ['income', 'expense'])
+            ->selectRaw('type, SUM(amount) as total')
+            ->groupBy('type')
+            ->pluck('total', 'type');
+        $carriedOver = round((float) ($before['income'] ?? 0) - (float) ($before['expense'] ?? 0), 2);
+
+        // A year that ended before the first entry had no books to open.
+        if (! $booksBegan) {
+            $openingByMethod = [];
+        }
+        $openingTotal = array_sum($openingByMethod) + $carriedOver;
 
         return response()->json([
+            'period' => $year->toArray(),
             'id' => $company->id,
             'name' => $company->name,
             'currency' => $company->currency,
             'opening_balance' => $openingTotal,
+            'carried_over' => $carriedOver,
             'total_income' => $totalIncome,
             'total_expense' => $totalExpense,
             'net_balance' => $openingTotal + $totalIncome - $totalExpense,
@@ -303,16 +334,22 @@ class CompanyController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        Company::findOrFail($id);
+        $validated = $request->validate(['fiscal_year' => NepaliFiscalYear::rule()]);
 
-        // Last 6 months of income vs expense.
-        $driver = DB::connection()->getDriverName();
-        $monthExpr = $driver === 'pgsql'
-            ? "to_char(date, 'YYYY-MM')"
-            : "DATE_FORMAT(date, '%Y-%m')";
+        $year = NepaliFiscalYear::forCompany(Company::findOrFail($id), $validated['fiscal_year'] ?? null);
+
+        // Income vs expense for each month of one fiscal year. The year opens in
+        // the middle of July, so July appears at both ends of a finished one.
+        $monthExpr = match (DB::connection()->getDriverName()) {
+            'pgsql' => "to_char(date, 'YYYY-MM')",
+            'sqlite' => "strftime('%Y-%m', date)",
+            default => "DATE_FORMAT(date, '%Y-%m')",
+        };
 
         $rows = Transaction::where('company_id', $id)
-            ->whereDateFrom('date', now()->subMonths(6)->startOfMonth())
+            ->whereIn('type', ['income', 'expense'])
+            ->whereDateFrom('date', $year->start->toDateString())
+            ->whereDateUpTo('date', $year->end->toDateString())
             ->selectRaw("$monthExpr as month, type, SUM(amount) as total")
             ->groupBy('month', 'type')
             ->orderBy('month')

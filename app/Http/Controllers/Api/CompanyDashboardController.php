@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Services\Accounting\DashboardFigures;
 use App\Support\CompanyProfile;
+use App\Support\NepaliFiscalYear;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,16 +41,16 @@ class CompanyDashboardController extends Controller
         $company = Company::findOrFail($companyId);
 
         $validated = $request->validate([
+            'fiscal_year' => NepaliFiscalYear::rule(),
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],
         ]);
 
-        // Default window is the current month, which is what every figure on
-        // the dashboard has always been understood to mean.
-        $to = isset($validated['to']) ? CarbonImmutable::parse($validated['to']) : CarbonImmutable::now();
-        $from = isset($validated['from'])
-            ? CarbonImmutable::parse($validated['from'])
-            : $to->startOfMonth();
+        // One fiscal year: the one asked for, or the current one. A hand-picked
+        // range still wins, and either end of it may be left to the year.
+        $year = NepaliFiscalYear::forCompany($company, $validated['fiscal_year'] ?? null);
+        $from = isset($validated['from']) ? CarbonImmutable::parse($validated['from']) : $year->start;
+        $to = isset($validated['to']) ? CarbonImmutable::parse($validated['to']) : $year->end;
 
         $profile = $company->profile ?: 'blank';
         $modules = CompanyProfile::moduleState($companyId);
@@ -60,11 +61,14 @@ class CompanyDashboardController extends Controller
             'profile_label' => CompanyProfile::LABELS[$profile] ?? 'General',
             'is_courier' => CompanyProfile::isCourier($profile),
             'sections' => $sections,
-            'period' => ['from' => $from->toDateString(), 'to' => $to->toDateString()],
+            'period' => ['from' => $from->toDateString(), 'to' => $to->toDateString()] + $year->toArray(),
             'currency' => $company->currency,
             // Which ledger answered. The UI shows this so a reader can tell a
             // real zero from an empty ledger.
             'ledger' => $this->figures->usesJournal($companyId) ? 'journal' : 'transactions',
+            // The last day posted to the journal inside the period, so a year
+            // whose posting stopped halfway is not read as a whole one.
+            'posted_to' => $this->figures->postedTo($companyId, $from, $to),
             'financials' => $this->financials($companyId, $sections, $from, $to),
         ]);
     }
