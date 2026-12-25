@@ -53,12 +53,22 @@ export interface Forecast {
   calendar_until: string;
 }
 
+export interface RiderSpot {
+  lat: number;
+  lng: number;
+  /** On a middle day. */
+  riders: number;
+  /** `usual` is the one square a rider is most often in at that hour. */
+  who?: { name: string; days: number; usual: boolean }[];
+}
+
 export interface Hours {
   parcels: number;
   days: number;
   steps: Record<'received' | 'given' | 'delivered', number[]>;
   areas: { area: string; parcels: number; hour: number; share: number }[];
-  locations: { days: number; riders: number; hours: Record<string, { lat: number; lng: number; riders: number }[]> };
+  /** `who` only for those who may open Live Locations. */
+  locations: { days: number; riders: number; named: boolean; hours: Record<string, RiderSpot[]> };
   photos: { days: number; hours: number[] };
 }
 
@@ -108,6 +118,22 @@ export function festivalLine(d: ForecastDay): string {
   if (!d.festival || Math.abs(d.change) < 0.03) return '';
   const how = d.change <= -0.95 ? 'almost nothing booked' : `${Math.round(Math.abs(d.change) * 100)}% ${d.change > 0 ? 'more' : 'fewer'} parcels`;
   return `${d.festival}: ${how}, from ${plural(d.years, 'earlier year')}`;
+}
+
+/** The names beside a circle: riders usually there, two at most and a count of the rest. */
+export function spotLabel(spot: RiderSpot): string {
+  const names = (spot.who ?? []).filter((w) => w.usual).map((w) => w.name);
+  return names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '');
+}
+
+/** Which labels to show so that none covers another, the first ones first. */
+export function apart(boxes: { left: number; right: number; top: number; bottom: number }[]): boolean[] {
+  const shown: typeof boxes = [];
+  return boxes.map((b) => {
+    if (shown.some((s) => b.left < s.right && s.left < b.right && b.top < s.bottom && s.top < b.bottom)) return false;
+    shown.push(b);
+    return true;
+  });
 }
 
 /** 0.124 => "12%" */

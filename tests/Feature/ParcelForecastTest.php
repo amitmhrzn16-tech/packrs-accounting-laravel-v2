@@ -6,6 +6,7 @@ use App\Models\Attendance;
 use App\Models\Company;
 use App\Models\CompanyModule;
 use App\Models\CompanyUser;
+use App\Models\CompanyUserModule;
 use App\Models\Currency;
 use App\Models\DailyCollection;
 use App\Models\DeliveryArea;
@@ -326,8 +327,35 @@ class ParcelForecastTest extends TestCase
         $this->assertSame([3, 3, 1, 1, 1], [$hours['steps']['received'][11], $hours['steps']['given'][14],
             $hours['steps']['delivered'][16], $hours['steps']['delivered'][17], $hours['steps']['delivered'][19]]);
         $this->assertSame(['Suryabinayak', 2, 16], [$hours['areas'][0]['area'], $hours['areas'][0]['parcels'], $hours['areas'][0]['hour']]);
-        // 8:20 and 8:40 UTC are 2:05 and 2:25 PM here. The wild fix is left out, and no name is given.
-        $this->assertEquals([14 => [['lat' => 27.7, 'lng' => 85.33, 'riders' => 1]]], $hours['locations']['hours']);
+        // 8:20 and 8:40 UTC are 2:05 and 2:25 PM here. The wild fix is left out.
+        $this->assertTrue($hours['locations']['named']);
+        $this->assertEquals([14 => [['lat' => 27.7, 'lng' => 85.33, 'riders' => 1, 'who' => [['name' => 'Asha', 'days' => 1, 'usual' => true]]]]], $hours['locations']['hours']);
+    }
+
+    public function test_a_rider_is_named_where_they_usually_are_and_only_to_who_may_see_live_locations(): void
+    {
+        [$asha, $bina] = [$this->rider('Asha'), $this->rider('Bina')];
+        $balkot = [27.67, 85.36];
+        $thamel = [27.72, 85.31];
+        foreach ([[$asha, '2026-12-21', $balkot], [$asha, '2026-12-22', $balkot], [$asha, '2026-12-23', $thamel], [$bina, '2026-12-23', $thamel]] as [$who, $day, [$lat, $lng]]) {
+            $att = Attendance::create(['company_id' => $this->company->id, 'staff_id' => $who->id, 'date' => $day, 'status' => 'present']);
+            RiderLocationPing::create(['company_id' => $this->company->id, 'staff_id' => $who->id, 'attendance_id' => $att->id,
+                'lat' => $lat, 'lng' => $lng, 'accuracy' => 20, 'segment_km' => 0, 'recorded_at' => "{$day} 08:20:00"]);
+        }
+
+        $spots = collect($this->getJson("{$this->url}/hours")->assertOk()->json('locations.hours.14'))->keyBy(fn ($s) => (string) $s['lat']);
+        $this->assertEquals([['name' => 'Asha', 'days' => 2, 'usual' => true]], $spots['27.67']['who']);
+        $this->assertEquals([['name' => 'Asha', 'days' => 1, 'usual' => false], ['name' => 'Bina', 'days' => 1, 'usual' => true]], $spots['27.72']['who']);
+        $this->assertEquals(0.7, $spots['27.67']['riders']);
+
+        // Someone who sees Busy Days but not Live Locations gets the circles without names.
+        $viewer = User::create(['name' => 'Viewer', 'email' => 'viewer@example.test', 'password_hash' => Hash::make('StrongPass!234'), 'role' => 'user', 'password_changed_at' => now()]);
+        CompanyUser::create(['company_id' => $this->company->id, 'user_id' => $viewer->id, 'role' => 'viewer']);
+        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $viewer->id, 'module_key' => 'dms_sync', 'action' => 'view']);
+        Sanctum::actingAs($viewer);
+        $hours = $this->getJson("{$this->url}/hours")->assertOk()->json();
+        $this->assertFalse($hours['locations']['named']);
+        $this->assertCount(2, $hours['locations']['hours'][14]);
         $this->assertStringNotContainsString('Asha', json_encode($hours));
     }
 }

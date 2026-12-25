@@ -10,7 +10,7 @@ reads. Nothing is sent, assigned or changed.
 | Riders usually in | who handed in or delivered five parcels or more, or checked in, on that weekday in the last eight weeks, less approved leave, their own day off and anyone HR has marked away |
 | Riders needed | parcels set ready for valley riders, at the limit on Parcel Sorting |
 | Hours | the status logs of about 80 valley parcels a night, picked by chance |
-| Where riders are | locations the rider app sent in the last seven days, by square kilometre |
+| Where riders are | locations the rider app sent in the last seven days, by square kilometre. Riders are named only to those who may open Live Locations |
 | WhatsApp photos | when vendors post parcel photos, once WhatsApp Labels is reading them |
 
 ## How a day is predicted

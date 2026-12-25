@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\EnsureFeatureAccess;
 use App\Models\Company;
 use App\Models\ParcelForecastSetting;
 use App\Services\Dms\Forecast\DispatchHours;
@@ -25,10 +26,13 @@ class ParcelForecastController extends Controller
         return response()->json(ForecastPage::daily(Company::findOrFail($companyId)));
     }
 
-    /** GET …/parcel-forecast/hours */
-    public function hours(string $companyId): JsonResponse
+    /** GET …/parcel-forecast/hours. Riders are named only to those who may open Live Locations. */
+    public function hours(Request $request, string $companyId): JsonResponse
     {
-        return response()->json(DispatchHours::forCompany(Company::findOrFail($companyId)));
+        $nameRiders = EnsureFeatureAccess::moduleEnabledForCompany('attendance')
+            && $request->user()->hasFeatureAccess($companyId, 'attendance', 'view');
+
+        return response()->json(DispatchHours::forCompany(Company::findOrFail($companyId), $nameRiders));
     }
 
     /** PUT …/parcel-forecast: read the DMS for it, or stop. */
