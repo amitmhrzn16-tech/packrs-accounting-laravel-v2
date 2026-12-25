@@ -118,9 +118,10 @@ class InvoiceReader
         $invoices = $links = [];
         $total = null;
 
-        foreach ($xpath->query('.//tr[td]', $table) as $tr) {
+        // The panel writes its total line with heading cells, not ordinary ones.
+        foreach ($xpath->query('.//tr[td or th]', $table) as $tr) {
             $cells = [];
-            foreach ($xpath->query('./td', $tr) as $td) {
+            foreach ($xpath->query('./td | ./th', $tr) as $td) {
                 $cells[] = $this->text($td->textContent);
             }
 

@@ -106,13 +106,13 @@ class CashoutsFromInvoicesTest extends TestCase
 
         $html = '<table><thead><tr><th><input type="checkbox"></th><th>Branch</th><th>Proforma Invoice ID</th><th>Total Package</th>'
             .'<th>Date of Issue</th><th>Vendor Name</th><th>Package Charge</th><th>Pick Up Charge</th><th>Rider Charge</th>'
-            .'<th>Courier Charge</th><th>Proforma Invoice Status</th><th>Action</th></tr></thead><tbody>';
+            .'<th>Courier Charge</th><!-- <th>Total</th>--><th>Proforma Invoice Status</th><th>Action</th></tr></thead><tbody>';
         foreach ($rows as $n => $i) {
-            $html .= "<tr><td></td><td>Main</td><td>{$n}</td><td>{$i[0]}</td><td>{$i[1]}</td><td> {$i[2]} </td><td>{$i[3]}</td><td>{$i[4]}</td><td>{$i[5]}</td><td>{$i[6]}</td><td>{$i[7]}</td>"
+            $html .= "<tr><td></td><td>Main</td><td>{$n}</td><td>{$i[0]}</td><td>{$i[1]}</td><td> {$i[2]} </td><td>{$i[3]}</td><td>{$i[4]}</td><td>{$i[5]}</td><td>{$i[6]}</td><!-- <td>--><!--</td>--><td>{$i[7]}</td>"
                 ."<td><a href=\"https://dms.example.test/dmsadmin/invoice/download/aB!{$n}\$cD\"></a><a href=\"javascript:void(0);\" title=\"Delete\"></a></td></tr>";
         }
         if ($rows) {
-            $html .= '<tr><td>Total</td><td>No. of Invoices: '.($this->total ?? count($rows)).'</td><td>4</td><td></td><td>12500</td><td>50</td><td>400</td><td>170</td><td></td></tr>';
+            $html .= '<tr><th>Total</th><th colspan="9">No. of Invoices: '.($this->total ?? count($rows)).'</th><th>4</th><th colspan="9"></th><th colspan="">12500</th><th colspan="">50</th><th colspan="">400</th><th colspan="">170</th><th colspan="9"></th></tr>';
         }
 
         return Http::response($html.'</tbody></table>');
