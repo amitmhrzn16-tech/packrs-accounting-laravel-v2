@@ -1,6 +1,6 @@
-name: Look for the onboarding site
+name: Update the onboarding site
 
-# Reads only, and only from this branch. Not for main.
+# Only from this branch. Not for main.
 on:
   push:
     branches: [onboarding-real-site]
@@ -21,6 +21,6 @@ jobs:
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           port: ${{ secrets.DEPLOY_PORT || 22 }}
           timeout: 60s
-          command_timeout: 2m
+          command_timeout: 10m
           envs: DEPLOY_PATH
           script_path: .github/scripts/onboarding-look.sh
