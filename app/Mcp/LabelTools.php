@@ -11,16 +11,19 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * All that the label reader's connector can do: ask which photos are still to
- * read, and hand in what they say.
+ * read, hand in what they say, and say what a client wrote about one of them.
  *
- * It cannot see the DMS, the books or a label handed in before, and it cannot
- * enter a parcel or switch entering on: the server decides, every half hour.
+ * It cannot see the DMS or the books. Of the labels handed in before it gets
+ * only those to look up in the chats: name, phone and time. It cannot enter a
+ * parcel or switch entering on: the server decides, every half hour.
  */
 final class LabelTools extends ScopedTools
 {
     private const PHOTOS = 20;
 
     private const LABELS = 60;
+
+    private const NOTES = 40;
 
     public function __construct(private readonly LabelIntake $intake) {}
 
@@ -33,7 +36,8 @@ final class LabelTools extends ScopedTools
                 title: 'Which photos to read',
                 description: 'Call this first. "on" is false when reading is switched off: stop there. "from" is the time, in'
                     .' seconds, to look for WhatsApp photos from. "read_already" holds the ids of photos since then that were'
-                    .' handed in before, and "skip_groups" the groups not to read: skip those.',
+                    .' handed in before, and "skip_groups" the groups not to read: skip those.'
+                    .' "ask_the_chats" is filled shortly before a check: labels to find in the clients\' messages, for add_chat_notes.',
                 inputSchema: ['type' => 'object', 'properties' => new \stdClass, 'additionalProperties' => false],
                 module: 'dms_sync',
                 action: 'view',
@@ -72,6 +76,39 @@ final class LabelTools extends ScopedTools
                     } catch (LockTimeoutException) {
                         throw new \InvalidArgumentException('Another call is still being handled. Try again in a minute.');
                     }
+                },
+                writes: true,
+            ),
+            new McpTool(
+                name: 'add_chat_notes',
+                title: 'Say what clients wrote about a label',
+                description: 'For the labels in "ask_the_chats", up to '.self::NOTES.' a call. Only what the client wrote about that'
+                    .' very parcel, by its name, its phone or as an answer to its photo. What the courier\'s own staff wrote'
+                    .' doesn\'t count. Hand in every label you looked for, also when nobody wrote about it.',
+                inputSchema: ['type' => 'object', 'properties' => ['notes' => ['type' => 'array', 'minItems' => 1, 'maxItems' => self::NOTES, 'items' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'label' => ['type' => 'string', 'description' => 'As "ask_the_chats" gave it.'],
+                        'cod' => ['type' => ['number', 'null'], 'description' => 'The COD the client asked for or gave. 0 when they wrote it is paid. Null when they wrote nothing about it.'],
+                        'phone' => ['type' => ['string', 'null'], 'description' => 'Another number the client gave for this customer. Null when none.'],
+                        'new_parcel' => ['type' => 'boolean', 'description' => 'The client\'s words beside the photo say it is a parcel to pick up.'],
+                    ],
+                    'required' => ['label', 'cod', 'phone', 'new_parcel'],
+                ]]], 'required' => ['notes'], 'additionalProperties' => false],
+                module: 'dms_sync',
+                action: 'edit',
+                permission: null,
+                handler: function (array $args) {
+                    $notes = array_values(array_filter((array) ($args['notes'] ?? []), 'is_array'));
+                    if ($notes === [] || count($notes) > self::NOTES) {
+                        throw new \InvalidArgumentException('Give between 1 and '.self::NOTES.' notes.');
+                    }
+                    $setting = $this->setting();
+                    if ($setting->mode === LabelEntrySetting::OFF) {
+                        throw new \InvalidArgumentException('Reading labels is switched off. Nothing was kept.');
+                    }
+
+                    return ['kept' => $this->intake->takeNotes($setting, $notes, CarbonImmutable::now())];
                 },
                 writes: true,
             ),
@@ -127,6 +164,12 @@ final class LabelTools extends ScopedTools
                     'posted_at' => ['type' => 'integer', 'description' => 'When it was posted, in seconds.'],
                     'file_hash' => $text('The picture\'s own hash, as WhatsApp keeps it.'),
                     'labels' => ['type' => 'array', 'items' => $label],
+                    'sent' => ['type' => 'object', 'description' => 'As the reader\'s own script tells it. Leave it out when it doesn\'t.', 'properties' => [
+                        'by_staff' => $yes('Sent by somebody who posts in many groups: the courier\'s staff.'),
+                        'reply' => $yes('The photo answers another message.'),
+                        'seen_before' => $yes('The same picture was posted earlier.'),
+                        'words_near' => $yes('Its sender wrote messages beside it, and sent no other photo with it.'),
+                    ]],
                 ],
                 'required' => ['photo', 'group', 'group_name', 'posted_at', 'labels'],
             ]]],
