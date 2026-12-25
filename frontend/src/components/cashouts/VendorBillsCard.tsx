@@ -124,7 +124,7 @@ export function VendorBillsCard({ companyId, canSwitch, canAdd, canEdit, canDele
                   {report && <p className={`text-xs ${report.same ? 'text-muted-foreground' : 'text-amber-700'}`}>{report.text}</p>}
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
-                  <span className="tabular-nums">{formatCurrency(v.amount)}</span>
+                  <span className="whitespace-nowrap tabular-nums">{formatCurrency(v.amount)}</span>
                   <Button size="sm" variant="outline" onClick={() => setOpen({ vendor: v })}>{canAdd ? 'Make bill' : 'Open'}</Button>
                 </div>
               </li>
@@ -190,7 +190,7 @@ function BillRow({ bill, onOpen }: { bill: VendorBill; onOpen: () => void }) {
         {bill.differs && <p className="text-xs text-amber-700">Changed in the DMS since</p>}
       </div>
       <div className="flex shrink-0 items-center gap-3">
-        <span className={`tabular-nums ${bill.state === 'cancelled' ? 'text-muted-foreground line-through' : ''}`}>{formatCurrency(bill.amount)}</span>
+        <span className={`whitespace-nowrap tabular-nums ${bill.state === 'cancelled' ? 'text-muted-foreground line-through' : ''}`}>{formatCurrency(bill.amount)}</span>
         <Button size="sm" variant="outline" onClick={onOpen}>Open</Button>
       </div>
     </li>
