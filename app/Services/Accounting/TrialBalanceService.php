@@ -10,6 +10,11 @@ use Illuminate\Support\Facades\DB;
 
 class TrialBalanceService
 {
+    /**
+     * A reversed entry counts, and so does the entry that reverses it: the two
+     * cancel out. Leaving out only the first would keep half of the pair and
+     * show the money the wrong way round. Every ledger report does the same.
+     */
     public function generate(Company $company, ?CarbonInterface $from, CarbonInterface $to): array
     {
         $rows = DB::table('journal_lines as jl')
@@ -17,7 +22,6 @@ class TrialBalanceService
             ->join('accounts as a', 'a.id', '=', 'jl.account_id')
             ->where('je.company_id', $company->id)
             ->where('je.is_posted', true)
-            ->where('je.is_reversed', false)
             ->when($from, fn ($q) => $q->where('je.entry_date', '>=', $from->toDateString()))
             ->where('je.entry_date', '<=', $to->toDateString())
             ->groupBy('a.id', 'a.code', 'a.name_en', 'a.name_ne', 'a.type', 'a.normal_balance')
