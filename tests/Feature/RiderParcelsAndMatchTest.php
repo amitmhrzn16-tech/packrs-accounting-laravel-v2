@@ -330,13 +330,15 @@ class RiderParcelsAndMatchTest extends TestCase
         $this->parcel('R-2', $this->ravi, 500);
         $this->parcel('R-3', $this->ravi, 700, RiderCodGroup::READY_TO_DELIVER);
         $this->parcel('R-4', $this->ravi, 0, RiderCodGroup::PREPAID, status: 'Delivered');
+        $this->parcel('R-5', $this->ravi, 900, RiderCodGroup::CANCELLED, status: 'Cancelled');
         $this->parcel('S-1', $this->sita, 9999);
 
         $this->as($this->ravi);
         $this->getJson("/api/rider/collection-figures?date={$this->date}")->assertOk()
-            ->assertJsonPath('must_match', true)->assertJsonPath('total_parcels', 4)->assertJsonPath('parcel_amount', 2200)
+            ->assertJsonPath('must_match', true)->assertJsonPath('total_parcels', 4)->assertJsonPath('parcel_amount', 2400)
             ->assertJsonPath('delivery_count', 3)->assertJsonPath('return_count', 1)
-            ->assertJsonPath('return_amount', 700)->assertJsonPath('cod_amount', 1500);
+            ->assertJsonPath('return_amount', 900)->assertJsonPath('cod_amount', 1500)
+            ->assertJsonPath('out_count', 1)->assertJsonPath('out_amount', 700);
 
         $this->handIn(['cash_in' => 1400])->assertStatus(422)->assertJsonPath('needs_reason', true)->assertJsonPath('difference', -100);
         $this->assertSame(0, DailyCollection::count());
@@ -348,6 +350,22 @@ class RiderParcelsAndMatchTest extends TestCase
         // The same parcels cannot be handed in twice.
         $this->handIn(['cash_in' => 1500])->assertStatus(422);
         $this->getJson("/api/rider/collection-figures?date={$this->date}")->assertJsonPath('cod_amount', 0);
+    }
+
+    public function test_parcels_still_out_are_not_returned(): void
+    {
+        $this->matchOn();
+        $this->parcel('R-1', $this->ravi, 1000, RiderCodGroup::READY_TO_DELIVER);
+        $this->parcel('R-2', $this->ravi, 500, RiderCodGroup::POSTPONED);
+        $this->parcel('R-3', $this->ravi, 300, RiderCodGroup::CALL_NOT_RECEIVED);
+        $this->parcel('R-4', $this->ravi, 200, RiderCodGroup::LOCATION_CHANGE);
+        $this->parcel('R-5', $this->ravi, 0, RiderCodGroup::PREPAID, status: 'Ready to Deliver');
+
+        $this->as($this->ravi);
+        $this->getJson("/api/rider/collection-figures?date={$this->date}")->assertOk()
+            ->assertJsonPath('total_parcels', 0)->assertJsonPath('parcel_amount', 0)
+            ->assertJsonPath('delivery_count', 0)->assertJsonPath('return_count', 0)->assertJsonPath('return_amount', 0)
+            ->assertJsonPath('out_count', 5)->assertJsonPath('out_amount', 2000);
     }
 
     public function test_a_parcel_from_a_day_close_by_can_be_added_and_nobody_elses(): void
