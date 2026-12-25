@@ -1,0 +1,90 @@
+import XCTest
+
+final class InstallTests: XCTestCase {
+    let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    let web = XCUIApplication(bundleIdentifier: "com.apple.webapp")
+    let out = "/tmp/shots"
+
+    func shot(_ name: String) {
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(out)/\(name).png"))
+    }
+    func note(_ s: String) { print("NOTE \(s)") }
+    func dump(_ app: XCUIApplication, _ why: String) { print("DUMP \(why)\n\(app.debugDescription)\nENDDUMP") }
+
+    @discardableResult
+    func tap(_ app: XCUIApplication, _ labels: [String], wait: TimeInterval = 6) -> Bool {
+        let p = NSPredicate(format: "label IN %@ OR identifier IN %@", labels, labels)
+        let end = Date().addingTimeInterval(wait)
+        while Date() < end {
+            for q in [app.buttons, app.cells, app.collectionViews.otherElements, app.staticTexts] {
+                let e = q.matching(p).firstMatch
+                if e.exists && e.isHittable { note("tap \(e.label)"); e.tap(); return true }
+            }
+            usleep(400_000)
+        }
+        return false
+    }
+
+    func testInstall() throws {
+        continueAfterFailure = true
+        safari.launch()
+        XCUIDevice.shared.system.open(URL(string: "http://localhost:8000/iphone")!)
+        XCTAssertTrue(safari.webViews.staticTexts["Install Packrs on an iPhone"].waitForExistence(timeout: 40))
+        tap(safari, ["Continue", "Close", "Not Now"], wait: 2)
+        sleep(2); shot("1-steps")
+
+        if !tap(safari, ["Share", "ShareButton"], wait: 4) {
+            note("no share button in the bar")
+            if !tap(safari, ["MoreMenuButton", "More", "Page Menu", "PageFormatMenuButton"], wait: 4) { dump(safari, "no menu button") }
+            sleep(1); shot("2-menu")
+            if !tap(safari, ["Share", "ShareButton"], wait: 5) { dump(safari, "no share in menu") }
+        }
+        sleep(2); shot("3-share")
+        var added = false
+        for i in 0..<5 {
+            if tap(safari, ["Add to Home Screen"], wait: 2) { added = true; break }
+            if i == 1 { tap(safari, ["View More", "More"], wait: 1) }
+            safari.swipeUp()
+        }
+        if !added { dump(safari, "no add to home screen"); shot("3-share-fail"); XCTFail("no Add to Home Screen"); return }
+        sleep(3); shot("4-add")
+        note("switch shown: \(safari.switches.firstMatch.exists) value \(safari.switches.firstMatch.exists ? String(describing: safari.switches.firstMatch.value) : "-")")
+        note("name: \(safari.textFields.firstMatch.exists ? String(describing: safari.textFields.firstMatch.value) : "-")")
+        if !tap(safari, ["Add"]) { dump(safari, "no Add"); XCTFail("no Add"); return }
+        sleep(3)
+        XCUIDevice.shared.press(.home); sleep(2)
+        let icon = home.icons["Packrs"].firstMatch
+        for _ in 0..<4 where !(icon.exists && icon.isHittable) { home.swipeLeft(); sleep(1) }
+        shot("5-home")
+        guard icon.exists else { dump(home, "no icon"); XCTFail("no icon"); return }
+        icon.tap(); sleep(6); shot("6-open")
+        note("web app state \(web.state.rawValue)")
+        let email = web.webViews.textFields.firstMatch
+        guard email.waitForExistence(timeout: 20) else { dump(web, "no sign-in field"); XCTFail("no sign-in"); return }
+        email.tap(); email.typeText("ravi@example.test")
+        let pass = web.webViews.secureTextFields.firstMatch
+        pass.tap(); pass.typeText("RiderPass!234\n")
+        sleep(6)
+        for _ in 0..<3 {
+            tap(home, ["Allow While Using App", "Allow Once", "Allow"], wait: 5)
+            tap(web, ["Allow", "Not Now"], wait: 2)
+        }
+        sleep(4); shot("7-signed-in")
+        note("page: " + web.webViews.staticTexts.allElementsBoundByIndex.prefix(25).map { $0.label }.joined(separator: " | "))
+        print("MARK open"); mark("open"); sleep(50)
+        mark("home"); XCUIDevice.shared.press(.home); sleep(70)
+        mark("back"); icon.tap(); sleep(50); shot("8-back")
+        mark("killed"); web.terminate(); sleep(5)
+        icon.tap(); sleep(8); shot("9-reopened")
+        note("still signed in: \(!web.webViews.secureTextFields.firstMatch.exists)")
+        mark("end")
+    }
+
+    func mark(_ s: String) {
+        let sem = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: URL(string: "http://localhost:8000/robots.txt?mark=\(s)")!) { _, _, _ in sem.signal() }.resume()
+        _ = sem.wait(timeout: .now() + 5)
+        note("mark \(s) \(Date())")
+    }
+}
