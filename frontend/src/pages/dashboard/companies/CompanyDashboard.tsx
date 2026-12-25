@@ -142,7 +142,18 @@ const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'
  * must not repaint the survivors. Validated for colour-vision separation
  * (worst adjacent pair ΔE 9.1 protan, 19.6 normal) against a light surface.
  */
-const SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300'];
+const SERIES = ['#463ed0', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300'];
+
+/** Thin, quiet axes: the marks carry the chart. */
+const AXIS = {
+  tick: { fontSize: 11, fill: 'hsl(var(--muted-foreground))' },
+  axisLine: { stroke: 'hsl(var(--border))' },
+  tickLine: false,
+};
+const TOOLTIP = {
+  cursor: { fill: 'hsl(var(--muted))' },
+  contentStyle: { borderRadius: 8, borderColor: 'hsl(var(--border))', fontSize: 12 },
+};
 
 /** Axis and bar-end labels. */
 function exactAmount(v: number): string {
@@ -386,7 +397,7 @@ export default function CompanyDashboard() {
     return (
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         {[1, 2, 3, 4, 5].map((i) => (
-          <div key={i} className="h-32 rounded-xl border bg-card animate-pulse" />
+          <div key={i} className="h-32 rounded-lg border bg-card animate-pulse" />
         ))}
       </div>
     );
@@ -422,21 +433,22 @@ export default function CompanyDashboard() {
               <CardTitle className="text-base">Profit &amp; Loss</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="grid grid-cols-3 gap-4">
+              {/* A line each on a phone: three lakh figures side by side ran into each other. */}
+              <div className="divide-y sm:grid sm:grid-cols-3 sm:gap-4 sm:divide-y-0 [&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:py-2.5 sm:[&>div]:block sm:[&>div]:py-0">
                 <div>
-                  <p className="text-xs text-muted-foreground">Revenue</p>
-                  <p className="text-xl font-semibold text-emerald-600">
+                  <p className="text-[13px] text-muted-foreground">Revenue</p>
+                  <p className="text-xl font-semibold tabular-nums">
                     {formatCurrency(financials.profit_loss.revenue, currency)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Expenses</p>
-                  <p className="text-xl font-semibold text-red-600">
+                  <p className="text-[13px] text-muted-foreground">Expenses</p>
+                  <p className="text-xl font-semibold tabular-nums">
                     {formatCurrency(financials.profit_loss.expenses, currency)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Net</p>
+                  <p className="text-[13px] text-muted-foreground">Net</p>
                   <p
                     className={`text-xl font-semibold ${
                       financials.profit_loss.net >= 0 ? 'text-emerald-600' : 'text-red-600'
@@ -464,14 +476,14 @@ export default function CompanyDashboard() {
             </CardContent>
           </Card>
 
-          <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-1">
             {show('receivables') && financials.receivables?.available && (
               <Card>
                 <CardHeader>
                   <CardTitle className="text-base">Owed to you</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className="text-2xl font-semibold">
+                  <p className="text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">
                     {formatCurrency(financials.receivables.balance, currency)}
                   </p>
                   <p className="text-xs text-muted-foreground">Accounts receivable</p>
@@ -484,7 +496,7 @@ export default function CompanyDashboard() {
                   <CardTitle className="text-base">You owe</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className="text-2xl font-semibold">
+                  <p className="text-lg font-semibold tracking-tight tabular-nums sm:text-2xl">
                     {formatCurrency(financials.payables.balance, currency)}
                   </p>
                   <p className="text-xs text-muted-foreground">Accounts payable</p>
@@ -580,11 +592,11 @@ export default function CompanyDashboard() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <div className="rounded-lg border p-3">
+            <div className="-mx-4 grid grid-cols-2 border-y sm:-mx-5 md:grid-cols-4 [&>div:nth-child(-n+2)]:border-b md:[&>div]:!border-b-0 [&>div:nth-child(even)]:border-l md:[&>div+div]:border-l">
+              <div className="p-3 sm:px-5">
                 <p className="text-xs text-muted-foreground">Current available</p>
                 <p
-                  className={`mt-1 text-lg font-bold tabular-nums ${
+                  className={`mt-1 text-[17px] font-semibold tracking-tight tabular-nums sm:text-lg ${
                     forecast.current_available < 0 ? 'text-red-600' : 'text-emerald-600'
                   }`}
                 >
@@ -592,26 +604,26 @@ export default function CompanyDashboard() {
                 </p>
                 <p className="text-[11px] text-muted-foreground">across all methods</p>
               </div>
-              <div className="rounded-lg border p-3">
+              <div className="p-3 sm:px-5">
                 <p className="text-xs text-muted-foreground">Expected inflow</p>
-                <p className="mt-1 text-lg font-bold tabular-nums text-emerald-600">
+                <p className="mt-1 text-[17px] font-semibold tracking-tight tabular-nums sm:text-lg text-emerald-600">
                   +{formatCurrency(forecast.expected_inflow, currency)}
                 </p>
                 <p className="text-[11px] text-muted-foreground">last 7d rider collections</p>
               </div>
-              <div className="rounded-lg border p-3">
+              <div className="p-3 sm:px-5">
                 <p className="text-xs text-muted-foreground">Expected outflow</p>
-                <p className="mt-1 text-lg font-bold tabular-nums text-red-600">
+                <p className="mt-1 text-[17px] font-semibold tracking-tight tabular-nums sm:text-lg text-red-600">
                   −{formatCurrency(forecast.expected_outflow, currency)}
                 </p>
                 <p className="text-[11px] text-muted-foreground">
                   pending cashouts + salaries
                 </p>
               </div>
-              <div className="rounded-lg border p-3 bg-muted/30">
+              <div className="bg-muted/50 p-3 sm:px-5">
                 <p className="text-xs text-muted-foreground">Projected balance</p>
                 <p
-                  className={`mt-1 text-lg font-bold tabular-nums ${
+                  className={`mt-1 text-[17px] font-semibold tracking-tight tabular-nums sm:text-lg ${
                     forecast.projected_balance < 0 ? 'text-red-600' : 'text-emerald-600'
                   }`}
                 >
@@ -620,7 +632,7 @@ export default function CompanyDashboard() {
                 <p className="text-[11px] text-muted-foreground">in {forecast.horizon_days} days</p>
               </div>
             </div>
-            <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-2 text-xs text-muted-foreground">
+            <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-x-8 gap-y-2 text-xs text-muted-foreground">
               <div className="flex justify-between">
                 <span>Rider collections (last 7d)</span>
                 <span className="tabular-nums">
@@ -659,7 +671,7 @@ export default function CompanyDashboard() {
               </span>
               <Link
                 to={`/dashboard/companies/${companyId}/cod-cashout`}
-                className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                className="flex items-center gap-1 text-[13px] font-medium text-primary hover:underline"
               >
                 Manage Cashouts <ChevronRight className="h-3 w-3" />
               </Link>
@@ -683,7 +695,7 @@ export default function CompanyDashboard() {
                     return (
                       <tr key={r.payment_method} className="border-b last:border-0">
                         <td className="py-2 px-3 font-medium">{r.label}</td>
-                        <td className="py-2 px-3 text-right tabular-nums text-emerald-600">
+                        <td className="py-2 px-3 text-right tabular-nums">
                           {formatCurrency(r.collected, currency)}
                         </td>
                         <td className="py-2 px-3 text-right tabular-nums">
@@ -727,7 +739,7 @@ export default function CompanyDashboard() {
                         <p className="break-words font-medium">{r.label}</p>
                         <p className="text-xs text-muted-foreground">Collected</p>
                       </div>
-                      <p className="shrink-0 text-right font-semibold tabular-nums text-emerald-600">
+                      <p className="shrink-0 text-right font-semibold tabular-nums">
                         {formatCurrency(r.collected, currency)}
                       </p>
                     </div>
@@ -781,7 +793,7 @@ export default function CompanyDashboard() {
             </span>
             <Link
               to={`/dashboard/companies/${companyId}/staff`}
-              className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+              className="flex items-center gap-1 text-[13px] font-medium text-primary hover:underline"
             >
               Manage Staff <ChevronRight className="h-3 w-3" />
             </Link>
@@ -791,23 +803,23 @@ export default function CompanyDashboard() {
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <div>
               <p className="text-xs text-muted-foreground">Total Staff</p>
-              <p className="mt-1 text-lg font-bold">{staffCount}</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">{staffCount}</p>
               <p className="text-[11px] text-muted-foreground">{riderCount} riders</p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Monthly Payroll</p>
-              <p className="mt-1 text-lg font-bold">
+              <p className="mt-1 text-lg font-semibold tabular-nums">
                 {formatCurrency(Number(payroll?.total_net_amount ?? 0), currency)}
               </p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Paid This Month</p>
-              <p className="mt-1 text-lg font-bold text-emerald-600">{payroll?.paid_count ?? 0}</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">{payroll?.paid_count ?? 0}</p>
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Advances Due</p>
               <p
-                className={`mt-1 text-lg font-bold ${
+                className={`mt-1 text-lg font-semibold tabular-nums ${
                   outstandingAdvances > 0 ? 'text-red-600' : ''
                 }`}
               >
@@ -816,7 +828,7 @@ export default function CompanyDashboard() {
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Today&apos;s Cash</p>
-              <p className="mt-1 text-lg font-bold">{formatCurrency(todayCash, currency)}</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">{formatCurrency(todayCash, currency)}</p>
             </div>
           </div>
         </CardContent>
@@ -835,13 +847,13 @@ export default function CompanyDashboard() {
             ) : (
               <ResponsiveContainer width="100%" height={280}>
                 <BarChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="month" />
-                  <YAxis />
-                  <Tooltip formatter={(v) => formatCurrency(Number(v), currency)} />
-                  <Legend />
-                  <Bar dataKey="income" fill="hsl(152 76% 36%)" />
-                  <Bar dataKey="expense" fill="hsl(0 84% 60%)" />
+                  <CartesianGrid vertical={false} stroke="hsl(var(--border))" />
+                  <XAxis dataKey="month" {...AXIS} />
+                  <YAxis width={64} tickFormatter={(v) => exactAmount(Number(v))} {...AXIS} />
+                  <Tooltip {...TOOLTIP} formatter={(v) => formatCurrency(Number(v), currency)} />
+                  <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="income" name="Income" fill="#178561" radius={[3, 3, 0, 0]} maxBarSize={22} />
+                  <Bar dataKey="expense" name="Expenses" fill="#e08a5f" radius={[3, 3, 0, 0]} maxBarSize={22} />
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -858,16 +870,17 @@ export default function CompanyDashboard() {
             ) : (
               <ResponsiveContainer width="100%" height={280}>
                 <LineChart data={balanceTrend}>
-                  <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="month" />
-                  <YAxis />
-                  <Tooltip formatter={(v) => formatCurrency(Number(v), currency)} />
+                  <CartesianGrid vertical={false} stroke="hsl(var(--border))" />
+                  <XAxis dataKey="month" {...AXIS} />
+                  <YAxis width={64} tickFormatter={(v) => exactAmount(Number(v))} {...AXIS} />
+                  <Tooltip {...TOOLTIP} formatter={(v) => formatCurrency(Number(v), currency)} />
                   <Line
                     type="monotone"
                     dataKey="balance"
-                    stroke="hsl(221 83% 53%)"
+                    name="Balance"
+                    stroke="hsl(var(--primary))"
                     strokeWidth={2}
-                    dot={{ r: 3 }}
+                    dot={{ r: 2.5, fill: 'hsl(var(--card))' }}
                   />
                 </LineChart>
               </ResponsiveContainer>
@@ -945,7 +958,7 @@ export default function CompanyDashboard() {
             ) : (
               <div className="space-y-4">
                 <div>
-                  <p className="text-xs font-semibold uppercase text-muted-foreground mb-2">Income</p>
+                  <p className="text-xs font-medium text-muted-foreground mb-2">Income</p>
                   {incomeMethods.length === 0 ? (
                     <p className="text-xs text-muted-foreground">No income yet</p>
                   ) : (
@@ -962,7 +975,7 @@ export default function CompanyDashboard() {
                   )}
                 </div>
                 <div className="border-t pt-4">
-                  <p className="text-xs font-semibold uppercase text-muted-foreground mb-2">Expenses</p>
+                  <p className="text-xs font-medium text-muted-foreground mb-2">Expenses</p>
                   {expenseMethods.length === 0 ? (
                     <p className="text-xs text-muted-foreground">No expenses yet</p>
                   ) : (
@@ -992,9 +1005,9 @@ export default function CompanyDashboard() {
               Recent Transactions
               <Link
                 to={`/dashboard/companies/${companyId}/transactions`}
-                className="text-xs font-medium text-primary hover:underline"
+                className="text-[13px] font-medium text-primary hover:underline"
               >
-                View All →
+                View all
               </Link>
             </CardTitle>
           </CardHeader>
@@ -1013,14 +1026,13 @@ export default function CompanyDashboard() {
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <Badge variant={t.type === 'income' ? 'default' : 'destructive'}>
-                        {t.type}
-                      </Badge>
+                      <span className="sr-only">{t.type}</span>
                       <span
                         className={`text-sm font-semibold ${
-                          t.type === 'income' ? 'text-emerald-600' : 'text-red-600'
+                          t.type === 'income' ? 'text-emerald-600' : ''
                         }`}
                       >
+                        {t.type === 'income' ? '+' : '−'}
                         {formatCurrency(Number(t.amount), currency)}
                       </span>
                     </div>
@@ -1041,9 +1053,9 @@ export default function CompanyDashboard() {
               </span>
               <Link
                 to={`/dashboard/companies/${companyId}/advances`}
-                className="text-xs font-medium text-primary hover:underline"
+                className="text-[13px] font-medium text-primary hover:underline"
               >
-                View All →
+                View all
               </Link>
             </CardTitle>
           </CardHeader>
@@ -1076,7 +1088,7 @@ export default function CompanyDashboard() {
               if (rows.length === 0) {
                 return (
                   <p className="py-6 text-center text-sm text-emerald-700">
-                    All advances fully recovered ✓
+                    All advances fully recovered
                   </p>
                 );
               }
@@ -1113,9 +1125,9 @@ export default function CompanyDashboard() {
               </span>
               <Link
                 to={`/dashboard/companies/${companyId}/daily-cash`}
-                className="text-xs font-medium text-primary hover:underline"
+                className="text-[13px] font-medium text-primary hover:underline"
               >
-                View All →
+                View all
               </Link>
             </CardTitle>
           </CardHeader>

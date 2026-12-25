@@ -121,12 +121,14 @@ function amount(value?: number | string | null) {
  */
 export default function RiderCodCheckPage() {
   const { companyId } = useParams<{ companyId: string }>();
-  const { can, loading: featuresLoading } = useCompanyFeatures(companyId!);
+  const { can, canApproveAdvancesHere, loading: featuresLoading } = useCompanyFeatures(companyId!);
+  const isAdmin = canApproveAdvancesHere();
   const canEdit = can('dms_sync', 'edit');
 
   const [date, setDate] = useState(today());
   const [rows, setRows] = useState<RiderSettlement[]>([]);
   const [totals, setTotals] = useState<Totals | null>(null);
+  const [matchFrom, setMatchFrom] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [onlyProblems, setOnlyProblems] = useState(false);
@@ -153,6 +155,7 @@ export default function RiderCodCheckPage() {
       });
       setRows(res.data?.data ?? []);
       setTotals(res.data?.totals ?? null);
+      setMatchFrom(res.data?.match_from ?? null);
       setWithoutRow(res.data?.riders_without_row ?? []);
       setOthers(res.data?.others ?? []);
       setStaffChoices(res.data?.staff_choices ?? []);
@@ -160,6 +163,16 @@ export default function RiderCodCheckPage() {
       toast.error(err?.response?.data?.message || 'Could not load the rider COD check');
     } finally {
       setIsLoading(false);
+    }
+  }
+
+  async function handleMatch(on: boolean) {
+    try {
+      const res = await api.put(`/companies/${companyId}/dms-sync/collection-match`, { on });
+      setMatchFrom(res.data?.match_from ?? null);
+      toast.success(on ? 'On. Riders’ collections have to match from today.' : 'Off.');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not change this');
     }
   }
 
@@ -259,6 +272,23 @@ export default function RiderCodCheckPage() {
               onChange={(e) => setOnlyProblems(e.target.checked)}
             />
             Only riders that don’t match
+          </label>
+          <label className="flex max-w-md items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={matchFrom !== null}
+              disabled={!isAdmin || !canEdit}
+              onChange={(e) => handleMatch(e.target.checked)}
+            />
+            <span>
+              Riders’ collections have to match the DMS
+              <span className="block text-xs text-muted-foreground">
+                {matchFrom
+                  ? `On for collections from ${matchFrom}. A different amount needs a reason and an admin.`
+                  : 'Off. Riders can hand in any amount.'}
+              </span>
+            </span>
           </label>
         </CardContent>
       </Card>
@@ -361,7 +391,7 @@ export default function RiderCodCheckPage() {
                             {canEdit && r.linked && (
                               <button
                                 type="button"
-                                className="text-xs text-blue-600 underline"
+                                className="tap-text text-xs text-blue-600 underline"
                                 disabled={linking === r.id}
                                 onClick={(e) => {
                                   e.stopPropagation();

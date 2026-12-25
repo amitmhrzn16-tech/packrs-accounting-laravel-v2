@@ -254,7 +254,7 @@ export default function NcmTransfersInBooks({ companyId, canPull, canEnter, canR
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                <tr className="border-b text-left text-xs text-muted-foreground">
                   <th className="px-2 py-2">Transfer</th>
                   <th className="px-2 py-2 text-right">COD</th>
                   <th className="px-2 py-2 text-right">Charges</th>
@@ -334,7 +334,7 @@ function MonthTable({ compare }: { compare: BooksCompare }) {
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+          <tr className="border-b text-left text-xs text-muted-foreground">
             <th className="px-2 py-2">Month</th>
             <th className="px-2 py-2" />
             <th className="px-2 py-2 text-right">COD collected</th>

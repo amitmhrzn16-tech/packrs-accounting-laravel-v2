@@ -437,7 +437,7 @@ export default function BankReconciliationPage() {
                     <button
                       type="button"
                       onClick={openCreateBank}
-                      className="text-xs font-medium text-primary hover:underline"
+                      className="tap-text text-xs font-medium text-primary hover:underline"
                     >
                       + New
                     </button>
@@ -633,7 +633,7 @@ export default function BankReconciliationPage() {
                                 <div className="flex items-center justify-end gap-2">
                                   <span className="text-xs text-muted-foreground" title={t.bank_match.note ?? undefined}>{t.bank_match.label}</span>
                                   {canConvert && (
-                                    <Button type="button" size="sm" variant="ghost" className="h-8 px-2" onClick={() => handleUndo(t)}>Undo</Button>
+                                    <Button type="button" size="sm" variant="ghost" className="h-10 sm:h-8 px-2" onClick={() => handleUndo(t)}>Undo</Button>
                                   )}
                                 </div>
                               ) : (
@@ -645,7 +645,7 @@ export default function BankReconciliationPage() {
                                   type="button"
                                   size="sm"
                                   variant="outline"
-                                  className="h-8 px-2 text-emerald-700 hover:bg-emerald-50"
+                                  className="h-10 sm:h-8 px-2 text-emerald-700 hover:bg-emerald-50"
                                   onClick={() => openConvert(t, 'income')}
                                   disabled={!canConvert}
                                   title={canConvert ? undefined : 'You do not have permission to edit reconciliation'}
@@ -657,7 +657,7 @@ export default function BankReconciliationPage() {
                                   type="button"
                                   size="sm"
                                   variant="outline"
-                                  className="h-8 px-2 text-red-700 hover:bg-red-50"
+                                  className="h-10 sm:h-8 px-2 text-red-700 hover:bg-red-50"
                                   onClick={() => openConvert(t, 'expense')}
                                   disabled={!canConvert}
                                   title={canConvert ? undefined : 'You do not have permission to edit reconciliation'}
@@ -715,7 +715,7 @@ export default function BankReconciliationPage() {
                         <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
                           <span className="min-w-0 break-words">{t.bank_match.label}</span>
                           {canConvert && (
-                            <Button type="button" size="sm" variant="ghost" className="h-8 px-2" onClick={() => handleUndo(t)}>Undo</Button>
+                            <Button type="button" size="sm" variant="ghost" className="h-10 sm:h-8 px-2" onClick={() => handleUndo(t)}>Undo</Button>
                           )}
                         </div>
                       )}
@@ -725,7 +725,7 @@ export default function BankReconciliationPage() {
                             type="button"
                             size="sm"
                             variant="outline"
-                            className="h-8 px-2 text-emerald-700 hover:bg-emerald-50"
+                            className="h-10 sm:h-8 px-2 text-emerald-700 hover:bg-emerald-50"
                             onClick={() => openConvert(t, 'income')}
                             disabled={!canConvert}
                             title={canConvert ? undefined : 'You do not have permission to edit reconciliation'}
@@ -737,7 +737,7 @@ export default function BankReconciliationPage() {
                             type="button"
                             size="sm"
                             variant="outline"
-                            className="h-8 px-2 text-red-700 hover:bg-red-50"
+                            className="h-10 sm:h-8 px-2 text-red-700 hover:bg-red-50"
                             onClick={() => openConvert(t, 'expense')}
                             disabled={!canConvert}
                             title={canConvert ? undefined : 'You do not have permission to edit reconciliation'}

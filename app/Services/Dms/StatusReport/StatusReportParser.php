@@ -71,6 +71,17 @@ final class StatusReportParser
         return $packages;
     }
 
+    /** @return array<string, string> value => label of one dropdown of the search form */
+    public function options(string $html, string $select): array
+    {
+        $options = [];
+        foreach ($this->load($html)?->query('//select[@name="'.$select.'"]/option[@value!=""]') ?? [] as $option) {
+            $options[$option->getAttribute('value')] = $this->text($option);
+        }
+
+        return $options;
+    }
+
     /**
      * Fill in who set the parcel's current status, when, and their remark.
      *
@@ -170,7 +181,8 @@ final class StatusReportParser
         return trim((string) preg_replace('/[\s\x{00A0}]+/u', ' ', $text));
     }
 
-    private function date(string $value): ?DateTimeImmutable
+    /** A day or a time as the panel writes them, on its own clock. */
+    public function date(string $value): ?DateTimeImmutable
     {
         if ($value === '') {
             return null;

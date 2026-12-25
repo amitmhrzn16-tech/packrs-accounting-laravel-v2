@@ -35,6 +35,9 @@ export default function SlackLinkCard({ companyId }: { companyId: string }) {
   const [code, setCode] = useState<{ command: string; expires_at: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [hasSecret, setHasSecret] = useState(false);
+  const [secret, setSecret] = useState('');
+  const [savingSecret, setSavingSecret] = useState(false);
 
   async function load() {
     try {
@@ -43,6 +46,7 @@ export default function SlackLinkCard({ companyId }: { companyId: string }) {
         api.get(`/companies/${companyId}/integrations/slack/actions`),
       ]);
       setLinks(me.data?.data ?? []);
+      setHasSecret(!!me.data?.has_signing_secret);
       setActions((log.data?.data ?? []).slice(0, 15));
     } catch {
       // The card is optional; the rest of Settings still works.
@@ -62,6 +66,22 @@ export default function SlackLinkCard({ companyId }: { companyId: string }) {
       toast.error(err?.response?.data?.message || 'Could not make a code');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveSecret() {
+    setSavingSecret(true);
+    try {
+      await api.put(`/companies/${companyId}/integrations/slack/signing-secret`, {
+        signing_secret: secret.trim() || null,
+      });
+      setSecret('');
+      toast.success(secret.trim() ? 'Slack signing secret saved' : 'Slack signing secret removed');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not save it');
+    } finally {
+      setSavingSecret(false);
     }
   }
 
@@ -87,6 +107,30 @@ export default function SlackLinkCard({ companyId }: { companyId: string }) {
         ) : (
           <Badge variant="outline">Not linked</Badge>
         )}
+      </div>
+
+      <div className="space-y-1">
+        <p className="text-xs font-semibold">
+          Slack app signing secret{' '}
+          {hasSecret ? <Badge variant="secondary">Saved</Badge> : <Badge variant="outline">Not set</Badge>}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          From the Slack app&apos;s Basic Information page, under App Credentials. Company admins only. It is
+          stored encrypted and never shown again.
+        </p>
+        <div className="flex gap-2">
+          <input
+            type="password"
+            autoComplete="off"
+            className="h-8 flex-1 rounded border bg-background px-2 font-mono text-xs"
+            placeholder={hasSecret ? 'Paste a new one to replace it' : 'Paste the signing secret'}
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+          />
+          <Button type="button" size="sm" variant="outline" disabled={savingSecret || !secret.trim()} onClick={saveSecret}>
+            {savingSecret ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-2">

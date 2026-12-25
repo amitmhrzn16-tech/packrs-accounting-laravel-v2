@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import TrackingLink from '@/components/dms/TrackingLink';
 
 interface Provider {
   key: string;
@@ -298,7 +299,10 @@ export default function DmsSyncPage() {
   // what the connection would do on its own.
   const [testVendorId, setTestVendorId] = useState<string>('');
   const [testDays, setTestDays] = useState<number>(30);
-  const [testVendors, setTestVendors] = useState<{ id: string; name: string; ref: string }[]>([]);
+  const [testVendors, setTestVendors] = useState<{ id: string; name: string; ref: string; followed: boolean }[]>(
+    [],
+  );
+  const [following, setFollowing] = useState(false);
 
   useEffect(() => {
     if (!companyId) return;
@@ -311,12 +315,27 @@ export default function DmsSyncPage() {
             id: String(v.id),
             name: String(v.vendor_name ?? ''),
             ref: String(v.dms_vendor_ref ?? ''),
+            followed: Boolean(v.track_parcels),
           })),
         );
       })
       // No vendors yet is an ordinary state — discovery has not run.
       .catch(() => setTestVendors([]));
   }, [companyId]);
+
+  // Whether every parcel of this shop is read twice a day, for its order sheet.
+  async function follow(name: string, followed: boolean) {
+    try {
+      setFollowing(true);
+      await api.post(`/companies/${companyId}/dms-sync/followed-shops`, { vendor_name: name, followed });
+      setTestVendors((all) => all.map((v) => (v.name === name ? { ...v, followed } : v)));
+      toast.success(followed ? 'Parcel statuses will be read from the next run' : 'Parcel statuses are no longer read');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Could not save that');
+    } finally {
+      setFollowing(false);
+    }
+  }
 
   /**
    * Dry-run the connection. Writes nothing, so it is safe to press repeatedly
@@ -592,7 +611,7 @@ export default function DmsSyncPage() {
                   required
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="dms_username">Username</Label>
                   <Input
@@ -639,7 +658,7 @@ export default function DmsSyncPage() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="auth_mode">Vendor access</Label>
                   <select
@@ -676,7 +695,7 @@ export default function DmsSyncPage() {
                   </p>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="dms_login_path">Login path</Label>
                   <Input
@@ -724,7 +743,7 @@ export default function DmsSyncPage() {
                   those endpoints.
                 </p>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="branch_id">Branch ID</Label>
                   <Input
@@ -1099,6 +1118,48 @@ export default function DmsSyncPage() {
           )}
         </CardContent>
       </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Shops whose parcels are followed</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            At 9:35 AM and 9:35 PM the status of every parcel of these shops is read, prepaid and returned ones too, so an
+            order sheet can be kept up to date. It never touches the books.
+          </p>
+          <ul className="space-y-2">
+            {testVendors
+              .filter((v) => v.followed)
+              .map((v) => (
+                <li key={v.name} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
+                  <span className="min-w-0 break-words">{v.name}</span>
+                  <Button type="button" variant="outline" size="sm" disabled={following} onClick={() => follow(v.name, false)}>
+                    Stop
+                  </Button>
+                </li>
+              ))}
+          </ul>
+          <select
+            aria-label="Follow a shop"
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm sm:w-72"
+            value=""
+            disabled={following}
+            onChange={(e) => e.target.value && follow(e.target.value, true)}
+          >
+            <option value="">Follow a shop…</option>
+            {testVendors
+              .filter((v) => !v.followed)
+              .map((v) => (
+                <option key={v.name} value={v.name}>
+                  {v.name}
+                </option>
+              ))}
+          </select>
+        </CardContent>
+      </Card>
+
+      <TrackingLink companyId={companyId} />
 
       <Card>
         <CardHeader>

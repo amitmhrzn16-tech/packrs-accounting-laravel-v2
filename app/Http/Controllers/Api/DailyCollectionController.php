@@ -5,8 +5,11 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\DailyCashPayment;
 use App\Models\DailyCollection;
+use App\Models\DmsRiderAssignment;
 use App\Models\PaymentMethod;
+use App\Models\Staff;
 use App\Models\Transaction;
+use App\Services\Dms\RiderDay;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -52,15 +55,62 @@ class DailyCollectionController extends Controller
             'fonepay_in' => ['nullable', 'numeric', 'min:0'],
             'return_amount' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:2000'],
+            // Parcels the DMS shows on another day, handed in with this one.
+            'parcels' => ['sometimes', 'array', 'max:200'],
+            'parcels.*' => ['string', 'max:64'],
+            'mismatch_reason' => ['nullable', 'string', 'max:500'],
         ]);
+        $also = $data['parcels'] ?? [];
+        // The app already on riders' phones has no box for a reason. What
+        // they write in its notes is the reason.
+        $reason = trim((string) ($data['mismatch_reason'] ?? ($request->has('parcels') ? '' : $data['notes'] ?? '')));
+        unset($data['parcels'], $data['mismatch_reason']);
 
-        $collection = DailyCollection::create(array_merge($data, [
+        $from = RiderDay::matchFrom((string) $staff->company_id);
+        if ($from === null || $data['date'] < $from) {
+            return response()->json($this->submit($staff, $data), 201);
+        }
+
+        return DB::transaction(function () use ($staff, $data, $also, $reason) {
+            // One submission at a time for a rider, or two sent together
+            // would both hand in the same parcels.
+            Staff::whereKey($staff->id)->lockForUpdate()->first();
+
+            $dms = (new RiderDay($staff, $data['date']))->collection($also);
+            $paid = round((float) ($data['cash_in'] ?? 0) + (float) ($data['fonepay_in'] ?? 0), 2);
+            $matches = abs($paid - $dms['cod_amount']) < 0.01;
+
+            if (! $matches && $reason === '') {
+                return response()->json([
+                    'message' => sprintf(
+                        'Cash and Fonepay come to Rs %s. The DMS shows Rs %s for this date. Correct the amount, or write the reason and send it for an admin to approve.',
+                        number_format($paid, 2), number_format($dms['cod_amount'], 2),
+                    ),
+                    'needs_reason' => true,
+                    'dms_amount' => $dms['cod_amount'],
+                    'difference' => round($paid - $dms['cod_amount'], 2),
+                ], 422);
+            }
+
+            $numbers = collect($dms)->only(['total_parcels', 'parcel_amount', 'delivery_count', 'return_count', 'return_amount'])->all();
+            $collection = $this->submit($staff, ($dms['total_parcels'] > 0 ? $numbers : []) + [
+                'dms_amount' => $dms['cod_amount'],
+                'mismatch_reason' => $matches ? null : mb_substr($reason, 0, 500),
+            ] + $data);
+            DmsRiderAssignment::whereIn('id', $dms['parcels']->pluck('id'))
+                ->update(['daily_collection_id' => $collection->id]);
+
+            return response()->json($collection, 201);
+        });
+    }
+
+    private function submit(Staff $staff, array $data): DailyCollection
+    {
+        return DailyCollection::create($data + [
             'company_id' => $staff->company_id,
             'staff_id' => $staff->id,
             'status' => 'pending',
-        ]));
-
-        return response()->json($collection, 201);
+        ]);
     }
 
     /**
@@ -160,6 +210,13 @@ class DailyCollectionController extends Controller
             if ($collection->status === 'approved') {
                 return response()->json(['message' => 'Already approved.'], 422);
             }
+            // Its parcels were let go when it was rejected.
+            if ($collection->status === 'rejected' && $collection->dms_amount !== null) {
+                return response()->json(['message' => 'This was rejected. The rider has to send it again.'], 422);
+            }
+            if ($collection->needsAdmin() && ! $user->administers($companyId)) {
+                return response()->json(['message' => 'This does not match the DMS, so an admin has to approve it.'], 403);
+            }
 
             // Resolve the company's actual cash / fonepay method keys.
             // The seeded defaults are 'cash' and 'fonepay', but companies
@@ -254,6 +311,8 @@ class DailyCollectionController extends Controller
             'reviewed_by' => $user->id,
             'reviewed_at' => now(),
         ]);
+        // Its parcels can be handed in again.
+        DmsRiderAssignment::where('daily_collection_id', $collection->id)->update(['daily_collection_id' => null]);
         $collection->writeEntryLog('rejected', [], $data['reason'] ?? $data['review_comment'] ?? null);
 
         return response()->json($collection->fresh(['staff:id,name', 'reviewer:id,name']));

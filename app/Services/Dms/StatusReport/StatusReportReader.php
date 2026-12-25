@@ -22,6 +22,8 @@ class StatusReportReader
 {
     private const PATH = '/dmsadmin/package';
 
+    private const STATS_PATH = '/dmsadmin/dashboard/stats';
+
     private const PAGE_SIZE = 100;
 
     private const MAX_PAGES = 30;
@@ -40,6 +42,9 @@ class StatusReportReader
         // Cancelled, Call Not Received, Postponed
         ['statuses' => ['102', '103', '104'], 'days' => 60, 'logs' => true],
     ];
+
+    /** Ready to Pick, Pick Up, Picked, Receive, Warehouse */
+    private const NOT_WITH_A_RIDER = ['1', '2', '3', '4', '5'];
 
     /** Between requests. */
     private const PAUSE_MS = 250;
@@ -102,14 +107,135 @@ class StatusReportReader
         return ['packages' => $packages, 'not_asked' => $notAsked];
     }
 
+    /**
+     * Inside-valley parcels no rider has yet: booked, picked up, received or
+     * in the warehouse. The list only, no status logs, so it is a few pages.
+     *
+     * @return StatusReportPackage[]
+     */
+    public function notYetSorted(DmsSyncConfig $config, DateTimeImmutable $now, int $days = 14): array
+    {
+        $this->config = $config;
+        $this->parser = new StatusReportParser($now->getTimezone());
+        $this->deadline = microtime(true) + self::BUDGET_SECONDS;
+        $this->session = $this->panel->openSession($config);
+
+        return $this->search(self::NOT_WITH_A_RIDER, $now->modify("-{$days} days"), $now);
+    }
+
+    /**
+     * Every inside-valley parcel booked on one day, whatever became of it.
+     *
+     * @return StatusReportPackage[]
+     */
+    public function bookedOn(DmsSyncConfig $config, DateTimeImmutable $day): array
+    {
+        // One sign-in for a run of days.
+        if ($this->session === null || $this->config->isNot($config)) {
+            $this->config = $config;
+            $this->parser = new StatusReportParser($day->getTimezone());
+            $this->session = $this->panel->openSession($config);
+        }
+        $this->deadline = microtime(true) + self::BUDGET_SECONDS;
+
+        return $this->search([], $day, $day, ['match_with' => 'created']);
+    }
+
+    /**
+     * Every parcel somebody changed on one day, inside the valley and outside.
+     *
+     * @return StatusReportPackage[]
+     */
+    public function changedOn(DmsSyncConfig $config, DateTimeImmutable $day): array
+    {
+        $this->signIn($config, $day);
+
+        return $this->search([], $day, $day, ['match_with' => 'modified', 'package_type' => null]);
+    }
+
+    /**
+     * The panel's riders, from the search form.
+     *
+     * @return array<string, string> the panel's id => name
+     */
+    public function riders(DmsSyncConfig $config, DateTimeImmutable $now): array
+    {
+        $this->signIn($config, $now);
+        $page = $this->get($this->base().self::PATH, 'packages-list', ['action' => 'search', 'package_id' => 'none', 'limit' => 1]);
+
+        return $this->parser->options($page, 'pickup_rider_id')
+            ?: throw new RuntimeException('The DMS search form lists no riders, so the page may have changed.');
+    }
+
+    /**
+     * Every inside-valley parcel booked on these days that one rider took.
+     *
+     * @param  string  $rider  the panel's id for the rider
+     * @return StatusReportPackage[]
+     */
+    public function takenBy(DmsSyncConfig $config, string $rider, DateTimeImmutable $from, DateTimeImmutable $to): array
+    {
+        $this->signIn($config, $to);
+
+        return $this->search([], $from, $to, ['match_with' => 'created', 'pickup_rider_id' => $rider]);
+    }
+
+    /**
+     * What the panel's own dashboard says of one day: one small answer, however
+     * long ago the day was.
+     *
+     * @return array{booked: int, to_riders: int} booked that day, and set Ready to Deliver that day
+     */
+    public function dayCounts(DmsSyncConfig $config, DateTimeImmutable $day): array
+    {
+        $this->signIn($config, $day);
+        $stats = json_decode($this->get($this->base().self::STATS_PATH, 'totalPackages', ['date' => $day->format('Y-m-d')]), true);
+        if (! is_numeric($stats['totalPackages'] ?? null) || ! is_numeric($stats['totalReadyToDeliver'] ?? null)) {
+            throw new StatusReportPageException('The DMS dashboard answered without its counts, so the page may have changed.');
+        }
+
+        return ['booked' => (int) $stats['totalPackages'], 'to_riders' => (int) $stats['totalReadyToDeliver']];
+    }
+
+    /**
+     * The status log of some parcels, the newest entry first. One page each.
+     *
+     * @param  StatusReportPackage[]  $packages
+     * @return array<string, list<array{by: string, status: string, remark: string, at: string}>> by tracking
+     */
+    public function logs(array $packages): array
+    {
+        $logs = [];
+        foreach ($packages as $package) {
+            $url = $this->detailUrl($package);
+            $log = $url === null ? null : $this->parser->log($this->get($url, 'Package Status'));
+            if ($log !== null) {
+                $logs[$package->tracking] = $log;
+            }
+        }
+
+        return $logs;
+    }
+
+    /** One sign-in for searches made one after the other. */
+    private function signIn(DmsSyncConfig $config, DateTimeImmutable $now): void
+    {
+        if ($this->session === null || $this->config->isNot($config)) {
+            $this->config = $config;
+            $this->session = $this->panel->openSession($config);
+        }
+        $this->parser = new StatusReportParser($now->getTimezone());
+        $this->deadline = microtime(true) + self::BUDGET_SECONDS;
+    }
+
     /** @return StatusReportPackage[] */
-    private function search(array $statuses, DateTimeImmutable $from, DateTimeImmutable $to): array
+    private function search(array $statuses, DateTimeImmutable $from, DateTimeImmutable $to, array $also = []): array
     {
         $found = [];
         $previous = null;
 
         for ($page = 1; $page <= self::MAX_PAGES; $page++) {
-            $rows = $this->list([
+            $rows = $this->list($also + [
                 'action' => 'search',
                 'package_type' => self::INSIDE_VALLEY,
                 'package_status' => $statuses,

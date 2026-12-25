@@ -9,10 +9,12 @@ use App\Models\DmsStatusReport;
 use App\Models\DmsStatusReportRun;
 use App\Models\DmsSyncConfig;
 use App\Models\User;
+use App\Services\Dms\StatusReport\StatusReportReader;
 use Carbon\CarbonImmutable;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -378,6 +380,33 @@ class DmsStatusReportTest extends TestCase
 
     // ── The fakes ───────────────────────────────────────────────────────────
 
+    public function test_the_panel_lists_its_riders_and_what_one_of_them_took(): void
+    {
+        $asked = [];
+        Http::swap(new Factory);
+        Http::fake(function (Request $r) use (&$asked) {
+            if (str_contains($r->url(), '/dmsadmin/package')) {
+                parse_str((string) parse_url($r->url(), PHP_URL_QUERY), $q);
+                $asked[] = $q;
+
+                return Http::response('<select name="pickup_rider_id"><option value="">Select</option><option value="7">asha </option></select>'
+                    .'<table class="packages-list"><tr><th>Package ID</th><th>Status</th><th>Customer Address</th><th>Created Date</th></tr>'
+                    .'<tr data-href="https://dms.example.test/dmsadmin/package/view/1"><td>AB1</td><td>Verified</td><td>Balkot</td><td>2026-11-02 11:00 AM</td></tr></table>');
+            }
+
+            return $this->dms($r);
+        });
+        $config = DmsSyncConfig::sole();
+        $reader = app(StatusReportReader::class);
+
+        $this->assertSame(['7' => 'asha'], array_map('trim', $reader->riders($config, now()->toImmutable())));
+        $took = $reader->takenBy($config, '7', new \DateTimeImmutable('2026-11-01'), new \DateTimeImmutable('2026-11-15'));
+        $this->assertSame(['AB1'], array_map(fn ($p) => $p->tracking, $took));
+        $last = end($asked);
+        $this->assertSame(['7', '1', 'created', '2026-11-01', '2026-11-15'],
+            [$last['pickup_rider_id'], $last['package_type'], $last['match_with'], $last['from_date'], $last['to_date']]);
+    }
+
     private function at(string $local): void
     {
         $this->travelTo(CarbonImmutable::parse($local, 'Asia/Kathmandu'));
@@ -466,7 +495,7 @@ class DmsStatusReportTest extends TestCase
                 : in_array($status, $wanted, true) && $created >= str_replace('-', '/', $q['from_date']) && (int) $q['page'] === 1;
             if ($match) {
                 $rows .= "<tr data-href=\"https://dms.example.test/dmsadmin/package/view/{$id}\"><td></td><td>HO</td><td>{$tracking}</td>"
-                    ."<td>Shop</td><td>Customer</td><td>9800000000</td><td>Baneshwor</td><td>1500</td><td>Inside Valley</td>"
+                    .'<td>Shop</td><td>Customer</td><td>9800000000</td><td>Baneshwor</td><td>1500</td><td>Inside Valley</td>'
                     ."<td>{$created}</td><td>{$status}</td><td></td></tr>";
             }
         }

@@ -210,7 +210,7 @@ export default function TrialBalancePage() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b text-left text-xs uppercase text-muted-foreground">
+                  <tr className="border-b text-left text-xs text-muted-foreground">
                     <th className="px-2 py-2">Code</th>
                     <th className="px-2 py-2">Account</th>
                     <th className="px-2 py-2 text-right">Debit</th>

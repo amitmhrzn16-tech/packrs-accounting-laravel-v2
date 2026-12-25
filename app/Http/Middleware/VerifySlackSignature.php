@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Company;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -19,7 +20,8 @@ use Symfony\Component\HttpFoundation\Response;
  * sending it again tomorrow.
  *
  * With no secret configured, everything is refused. The inbound side of the
- * Slack link is off until somebody sets SLACK_SIGNING_SECRET on purpose.
+ * Slack link is off until somebody sets SLACK_SIGNING_SECRET on the server or
+ * an admin pastes the Slack app's Signing Secret in Settings → Integrations.
  */
 class VerifySlackSignature
 {
@@ -27,9 +29,9 @@ class VerifySlackSignature
 
     public function handle(Request $request, Closure $next): Response
     {
-        $secret = (string) config('services.slack.signing_secret');
+        $secrets = self::secrets();
 
-        if ($secret === '') {
+        if ($secrets === []) {
             return response()->json(['message' => 'Slack is not set up on this server.'], 503);
         }
 
@@ -44,13 +46,47 @@ class VerifySlackSignature
             return response()->json(['message' => 'Slack request is too old.'], 401);
         }
 
-        $expected = 'v0='.hash_hmac('sha256', 'v0:'.$timestamp.':'.$request->getContent(), $secret);
+        $base = 'v0:'.$timestamp.':'.$request->getContent();
 
-        if (! hash_equals($expected, $signature)) {
-            return response()->json(['message' => 'Not signed by Slack.'], 401);
+        foreach ($secrets as $secret) {
+            if (hash_equals('v0='.hash_hmac('sha256', $base, $secret), $signature)) {
+                return $next($request);
+            }
         }
 
-        return $next($request);
+        return response()->json(['message' => 'Not signed by Slack.'], 401);
+    }
+
+    /**
+     * Every secret a request may be signed with: the server's, if set, and
+     * any an admin saved in Settings. Checked against all of them because a
+     * request has to be verified before anything in it — the workspace, the
+     * user — can be trusted to say which company it is for. There are a
+     * handful of companies, so this is a handful of HMACs.
+     *
+     * @return string[]
+     */
+    public static function secrets(): array
+    {
+        $secrets = [];
+
+        $env = trim((string) config('services.slack.signing_secret'));
+        if ($env !== '') {
+            $secrets[] = $env;
+        }
+
+        foreach (Company::whereNotNull('slack_signing_secret')->get(['id', 'slack_signing_secret']) as $company) {
+            try {
+                $saved = trim((string) $company->slack_signing_secret);
+            } catch (\Throwable) {
+                continue;   // undecryptable after a key change: as if unset
+            }
+            if ($saved !== '') {
+                $secrets[] = $saved;
+            }
+        }
+
+        return array_values(array_unique($secrets));
     }
 
     /** What a correctly signed request carries. Used by the tests. */

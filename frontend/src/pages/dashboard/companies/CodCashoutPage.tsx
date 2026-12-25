@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Plus, Trash2, Truck, AlertCircle, X, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { FileText, Plus, Trash2, Truck, AlertCircle, X, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { pendingNetParams } from '@/lib/pendingNet';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { chargeLines, chargeTotal, invoiceNumbers, readyLines, warning, type ChargeLine, type DmsInvoice } from '@/lib/cashoutInvoices';
+import { ExtraCharges } from '@/components/cashouts/ExtraCharges';
+import { FromInvoicesCard } from '@/components/cashouts/FromInvoicesCard';
+import { InvoiceDialog } from '@/components/cashouts/InvoiceDialog';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Combobox } from '@/components/ui/combobox';
@@ -16,6 +20,7 @@ import { Pagination } from '@/components/dashboard/Pagination';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -33,6 +38,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface CodCashout {
   id: string;
@@ -48,6 +54,10 @@ interface CodCashout {
   cancellation_charges: number;
   additional_charges: number;
   additional_charges_label?: string;
+  /** Each extra charge with its reason. Older entries have only the total above. */
+  extra_charges?: { label: string; amount: number }[] | null;
+  /** The DMS invoices this pays, once they have been read. */
+  dms_invoices?: DmsInvoice[];
   cashout_amount: number;
   /** Derived by the server: cashout_amount, or collection less charges when
       a DMS-drafted settlement has no cashout_amount yet. */
@@ -73,8 +83,7 @@ const emptyForm = {
   outside_valley_charges: '0',
   banking_charges: '0',
   cancellation_charges: '0',
-  additional_charges: '0',
-  additional_charges_label: '',
+  extra_charges: [] as ChargeLine[],
   payment_method: 'bank',
   payment_lines: [] as PaymentLine[],
   reference_no: '',
@@ -162,6 +171,22 @@ function StatusBadge({ status }: { status?: string }) {
   );
 }
 
+/** Opens the DMS invoice a cashout pays, and says so when the two do not agree. */
+function InvoiceLink({ cashout, onOpen }: { cashout: CodCashout; onOpen: () => void }) {
+  const numbers = invoiceNumbers(cashout.reference_no);
+  if (numbers.length === 0) return null;
+  const wrong = warning(cashout);
+
+  return (
+    <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-normal">
+      <button type="button" className="tap-text inline-flex items-center gap-1 text-primary hover:underline" onClick={onOpen}>
+        <FileText className="h-3.5 w-3.5" /> Invoice {numbers.join(', ')}
+      </button>
+      {wrong && <Badge variant="warning">{wrong}</Badge>}
+    </span>
+  );
+}
+
 /** How far back these screens open on. Widen with the date filter. */
 const DEFAULT_WINDOW_DAYS = 90;
 
@@ -231,6 +256,7 @@ export default function CodCashoutPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [invoiceOf, setInvoiceOf] = useState<CodCashout | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [splitMode, setSplitMode] = useState(false);
@@ -404,14 +430,14 @@ export default function CodCashoutPage() {
         // so every reason the request can fail — a rejected filter, an expired
         // session, the server being down — arrived looking identical to "no
         // cashouts match", and a date range was the likeliest thing to blame.
-        fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, params),
+        fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, { ...params, with_invoices: '1' }),
         // Everything still awaiting approval, whatever its date. This is what
         // makes the window above safe: narrowing the view must never be able to
         // hide something somebody still has to act on, and a settlement left
         // pending since last year is exactly that. Cheap — pending is a small
         // slice — and skipped when the filters already ask for one status.
         statusFilter === 'all'
-          ? fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, pendingParams)
+          ? fetchAllPages<any>(`/companies/${companyId}/cod-cashouts`, { ...pendingParams, with_invoices: '1' })
               .catch(() => [] as any[])
           : Promise.resolve([] as any[]),
       ]);
@@ -497,9 +523,10 @@ export default function CodCashoutPage() {
       outside_valley_charges: String(c.outside_valley_charges ?? 0),
       banking_charges: String(c.banking_charges ?? 0),
       cancellation_charges: String(c.cancellation_charges ?? 0),
-      additional_charges: String(c.additional_charges ?? 0),
-      additional_charges_label: c.additional_charges_label || '',
-      payment_method: c.payment_method && c.payment_method !== 'mixed' ? c.payment_method : 'bank',
+      extra_charges: chargeLines(c),
+      // Empty until somebody says how it was paid, as on one filled in from an
+      // invoice. A guess here would be saved as if somebody had chosen it.
+      payment_method: c.payment_method === 'mixed' ? 'bank' : c.payment_method || '',
       payment_lines: lines.map((l) => ({
         payment_method: l.payment_method,
         amount: String(l.amount),
@@ -539,7 +566,7 @@ export default function CodCashoutPage() {
     num(form.outside_valley_charges) +
     num(form.banking_charges) +
     num(form.cancellation_charges) +
-    num(form.additional_charges);
+    chargeTotal(form.extra_charges);
   const netCashout = num(form.total_cod_payment) - totalCharges;
   const balanceNote = (methodKey: string, needed: number) => {
     const have = methodBalances[methodKey];
@@ -583,7 +610,13 @@ export default function CodCashoutPage() {
       return;
     }
 
-    let paymentMethod: string = form.payment_method;
+    const extra = readyLines(form.extra_charges);
+    if (extra.problem) {
+      toast.error(extra.problem);
+      return;
+    }
+
+    let paymentMethod: string | null = form.payment_method || null;
     let paymentLines: { payment_method: string; amount: number }[] | null = null;
     if (splitMode) {
       const lines = form.payment_lines
@@ -615,8 +648,7 @@ export default function CodCashoutPage() {
         outside_valley_charges: num(form.outside_valley_charges),
         banking_charges: num(form.banking_charges),
         cancellation_charges: num(form.cancellation_charges),
-        additional_charges: num(form.additional_charges),
-        additional_charges_label: form.additional_charges_label || null,
+        extra_charges: extra.lines,
         cashout_amount: netCashout,
         payment_method: paymentMethod,
         payment_lines: paymentLines,
@@ -742,11 +774,22 @@ export default function CodCashoutPage() {
         )}
       </div>
 
+      {!isVendorPortal && companyId && (
+        <FromInvoicesCard
+          companyId={companyId}
+          vendors={vendors.map((v) => v.name)}
+          canSwitch={canApproveCashouts}
+          canEdit={can('cod_cashout', 'edit')}
+          canAdd={can('cod_cashout', 'add')}
+          onChanged={loadData}
+        />
+      )}
+
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle className="text-base flex items-center gap-2">
-              <CalendarDays className="h-4 w-4 text-blue-500" />
+              <CalendarDays className="h-4 w-4 text-gray-400" />
               Vendor payments due
               {calendar?.is_today ? (
                 <Badge>Today</Badge>
@@ -779,7 +822,7 @@ export default function CodCashoutPage() {
           {/* A week from the selected day, so somebody can look ahead without
               a request per day. */}
           {calendar?.week && (
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-7 overflow-hidden rounded-md border sm:max-w-xl">
               {calendar.week.map((d) => {
                 const active = d.date === (calendarDate || calendar?.date);
                 return (
@@ -787,8 +830,9 @@ export default function CodCashoutPage() {
                     key={d.date}
                     type="button"
                     onClick={() => setCalendarDate(d.date)}
-                    className={`rounded-md border px-3 py-1.5 text-xs transition-colors ${
-                      active ? 'border-primary bg-primary/10 font-medium' : 'hover:bg-muted/50'
+                    aria-pressed={active}
+                    className={`border-l px-1 py-2.5 text-xs transition-colors first:border-l-0 ${
+                      active ? 'bg-primary/10 font-medium' : 'hover:bg-muted/50'
                     }`}
                   >
                     <span className="block">{d.weekday}</span>
@@ -802,14 +846,15 @@ export default function CodCashoutPage() {
           )}
 
           {calendarLoading ? (
-            <p className="text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : !calendar?.data?.length ? (
             <p className="text-sm text-muted-foreground">
               No vendor payments scheduled for {calendar ? formatDate(calendar.date) : 'this day'}.
               Payment days are set per vendor on the Vendors / Clients page.
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="hidden overflow-x-auto sm:block">
               <table className="w-full text-sm">
                 <thead className="text-xs text-muted-foreground">
                   <tr className="border-b">
@@ -857,6 +902,42 @@ export default function CodCashoutPage() {
                 </tbody>
               </table>
             </div>
+            <ul className="divide-y sm:hidden">
+              {calendar.data.map((v) => (
+                <li key={v.vendor_id} className="flex items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="break-words text-sm font-medium">{v.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {v.phone && `${v.phone} · `}
+                      {v.reasons.join(' · ')}
+                    </p>
+                    <p className="mt-0.5 text-sm tabular-nums">
+                      {v.scheduled_amount ? formatCurrency(v.scheduled_amount) : '—'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    {v.paid_today ? (
+                      <>
+                        <Badge>Paid</Badge>
+                        {v.paid_amount ? (
+                          <span className="text-xs tabular-nums text-muted-foreground">{formatCurrency(v.paid_amount)}</span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        <Badge variant="outline">{v.cashout_status || 'Due'}</Badge>
+                        {!isVendorPortal && (
+                          <Button size="sm" variant="outline" onClick={() => openCreateFor(v)}>
+                            Pay
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            </>
           )}
         </CardContent>
       </Card>
@@ -1013,25 +1094,25 @@ export default function CodCashoutPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-3 text-sm">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm md:grid-cols-3 xl:grid-cols-6">
             {[
-              { label: 'Commission', value: chargesByCategory.commission, tone: 'text-emerald-700' },
-              { label: 'Inside Valley', value: chargesByCategory.inside, tone: 'text-emerald-700' },
-              { label: 'Outside Valley', value: chargesByCategory.outside, tone: 'text-emerald-700' },
-              { label: 'Banking', value: chargesByCategory.banking, tone: 'text-emerald-700' },
-              { label: 'Cancellation', value: chargesByCategory.cancellation, tone: 'text-emerald-700' },
-              { label: 'Additional', value: chargesByCategory.additional, tone: 'text-emerald-700' },
+              { label: 'Commission', value: chargesByCategory.commission },
+              { label: 'Inside Valley', value: chargesByCategory.inside },
+              { label: 'Outside Valley', value: chargesByCategory.outside },
+              { label: 'Banking', value: chargesByCategory.banking },
+              { label: 'Cancellation', value: chargesByCategory.cancellation },
+              { label: 'Additional', value: chargesByCategory.additional },
             ].map((c) => (
-              <div key={c.label} className="rounded-md border p-3">
+              <div key={c.label}>
                 <p className="text-xs text-muted-foreground">{c.label}</p>
-                <p className={`mt-1 text-base font-semibold ${c.tone}`}>
+                <p className="mt-0.5 text-base font-semibold tabular-nums">
                   {formatCurrency(c.value)}
                 </p>
               </div>
             ))}
           </div>
-          <div className="mt-3 flex items-center justify-between rounded-md border-2 border-emerald-200 bg-emerald-50 px-3 py-2">
-            <span className="text-sm font-semibold text-emerald-900">
+          <div className="mt-4 flex items-baseline justify-between gap-4 border-t pt-3">
+            <span className="text-sm text-muted-foreground">
               {/* The same figures mean opposite things on the two sides: the
                   courier earned them, the vendor paid them. Saying "earned…
                   income" on a shop's screen contradicts its own P&L. */}
@@ -1039,7 +1120,7 @@ export default function CodCashoutPage() {
                 ? 'Charges the courier kept out of your collections'
                 : 'Earned charges (counted as income in P&L)'}
             </span>
-            <span className="text-base font-bold text-emerald-700">
+            <span className="shrink-0 text-base font-semibold tabular-nums">
               {formatCurrency(earnedCharges)}
             </span>
           </div>
@@ -1077,14 +1158,14 @@ export default function CodCashoutPage() {
       </Card>
 
       <Card>
-        <CardContent className="flex flex-wrap items-end gap-3 py-4">
+        <CardContent className="grid grid-cols-2 items-end gap-3 pt-4 sm:flex sm:flex-wrap sm:pt-5">
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Vendor</Label>
             <Combobox
               value={vendorFilter}
               onChange={setVendorFilter}
               placeholder="Search vendor…"
-              className="w-56"
+              className="sm:w-56"
               options={[
                 { value: 'all', label: 'All vendors' },
                 ...vendors.map((v) => ({ value: v.name, label: v.name })),
@@ -1094,7 +1175,7 @@ export default function CodCashoutPage() {
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Rider</Label>
             <Select value={staffFilter} onValueChange={setStaffFilter}>
-              <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="sm:w-44"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All riders</SelectItem>
                 {staffList.map((s) => (
@@ -1106,7 +1187,7 @@ export default function CodCashoutPage() {
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Status</Label>
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="sm:w-36"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All</SelectItem>
                 <SelectItem value="pending">Pending</SelectItem>
@@ -1123,7 +1204,7 @@ export default function CodCashoutPage() {
               onChange={setPaymentMethodFilter}
               includeAll
               allLabel="All methods"
-              className="w-44"
+              className="sm:w-44"
             />
           </div>
           <div className="space-y-1">
@@ -1133,7 +1214,7 @@ export default function CodCashoutPage() {
               value={startDate}
               max={endDate || undefined}
               onChange={(e) => setStartDate(e.target.value)}
-              className="w-40"
+              className="sm:w-40"
             />
           </div>
           <div className="space-y-1">
@@ -1143,7 +1224,7 @@ export default function CodCashoutPage() {
               value={endDate}
               min={startDate || undefined}
               onChange={(e) => setEndDate(e.target.value)}
-              className="w-40"
+              className="sm:w-40"
             />
           </div>
           <div className="flex items-center gap-2">
@@ -1189,7 +1270,7 @@ export default function CodCashoutPage() {
               </Button>
             )}
           </div>
-          <div className="ml-auto text-xs text-muted-foreground">
+          <div className="text-xs text-muted-foreground sm:ml-auto">
             {filtersActive
               ? `${cashouts.length} match${cashouts.length === 1 ? '' : 'es'}`
               : `${cashouts.length} total`}
@@ -1209,13 +1290,14 @@ export default function CodCashoutPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : cashouts.length === 0 ? (
-            <div className="flex flex-col items-center py-10 text-center">
-              <Truck className="h-10 w-10 text-muted-foreground/40 mb-2" />
-              <p className="text-sm text-muted-foreground">No COD cashouts recorded yet</p>
-              <Button className="mt-4" onClick={openCreate}>
-                <Plus className="mr-2 h-4 w-4" /> Record First Cashout
-              </Button>
-            </div>
+            <EmptyState
+              title="No COD cashouts recorded yet"
+              action={
+                <Button onClick={openCreate}>
+                  <Plus className="mr-2 h-4 w-4" /> Record First Cashout
+                </Button>
+              }
+            />
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">
@@ -1244,18 +1326,19 @@ export default function CodCashoutPage() {
                       Number(c.additional_charges ?? 0);
                     return (
                       <tr key={c.id} className="border-b last:border-0 hover:bg-muted/40">
-                        <td className="py-3 px-3 font-medium">{c.vendor_name}</td>
+                        <td className="py-3 px-3 font-medium">
+                          {c.vendor_name}
+                          {!isVendorPortal && <InvoiceLink cashout={c} onOpen={() => setInvoiceOf(c)} />}
+                        </td>
                         <td className="py-3 px-3 text-muted-foreground">{c.staff?.name || '—'}</td>
                         <td className="py-3 px-3 text-muted-foreground">{formatDate(c.date)}</td>
                         <td className="py-3 px-3 text-right">{formatCurrency(Number(c.total_cod_payment))}</td>
-                        <td className="py-3 px-3 text-right text-orange-600">{formatCurrency(charges)}</td>
+                        <td className="py-3 px-3 text-right">{formatCurrency(charges)}</td>
                         <td className="py-3 px-3 text-right font-semibold">
                           {formatCurrency(Number(c.net_payable ?? c.cashout_amount))}
                         </td>
                         <td className="py-3 px-3">
-                          <Badge variant="outline" className="capitalize">
-                            {pmLabel(c.payment_method)}
-                          </Badge>
+                          <span className="capitalize">{c.payment_method ? pmLabel(c.payment_method) : <span className="normal-case text-muted-foreground">Not chosen</span>}</span>
                         </td>
                         <td className="py-3 px-3">
                           <StatusBadge status={c.status} />
@@ -1277,6 +1360,7 @@ export default function CodCashoutPage() {
                                 { label: 'Date', value: formatDate(c.date) },
                                 { label: 'COD Payment', value: formatCurrency(Number(c.total_cod_payment)) },
                                 { label: 'Charges', value: formatCurrency(charges) },
+                                ...chargeLines(c).map((l) => ({ label: l.label, value: formatCurrency(Number(l.amount)) })),
                                 { label: 'Net Cashout', value: formatCurrency(Number(c.net_payable ?? c.cashout_amount)) },
                                 { label: 'Method', value: pmLabel(c.payment_method) },
                                 { label: 'Reference', value: c.reference_no || '—' },
@@ -1284,7 +1368,7 @@ export default function CodCashoutPage() {
                               ]}
                             />
                             {!isVendorPortal && (
-                            <Button
+                            <Button aria-label="Delete"
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
@@ -1307,7 +1391,7 @@ export default function CodCashoutPage() {
                     <td className="py-3 px-3 text-right">
                       {formatCurrency(cashouts.reduce((s, c) => s + Number(c.total_cod_payment ?? 0), 0))}
                     </td>
-                    <td className="py-3 px-3 text-right text-orange-700">
+                    <td className="py-3 px-3 text-right">
                       {formatCurrency(
                         cashouts.reduce(
                           (s, c) =>
@@ -1361,15 +1445,14 @@ export default function CodCashoutPage() {
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       <span>COD Payment: {formatCurrency(Number(c.total_cod_payment))}</span>
-                      <span className="text-orange-600">Charges: {formatCurrency(charges)}</span>
+                      <span>Charges: {formatCurrency(charges)}</span>
                       <span className="flex items-center gap-1">
                         Method:{' '}
-                        <Badge variant="outline" className="capitalize">
-                          {pmLabel(c.payment_method)}
-                        </Badge>
+                        <span className="capitalize">{c.payment_method ? pmLabel(c.payment_method) : <span className="normal-case text-muted-foreground">Not chosen</span>}</span>
                       </span>
                       <StatusBadge status={c.status} />
                     </div>
+                    {!isVendorPortal && <InvoiceLink cashout={c} onOpen={() => setInvoiceOf(c)} />}
                     <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
                       <EntryActionsSheet
                         title={`COD Cashout — ${c.vendor_name} (${formatDate(c.date)})`}
@@ -1386,6 +1469,7 @@ export default function CodCashoutPage() {
                           { label: 'Date', value: formatDate(c.date) },
                           { label: 'COD Payment', value: formatCurrency(Number(c.total_cod_payment)) },
                           { label: 'Charges', value: formatCurrency(charges) },
+                                ...chargeLines(c).map((l) => ({ label: l.label, value: formatCurrency(Number(l.amount)) })),
                           { label: 'Net Cashout', value: formatCurrency(Number(c.net_payable ?? c.cashout_amount)) },
                           { label: 'Method', value: pmLabel(c.payment_method) },
                           { label: 'Reference', value: c.reference_no || '—' },
@@ -1393,7 +1477,7 @@ export default function CodCashoutPage() {
                         ]}
                       />
                       {!isVendorPortal && (
-                        <Button
+                        <Button aria-label="Delete"
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
@@ -1577,24 +1661,10 @@ export default function CodCashoutPage() {
                     onChange={(e) => setForm({ ...form, cancellation_charges: e.target.value })}
                   />
                 </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">Additional Charges</Label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={form.additional_charges}
-                    onChange={(e) => setForm({ ...form, additional_charges: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">Additional Charges Label</Label>
-                  <Input
-                    value={form.additional_charges_label}
-                    onChange={(e) => setForm({ ...form, additional_charges_label: e.target.value })}
-                    placeholder="e.g. Packaging fee"
-                  />
-                </div>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Extra Charges</Label>
+                <ExtraCharges lines={form.extra_charges} onChange={(extra_charges) => setForm((f) => ({ ...f, extra_charges }))} />
               </div>
             </div>
 
@@ -1618,7 +1688,7 @@ export default function CodCashoutPage() {
                 <Label>{splitMode ? 'Payment Methods' : 'Payment Method'}</Label>
                 <button
                   type="button"
-                  className="text-xs font-medium text-primary hover:underline"
+                  className="tap-text text-xs font-medium text-primary hover:underline"
                   onClick={toggleSplit}
                 >
                   {splitMode ? 'Use single method' : 'Split across methods'}
@@ -1632,7 +1702,7 @@ export default function CodCashoutPage() {
                     value={form.payment_method}
                     onChange={(v) => setForm({ ...form, payment_method: v })}
                   />
-                  {balanceNote(form.payment_method, netCashout)}
+                  {form.payment_method && balanceNote(form.payment_method, netCashout)}
                 </>
               ) : (
                 <div className="space-y-2 rounded-md border p-3">
@@ -1655,7 +1725,7 @@ export default function CodCashoutPage() {
                         placeholder="Amount"
                         className="w-32"
                       />
-                      <Button
+                      <Button aria-label="Remove line"
                         type="button"
                         variant="ghost"
                         size="icon"
@@ -1721,6 +1791,20 @@ export default function CodCashoutPage() {
         </DialogContent>
       </Dialog>
       {deleteDialog}
+      {invoiceOf && companyId && (
+        <InvoiceDialog
+          companyId={companyId}
+          cashout={invoiceOf}
+          all={cashouts}
+          canEdit={can('cod_cashout', 'edit')}
+          onClose={() => setInvoiceOf(null)}
+          onChanged={loadData}
+          onPay={() => {
+            openEdit(invoiceOf);
+            setInvoiceOf(null);
+          }}
+        />
+      )}
     </div>
   );
 }

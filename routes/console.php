@@ -46,6 +46,26 @@ Schedule::command('dms:refresh-open')
     ->withoutOverlapping(30)
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
 
+// Every parcel of the shops ticked under DMS Sync, for their own order sheets.
+// Kathmandu's clock, and just before the 10 AM and 10 PM checks that read it.
+Schedule::command('dms:follow-parcels')
+    ->timezone('Asia/Kathmandu')
+    ->twiceDailyAt(9, 21, 35)
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
+// The parcels customers may track by mobile number on the website. Nothing is
+// read until a tracking link is made under DMS Sync. Offset from the other
+// readings, because each is a sign-in at the same DMS.
+Schedule::command('dms:track-parcels')
+    ->timezone('Asia/Kathmandu')
+    ->hourlyAt(45)
+    ->between('7:00', '23:00')
+    ->withoutOverlapping(45)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
 // Which rider has which parcel, from the DMS Deliveries report, and each
 // rider's day settled against what they handed in. Today and yesterday, so a
 // late delivery or a late handover is picked up on the next hour.
@@ -76,6 +96,14 @@ Schedule::command('dms:sync-riders', ['--requested'])
     ->everyMinute()
     ->withoutOverlapping(30)
     // Minutes long: kept off the line so the rest of the schedule still runs on time.
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
+
+// A rider who asked for their own day again while handing in their collection.
+// Nothing waiting, nothing read.
+Schedule::command('dms:check-riders')
+    ->everyMinute()
+    ->withoutOverlapping(10)
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.live_sync'));
 
@@ -179,19 +207,82 @@ Schedule::command('dms:status-report')
     ->withoutOverlapping(45)
     ->runInBackground();
 
+// New parcels sorted to riders by area. Nothing to gate on env: it is off for
+// a company until an admin switches it on, and then reads the DMS once an hour
+// in the day. In the background, and never two at once.
+Schedule::command('dms:sort-parcels')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(45)
+    ->runInBackground();
+
+// Parcels entered in the DMS from the labels read in WhatsApp, every half hour
+// of the working day. Off for a company until an admin switches it on. It must
+// never run twice at once: that is one of the things that keeps a parcel from
+// being entered twice.
+Schedule::command('dms:enter-labels')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(60)
+    ->runInBackground();
+
+// A pending COD cashout for each new DMS invoice. Every minute so that Read now
+// answers soon; otherwise it reads once an hour in the day. Off for a company
+// until an admin switches it on. Never two at once: one invoice, one cashout.
+Schedule::command('dms:fill-cashouts')
+    ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
+// Past parcels counted by day (Busy Days), read by rider (Parcel Sorting) and
+// counted by place (Delivery Areas). Each is off for a company until an admin
+// switches it on. The long reading is done at night, a few minutes at a time;
+// by day only today's count is read, once an hour.
+Schedule::command('dms:count-places')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(45)
+    ->runInBackground();
+
 // Exchange order photos go seven days after the entry. The entry stays.
 //
-// Daily, so a photo is gone within a day of its seventh. Off until
-// services.exchange_photos.auto_delete is on: the files cannot be brought back.
+// Daily, so a photo is gone within a day of its seventh. The files cannot be
+// brought back; services.exchange_photos.auto_delete stops it.
 // Run the command by hand without --write to see what it would delete.
 Schedule::command('exchange-orders:delete-old-photos', ['--write'])
     ->dailyAt('02:30')
     ->withoutOverlapping(60)
     ->skip(fn () => ! config('services.exchange_photos.auto_delete'));
 
-// Until that is switched on: count what it would delete, for the card admins
+// Whenever that is switched off: count what it would delete, for the card admins
 // see on the Exchange Orders page. Reads only.
 Schedule::command('exchange-orders:delete-old-photos', ['--keep'])
     ->everyTenMinutes()
     ->withoutOverlapping(30)
     ->skip(fn () => (bool) config('services.exchange_photos.auto_delete'));
+
+// WhatsApp and SMS to vendors: answers, the evening report, COD payments.
+//
+// Every minute because a vendor waits two minutes for the team and then gets
+// the automatic reply. Off, and in practice mode, until an admin changes that
+// under Settings → Integrations. Never two at once, or somebody hears it twice.
+Schedule::command('vendors:messages')
+    ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
+// The count behind the evening report, at 17:52 in Kathmandu, and again at 18:22
+// if that failed. About 35 pages one after the other, so it takes some ten
+// minutes. Skips itself once the day is counted, and while the switches are off.
+foreach (['12:07', '12:37'] as $time) {
+    Schedule::command('vendors:messages', ['--count'])
+        ->dailyAt($time)
+        ->withoutOverlapping(30)
+        ->runInBackground()
+        ->skip(fn () => ! config('services.dms.live_sync'));
+}
+
+// The vendors' own numbers, once a day at 06:40 in Kathmandu. Skips itself while all the
+// switches are off, so the DMS isn't read for nothing.
+Schedule::command('vendors:messages', ['--phones'])
+    ->dailyAt('00:55')
+    ->withoutOverlapping(60)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));

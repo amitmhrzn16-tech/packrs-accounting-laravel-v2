@@ -686,7 +686,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                       <div
-                        className={`h-full rounded-full ${isIncome ? 'bg-emerald-500' : 'bg-red-500'}`}
+                        className={`h-full rounded-full ${isIncome ? 'bg-emerald-500' : 'bg-primary'}`}
                         style={{ width: `${Math.max(share * 100, 1)}%` }}
                       />
                     </div>
@@ -712,7 +712,7 @@ export default function TypedTransactionsPage({ type }: Props) {
             )}
             {isIncome ? 'Income' : 'Expense'} Entries
             {(startDate || endDate) && (
-              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+              <span className="text-xs font-normal text-muted-foreground">
                 {startDate || '…'} → {endDate || '…'}
               </span>
             )}
@@ -801,9 +801,9 @@ export default function TypedTransactionsPage({ type }: Props) {
                       <td className="py-3 px-3 text-muted-foreground">{categoryName(t.category)}</td>
                       <td className="py-3 px-3 text-muted-foreground">{t.staff?.name ?? '—'}</td>
                       <td className="py-3 px-3 capitalize text-muted-foreground">
-                        <Badge variant="outline" className="capitalize">{pmLabel(t.payment_method)}</Badge>
+                        {pmLabel(t.payment_method)}
                       </td>
-                      <td className={`py-3 px-3 text-right font-semibold ${isIncome ? 'text-emerald-600' : 'text-red-600'}`}>
+                      <td className={`py-3 px-3 text-right font-semibold ${isIncome ? 'text-emerald-600' : ''}`}>
                         {formatCurrency(Number(t.amount))}
                       </td>
                       <td className="py-3 px-3">
@@ -841,7 +841,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                             ]}
                           />
                           {canDelete && (
-                            <Button
+                            <Button aria-label="Delete"
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
@@ -861,7 +861,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                       Total — {transactions.length} {transactions.length === 1 ? 'entry' : 'entries'}
                     </td>
                     <td className="py-3 px-3" />
-                    <td className={`py-3 px-3 text-right ${isIncome ? 'text-emerald-700' : 'text-red-700'}`}>
+                    <td className={`py-3 px-3 text-right ${isIncome ? 'text-emerald-700' : ''}`}>
                       {formatCurrency(total)}
                     </td>
                     <td className="py-3 px-3" colSpan={2} />
@@ -902,7 +902,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                       </div>
                       <p
                         className={`shrink-0 text-right font-semibold tabular-nums ${
-                          isIncome ? 'text-emerald-600' : 'text-red-600'
+                          isIncome ? 'text-emerald-600' : ''
                         }`}
                       >
                         {formatCurrency(Number(t.amount))}
@@ -913,9 +913,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                       <span>Category: {categoryName(t.category) || '—'}</span>
                       <span>Staff: {t.staff?.name ?? '—'}</span>
                       {type === 'expense' && t.vendor?.name && <span>Supplier: {t.vendor.name}</span>}
-                      <Badge variant="outline" className="capitalize">
-                        {pmLabel(t.payment_method)}
-                      </Badge>
+                      <span className="capitalize">{pmLabel(t.payment_method)}</span>
                       <Badge
                         variant={
                           t.status === 'approved'
@@ -950,7 +948,7 @@ export default function TypedTransactionsPage({ type }: Props) {
                         ]}
                       />
                       {canDelete && (
-                        <Button
+                        <Button aria-label="Delete"
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
@@ -968,11 +966,11 @@ export default function TypedTransactionsPage({ type }: Props) {
                   </div>
                 );
               })}
-              <div className="flex items-center justify-between rounded-lg border-2 bg-muted/40 px-3 py-2 text-sm font-semibold">
+              <div className="flex items-center justify-between rounded-lg border bg-muted/50 px-3 py-2 text-sm font-semibold">
                 <span>
                   Total — {transactions.length} {transactions.length === 1 ? 'entry' : 'entries'}
                 </span>
-                <span className={`tabular-nums ${isIncome ? 'text-emerald-700' : 'text-red-700'}`}>
+                <span className={`tabular-nums ${isIncome ? 'text-emerald-700' : ''}`}>
                   {formatCurrency(total)}
                 </span>
               </div>

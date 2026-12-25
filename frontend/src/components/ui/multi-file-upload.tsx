@@ -269,7 +269,7 @@ export function MultiFileUpload({
                     <button
                       type="button"
                       onClick={() => setViewUrl(item.url)}
-                      className="p-1 text-blue-500 hover:text-blue-700 hover:bg-blue-50 rounded"
+                      className="tap p-1 text-blue-500 hover:text-blue-700 hover:bg-blue-50 rounded"
                       title="Preview"
                     >
                       <Eye className="h-3.5 w-3.5" />
@@ -281,7 +281,7 @@ export function MultiFileUpload({
                           ? handleDeletePending(item.id)
                           : handleDelete(item.id)
                       }
-                      className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded"
+                      className="tap p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded"
                       title="Remove"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -445,9 +445,9 @@ function AttachmentViewerModal({
             >
               Open Full
             </a>
-            <button
+            <button aria-label="Close"
               onClick={onClose}
-              className="rounded p-1 hover:bg-gray-200"
+              className="tap rounded p-1 hover:bg-gray-200"
             >
               <X className="h-4 w-4" />
             </button>

@@ -3,12 +3,15 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\RiderAreaPeriod;
 use App\Models\SalaryPayment;
 use App\Models\Staff;
 use App\Services\SpreadsheetImporter;
 use App\Support\CompanyFeature;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -24,7 +27,7 @@ class StaffController extends Controller
      * so the controller can surface a precise message, or null when nothing
      * collides. `$ignoreId` lets update() skip the row being edited.
      */
-    private function findDuplicate(string $companyId, ?string $phone, ?string $email, ?string $position, ?string $ignoreId = null)
+    public static function findDuplicate(string $companyId, ?string $phone, ?string $email, ?string $position, ?string $ignoreId = null)
     {
         $position = $position !== null ? trim((string) $position) : '';
         $phone = $phone !== null ? trim((string) $phone) : '';
@@ -169,7 +172,7 @@ class StaffController extends Controller
         }
 
         $perPage = $validated['per_page'] ?? 20;
-        $staff = $query->orderBy('name')
+        $staff = $query->with('areas:delivery_areas.id,delivery_areas.name')->orderBy('name')
             ->paginate($perPage);
 
         // Annotate each staff with the most recent salary paid_date + month so
@@ -217,6 +220,11 @@ class StaffController extends Controller
             // Null is the company's days off. Seven would leave no working day.
             'weekly_off_days' => ['sometimes', 'nullable', 'array', 'max:6'],
             'weekly_off_days.*' => ['integer', 'between:1,7', 'distinct'],
+            // The areas a rider delivers. The parcel sorter goes by them.
+            'area_ids' => ['sometimes', 'array', 'max:20'],
+            'area_ids.*' => ['string', 'distinct', Rule::exists('delivery_areas', 'id')->where('company_id', $companyId)],
+            // Holds no area: takes over for whoever is away.
+            'is_relief_rider' => ['sometimes', 'boolean'],
             'designation' => 'nullable|string|max:255',
             'salary' => 'nullable|numeric|min:0',
             'join_date' => 'nullable|date_format:Y-m-d',
@@ -242,7 +250,7 @@ class StaffController extends Controller
             $validated['email'] = strtolower(trim($validated['email']));
         }
 
-        if ($duplicate = $this->findDuplicate($companyId, $validated['phone'] ?? null, $validated['email'] ?? null, $validated['position'] ?? null)) {
+        if ($duplicate = self::findDuplicate($companyId, $validated['phone'] ?? null, $validated['email'] ?? null, $validated['position'] ?? null)) {
             return response()->json([
                 'message' => "A {$duplicate->position} with the same {$duplicate->matchedOn} already exists ({$duplicate->name}).",
             ], 422);
@@ -259,7 +267,8 @@ class StaffController extends Controller
             $validated['can_login'] = true;
         }
 
-        $staff = Staff::create($validated);
+        $staff = Staff::create(Arr::except($validated, 'area_ids'));
+        $this->setAreas($staff, $validated);
 
         return response()->json($staff, 201);
     }
@@ -307,6 +316,11 @@ class StaffController extends Controller
             // Null is the company's days off. Seven would leave no working day.
             'weekly_off_days' => ['sometimes', 'nullable', 'array', 'max:6'],
             'weekly_off_days.*' => ['integer', 'between:1,7', 'distinct'],
+            // The areas a rider delivers. The parcel sorter goes by them.
+            'area_ids' => ['sometimes', 'array', 'max:20'],
+            'area_ids.*' => ['string', 'distinct', Rule::exists('delivery_areas', 'id')->where('company_id', $companyId)],
+            // Holds no area: takes over for whoever is away.
+            'is_relief_rider' => ['sometimes', 'boolean'],
             'designation' => 'sometimes|nullable|string|max:255',
             'salary' => 'sometimes|nullable|numeric|min:0',
             'join_date' => 'sometimes|nullable|date_format:Y-m-d',
@@ -331,7 +345,7 @@ class StaffController extends Controller
         $effectiveEmail = array_key_exists('email', $validated) ? $validated['email'] : $staff->email;
         $effectivePosition = array_key_exists('position', $validated) ? $validated['position'] : $staff->position;
 
-        if ($duplicate = $this->findDuplicate($companyId, $effectivePhone, $effectiveEmail, $effectivePosition, $id)) {
+        if ($duplicate = self::findDuplicate($companyId, $effectivePhone, $effectiveEmail, $effectivePosition, $id)) {
             return response()->json([
                 'message' => "A {$duplicate->position} with the same {$duplicate->matchedOn} already exists ({$duplicate->name}).",
             ], 422);
@@ -348,7 +362,8 @@ class StaffController extends Controller
             }
         }
 
-        $staff->update($validated);
+        $staff->update(Arr::except($validated, 'area_ids'));
+        $this->setAreas($staff, $validated);
 
         // Deactivating a staff/rider must also cut any live rider-portal
         // session — the login guard blocks new logins on is_active=false, but
@@ -358,6 +373,15 @@ class StaffController extends Controller
         }
 
         return response()->json($staff);
+    }
+
+    /** Keep who held which area when, so past parcels still teach the right one. */
+    private function setAreas(Staff $staff, array $data): void
+    {
+        if (array_key_exists('area_ids', $data)) {
+            RiderAreaPeriod::change($staff, $data['area_ids'], $staff->company->now()->toDateString());
+        }
+        $staff->unsetRelation('company')->load('areas:delivery_areas.id,delivery_areas.name');
     }
 
     /**

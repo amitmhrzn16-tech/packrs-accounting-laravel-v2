@@ -13,6 +13,7 @@ import { usePaymentMethods } from '@/hooks/usePaymentMethods';
 import { RiderCollectionsBanner } from '@/components/dashboard/RiderCollectionsBanner';
 import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -484,7 +485,7 @@ export default function DailyCashPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : visibleEntries.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">No entries</p>
+            <EmptyState title="No entries for these filters">Try a wider date range, or another staff member.</EmptyState>
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">
@@ -563,7 +564,7 @@ export default function DailyCashPage() {
                                 : undefined
                             }
                           />
-                          <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={() => confirmDelete({ id: d.id, label: `${d.staff_name ?? 'Daily cash'} — ${formatCurrency(Number(d.amount))}` })}>
+                          <Button aria-label="Delete" size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={() => confirmDelete({ id: d.id, label: `${d.staff_name ?? 'Daily cash'} — ${formatCurrency(Number(d.amount))}` })}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
@@ -650,7 +651,7 @@ export default function DailyCashPage() {
                             : undefined
                         }
                       />
-                      <Button size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={() => confirmDelete({ id: d.id, label: `${d.staff_name ?? 'Daily cash'} — ${formatCurrency(Number(d.amount))}` })}>
+                      <Button aria-label="Delete" size="sm" variant="ghost" className="text-red-600 hover:text-red-700" onClick={() => confirmDelete({ id: d.id, label: `${d.staff_name ?? 'Daily cash'} — ${formatCurrency(Number(d.amount))}` })}>
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     </div>
@@ -737,7 +738,7 @@ export default function DailyCashPage() {
                           value={isInflowCategory(line.category) ? line.category : ''}
                           onValueChange={(v) => updateLine(i, { category: v })}
                         >
-                          <SelectTrigger className="h-8">
+                          <SelectTrigger className="h-10 sm:h-8">
                             <SelectValue placeholder="Select…" />
                           </SelectTrigger>
                           <SelectContent>
@@ -769,7 +770,7 @@ export default function DailyCashPage() {
                           onChange={(e) => updateLine(i, { amount: e.target.value })}
                         />
                       </div>
-                      <Button
+                      <Button aria-label="Delete"
                         type="button"
                         size="sm"
                         variant="ghost"

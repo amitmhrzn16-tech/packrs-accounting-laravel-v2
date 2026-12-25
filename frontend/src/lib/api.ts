@@ -1,4 +1,5 @@
-import axios from 'axios';
+import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
+import { trackRead, type Problem } from './loads';
 
 // Two auth modes, chosen at build time:
 //  - cookie (default, web): Sanctum SPA cookie mode. Axios reads the
@@ -67,6 +68,33 @@ api.interceptors.request.use(async (config) => {
   }
   return config;
 });
+
+// Count the reads a page makes, so the layout can tell a zero that arrived from
+// one that never did (see loads.ts). Left out: writes, whose pages report their
+// own failures, and what the layouts poll for themselves.
+type Tracked = InternalAxiosRequestConfig & { _skipAuthRedirect?: boolean; _ended?: (problem?: Problem) => void };
+
+api.interceptors.request.use((config: Tracked) => {
+  const read = (config.method ?? 'get').toLowerCase() === 'get';
+  const background = config._skipAuthRedirect || /\/(notifications|chat|comments)\b|\/user\/pin$/.test(config.url ?? '');
+  config._ended?.();
+  config._ended = read && !background ? trackRead() : undefined;
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => {
+    (response.config as Tracked)._ended?.();
+    return response;
+  },
+  (error: AxiosError) => {
+    // A refusal (403, 404, 422) is an answer, and the page words it itself.
+    const status = error.response?.status;
+    const lost = !axios.isCancel(error) && (status === undefined || status === 429 || status >= 500);
+    (error.config as Tracked | undefined)?._ended?.(lost ? (status === undefined ? 'offline' : 'server') : null);
+    return Promise.reject(error);
+  },
+);
 
 // Global 401 handler — kick user back to login when their session is gone,
 // but skip the redirect for callers that explicitly opt out (boot probes,

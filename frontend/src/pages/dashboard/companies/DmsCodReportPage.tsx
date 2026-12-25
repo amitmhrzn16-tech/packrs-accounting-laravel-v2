@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { StatCard } from '@/components/dashboard/StatCard';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 /** One vendor's line of the panel's COD report, as the panel names its fields. */
 interface Row {
@@ -331,14 +332,14 @@ export default function DmsCodReportPage() {
       </div>
 
       <Card>
-        <CardContent className="flex flex-wrap items-end gap-3 py-4">
+        <CardContent className="grid grid-cols-2 items-end gap-3 pt-4 sm:flex sm:flex-wrap sm:pt-5">
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">From</Label>
-            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="w-40" />
+            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="sm:w-40" />
           </div>
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">To</Label>
-            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="w-40" />
+            <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="sm:w-40" />
           </div>
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Vendor to pull</Label>
@@ -346,7 +347,7 @@ export default function DmsCodReportPage() {
               value={vendor}
               onChange={(e) => setVendor(e.target.value)}
               placeholder="empty for all vendors"
-              className="w-52"
+              className="sm:w-52"
               list="dms-cod-report-vendors"
             />
             <datalist id="dms-cod-report-vendors">
@@ -357,7 +358,7 @@ export default function DmsCodReportPage() {
           </div>
           <div className="space-y-1">
             <Label className="text-xs text-muted-foreground">Find vendor</Label>
-            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="name" className="w-48" />
+            <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="name" className="sm:w-48" />
           </div>
         </CardContent>
       </Card>
@@ -371,7 +372,7 @@ export default function DmsCodReportPage() {
         </CardHeader>
         <CardContent>
           {isLoading ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : rows.length === 0 ? (
             <div className="space-y-2 py-8 text-center text-sm text-muted-foreground">
               <p>
@@ -404,7 +405,7 @@ export default function DmsCodReportPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b bg-muted/40">
-                    <th className="sticky left-0 bg-muted/40 px-3 py-2 text-left font-semibold">Vendor</th>
+                    <th className="sticky left-0 bg-muted px-3 py-2 text-left font-semibold">Vendor</th>
                     <th className="px-3 py-2 text-left font-semibold">Last package</th>
                     {COLUMNS.map((c) => (
                       <th key={c.key} className="whitespace-nowrap px-3 py-2 text-right font-semibold">
@@ -416,10 +417,10 @@ export default function DmsCodReportPage() {
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.id} className="border-b last:border-0">
-                      <td className="sticky left-0 bg-background px-3 py-2 font-medium">{r.vendor_name}</td>
+                      <td className="sticky left-0 bg-card px-3 py-2 font-medium">{r.vendor_name}</td>
                       <td className="px-3 py-2">{r.last_package_created_date ? String(r.last_package_created_date).slice(0, 10) : '—'}</td>
                       {COLUMNS.map((c) => (
-                        <td key={c.key} className="px-3 py-2 text-right tabular-nums">
+                        <td key={c.key} className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
                           {c.money ? amount(r[c.key] as number | null) : count(r[c.key] as number | null)}
                         </td>
                       ))}
@@ -429,10 +430,10 @@ export default function DmsCodReportPage() {
                 {totals && (
                   <tfoot>
                     <tr className="border-t bg-muted/30 font-semibold">
-                      <td className="sticky left-0 bg-muted/30 px-3 py-2">Total</td>
+                      <td className="sticky left-0 bg-muted px-3 py-2">Total</td>
                       <td className="px-3 py-2" />
                       {COLUMNS.map((c) => (
-                        <td key={c.key} className="px-3 py-2 text-right tabular-nums">
+                        <td key={c.key} className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
                           {c.money ? amount(totals[c.key as string]) : count(totals[c.key as string])}
                         </td>
                       ))}

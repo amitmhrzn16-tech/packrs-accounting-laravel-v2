@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ClipboardCheck, X } from 'lucide-react';
+import { ClipboardCheck, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { useDeleteWithReason } from '@/hooks/use-delete-with-reason';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -95,6 +96,7 @@ export default function PayablesPage() {
   const [perPage, setPerPage] = useState(20);
 
   const canManageLiabilities = can('payables', 'add');
+  const canDeleteLiabilities = can('payables', 'delete');
   const [addOpen, setAddOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const emptyLiability = {
@@ -171,6 +173,49 @@ export default function PayablesPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  const { confirmDelete, dialog: deleteDialog } = useDeleteWithReason(async (id, reason) => {
+    try {
+      await api.delete(`/companies/${companyId}/liabilities/${id}`, { data: { reason } });
+      toast.success('Deleted');
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to delete');
+    }
+  });
+
+  function liabilityActions(r: PayableRow) {
+    if (!canManageLiabilities && !canDeleteLiabilities) {
+      return <span className="text-xs text-muted-foreground">Review on source page</span>;
+    }
+    return (
+      <div className="flex items-center justify-end gap-1">
+        {canManageLiabilities && (
+          <Button size="sm" variant="outline" onClick={() => openRepay(r)}>
+            Settle
+          </Button>
+        )}
+        {canDeleteLiabilities && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-destructive hover:text-destructive"
+            aria-label={`Delete ${r.sourceLabel} ${r.vendor}`}
+            onClick={() =>
+              confirmDelete({
+                id: r.id.split(':')[1],
+                label: `${r.vendor} — ${formatCurrency(r.amount)}`,
+                description:
+                  'Its effect on your account balances goes too, repayments included. Use Settle instead if it was paid back.',
+              })
+            }
+          >
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        )}
+      </div>
+    );
   }
 
   /**
@@ -631,10 +676,8 @@ export default function PayablesPage() {
                               { label: 'Created by', value: r.createdBy },
                             ]}
                           />
-                        ) : r.source === 'liability' && canManageLiabilities ? (
-                          <Button size="sm" variant="outline" onClick={() => openRepay(r)}>
-                            Settle
-                          </Button>
+                        ) : r.source === 'liability' ? (
+                          liabilityActions(r)
                         ) : (
                           <span className="text-xs text-muted-foreground">Review on source page</span>
                         )}
@@ -692,10 +735,8 @@ export default function PayablesPage() {
                           { label: 'Created by', value: r.createdBy },
                         ]}
                       />
-                    ) : r.source === 'liability' && canManageLiabilities ? (
-                      <Button size="sm" variant="outline" onClick={() => openRepay(r)}>
-                        Settle
-                      </Button>
+                    ) : r.source === 'liability' ? (
+                      liabilityActions(r)
                     ) : (
                       <span className="text-xs text-muted-foreground">Review on source page</span>
                     )}
@@ -884,6 +925,8 @@ export default function PayablesPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {deleteDialog}
     </div>
   );
 }

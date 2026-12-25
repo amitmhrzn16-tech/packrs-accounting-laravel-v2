@@ -154,6 +154,10 @@ final class ScreenReads
             'What was last synced from the DMS, from NCM and from vendors\' own shops. Nothing here fetches live.', [
                 new ScreenView('parcels', 'parcels from the DMS, by delivery date.', '/dms-sync/packages',
                     self::FROM_TO + ['vendor_name' => 'vendor', 'rider' => 'rider', 'status' => 'status', 'search' => 'search']),
+                new ScreenView('parcel_status', 'every parcel of the shops followed under DMS Sync, by the day it was made: prepaid ones, returns,'
+                    .' Verified and Invoiced too. read_at says when. search takes several phones, names or parcel numbers with commas'
+                    .' between them, and each row says which it matched.',
+                    '/dms-sync/parcel-status', self::FROM_TO + ['vendor_name' => 'vendor', 'status' => 'status', 'search' => 'search']),
                 new ScreenView('dms_vendors', 'vendors in the DMS with parcels, COD and balance.', '/dms-sync/vendors', self::FROM_TO, paged: false),
                 new ScreenView('dms_vendor_statement', 'one DMS vendor\'s running balance.', '/dms-sync/vendors/{vendorAccountId}/statement',
                     ['id' => '{vendorAccountId}'] + self::FROM_TO, ['id'], paged: false),
@@ -162,6 +166,9 @@ final class ScreenReads
                     drop: ['staff_choices', 'candidates'], paged: false),
                 new ScreenView('rider_parcels', 'the parcels behind a rider\'s day.', '/dms-sync/rider-assignments',
                     ['date' => 'date', 'rider' => 'rider', 'staff_id' => 'staff_id']),
+                new ScreenView('busy_days', 'how many parcels to expect today, tomorrow and on the next busy day, with the festival, the valley and'
+                    .' outside parts, the riders needed and expected, and yesterday\'s prediction beside what came. ready says whether it can answer,'
+                    .' yesterday_read_whole whether it has all of yesterday. Counts only.', '/parcel-forecast/daily', paged: false),
                 new ScreenView('dms_sync_history', 'when the DMS was last read, and what failed.', '/dms-sync/logs'),
                 new ScreenView('ncm_orders', 'orders sent through Nepal Can Move. status: in_transit, cod_pending, released, cancelled, unknown.',
                     '/ncm/orders', self::FROM_TO + ['status' => 'bucket', 'search' => 'search']),

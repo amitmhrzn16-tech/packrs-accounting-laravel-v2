@@ -13,6 +13,8 @@ export interface VoucherPreset {
   label: string;
   amount?: number | string | null;
   category_id?: string | null;
+  /** Paid by the parcel: rupees each, already worked into `amount`. */
+  per_parcel?: number | null;
 }
 
 /**
@@ -67,7 +69,7 @@ export function ParticularsEditor({
               variant="outline"
               size="sm"
               disabled={disabled}
-              className="h-7 text-xs"
+              className="h-10 sm:h-7 text-xs"
               onClick={() => addPreset(preset)}
             >
               <Plus className="mr-1 h-3 w-3" />

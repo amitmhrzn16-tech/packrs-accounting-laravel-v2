@@ -111,7 +111,7 @@ export default function NotificationBell() {
           setOpen((o) => !o);
           if (!open) markAllRead();
         }}
-        className="relative rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+        className="tap relative rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
         title="Notifications"
       >
         <Bell className="h-5 w-5" />
@@ -129,9 +129,9 @@ export default function NotificationBell() {
         >
           <div className="flex items-center justify-between border-b px-4 py-3">
             <span className="text-sm font-semibold">Notifications</span>
-            <button
+            <button aria-label="Close"
               onClick={() => setOpen(false)}
-              className="text-muted-foreground hover:text-foreground"
+              className="tap text-muted-foreground hover:text-foreground"
             >
               <X className="h-4 w-4" />
             </button>

@@ -22,8 +22,19 @@ class McpConnection extends Model
      */
     public const PREFIX = 'packrs_mcp_';
 
+    /**
+     * A connector that is only an HR agent's: the tools in HrAgentTools and
+     * nothing else. With no scope it is a connector to the books, as before.
+     */
+    public const HR_AGENT = 'hr_agent';
+
+    /** Only what reads labels in WhatsApp needs: the two tools in LabelTools. */
+    public const LABEL_READER = 'label_reader';
+
+    public const SCOPES = [self::HR_AGENT, self::LABEL_READER];
+
     protected $fillable = [
-        'company_id', 'user_id', 'name', 'token_hash',
+        'company_id', 'user_id', 'name', 'scope', 'token_hash',
         'is_active', 'last_used_at', 'created_by',
         'can_write', 'write_changed_by', 'write_changed_at',
     ];
@@ -57,6 +68,7 @@ class McpConnection extends Model
         string $userId,
         string $name,
         ?string $createdBy = null,
+        ?string $scope = null,
     ): array {
         $token = self::PREFIX.Str::random(48);
 
@@ -64,6 +76,7 @@ class McpConnection extends Model
             'company_id' => $companyId,
             'user_id' => $userId,
             'name' => $name,
+            'scope' => $scope,
             'token_hash' => self::hash($token),
             'is_active' => true,
             'created_by' => $createdBy,

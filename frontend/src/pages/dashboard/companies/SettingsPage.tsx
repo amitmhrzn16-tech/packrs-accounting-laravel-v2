@@ -34,6 +34,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import ClaudeConnectorCard from '@/components/dashboard/ClaudeConnectorCard';
 import DmsStatusReportCard from '@/components/dashboard/DmsStatusReportCard';
 import SlackLinkCard from '@/components/dashboard/SlackLinkCard';
+import VendorMessagesCard from '@/components/dashboard/VendorMessagesCard';
 import {
   Dialog,
   DialogContent,
@@ -52,6 +53,7 @@ import { SUPPORTED_CURRENCIES } from '@/lib/utils';
 import { FEATURE_LABELS } from '@/lib/company-features';
 import { BankAccountsManager } from '@/components/dashboard/BankAccountsManager';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 /** The same names as CompanyProfile::LABELS, which the dashboard prints. */
 const COMPANY_KINDS = [
@@ -88,7 +90,7 @@ interface CompanySettings {
   address?: string;
   payroll_default_deductions?: Array<{ label: string; amount: number }>;
   payroll_default_bonuses?: Array<{ label: string; amount: number }>;
-  voucher_particulars?: Array<{ label: string; amount?: number | null; category_id?: string | null }>;
+  voucher_particulars?: Array<{ label: string; amount?: number | null; per_parcel?: number | null; category_id?: string | null }>;
   office_lat?: number | string | null;
   office_lng?: number | string | null;
   office_radius_m?: number | null;
@@ -120,6 +122,8 @@ interface LineItem {
 interface VoucherPresetRow {
   label: string;
   amount: string;
+  /** Rupees for each parcel delivered that day. Empty: a plain amount. */
+  per_parcel: string;
   category_id: string;
 }
 
@@ -371,6 +375,7 @@ export default function SettingsPage() {
           ? data.voucher_particulars.map((p: any) => ({
               label: p.label ?? '',
               amount: p.amount == null ? '' : String(p.amount),
+              per_parcel: p.per_parcel == null ? '' : String(p.per_parcel),
               category_id: p.category_id ?? '',
             }))
           : []
@@ -439,6 +444,7 @@ export default function SettingsPage() {
             // A preset with no usual amount is a label the rider fills in
             // themselves, which is different from one that costs nothing.
             amount: p.amount === '' ? null : parseFloat(p.amount) || 0,
+            per_parcel: parseFloat(p.per_parcel) || null,
             category_id: p.category_id || null,
           })),
         // The API rejects these from anyone who can't approve advances, so
@@ -528,7 +534,7 @@ export default function SettingsPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label>Display Name</Label>
                     <Input
@@ -546,7 +552,7 @@ export default function SettingsPage() {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label>Vendors label</Label>
                     <Input
@@ -575,7 +581,7 @@ export default function SettingsPage() {
                     </p>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label>Currency</Label>
                     <Select value={form.currency} onValueChange={(v) => setForm({ ...form, currency: v })}>
@@ -604,7 +610,7 @@ export default function SettingsPage() {
                     </Select>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label>PAN</Label>
                     <Input
@@ -620,7 +626,7 @@ export default function SettingsPage() {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label>Opening Balance</Label>
                     <Input
@@ -673,7 +679,7 @@ export default function SettingsPage() {
                     />
                   )}
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label>Email</Label>
                     <Input
@@ -1084,7 +1090,7 @@ export default function SettingsPage() {
                           type="button"
                           size="sm"
                           variant={on ? 'default' : 'outline'}
-                          className="h-7 text-xs"
+                          className="h-10 sm:h-7 text-xs"
                           onClick={() =>
                             setForm({
                               ...form,
@@ -1143,7 +1149,9 @@ export default function SettingsPage() {
                 What riders can pick from when they raise an expense voucher. Naming the
                 category a particular books to means their &ldquo;Fuel&rdquo; arrives already
                 classified instead of waiting for somebody to work it out. The usual amount is
-                a starting figure they can change.
+                a starting figure they can change. An amount per parcel is worked out from the
+                parcels the rider delivered that day, and more than that needs a reason and an
+                admin.
               </p>
 
               <div className="space-y-2">
@@ -1154,7 +1162,7 @@ export default function SettingsPage() {
                   </p>
                 )}
                 {voucherParticulars.map((row, i) => (
-                  <div key={i} className="grid gap-2 sm:grid-cols-[1fr_120px_1fr_auto]">
+                  <div key={i} className="grid gap-2 sm:grid-cols-[1fr_110px_120px_1fr_auto]">
                     <Input
                       value={row.label}
                       placeholder="Particular, e.g. Fuel"
@@ -1172,10 +1180,27 @@ export default function SettingsPage() {
                       step="0.01"
                       value={row.amount}
                       placeholder="Usual amt"
+                      disabled={row.per_parcel !== ''}
                       onChange={(e) =>
                         setVoucherParticulars(
                           voucherParticulars.map((r, idx) =>
                             idx === i ? { ...r, amount: e.target.value } : r,
+                          ),
+                        )
+                      }
+                    />
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={row.per_parcel}
+                      placeholder="Per parcel"
+                      onChange={(e) =>
+                        setVoucherParticulars(
+                          voucherParticulars.map((r, idx) =>
+                            idx === i
+                              ? { ...r, per_parcel: e.target.value, amount: e.target.value ? '' : r.amount }
+                              : r,
                           ),
                         )
                       }
@@ -1224,7 +1249,7 @@ export default function SettingsPage() {
                 onClick={() =>
                   setVoucherParticulars([
                     ...voucherParticulars,
-                    { label: '', amount: '', category_id: '' },
+                    { label: '', amount: '', per_parcel: '', category_id: '' },
                   ])
                 }
               >
@@ -1301,7 +1326,7 @@ export default function SettingsPage() {
                     <div className="flex gap-2 text-xs">
                       <button
                         type="button"
-                        className="text-primary underline"
+                        className="tap-text text-primary underline"
                         onClick={() => setForm({ ...form, slack_modules: defaultSlackModules() })}
                       >
                         Enable all
@@ -1309,7 +1334,7 @@ export default function SettingsPage() {
                       <span className="text-muted-foreground">·</span>
                       <button
                         type="button"
-                        className="text-primary underline"
+                        className="tap-text text-primary underline"
                         onClick={() => setForm({
                           ...form,
                           slack_modules: SLACK_MODULES.reduce<Record<string, boolean>>((acc, m) => {
@@ -1383,6 +1408,8 @@ export default function SettingsPage() {
                 {companyId && <SlackLinkCard companyId={companyId} />}
 
                 {companyId && <DmsStatusReportCard companyId={companyId} />}
+
+                {companyId && <VendorMessagesCard companyId={companyId} />}
 
                 <div className="space-y-2">
                   <Label>Notification Email</Label>
@@ -1666,7 +1693,7 @@ function ModulesTab({ companyId }: { companyId: string }) {
       </CardHeader>
       <CardContent className="space-y-4">
         {loading ? (
-          <p className="text-sm text-muted-foreground">Loading modules…</p>
+          <LoadingRows />
         ) : (
           <>
             <p className="text-xs text-muted-foreground">
@@ -1879,14 +1906,14 @@ function PermissionsTab({ companyId }: { companyId: string }) {
                           <Zap className="h-3.5 w-3.5" />
                         </Button>
                       )}
-                      <Button
+                      <Button aria-label="Edit"
                         size="sm"
                         variant="ghost"
                         onClick={() => setEditingUser(r)}
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button
+                      <Button aria-label="Delete"
                         size="sm"
                         variant="ghost"
                         className="text-red-600 hover:text-red-700"
@@ -1938,14 +1965,14 @@ function PermissionsTab({ companyId }: { companyId: string }) {
                       <Zap className="h-3.5 w-3.5" />
                     </Button>
                   )}
-                  <Button
+                  <Button aria-label="Edit"
                     size="sm"
                     variant="ghost"
                     onClick={() => setEditingUser(r)}
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
-                  <Button
+                  <Button aria-label="Delete"
                     size="sm"
                     variant="ghost"
                     className="text-red-600 hover:text-red-700"
@@ -2126,7 +2153,7 @@ function RolesManager({
                     <div className="flex items-center gap-1">
                       {!r.is_system && (
                         <>
-                          <Button
+                          <Button aria-label="Edit"
                             size="sm"
                             variant="ghost"
                             onClick={() => {
@@ -2136,7 +2163,7 @@ function RolesManager({
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
-                          <Button
+                          <Button aria-label="Delete"
                             size="sm"
                             variant="ghost"
                             className="text-red-600 hover:text-red-700"
@@ -2771,7 +2798,7 @@ function CategoryList({
 }) {
   return (
     <div className="rounded-md border">
-      <div className="border-b bg-muted/40 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <div className="border-b bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground">
         {title} ({rows.length})
       </div>
       {rows.length === 0 ? (
@@ -2801,7 +2828,7 @@ function CategoryList({
                     locked
                   </span>
                 ) : (
-                  <Button
+                  <Button aria-label="Delete"
                     size="sm"
                     variant="ghost"
                     className="text-red-600 hover:text-red-700"
@@ -3084,10 +3111,10 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
                         </Badge>
                       </td>
                       <td className="py-3 px-3 text-right">
-                        <Button size="sm" variant="ghost" onClick={() => openEdit(m)}>
+                        <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(m)}>
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
-                        <Button
+                        <Button aria-label="Delete"
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
@@ -3188,10 +3215,10 @@ function PaymentMethodsTab({ companyId }: { companyId: string }) {
                     {m.bank_account && <span>Bank: {bankLabel(m.bank_account)}</span>}
                   </div>
                   <div className="mt-2 flex items-center justify-end gap-1 border-t pt-2">
-                    <Button size="sm" variant="ghost" onClick={() => openEdit(m)}>
+                    <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(m)}>
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                    <Button
+                    <Button aria-label="Delete"
                       size="sm"
                       variant="ghost"
                       className="text-red-600 hover:text-red-700"
@@ -3262,7 +3289,7 @@ function LineItemEditor({
                 value={item.amount}
                 onChange={(e) => updateItem(i, 'amount', e.target.value)}
               />
-              <Button
+              <Button aria-label="Delete"
                 type="button"
                 size="sm"
                 variant="ghost"

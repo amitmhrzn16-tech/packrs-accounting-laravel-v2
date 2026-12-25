@@ -23,6 +23,7 @@ class Staff extends Authenticatable
         'designation', 'emergency_contact', 'bank_name',
         'bank_account', 'address', 'permanent_address', 'citizenship_no', 'notes',
         'password', 'can_login', 'last_login_at',
+        'is_relief_rider',
     ];
 
     protected $hidden = [
@@ -48,6 +49,7 @@ class Staff extends Authenticatable
         'is_active' => 'boolean',
         'can_login' => 'boolean',
         'requires_office_checkin' => 'boolean',
+        'is_relief_rider' => 'boolean',
         'weekly_off_days' => 'array',
         'password' => 'hashed',
         'last_login_at' => 'datetime',
@@ -56,6 +58,14 @@ class Staff extends Authenticatable
     public function company()
     {
         return $this->belongsTo(Company::class);
+    }
+
+    /** The areas a rider holds now. Changed through RiderAreaPeriod::change. */
+    public function areas()
+    {
+        return $this->belongsToMany(DeliveryArea::class, 'rider_area_periods', 'staff_id', 'area_id')
+            ->wherePivotNull('to_date')
+            ->orderBy('delivery_areas.name');
     }
 
     public function salaryPayments()

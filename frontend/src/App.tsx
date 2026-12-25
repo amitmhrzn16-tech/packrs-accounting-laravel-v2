@@ -38,6 +38,10 @@ import AccountPage from '@/pages/dashboard/AccountPage';
 import ComingSoonPage from '@/pages/dashboard/companies/ComingSoonPage';
 import TypedTransactionsPage from '@/pages/dashboard/companies/TypedTransactionsPage';
 import IntercompanyPage from '@/pages/dashboard/companies/IntercompanyPage';
+import DeliveryAreasPage from '@/pages/dashboard/companies/DeliveryAreasPage';
+import LabelEntryPage from '@/pages/dashboard/companies/LabelEntryPage';
+import ParcelForecastPage from '@/pages/dashboard/companies/ParcelForecastPage';
+import ParcelSortingPage from '@/pages/dashboard/companies/ParcelSortingPage';
 import DmsCodReportPage from '@/pages/dashboard/companies/DmsCodReportPage';
 import RiderCodCheckPage from '@/pages/dashboard/companies/RiderCodCheckPage';
 import DocumentsPage from '@/pages/dashboard/companies/DocumentsPage';
@@ -55,6 +59,8 @@ import AttendancePage from '@/pages/dashboard/companies/AttendancePage';
 import LiveLocationsPage from '@/pages/dashboard/companies/LiveLocationsPage';
 import AttendanceChangeRequestsPage from '@/pages/dashboard/companies/AttendanceChangeRequestsPage';
 import FingerprintPunchesPage from '@/pages/dashboard/companies/FingerprintPunchesPage';
+import HrAnalyticsPage from '@/pages/dashboard/companies/HrAnalyticsPage';
+import HrOnboardingPage from '@/pages/dashboard/companies/HrOnboardingPage';
 import HrReportsPage from '@/pages/dashboard/companies/HrReportsPage';
 import FixedAssetsPage from '@/pages/dashboard/companies/FixedAssetsPage';
 import InventoryPage from '@/pages/dashboard/companies/InventoryPage';
@@ -64,8 +70,10 @@ import DeletedEntriesPage from '@/pages/dashboard/companies/DeletedEntriesPage';
 // Rider portal
 import RiderLayout from '@/components/rider/RiderLayout';
 import RiderDashboardPage from '@/pages/rider/RiderDashboardPage';
+import RiderParcelsPage from '@/pages/rider/RiderParcelsPage';
 import RiderCollectionsPage from '@/pages/rider/RiderCollectionsPage';
 import RiderLeavesPage from '@/pages/rider/RiderLeavesPage';
+import RiderCallListPage from '@/pages/rider/RiderCallListPage';
 import RiderComplaintsPage from '@/pages/rider/RiderComplaintsPage';
 import RiderAttendancePage from '@/pages/rider/RiderAttendancePage';
 import RiderExchangeOrdersPage from '@/pages/rider/RiderExchangeOrdersPage';
@@ -139,6 +147,10 @@ export default function App() {
           <Route path="companies/:companyId/reconciliation" element={<BankReconciliationPage />} />
           <Route path="companies/:companyId/cash-reconciliation" element={<CashReconciliationPage />} />
           <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
+          <Route path="companies/:companyId/delivery-areas" element={<DeliveryAreasPage />} />
+          <Route path="companies/:companyId/label-entry" element={<LabelEntryPage />} />
+          <Route path="companies/:companyId/busy-days" element={<ParcelForecastPage />} />
+          <Route path="companies/:companyId/parcel-sorting" element={<ParcelSortingPage />} />
           <Route path="companies/:companyId/dms-cod-report" element={<DmsCodReportPage />} />
           <Route path="companies/:companyId/rider-cod-check" element={<RiderCodCheckPage />} />
           <Route path="companies/:companyId/documents" element={<DocumentsPage />} />
@@ -152,6 +164,8 @@ export default function App() {
           <Route path="companies/:companyId/live-locations" element={<LiveLocationsPage />} />
           <Route path="companies/:companyId/attendance/change-requests" element={<AttendanceChangeRequestsPage />} />
           <Route path="companies/:companyId/fingerprint-punches" element={<FingerprintPunchesPage />} />
+          <Route path="companies/:companyId/hr-analytics" element={<HrAnalyticsPage />} />
+          <Route path="companies/:companyId/hr-onboarding" element={<HrOnboardingPage />} />
           <Route path="companies/:companyId/hr-reports" element={<HrReportsPage />} />
           <Route path="companies/:companyId/assets" element={<FixedAssetsPage />} />
           <Route path="companies/:companyId/inventory" element={<InventoryPage />} />
@@ -162,8 +176,10 @@ export default function App() {
         {/* Rider portal */}
         <Route path="/r" element={<RiderLayout />}>
           <Route index element={<RiderDashboardPage />} />
+          <Route path="parcels" element={<RiderParcelsPage />} />
           <Route path="collections" element={<RiderCollectionsPage />} />
           <Route path="leaves" element={<RiderLeavesPage />} />
+          <Route path="call-list" element={<RiderCallListPage />} />
           <Route path="attendance" element={<RiderAttendancePage />} />
           <Route path="complaints" element={<RiderComplaintsPage />} />
           <Route path="exchange-orders" element={<RiderExchangeOrdersPage />} />

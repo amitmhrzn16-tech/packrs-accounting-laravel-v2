@@ -7,10 +7,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface Connection {
   id: string;
   name: string;
+  /** 'hr_agent' and 'label_reader' are the small ones, for one job each. */
+  scope?: string | null;
   is_active: boolean;
   can_write: boolean;
   last_used_at: string | null;
@@ -30,6 +33,7 @@ interface Issued {
   token: string;
   url: string;
   name: string;
+  scope?: string | null;
   tools: Tool[];
   allowed_count: number;
 }
@@ -51,6 +55,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
   const [switching, setSwitching] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState('');
+  const [scope, setScope] = useState('');
   const [issuing, setIssuing] = useState(false);
   const [issued, setIssued] = useState<Issued | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -80,7 +85,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
     }
     try {
       setIssuing(true);
-      const res = await api.post(`/companies/${companyId}/mcp-connections`, { name: name.trim() });
+      const res = await api.post(`/companies/${companyId}/mcp-connections`, { name: name.trim(), scope: scope || null });
       setIssued(res.data);
       setName('');
       await load();
@@ -106,6 +111,8 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
     if (
       enabled &&
       !confirm(
+        c.scope === 'label_reader' ? `Let "${c.name}" hand in labels? What is entered is decided on the WhatsApp Labels page.` :
+        c.scope ? `Let "${c.name}" make hiring and joining links? It still cannot approve anybody or see their forms.` :
         `Let "${c.name}" add and approve entries as ${c.is_mine ? 'you' : c.owner ?? 'its owner'}? ` +
           'Claude asks before each change, and every change is in the audit log.',
       )
@@ -134,7 +141,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
   }
 
   const addCommand = issued
-    ? `claude mcp add --transport http packrs ${issued.url} --header "Authorization: Bearer ${issued.token}"`
+    ? `claude mcp add --transport http ${issued.scope === 'label_reader' ? 'packrs-labels' : 'packrs'} ${issued.url} --header "Authorization: Bearer ${issued.token}"`
     : '';
 
   return (
@@ -167,6 +174,19 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && issue()}
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="connector-scope">What may it use?</Label>
+              <select
+                id="connector-scope"
+                value={scope}
+                onChange={(e) => setScope(e.target.value)}
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="">Everything I can see</option>
+                <option value="hr_agent">HR agent: onboarding links and staff totals</option>
+                <option value="label_reader">Label reader: hands in WhatsApp labels</option>
+              </select>
             </div>
             <Button onClick={issue} disabled={issuing}>
               {issuing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
@@ -260,7 +280,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
         </CardHeader>
         <CardContent>
           {loading ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p>
+            <LoadingRows />
           ) : connections.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
               None yet. Issue one above.
@@ -272,6 +292,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="truncate font-medium">{c.name}</span>
+                      {c.scope && <Badge variant="outline" className="whitespace-nowrap">{c.scope === 'label_reader' ? 'Label reader only' : 'HR agent only'}</Badge>}
                       {!c.is_active && <Badge variant="secondary">revoked</Badge>}
                       {c.is_active && (
                         <Badge variant={c.can_write ? 'default' : 'secondary'} className="whitespace-nowrap">

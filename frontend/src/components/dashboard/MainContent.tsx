@@ -12,7 +12,7 @@ export function MainContent({ children, className }: MainContentProps) {
   return (
     <div
       className={cn(
-        'flex-1 min-w-0 transition-all duration-300',
+        'flex-1 min-w-0 transition-[margin,padding] duration-300',
         // No left offset on mobile (sidebar is an off-canvas drawer); rail
         // offset only kicks in at lg+.
         collapsed ? 'ml-0 lg:ml-16' : 'ml-0 lg:ml-64',

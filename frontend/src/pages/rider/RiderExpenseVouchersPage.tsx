@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, ReceiptText, Printer } from 'lucide-react';
 import { toast } from 'sonner';
+import { isoDay } from '@/lib/riderParcels';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { aboveUsualText, type UsualCheck } from '@/lib/riderUsual';
@@ -14,6 +15,7 @@ import {
 import ExpenseVoucherPrint, { type PrintableVoucher } from '@/components/ExpenseVoucherPrint';
 import { Pagination } from '@/components/dashboard/Pagination';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -26,7 +28,7 @@ interface Voucher extends PrintableVoucher {
   usual_check?: UsualCheck | null;
 }
 
-const today = () => new Date().toISOString().split('T')[0];
+const today = () => isoDay(new Date());
 
 function statusBadge(status: string) {
   if (status === 'approved') return <Badge>approved</Badge>;
@@ -75,6 +77,10 @@ export default function RiderExpenseVouchersPage() {
   const [date, setDate] = useState(today());
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<ParticularLine[]>([{ label: '', amount: '' }]);
+  const [parcels, setParcels] = useState<number | null>(null);
+  /** Set when the server said the claim is above the day's limit. */
+  const [overLimit, setOverLimit] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [printing, setPrinting] = useState<Voucher | null>(null);
   const [page, setPage] = useState(1);
@@ -84,15 +90,34 @@ export default function RiderExpenseVouchersPage() {
     load();
   }, []);
 
+  // A particular paid by the parcel is worth a different amount every day.
+  useEffect(() => {
+    let current = true;
+    api
+      .get('/rider/expense-voucher-presets', { params: { date } })
+      .then((res) => {
+        if (!current) return;
+        const next: VoucherPreset[] = res.data?.data ?? [];
+        setPresets(next);
+        setParcels(res.data?.parcels ?? null);
+        setLines((ls) =>
+          ls.map((l) => {
+            const p = next.find((x) => x.per_parcel && x.label.toLowerCase() === l.label.trim().toLowerCase());
+            return p ? { ...l, amount: String(p.amount ?? '') } : l;
+          }),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [date]);
+
   async function load() {
     try {
       setLoading(true);
-      const [vouchers, presetRes] = await Promise.all([
-        api.get('/rider/expense-vouchers', { params: { per_page: 100 } }),
-        api.get('/rider/expense-voucher-presets'),
-      ]);
+      const vouchers = await api.get('/rider/expense-vouchers', { params: { per_page: 100 } });
       setRows(vouchers.data?.data ?? []);
-      setPresets(presetRes.data?.data ?? []);
     } catch {
       toast.error('Failed to load vouchers');
     } finally {
@@ -105,6 +130,8 @@ export default function RiderExpenseVouchersPage() {
     setNotes('');
     setLines([{ label: '', amount: '' }]);
     setPendingFiles([]);
+    setOverLimit(null);
+    setReason('');
     setOpen(true);
   }
 
@@ -125,6 +152,7 @@ export default function RiderExpenseVouchersPage() {
         date,
         particulars,
         notes: notes || null,
+        above_usual_reason: reason.trim(),
       });
       const savedId = res.data?.id;
       if (savedId && pendingFiles.length > 0) {
@@ -144,6 +172,10 @@ export default function RiderExpenseVouchersPage() {
       setPage(1);
       await load();
     } catch (err: any) {
+      if (err?.response?.data?.needs_reason) {
+        setOverLimit(err.response.data.message);
+        return;
+      }
       toast.error(err?.response?.data?.message || 'Failed to submit');
     } finally {
       setSaving(false);
@@ -193,9 +225,7 @@ export default function RiderExpenseVouchersPage() {
               ))}
             </div>
           ) : rows.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              No vouchers yet. Tap New when you spend on the job.
-            </p>
+            <EmptyState title="No vouchers yet">Tap New when you spend on the job.</EmptyState>
           ) : (
             <>
               <div className="space-y-2">
@@ -233,7 +263,7 @@ export default function RiderExpenseVouchersPage() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="h-7 px-2 text-xs"
+                          className="h-10 sm:h-7 px-2 text-xs"
                           onClick={() => setPrinting(v)}
                         >
                           <Printer className="mr-1 h-3 w-3" /> Slip
@@ -272,6 +302,26 @@ export default function RiderExpenseVouchersPage() {
             </div>
 
             <ParticularsEditor lines={lines} presets={presets} onChange={setLines} />
+            {parcels !== null && (
+              <p className="text-xs text-muted-foreground">
+                The DMS shows {parcels} {parcels === 1 ? 'parcel' : 'parcels'} delivered on this date.
+              </p>
+            )}
+
+            {overLimit && (
+              <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3">
+                <p className="text-sm text-amber-900">{overLimit}</p>
+                <Label htmlFor="above-reason">Reason</Label>
+                <Textarea
+                  id="above-reason"
+                  rows={2}
+                  maxLength={500}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Why it is more this time"
+                />
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label>Note</Label>

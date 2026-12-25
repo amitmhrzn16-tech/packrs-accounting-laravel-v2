@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Coins, CalendarOff, CheckCircle2, Clock, XCircle, Banknote, HandCoins } from 'lucide-react';
+import { Package, Coins, CalendarOff, CheckCircle2, Clock, XCircle, Banknote, HandCoins } from 'lucide-react';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { MonthSummary } from '@/components/rider/MonthSummary';
 import { StatCard } from '@/components/dashboard/StatCard';
 
 interface Collection {
@@ -133,17 +134,16 @@ export default function RiderDashboardPage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard title="Pending submissions" value={String(pendingCollections)} icon={<Clock className="h-4 w-4 text-amber-500" />} />
-        <StatCard title="Approved" value={String(approvedCollections)} icon={<CheckCircle2 className="h-4 w-4 text-emerald-500" />} />
-        <StatCard title="Rejected" value={String(rejectedCollections)} icon={<XCircle className="h-4 w-4 text-red-500" />} />
-        <StatCard title="Total handed in" value={formatCurrency(lifetimeIn)} icon={<Coins className="h-4 w-4 text-blue-500" />} />
-      </div>
-
-      <div className="flex gap-2">
-        <Button asChild>
+      {/* What a rider opens this for, before the figures. */}
+      <div className="grid grid-cols-2 gap-2 sm:flex">
+        <Button asChild className="col-span-2">
           <Link to="/r/collections">
             <Coins className="mr-2 h-4 w-4" /> Submit Daily Collection
+          </Link>
+        </Button>
+        <Button asChild variant="outline">
+          <Link to="/r/parcels">
+            <Package className="mr-2 h-4 w-4" /> My Parcels
           </Link>
         </Button>
         <Button asChild variant="outline">
@@ -152,6 +152,15 @@ export default function RiderDashboardPage() {
           </Link>
         </Button>
       </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard title="Pending submissions" value={String(pendingCollections)} icon={<Clock className="h-4 w-4 text-amber-500" />} />
+        <StatCard title="Approved" value={String(approvedCollections)} icon={<CheckCircle2 className="h-4 w-4 text-emerald-500" />} />
+        <StatCard title="Rejected" value={String(rejectedCollections)} icon={<XCircle className="h-4 w-4 text-red-500" />} />
+        <StatCard title="Total handed in" value={formatCurrency(lifetimeIn)} icon={<Coins className="h-4 w-4 text-blue-500" />} />
+      </div>
+
+      <MonthSummary />
 
       <Card>
         <CardHeader>

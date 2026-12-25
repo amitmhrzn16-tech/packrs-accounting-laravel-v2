@@ -92,7 +92,7 @@ export default function AccountPage() {
         </CardHeader>
         <CardContent>
           <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-bold text-white">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary text-xl font-bold text-primary-foreground">
               {(user?.name ?? 'U').charAt(0).toUpperCase()}
             </div>
             <div className="flex-1 space-y-1">

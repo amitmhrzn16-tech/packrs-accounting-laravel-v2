@@ -16,6 +16,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import { StaffActivityDialog } from '@/components/dashboard/StaffActivityDialog';
+import { DeliveryAreaPicker } from '@/components/dashboard/DeliveryAreaPicker';
 import { ImportDialog } from '@/components/dashboard/ImportDialog';
 import { Combobox } from '@/components/ui/combobox';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
@@ -23,11 +24,13 @@ import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { toast } from 'sonner';
 import { WEEKDAYS } from '@/lib/weekdays';
 import api from '@/lib/api';
+import type { DeliveryArea, RiderPlaces } from '@/lib/parcelSorting';
 import { hasLeftBy, isActive, tenureLabel } from '@/lib/staffTenure';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -73,6 +76,8 @@ interface Staff {
   last_salary_month?: string | null;
   can_login?: boolean;
   last_login_at?: string | null;
+  areas?: { id: string; name: string }[];
+  is_relief_rider?: boolean;
 }
 
 const emptyForm = {
@@ -98,6 +103,8 @@ const emptyForm = {
   check_out_time: '',
   // Null is the company's days off.
   weekly_off_days: null as number[] | null,
+  area_ids: [] as string[],
+  is_relief_rider: false,
 };
 
 export default function StaffPage() {
@@ -120,10 +127,29 @@ export default function StaffPage() {
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [activityStaff, setActivityStaff] = useState<Staff | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [areas, setAreas] = useState<DeliveryArea[]>([]);
+  const [riderPlaces, setRiderPlaces] = useState<Record<string, RiderPlaces>>({});
 
   useEffect(() => {
     loadStaff();
+    loadAreas();
   }, [companyId]);
+
+  // Where each rider really delivers takes a moment to work out, so it comes
+  // after the list and only for somebody who can set an area.
+  useEffect(() => {
+    if (!canEdit) return;
+    api.get(`/companies/${companyId}/delivery-areas/suggestions`)
+      .then((res) => setRiderPlaces(res.data?.data ?? {}))
+      .catch(() => {});
+  }, [companyId, canEdit]);
+
+  async function loadAreas() {
+    const res = await api.get(`/companies/${companyId}/delivery-areas`).catch(() => null);
+    setAreas(res?.data?.data ?? []);
+  }
+
+  const areaName = (s: Staff) => s.is_relief_rider ? 'Relief rider' : (s.areas ?? []).map((a) => a.name).join(', ');
 
   async function loadStaff() {
     try {
@@ -180,6 +206,8 @@ export default function StaffPage() {
       check_in_time: ((s as any).check_in_time ?? '').slice(0, 5),
       check_out_time: ((s as any).check_out_time ?? '').slice(0, 5),
       weekly_off_days: s.weekly_off_days ?? null,
+      area_ids: (s.areas ?? []).map((a) => a.id),
+      is_relief_rider: !!s.is_relief_rider,
       designation: s.designation || '',
       salary: String(s.salary),
       join_date: s.join_date ? String(s.join_date).split('T')[0] : '',
@@ -221,6 +249,8 @@ export default function StaffPage() {
         check_in_time: form.check_in_time || null,
         check_out_time: form.check_out_time || null,
         weekly_off_days: form.weekly_off_days,
+        area_ids: form.position === 'Rider' && !form.is_relief_rider ? form.area_ids : [],
+        is_relief_rider: form.position === 'Rider' && form.is_relief_rider,
       };
       if (form.password) payload.password = form.password;
       if (form.join_date) payload.join_date = form.join_date;
@@ -246,7 +276,7 @@ export default function StaffPage() {
       }
       setModalOpen(false);
       setPendingFiles([]);
-      await loadStaff();
+      await Promise.all([loadStaff(), loadAreas()]);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save staff');
     } finally {
@@ -409,12 +439,9 @@ export default function StaffPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : filtered.length === 0 ? (
-            <div className="flex flex-col items-center py-10 text-center">
-              <UserCheck className="h-10 w-10 text-muted-foreground/40 mb-2" />
-              <p className="text-sm text-muted-foreground">
-                {staff.length === 0 ? 'No staff found. Add your first rider or staff member!' : 'No matches'}
-              </p>
-            </div>
+            <EmptyState title={staff.length === 0 ? 'No staff found.' : 'No matches'}>
+              {staff.length === 0 && 'Add your first rider or staff member!'}
+            </EmptyState>
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">
@@ -440,11 +467,12 @@ export default function StaffPage() {
                         <td className="py-3 px-3 text-muted-foreground">
                           {s.position}
                           {s.designation && <span className="text-xs text-muted-foreground"> · {s.designation}</span>}
+                          {areaName(s) && <span className="block text-xs">{areaName(s)}</span>}
                           {/* Who the office rules actually apply to. Without
                               this the only way to tell was to open each record,
                               which is how "it isn't enforcing" stays a mystery. */}
                           {s.requires_office_checkin && (
-                            <span className="ml-1 whitespace-nowrap rounded border border-blue-200 bg-blue-50 px-1 py-0.5 text-[10px] text-blue-800">
+                            <span className="ml-1 whitespace-nowrap rounded border px-1 py-0.5 text-[11px] text-muted-foreground">
                               office
                               {s.check_in_time ? ` ${String(s.check_in_time).slice(0, 5)}` : ''}
                               {s.check_out_time ? `–${String(s.check_out_time).slice(0, 5)}` : ''}
@@ -504,12 +532,12 @@ export default function StaffPage() {
                               </Button>
                             )}
                             {canEdit && (
-                              <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
+                              <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(s)}>
                                 <Pencil className="h-3.5 w-3.5" />
                               </Button>
                             )}
                             {canDelete && (
-                            <Button
+                            <Button aria-label="Delete"
                               size="sm"
                               variant="ghost"
                               className="text-red-600 hover:text-red-700"
@@ -538,8 +566,9 @@ export default function StaffPage() {
                         <p className="text-xs text-muted-foreground">
                           {s.position}
                           {s.designation && <span> · {s.designation}</span>}
+                          {areaName(s) && <span> · {areaName(s)}</span>}
                           {s.requires_office_checkin && (
-                            <span className="ml-1 whitespace-nowrap rounded border border-blue-200 bg-blue-50 px-1 py-0.5 text-[10px] text-blue-800">
+                            <span className="ml-1 whitespace-nowrap rounded border px-1 py-0.5 text-[11px] text-muted-foreground">
                               office
                             </span>
                           )}
@@ -589,12 +618,12 @@ export default function StaffPage() {
                         </Button>
                       )}
                       {canEdit && (
-                        <Button size="sm" variant="ghost" onClick={() => openEdit(s)}>
+                        <Button aria-label="Edit" size="sm" variant="ghost" onClick={() => openEdit(s)}>
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
                       )}
                       {canDelete && (
-                        <Button
+                        <Button aria-label="Delete"
                           size="sm"
                           variant="ghost"
                           className="text-red-600 hover:text-red-700"
@@ -644,6 +673,19 @@ export default function StaffPage() {
               </div>
             </div>
 
+            {form.position === 'Rider' && (
+              <DeliveryAreaPicker
+                companyId={companyId}
+                areas={areas}
+                value={form.area_ids}
+                suggestion={editingId ? riderPlaces[String(editingId)] : undefined}
+                onChange={(ids) => setForm((f) => ({ ...f, area_ids: ids }))}
+                relief={form.is_relief_rider}
+                onRelief={(relief) => setForm((f) => ({ ...f, is_relief_rider: relief }))}
+                onCreated={(area) => setAreas((all) => [...all, area])}
+              />
+            )}
+
             {/* Shift rules. Riders are exempt by default — they work wherever
                 the parcels are — and this is the switch that says so per person
                 rather than guessing from the role above. */}
@@ -691,7 +733,7 @@ export default function StaffPage() {
                     type="button"
                     size="sm"
                     variant={form.weekly_off_days === null ? 'default' : 'outline'}
-                    className="h-7 text-xs"
+                    className="h-10 sm:h-7 text-xs"
                     onClick={() =>
                       setForm({ ...form, weekly_off_days: form.weekly_off_days === null ? [6] : null })
                     }
@@ -708,7 +750,7 @@ export default function StaffPage() {
                           type="button"
                           size="sm"
                           variant={works ? 'default' : 'outline'}
-                          className="h-7 text-xs"
+                          className="h-10 sm:h-7 text-xs"
                           aria-pressed={works}
                           // Somebody has to work at least one day.
                           disabled={works && off.length >= 6}
@@ -868,7 +910,7 @@ export default function StaffPage() {
               />
             </div>
             <div className="rounded-md border p-3 space-y-3">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 Rider Portal Login
               </div>
               <label className="flex items-center gap-2 text-sm">
@@ -894,7 +936,7 @@ export default function StaffPage() {
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                    className="tap absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                     tabIndex={-1}
                   >

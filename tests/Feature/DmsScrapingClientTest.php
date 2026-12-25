@@ -341,6 +341,34 @@ class DmsScrapingClientTest extends TestCase
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/package/deliveries'));
     }
 
+    public function test_one_riders_day_asks_the_dms_for_that_rider_only(): void
+    {
+        Http::fake([
+            'dms.example.test/dmsadmin/login' => Http::response($this->loginPage(), 200),
+            'dms.example.test/dmsadmin/account/userLogin' => Http::response('<html>Dashboard</html>', 200),
+            'dms.example.test/dmsadmin/package*' => function ($request) {
+                $data = $request->data();
+                if (($data['pickup_rider_id'] ?? '') === '') {
+                    return Http::response($this->allPackagesPage([], true), 200);
+                }
+
+                return Http::response($this->allPackagesPage(($data['payment_status'] ?? null) === '1'
+                    ? [['PREPAID1', 'Beta Store', '0', 'Ready to Deliver']]
+                    : [['CASH0001', 'Beta Store', '1,500', 'Delivered']]), 200);
+            },
+        ]);
+
+        $day = app(ScrapingDmsClient::class)->fetchRiderDay($this->config, $this->date, fn ($name) => $name === 'aashish magar');
+
+        $this->assertSame(['CASH0001'], array_map(fn ($r) => $r->packageNumber, $day['cod']));
+        $this->assertSame(['PREPAID1'], array_map(fn ($r) => $r->packageNumber, $day['prepaid']));
+        $this->assertSame('aashish magar', $day['prepaid'][0]->riderName);
+        $this->assertSame($this->date, $day['prepaid'][0]->statusDate);
+        $this->assertNull($day['prepaid'][0]->deliveryDate);
+        Http::assertNotSent(fn ($r) => (string) ($r->data()['pickup_rider_id'] ?? '') === '701');
+        Http::assertSent(fn ($r) => ($r->data()['payment_status'] ?? null) === '1' && ($r->data()['match_with'] ?? null) === 'modified');
+    }
+
     public function test_open_parcels_are_read_per_rider_as_they_stand_now(): void
     {
         $byRider = [

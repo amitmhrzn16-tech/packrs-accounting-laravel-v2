@@ -43,7 +43,7 @@ use RuntimeException;
  * log rather than silently wrong numbers — parsing bails on a short row, and
  * the fetch throws when the table can't be found at all.
  */
-class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcelsClient, DmsVendorClient
+class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderDayClient, DmsRiderOpenParcelsClient, DmsVendorClient
 {
     /** Deliveries page rows per request. */
     /**
@@ -107,6 +107,8 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
 
     /** payment_status: 1 is Already Paid, 2 is Cash On Delivery. */
     private const PAYMENT_STATUS_COD = '2';
+
+    private const PAYMENT_STATUS_PAID = '1';
 
     /** package_status: the money is collected and owed onward. */
     private const STATUS_DELIVERED = '101';
@@ -280,6 +282,133 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
 
     /** When the current scrape must stop; null outside one. */
     private ?float $deadline = null;
+
+    /** Everything on its way, and every way of not getting there. Two families: see STATUS_PENDING_MOVEMENT. */
+    private const OPEN_FOR_VENDORS = [['1', '2', '3', '4', '5', '6', '7', '8'], ['103', '104', '111']];
+
+    private const OPEN_WORDS = [
+        'ready to pick', 'pick up', 'picked', 'receive', 'warehouse', 'ready to deliver', 'ready to dispatch', 'in transit',
+        'call not received', 'postponed', 'location change',
+    ];
+
+    /**
+     * What the vendors' evening count needs, prepaid parcels included, which
+     * fetchPackages leaves out because they are no COD:
+     *
+     *   created    entered in the DMS on these days
+     *   delivered  with a delivery date on one of them: what the riders brought
+     *   verified   outside the valley, changed on these days and now Verified or
+     *              Invoiced. NCM's deliveries arrive this way, with no delivery
+     *              date, so the search above never finds them.
+     *   open       made since $openSince and not finished yet
+     *
+     * One request at a time. A parcel missing from "open" has moved on, so this
+     * gives up rather than answer with half of it.
+     *
+     * @return array{created: DmsPackageRecord[], delivered: DmsPackageRecord[], verified: DmsPackageRecord[], open: DmsPackageRecord[]}
+     */
+    public function fetchForVendors(DmsSyncConfig $config, string $from, string $to, string $openSince): array
+    {
+        $budget = (int) config('services.dms.vendor_count_budget_seconds', 1500);
+        $this->deadline = microtime(true) + (PHP_SAPI === 'cli' ? $budget : $this->budgetSeconds());
+
+        $base = rtrim((string) $config->dms_base_url, '/');
+        $client = $this->login($config, $base, $this->credentialFallback($config));
+        $read = function (string $by, string $from, string $to, array $more = []) use ($client, $base, $config): array {
+            $dropped = [];
+            $rows = 0;
+            $found = $this->search($client, $base.$this->packagesPath($config), $config, $more + [
+                'action' => 'search', 'match_with' => $by, 'from_date' => $from, 'to_date' => $to,
+            ], null, null, $dropped, $rows);
+            if ($rows >= self::MAX_PAGES * self::PAGE_SIZE) {
+                throw new RuntimeException('The DMS has more parcels than can be read at once.');
+            }
+
+            return $found;
+        };
+        // The panel's status filter falls open now and then, so each row's own word decides.
+        $only = fn (array $rows, array $words) => array_values(array_filter($rows, fn (DmsPackageRecord $p) => in_array($p->statusLabel(), $words, true)));
+
+        $answer = ['created' => $read('created', $from, $to), 'delivered' => [], 'open' => []];
+        for ($day = CarbonImmutable::parse($from); $day->toDateString() <= $to; $day = $day->addDay()) {
+            array_push($answer['delivered'], ...$read('delivery_date_time', $day->toDateString(), $day->toDateString()));
+        }
+        $answer['verified'] = $only($read('modified', $from, $to, ['package_type' => '2', 'package_status' => ['9', '10']]), ['verified', 'invoiced']);
+        foreach (self::OPEN_FOR_VENDORS as $statuses) {
+            array_push($answer['open'], ...$only($read('created', $openSince, $to, ['package_status' => $statuses]), self::OPEN_WORDS));
+        }
+
+        return $answer;
+    }
+
+    /**
+     * Every parcel of one shop created on these days: prepaid ones and every
+     * status included, which fetchPackages leaves out.
+     *
+     * Read only as that shop's own. An id the panel doesn't offer matches
+     * nothing, and no id at all is every shop's parcels, so without one this
+     * gives up. It also gives up rather than answer with half a list.
+     *
+     * @return DmsPackageRecord[]
+     */
+    public function fetchVendorParcels(DmsSyncConfig $config, DmsVendorAccount $vendor, string $from, string $to): array
+    {
+        $this->startBudget();
+
+        $base = rtrim((string) $config->dms_base_url, '/');
+        $client = $this->login($config, $base, $this->credentialFallback($config));
+        $path = $base.$this->packagesPath($config);
+
+        $form = $client->get($path);
+        $id = $form->successful() ? $this->vendorFilterId($form->body(), $vendor) : null;
+        if ($id === null) {
+            throw new RuntimeException('The DMS vendor filter does not offer this shop.');
+        }
+
+        $dropped = [];
+        $rows = 0;
+        $found = $this->search($client, $path, $config, [
+            'action' => 'search', 'match_with' => 'created', 'from_date' => $from, 'to_date' => $to, 'vendor' => $id,
+        ], null, null, $dropped, $rows, $hasVendorColumn);
+        if ($rows >= self::MAX_PAGES * self::PAGE_SIZE) {
+            throw new RuntimeException('The DMS has more parcels than can be read at once.');
+        }
+
+        // The panel's filters fall open now and then, so each row's own shop decides.
+        return $hasVendorColumn === false ? $found : array_values(array_filter(
+            $found,
+            fn (DmsPackageRecord $p) => VendorName::same($p->vendorName, $vendor->vendor_name),
+        ));
+    }
+
+    /** What the panel's vendor filter calls this shop: our stored id if it is offered, else the one shop of that name. */
+    private function vendorFilterId(string $html, DmsVendorAccount $vendor): ?string
+    {
+        $prev = libxml_use_internal_errors(true);
+        $doc = new \DOMDocument;
+        $loaded = $html !== '' && $doc->loadHTML('<?xml encoding="utf-8" ?>'.$html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prev);
+        if (! $loaded) {
+            return null;
+        }
+
+        $sameName = [];
+        foreach ((new \DOMXPath($doc))->query('//select[@name="vendor"]/option') as $option) {
+            $id = trim($option->getAttribute('value'));
+            if (! ctype_digit($id)) {
+                continue;
+            }
+            if ($id === (string) $vendor->dms_vendor_ref) {
+                return $id;
+            }
+            if (VendorName::same($option->textContent, $vendor->vendor_name)) {
+                $sameName[$id] = true;
+            }
+        }
+
+        return count($sameName) === 1 ? (string) array_key_first($sameName) : null;
+    }
 
     public function fetchPackages(
         DmsSyncConfig $config,
@@ -914,35 +1043,93 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderOpenParcels
         $records = [];
 
         for ($day = CarbonImmutable::parse($from); $day->lte(CarbonImmutable::parse($to)); $day = $day->addDay()) {
-            $date = $day->toDateString();
-            // No status filter. A parcel delivered on this day reads
-            // Delivered only until the office verifies it, then Verified, then
-            // Invoiced; asking for Delivered alone lost more than half of a
-            // day once it was a day old (20 Dec: 149 Delivered, 70 Verified,
-            // 115 Invoiced). The three cannot be asked for together either:
-            // a code under 100 with one over it makes the panel's filter fall
-            // open. So every status comes back and the row's own word decides.
-            $query = [
-                'action' => 'search',
-                'payment_status' => self::PAYMENT_STATUS_COD,
-                'match_with' => 'delivery_date_time',
-                'from_date' => $date,
-                'to_date' => $date,
-            ];
+            array_push($records, ...$this->deliveredOnDay($client, $path, $config, $riders, $day->toDateString()));
+        }
 
-            foreach ($this->searchEachRider($client, $path, $config, $riders, $query, 'parcels on '.$date) as $id => $rows) {
-                foreach ($rows as $row) {
-                    // Cash the rider collected (delivered, also once the
-                    // office verified or invoiced it), and the day's
-                    // Cancelled, Online Pay and Online Pay (Vendor) parcels,
-                    // which are shown apart and never counted as cash.
-                    $group = RiderCodGroup::forStatus($row->status);
-                    if ($group !== RiderCodGroup::CASH && ! in_array($group, RiderCodGroup::DAY_GROUPS, true)) {
-                        continue;
-                    }
+        return $records;
+    }
 
-                    $records[] = $row->forRider($riders[$id])->deliveredOn($date);
+    /** {@inheritDoc} */
+    public function fetchRiderDay(DmsSyncConfig $config, string $date, callable $wanted): array
+    {
+        [$client, $path, $all] = $this->riderSession($config);
+        $riders = array_filter($all, $wanted);
+
+        return $riders === [] ? ['cod' => [], 'prepaid' => []] : [
+            'cod' => $this->deliveredOnDay($client, $path, $config, $riders, $date),
+            'prepaid' => $this->prepaidOnDay($client, $path, $config, $riders, $date),
+        ];
+    }
+
+    /** {@inheritDoc} */
+    public function fetchRiderPrepaid(DmsSyncConfig $config, string $date, callable $wanted): array
+    {
+        [$client, $path, $all] = $this->riderSession($config);
+        $riders = array_filter($all, $wanted);
+
+        return $riders === [] ? [] : $this->prepaidOnDay($client, $path, $config, $riders, $date);
+    }
+
+    /**
+     * Parcels already paid for that the DMS changed on one day, with the rider
+     * holding each. One search per rider, any status: the row's word decides.
+     *
+     * @param  array<string, string>  $riders
+     * @return DmsPackageRecord[]
+     */
+    private function prepaidOnDay(PendingRequest $client, string $path, DmsSyncConfig $config, array $riders, string $date): array
+    {
+        $records = [];
+        $query = [
+            'action' => 'search',
+            'payment_status' => self::PAYMENT_STATUS_PAID,
+            'match_with' => 'modified',
+            'from_date' => $date,
+            'to_date' => $date,
+        ];
+        foreach ($this->searchEachRider($client, $path, $config, $riders, $query, 'prepaid parcels on '.$date) as $id => $rows) {
+            foreach ($rows as $row) {
+                $records[] = $row->forRider($riders[$id])->statusChangedOn($date);
+            }
+        }
+
+        return $records;
+    }
+
+    /**
+     * @param  array<string, string>  $riders
+     * @return DmsPackageRecord[]
+     */
+    private function deliveredOnDay(PendingRequest $client, string $path, DmsSyncConfig $config, array $riders, string $date): array
+    {
+        $records = [];
+        // No status filter. A parcel delivered on this day reads
+        // Delivered only until the office verifies it, then Verified, then
+        // Invoiced; asking for Delivered alone lost more than half of a
+        // day once it was a day old (20 Dec: 149 Delivered, 70 Verified,
+        // 115 Invoiced). The three cannot be asked for together either:
+        // a code under 100 with one over it makes the panel's filter fall
+        // open. So every status comes back and the row's own word decides.
+        $query = [
+            'action' => 'search',
+            'payment_status' => self::PAYMENT_STATUS_COD,
+            'match_with' => 'delivery_date_time',
+            'from_date' => $date,
+            'to_date' => $date,
+        ];
+
+        foreach ($this->searchEachRider($client, $path, $config, $riders, $query, 'parcels on '.$date) as $id => $rows) {
+            foreach ($rows as $row) {
+                // Cash the rider collected (delivered, also once the
+                // office verified or invoiced it), and the day's
+                // Cancelled, Online Pay and Online Pay (Vendor) parcels,
+                // which are shown apart and never counted as cash.
+                $group = RiderCodGroup::forStatus($row->status);
+                if ($group !== RiderCodGroup::CASH && ! in_array($group, RiderCodGroup::DAY_GROUPS, true)) {
+                    continue;
                 }
+
+                $records[] = $row->forRider($riders[$id])->deliveredOn($date);
             }
         }
 

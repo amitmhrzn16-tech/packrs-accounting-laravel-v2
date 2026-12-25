@@ -77,16 +77,18 @@ return [
         // instead; a web request still gets the limit above.
         'rider_budget_seconds' => (int) env('DMS_RIDER_BUDGET_SECONDS', 900),
 
+        // The vendors' evening count reads about 35 pages, one at a time.
+        'vendor_count_budget_seconds' => (int) env('DMS_VENDOR_COUNT_BUDGET_SECONDS', 1500),
+
         // Hourly scheduled sync. Runs only for companies with sync_enabled and
         // a configured credential; set false to leave sync manual-only.
         'schedule_enabled' => env('DMS_SCHEDULE_ENABLED', true),
     ],
 
-    // Delete exchange order photos 7 days after the entry. Off until the owner
-    // has seen what the first run would remove: a deleted photo cannot be
-    // brought back.
+    // Delete exchange order photos 7 days after the entry. A deleted photo
+    // cannot be brought back; false stops the daily clean-up.
     'exchange_photos' => [
-        'auto_delete' => env('EXCHANGE_PHOTOS_AUTO_DELETE', false),
+        'auto_delete' => env('EXCHANGE_PHOTOS_AUTO_DELETE', true),
     ],
 
     // Nepal Can Move vendor API. Read-only: the sync pulls orders and COD
@@ -126,6 +128,12 @@ return [
         // How many in-transit orders that NCM's list no longer shows are looked
         // up one by one after each hourly pull. 0 switches it off.
         'recheck_per_run' => (int) env('NCM_RECHECK_PER_RUN', 150),
+    ],
+
+    'onboarding' => [
+        // Where to reach the onboarding system beside this app, and the key both
+        // read from this disk. Written by deploy-onboarding.sh, never by hand.
+        'set_up_file' => storage_path('app/private/onboarding-set-up.json'),
     ],
 
 ];

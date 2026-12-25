@@ -32,6 +32,9 @@ final class RiderCodGroup
 
     public const LOCATION_CHANGE = 'location_change';
 
+    /** Paid before delivery. The rider carries it and collects nothing; its status says how far it is. */
+    public const PREPAID = 'prepaid';
+
     /** No longer in any group the page shows. */
     public const MOVED_ON = 'moved_on';
 

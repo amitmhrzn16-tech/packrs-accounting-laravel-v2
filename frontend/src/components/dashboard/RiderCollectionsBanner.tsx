@@ -33,6 +33,26 @@ interface Collection {
   notes?: string | null;
   status: 'pending' | 'approved' | 'rejected';
   review_comment?: string | null;
+  /** What the DMS showed for it, and why it was sent although it differs. */
+  dms_amount?: number | string | null;
+  mismatch_reason?: string | null;
+}
+
+/** A submission that does not come to what the DMS shows. Only an admin can approve it. */
+function DmsMismatch({ row }: { row: Collection }) {
+  if (!row.mismatch_reason) return null;
+  const handedIn = Number(row.cash_in ?? 0) + Number(row.fonepay_in ?? 0);
+  const dms = Number(row.dms_amount ?? 0);
+  if (Math.abs(handedIn - dms) < 0.01) return null;
+  return (
+    <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+      <p>
+        The DMS shows {formatCurrency(dms)}, so this is {formatCurrency(Math.abs(handedIn - dms))}{' '}
+        {handedIn < dms ? 'short' : 'over'}. An admin has to approve it.
+      </p>
+      <p className="break-words">Reason: {row.mismatch_reason}</p>
+    </div>
+  );
 }
 
 interface Props {
@@ -337,6 +357,7 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                   <span>Fonepay QR: {formatCurrency(Number(r.fonepay_in ?? 0))}</span>
                   <span>Returned ₹: {formatCurrency(Number(r.return_amount ?? 0))}</span>
                 </div>
+                <DmsMismatch row={r} />
                 <div className="mt-2 text-xs text-muted-foreground whitespace-pre-wrap break-words">
                   Notes: {r.notes || '—'}
                 </div>
@@ -410,6 +431,7 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
                   <div>Delivered / Returned: <strong>{viewing.delivery_count} / {viewing.return_count}</strong></div>
                 </div>
               </div>
+              <DmsMismatch row={viewing} />
               <div className="space-y-1">
                 <Label className="text-xs text-muted-foreground">Notes</Label>
                 <div className="rounded-md border bg-muted/20 p-3 text-sm whitespace-pre-wrap break-words min-h-[60px]">

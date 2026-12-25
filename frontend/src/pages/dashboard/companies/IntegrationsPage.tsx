@@ -354,7 +354,7 @@ export default function IntegrationsPage() {
             </p>
             <div className="flex gap-2">
               <Input readOnly value={freshSecret.secret} className="font-mono text-xs" />
-              <Button variant="outline" onClick={() => copy(freshSecret.secret, 'Signing secret')}>
+              <Button aria-label="Copy signing secret" variant="outline" onClick={() => copy(freshSecret.secret, 'Signing secret')}>
                 <Copy className="h-4 w-4" />
               </Button>
             </div>
@@ -433,7 +433,7 @@ export default function IntegrationsPage() {
                       key={m.key}
                       type="button"
                       onClick={() => toggleModule(m.key)}
-                      className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                      className={`tap rounded-full border px-3 py-1 text-xs transition-colors ${
                         form.modules.includes(m.key)
                           ? 'bg-primary text-primary-foreground border-primary'
                           : 'bg-background text-muted-foreground'
@@ -525,7 +525,7 @@ export default function IntegrationsPage() {
                         key={d.key}
                         type="button"
                         onClick={() => toggleFormDataset(d.key)}
-                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                        className={`tap rounded-full border px-3 py-1 text-xs transition-colors ${
                           form.shop_pull_datasets.includes(d.key)
                             ? 'bg-primary text-primary-foreground border-primary'
                             : 'bg-background text-muted-foreground'
@@ -557,7 +557,7 @@ export default function IntegrationsPage() {
                               : [...form.webhook_events, ev.key],
                           })
                         }
-                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                        className={`tap rounded-full border px-3 py-1 text-xs transition-colors ${
                           form.webhook_events.includes(ev.key)
                             ? 'bg-primary text-primary-foreground border-primary'
                             : 'bg-background text-muted-foreground'
@@ -645,7 +645,7 @@ export default function IntegrationsPage() {
               <Button size="sm" variant="outline" onClick={() => rotate(conn)}>
                 <KeyRound className="h-4 w-4 mr-1" /> Rotate
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => remove(conn)}>
+              <Button aria-label="Delete" size="sm" variant="ghost" onClick={() => remove(conn)}>
                 <Trash2 className="h-4 w-4" />
               </Button>
             </div>
@@ -655,7 +655,7 @@ export default function IntegrationsPage() {
               <Label>Inbound webhook URL — give this to them</Label>
               <div className="flex gap-2">
                 <Input readOnly value={conn.inbound_url} className="font-mono text-xs" />
-                <Button variant="outline" onClick={() => copy(conn.inbound_url, 'Webhook URL')}>
+                <Button aria-label="Copy webhook address" variant="outline" onClick={() => copy(conn.inbound_url, 'Webhook URL')}>
                   <Copy className="h-4 w-4" />
                 </Button>
               </div>
@@ -710,7 +710,7 @@ export default function IntegrationsPage() {
                             : [...base, ev.key];
                           toggle(conn, { webhook_events: next });
                         }}
-                        className={`rounded-full border px-3 py-1 text-xs transition-colors disabled:opacity-40 ${
+                        className={`tap rounded-full border px-3 py-1 text-xs transition-colors disabled:opacity-40 ${
                           on && conn.webhook_enabled
                             ? 'bg-primary text-primary-foreground border-primary'
                             : 'bg-background text-muted-foreground'
@@ -791,7 +791,7 @@ export default function IntegrationsPage() {
                         key={d.key}
                         type="button"
                         onClick={() => toggleConnDataset(conn, d.key)}
-                        className={`rounded-full border px-3 py-1 text-xs transition-colors ${
+                        className={`tap rounded-full border px-3 py-1 text-xs transition-colors ${
                           on ? 'bg-primary text-primary-foreground border-primary' : 'bg-background text-muted-foreground'
                         }`}
                       >

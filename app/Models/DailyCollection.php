@@ -20,6 +20,7 @@ class DailyCollection extends Model
         'notes', 'status',
         'review_comment', 'reviewed_by', 'reviewed_at',
         'daily_cash_payment_id',
+        'dms_amount', 'mismatch_reason',
     ];
 
     protected $casts = [
@@ -28,6 +29,7 @@ class DailyCollection extends Model
         'cash_in' => 'decimal:2',
         'fonepay_in' => 'decimal:2',
         'return_amount' => 'decimal:2',
+        'dms_amount' => 'decimal:2',
         'reviewed_at' => 'datetime',
     ];
 
@@ -49,6 +51,13 @@ class DailyCollection extends Model
     public function reviewer()
     {
         return $this->belongsTo(User::class, 'reviewed_by');
+    }
+
+    /** Sent although it did not match the DMS, and still does not. */
+    public function needsAdmin(): bool
+    {
+        return $this->mismatch_reason !== null
+            && ($this->dms_amount === null || abs($this->totalIn() - (float) $this->dms_amount) >= 0.01);
     }
 
     public function totalIn(): float

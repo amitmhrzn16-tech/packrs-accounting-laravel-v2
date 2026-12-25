@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Mcp\McpTool;
+use App\Mcp\ScopedTools;
 use App\Mcp\ToolRegistry;
 use App\Models\Company;
 use App\Models\EntryLog;
@@ -48,6 +49,7 @@ class McpConnectionController extends Controller
             'data' => $connections->map(fn (McpConnection $c) => [
                 'id' => $c->id,
                 'name' => $c->name,
+                'scope' => $c->scope,
                 'is_active' => $c->is_active,
                 'can_write' => $c->can_write,
                 'last_used_at' => $c->last_used_at?->toDateTimeString(),
@@ -67,13 +69,15 @@ class McpConnectionController extends Controller
     {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
+            'scope' => ['nullable', 'in:'.implode(',', McpConnection::SCOPES)],
         ]);
+        $scope = $validated['scope'] ?? null;
 
         $user = $request->user();
         $company = Company::findOrFail($companyId);
 
         ['connection' => $connection, 'token' => $token] = McpConnection::issue(
-            $companyId, $user->id, trim($validated['name']), $user->id,
+            $companyId, $user->id, trim($validated['name']), $user->id, $scope,
         );
 
         /*
@@ -88,7 +92,7 @@ class McpConnectionController extends Controller
         app()->instance('currentCompany', $company);
         setPermissionsTeamId($companyId);
 
-        $tools = collect(app(ToolRegistry::class)->all())->map(fn (McpTool $tool) => [
+        $tools = collect((ScopedTools::for($scope) ?? app(ToolRegistry::class))->all())->map(fn (McpTool $tool) => [
             'name' => $tool->name,
             'title' => $tool->title,
             'allowed' => ($reason = $tool->deniedReason($user, $companyId)) === null,
@@ -98,6 +102,7 @@ class McpConnectionController extends Controller
         return response()->json([
             'id' => $connection->id,
             'name' => $connection->name,
+            'scope' => $connection->scope,
             // The only time it is ever returned. Only a hash is stored.
             'token' => $token,
             'url' => McpConnection::addressFor($company),

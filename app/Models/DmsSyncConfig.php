@@ -80,6 +80,7 @@ class DmsSyncConfig extends Model
         'riders_requested_from',
         'riders_requested_to',
         'riders_requested_at',
+        'collection_match_from',
     ];
 
     protected $casts = [
@@ -92,6 +93,7 @@ class DmsSyncConfig extends Model
         'riders_requested_from' => 'date:Y-m-d',
         'riders_requested_to' => 'date:Y-m-d',
         'riders_requested_at' => 'datetime',
+        'collection_match_from' => 'date:Y-m-d',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
         // Was stored — and returned to the client — in plain text. Encrypted at

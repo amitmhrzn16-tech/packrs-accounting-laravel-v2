@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\LeaveRequest;
+use App\Services\Dms\Sorting\LeaveCover;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -172,6 +173,16 @@ class LeaveRequestController extends Controller
         }
 
         return response()->json($leave->fresh(['staff:id,name', 'reviewer:id,name']));
+    }
+
+    /** GET …/leave-requests/{id}/cover: what this leave does to deliveries. Advice only. */
+    public function cover(Request $request, string $companyId, string $id): JsonResponse
+    {
+        abort_unless($request->user()?->hasCompanyAccess($companyId), 403);
+
+        return response()->json(LeaveCover::check(
+            LeaveRequest::with('staff')->where('company_id', $companyId)->findOrFail($id)
+        ));
     }
 
     private function validateLeavePayload(Request $request): array
