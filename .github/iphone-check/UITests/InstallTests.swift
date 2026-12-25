@@ -61,19 +61,21 @@ final class InstallTests: XCTestCase {
             if i == 1 { tap(safari, ["View More"], wait: 1) }
             safari.swipeUp()
         }
-        dump(safari, "after add")
         if !added { dump(safari, "no add to home screen"); shot("3-share-fail"); XCTFail("no Add to Home Screen"); return }
-        sleep(3); shot("4-add"); dump(safari, "add sheet")
+        let addButton = safari.navigationBars.buttons["Add"].firstMatch
+        for _ in 0..<45 where !(addButton.exists && addButton.isEnabled) { sleep(2) }
+        sleep(3); shot("4-add"); note("Add ready: \(addButton.exists && addButton.isEnabled)")
         note("switch shown: \(safari.switches.firstMatch.exists) value \(safari.switches.firstMatch.exists ? String(describing: safari.switches.firstMatch.value) : "-")")
         note("name: \(safari.textFields.firstMatch.exists ? String(describing: safari.textFields.firstMatch.value) : "-")")
-        if !tap(safari, ["Add"]) { dump(safari, "no Add"); XCTFail("no Add"); return }
-        sleep(3)
+        if addButton.exists { addButton.tap() } else if !tap(safari, ["Add"]) { dump(safari, "no Add"); XCTFail("no Add"); return }
+        for _ in 0..<20 where addButton.exists { sleep(1) }
+        sleep(4)
         XCUIDevice.shared.press(.home); sleep(2)
         let icon = home.icons["Packrs"].firstMatch
         for _ in 0..<4 where !(icon.exists && icon.isHittable) { home.swipeLeft(); sleep(1) }
         shot("5-home")
         guard icon.exists else { dump(home, "no icon"); XCTFail("no icon"); return }
-        icon.tap(); sleep(6); shot("6-open")
+        icon.tap(); sleep(15); shot("6-open")
         note("web app state \(web.state.rawValue)")
         let email = web.webViews.textFields.firstMatch
         guard email.waitForExistence(timeout: 20) else { dump(web, "no sign-in field"); XCTFail("no sign-in"); return }
