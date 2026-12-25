@@ -27,6 +27,19 @@ A cashout is tied to its invoice by `reference_no`, the DMS's own invoice number
 - **Pay together with** puts a vendor's waiting invoices into one cashout, with one bank charge.
 - A cashout made this way has no payment method, and can't be approved until one is chosen.
 
+## Delivery bills: vendors with zero COD
+
+A vendor whose parcels are prepaid has an invoice with charges and no COD, so no cashout comes of it and nobody asks for the money. **Delivery bills** on the same page lists them. It has its own switch, off, and needs the invoice reading above to be on.
+
+- **To bill**: DMS invoices of the last 30 days whose charges are more than their COD, that are in no cashout and on no bill. Zero COD and "charges above its COD" are named apart. Where there was some COD, only the difference is billed.
+- **Beside the COD report**: once a day (and on Read now) the DMS's COD report for the last 30 days is read too. Its pending delivery charges are held against the invoices here. More in the report usually means return invoices, which are numbered apart and not read, so a person adds them as an extra charge.
+- **Zero COD, no DMS invoice yet**: delivered parcels the report shows as left for invoice. The DMS has to raise the invoice first.
+- **A bill** is made by a press, never by itself, and nothing sends it. **Copy bill** gives the text to paste.
+- **Closed by** a payment, which writes one pending income entry under Delivery charges, or by taking it off a waiting cashout as a named charge. If that entry is rejected or deleted, or the line leaves the cashout, the bill is open again.
+- **Never twice**: an invoice is on one bill or in one cashout. A cashout for a billed invoice is refused until the bill is cancelled.
+
+The COD report page (DMS Sync) has the same vendors behind **Zero COD, still to bill**, and its Excel follows the button.
+
 ## Where it is
 
-`app/Services/Dms/Invoices/` reads and makes them, `CashoutInvoiceController` serves the page, `frontend/src/components/cashouts/` draws it. Tests: `CashoutsFromInvoicesTest`, `cashoutInvoices.test.ts`.
+`app/Services/Dms/Invoices/` reads and makes them, `CashoutInvoiceController` serves the page, `frontend/src/components/cashouts/` draws it. `VendorBills` and `VendorBillController` are the bills. Tests: `CashoutsFromInvoicesTest`, `DmsCodReportTest`, `cashoutInvoices.test.ts`, `vendorBills.test.ts`.
