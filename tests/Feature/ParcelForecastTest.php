@@ -349,7 +349,7 @@ class ParcelForecastTest extends TestCase
         $this->assertEquals(0.7, $spots['27.67']['riders']);
 
         // Someone who sees Busy Days but not Live Locations gets the circles without names.
-        $viewer = User::create(['name' => 'Viewer', 'email' => 'viewer@example.test', 'password_hash' => Hash::make('StrongPass!234'), 'role' => 'staff', 'password_changed_at' => now()]);
+        $viewer = User::create(['name' => 'Viewer', 'email' => 'viewer@example.test', 'password_hash' => Hash::make('StrongPass!234'), 'role' => 'viewer', 'password_changed_at' => now()]);
         CompanyUser::create(['company_id' => $this->company->id, 'user_id' => $viewer->id, 'role' => 'viewer']);
         CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $viewer->id, 'module_key' => 'dms_sync', 'action' => 'view']);
         Sanctum::actingAs($viewer);

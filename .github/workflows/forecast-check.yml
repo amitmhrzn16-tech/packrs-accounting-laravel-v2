@@ -45,13 +45,3 @@ jobs:
     - run: sed -i '/name="DB_/d' phpunit.xml
     - run: php artisan test --filter='ParcelForecast'
       env: { DB_CONNECTION: mysql, DB_HOST: 127.0.0.1, DB_PORT: 3306, DB_DATABASE: check, DB_USERNAME: root, DB_PASSWORD: check }
-  picture:
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v5
-    - uses: actions/setup-node@v5
-      with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
-    - run: npm ci
-      working-directory: frontend
-    - run: cp ../.github/shot/shot.html . && cp ../.github/shot/shot.tsx src/ && npm i --no-save playwright@1 && npx playwright install --with-deps chromium && (npx vite --port 5199 --strictPort &) && sleep 8 && cp ../.github/shot/shot.mjs . && node shot.mjs
-      working-directory: frontend
