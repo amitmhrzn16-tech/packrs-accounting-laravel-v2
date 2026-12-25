@@ -7,6 +7,7 @@ use App\Models\CashoutInvoiceSetting;
 use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\DailyCashPayment;
+use App\Models\DmsInvoice;
 use App\Models\PaymentMethod;
 use App\Models\ScheduledPayment;
 use App\Models\Transaction;
@@ -769,6 +770,13 @@ class CodCashoutController extends Controller
         if (! CashoutInvoiceSetting::isOn($companyId)) {
             return;
         }
+        $billed = DmsInvoice::where('company_id', $companyId)->whereIn('number', InvoiceNumbers::in($reference))
+            ->whereNotNull('vendor_bill_id')->with('bill')->first();
+        if ($billed) {
+            abort(response()->json([
+                'message' => "Invoice {$billed->number} is on delivery bill {$billed->bill?->bill_no}. Cancel that bill first, or take it off this vendor's cashout.",
+            ], 422));
+        }
         $first = InvoiceNumbers::paidBy($companyId, InvoiceNumbers::in($reference), $except);
         if ($first) {
             abort(response()->json([
@@ -898,7 +906,7 @@ class CodCashoutController extends Controller
             return;
         }
 
-        $categoryId = $this->resolveDeliveryChargesCategoryId($cashout->company_id);
+        $categoryId = Category::deliveryCharges($cashout->company_id)->id;
         $particulars = 'COD service charges — '.($cashout->vendor_name ?: 'vendor');
         $payload = [
             'type' => 'income',
@@ -922,27 +930,5 @@ class CodCashoutController extends Controller
             'source_id' => $cashout->id,
             'created_by_id' => $userId,
         ]);
-    }
-
-    /**
-     * Find or create the company's "Delivery charges" income category.
-     * Match is case-insensitive on name so re-runs don't fork the
-     * category (Delivery charges / Delivery Charges / delivery charges).
-     */
-    private function resolveDeliveryChargesCategoryId(string $companyId): string
-    {
-        $existing = Category::where('company_id', $companyId)
-            ->where('type', 'income')
-            ->whereRaw('LOWER(name) = ?', ['delivery charges'])
-            ->first();
-        if ($existing) {
-            return $existing->id;
-        }
-
-        return Category::create([
-            'company_id' => $companyId,
-            'name' => 'Delivery charges',
-            'type' => 'income',
-        ])->id;
     }
 }

@@ -159,7 +159,7 @@ final class ScreenReads
                 new ScreenView('parcels', 'parcels from the DMS, by delivery date.', '/dms-sync/packages',
                     self::FROM_TO + ['vendor_name' => 'vendor', 'rider' => 'rider', 'status' => 'status', 'search' => 'search']),
                 new ScreenView('parcel_status', 'every parcel of the shops followed under DMS Sync, by the day it was made: prepaid ones, returns,'
-                    .' Verified and Invoiced too. read_at says when. search takes several phones, names or parcel numbers with commas'
+                    .' Verified and Invoiced too, with the DMS invoice in invoice_no. read_at says when. search takes several phones, names or parcel numbers with commas'
                     .' between them, and each row says which it matched.',
                     '/dms-sync/parcel-status', self::FROM_TO + ['vendor_name' => 'vendor', 'status' => 'status', 'search' => 'search']),
                 new ScreenView('dms_vendors', 'vendors in the DMS with parcels, COD and balance.', '/dms-sync/vendors', self::FROM_TO, paged: false),

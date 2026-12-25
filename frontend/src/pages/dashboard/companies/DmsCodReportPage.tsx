@@ -115,21 +115,25 @@ export default function DmsCodReportPage() {
     Array<{ vendor_name: string; dms_vendor_ref: string | null }>
   >([]);
   const [search, setSearch] = useState('');
+  // Only the vendors with no COD that still have something to bill.
+  const [zeroOnly, setZeroOnly] = useState(false);
+  const [zeroCount, setZeroCount] = useState(0);
 
   const params = useMemo(
     () => ({
       ...(from ? { from } : {}),
       ...(to ? { to } : {}),
       ...(search ? { search } : {}),
+      ...(zeroOnly ? { zero_cod: 1 } : {}),
     }),
-    [from, to, search]
+    [from, to, search, zeroOnly]
   );
 
   useEffect(() => {
     if (!companyId || featuresLoading) return;
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId, featuresLoading, from, to, search]);
+  }, [companyId, featuresLoading, from, to, search, zeroOnly]);
 
   useEffect(() => {
     if (!companyId || featuresLoading) return;
@@ -148,6 +152,7 @@ export default function DmsCodReportPage() {
       const body = res.data ?? {};
       setRows(body.data ?? []);
       setTotals(body.totals ?? null);
+      setZeroCount(body.zero_cod ?? 0);
       setRanges(body.ranges ?? []);
       setLastError(body.last_error ?? null);
       setLastAttemptedAt(body.last_attempted_at ?? null);
@@ -369,16 +374,27 @@ export default function DmsCodReportPage() {
             Vendors
             <Badge variant="secondary">{totals?.vendors ?? 0}</Badge>
           </CardTitle>
+          <div className="flex flex-wrap gap-2 pt-2">
+            <Button size="sm" variant={zeroOnly ? 'ghost' : 'secondary'} aria-pressed={!zeroOnly} onClick={() => setZeroOnly(false)}>All vendors</Button>
+            <Button size="sm" variant={zeroOnly ? 'secondary' : 'ghost'} aria-pressed={zeroOnly} onClick={() => setZeroOnly(true)}>
+              Zero COD, still to bill ({zeroCount})
+            </Button>
+          </div>
+          {zeroOnly && (
+            <p className="text-sm text-muted-foreground">
+              No COD to pay these vendors, but delivered parcels without an invoice, or charges not paid yet. Make their bills on COD Cashout, under Delivery bills.
+            </p>
+          )}
         </CardHeader>
         <CardContent>
           {isLoading ? (
             <LoadingRows />
           ) : rows.length === 0 ? (
             <div className="space-y-2 py-8 text-center text-sm text-muted-foreground">
-              <p>
+              {zeroOnly && ranges.some((r) => r.from === from && r.to === to) ? <p>No vendor with zero COD has anything left to bill for these dates.</p> : <p>
                 Nothing has been pulled for {from || '…'} to {to || '…'}.
                 {canEdit ? ' Press “Pull from panel” to get it.' : ' Somebody with edit access needs to pull it.'}
-              </p>
+              </p>}
               {ranges.length > 0 && (
                 <div>
                   <p>Dates already pulled:</p>
