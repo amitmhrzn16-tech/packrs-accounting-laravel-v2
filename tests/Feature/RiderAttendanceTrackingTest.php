@@ -200,6 +200,52 @@ class RiderAttendanceTrackingTest extends TestCase
         $this->assertEqualsWithDelta(27.7205, (float) $row['lat'], 0.0001);
     }
 
+    public function test_live_feed_tells_a_stopped_background_phone_from_a_moving_open_app(): void
+    {
+        // Midday in Kathmandu, so the six minutes below stay on one day.
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-25 06:00:00', 'UTC'));
+
+        // App 1.5+: a fix every 30 seconds from the same spot for 6 minutes.
+        $start = now()->subMinutes(6);
+        $still = [];
+        for ($i = 0; $i < 12; $i++) {
+            $still[] = ['lat' => 27.7172, 'lng' => 85.3240, 'accuracy' => 8,
+                'recorded_at' => $start->copy()->addSeconds($i * 30)->toIso8601String()];
+        }
+        $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => $still])->assertOk();
+
+        $row = $this->liveRow();
+        $this->assertSame('stopped', $row['motion']);
+        $this->assertSame('background', $row['tracker']);
+        $this->assertNotNull($row['stopped_since']);
+
+        // Older app: a fix every second while it drives along a road.
+        $t = now()->subSeconds(20);
+        $drive = [];
+        for ($i = 0; $i < 12; $i++) {
+            $drive[] = ['lat' => 27.7180 + $i * 0.00008, 'lng' => 85.3250, 'accuracy' => 8,
+                'recorded_at' => $t->copy()->addSeconds($i)->toIso8601String()];
+        }
+        $this->asRider()->postJson('/api/rider/attendance/location', ['pings' => $drive])->assertOk();
+
+        $row = $this->liveRow();
+        $this->assertSame('moving', $row['motion']);
+        $this->assertSame('app_open', $row['tracker']);
+        $this->assertNull($row['stopped_since']);
+    }
+
+    private function liveRow(): array
+    {
+        $adminToken = $this->admin->createToken('web')->plainTextToken;
+        $resp = $this->withHeader('Authorization', "Bearer {$adminToken}")
+            ->getJson("/api/companies/{$this->company->id}/live-locations");
+        $resp->assertOk();
+        $row = collect($resp->json('data'))->firstWhere('staff_id', $this->staff->id);
+        $this->assertNotNull($row);
+
+        return $row;
+    }
+
     public function test_tracked_day_syncs_to_hr_attendance_list(): void
     {
         $this->asRider()->postJson('/api/rider/attendance/location', [

@@ -7,6 +7,7 @@ use App\Models\Attendance;
 use App\Models\Company;
 use App\Models\RiderLocationPing;
 use App\Services\Hr\OfficeAttendanceRules;
+use App\Support\RiderMotion;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -45,6 +46,7 @@ class LiveLocationController extends Controller
         $locations = $rows->map(function (Attendance $a) use ($now) {
             $seenAt = $a->last_location_at ? Carbon::parse($a->last_location_at) : null;
             $ageMin = $seenAt ? $seenAt->diffInMinutes($now) : null;
+            $motion = RiderMotion::read($this->recentFixes($a), $now);
 
             return [
                 'staff_id' => $a->staff_id,
@@ -58,6 +60,11 @@ class LiveLocationController extends Controller
                 'age_minutes' => $ageMin,
                 'is_live' => $ageMin !== null && $ageMin <= self::LIVE_WINDOW_MIN,
                 'check_in' => $a->check_in,
+                // moving | stopped, from the last few minutes of fixes.
+                'motion' => $motion['motion'],
+                'stopped_since' => $motion['stopped_since'],
+                // background (app 1.5+) | app_open (older app: stops when closed).
+                'tracker' => $motion['tracker'],
             ];
         })->values();
 
@@ -127,5 +134,27 @@ class LiveLocationController extends Controller
                 'recorded_at' => optional($p->recorded_at)->toIso8601String(),
             ])->values(),
         ]);
+    }
+
+    /**
+     * The rider's latest fixes, newest first: enough to tell a stop from a
+     * drive and how often the phone reports.
+     *
+     * @return array<int, array{lat: float, lng: float, recorded_at: Carbon}>
+     */
+    private function recentFixes(Attendance $a): array
+    {
+        return RiderLocationPing::where('attendance_id', $a->id)
+            ->orderByDesc('recorded_at')
+            ->limit(400)
+            ->get(['lat', 'lng', 'recorded_at'])
+            ->filter(fn (RiderLocationPing $p) => $p->recorded_at !== null)
+            ->map(fn (RiderLocationPing $p) => [
+                'lat' => (float) $p->lat,
+                'lng' => (float) $p->lng,
+                'recorded_at' => Carbon::parse($p->recorded_at),
+            ])
+            ->values()
+            ->all();
     }
 }
