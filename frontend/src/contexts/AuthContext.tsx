@@ -49,7 +49,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const staffRes = await api.get('/auth/staff/me', { _skipAuthRedirect: true } as any);
           setUser(staffRes.data);
           localStorage.setItem('user', JSON.stringify(staffRes.data));
-        } catch {
+        } catch (err: any) {
+          // Refused as staff and as a rider: the sign-in is over. With no
+          // connection it is kept for the next time the app opens.
+          if (isTokenMode && err?.response?.status === 401) setAuthToken(null);
           localStorage.removeItem('user');
         }
       } finally {
