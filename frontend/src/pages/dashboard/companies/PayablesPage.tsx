@@ -45,6 +45,8 @@ interface PayableRow {
   amount: number;
   /** Amount already repaid (liabilities only) — outstanding = amount − paidAmount. */
   paidAmount?: number;
+  /** A loan or payable already paid back: listed only on request, and never part of the totals. */
+  settled?: boolean;
   status: string;
   createdBy: string;
   module: string;
@@ -92,6 +94,7 @@ export default function PayablesPage() {
   const [endDate, setEndDate] = useState<string>('');
   const [sourceFilter, setSourceFilter] = useState<'all' | PayableSource>('all');
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
+  const [showSettled, setShowSettled] = useState(false);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
 
@@ -191,7 +194,7 @@ export default function PayablesPage() {
     }
     return (
       <div className="flex items-center justify-end gap-1">
-        {canManageLiabilities && (
+        {canManageLiabilities && !r.settled && (
           <Button size="sm" variant="outline" onClick={() => openRepay(r)}>
             Settle
           </Button>
@@ -206,8 +209,9 @@ export default function PayablesPage() {
               confirmDelete({
                 id: r.id.split(':')[1],
                 label: `${r.vendor} — ${formatCurrency(r.amount)}`,
-                description:
-                  'Its effect on your account balances goes too, repayments included. Use Settle instead if it was paid back.',
+                description: r.settled
+                  ? 'Its effect on your account balances goes too, repayments included.'
+                  : 'Its effect on your account balances goes too, repayments included. Use Settle instead if it was paid back.',
               })
             }
           >
@@ -237,6 +241,7 @@ export default function PayablesPage() {
     companyId,
     startDate,
     endDate,
+    showSettled,
     featuresLoading,
     canViewBills,
     canViewAdvances,
@@ -246,7 +251,7 @@ export default function PayablesPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [sourceFilter, paymentMethodFilter, startDate, endDate, perPage]);
+  }, [sourceFilter, paymentMethodFilter, startDate, endDate, showSettled, perPage]);
 
   async function loadData() {
     if (!companyId) return;
@@ -256,7 +261,7 @@ export default function PayablesPage() {
       if (startDate) dateParams.start_date = startDate;
       if (endDate) dateParams.end_date = endDate;
 
-      const [txns, bills, scheduled, advances, salaries, liabilities, codCashouts] = await Promise.all([
+      const [txns, bills, scheduled, advances, salaries, liabilities, settled, codCashouts] = await Promise.all([
         fetchAllPages<any>(`/companies/${companyId}/transactions`, {
           ...dateParams,
           type: 'expense',
@@ -282,6 +287,12 @@ export default function PayablesPage() {
           ...dateParams,
           status: 'outstanding',
         }).catch(() => [] as any[]),
+        showSettled
+          ? fetchAllPages<any>(`/companies/${companyId}/liabilities`, {
+              ...dateParams,
+              status: 'paid',
+            }).catch(() => [] as any[])
+          : Promise.resolve([] as any[]),
         // COD collected for a vendor and not yet paid out to them. Asked for
         // by status rather than filtered here, so approving a cashout — which
         // moves it to `completed` — takes it out of payables by itself. There
@@ -297,7 +308,8 @@ export default function PayablesPage() {
 
       const merged: PayableRow[] = [];
 
-      for (const li of liabilities) {
+      for (const li of [...liabilities, ...settled]) {
+        const isSettled = li.status === 'paid';
         merged.push({
           id: `liability:${li.id}`,
           source: 'liability',
@@ -309,7 +321,12 @@ export default function PayablesPage() {
           paymentMethod: '—',
           amount: Number(li.amount ?? 0),
           paidAmount: Number(li.paid_amount ?? 0),
-          status: li.due_date ? `due ${formatDate(li.due_date)}` : 'outstanding',
+          settled: isSettled,
+          status: isSettled
+            ? 'paid'
+            : li.due_date
+              ? `due ${formatDate(li.due_date)}`
+              : 'outstanding',
           createdBy: li.created_by_user?.name ?? '',
           module: 'payables',
         });
@@ -465,14 +482,17 @@ export default function PayablesPage() {
   const totals = useMemo(() => {
     const bySource: Record<string, { count: number; amount: number }> = {};
     let grandAmount = 0;
+    let count = 0;
     for (const r of filteredRows) {
+      if (r.settled) continue;
       const cur = bySource[r.source] ?? { count: 0, amount: 0 };
       cur.count += 1;
       cur.amount += r.amount;
       bySource[r.source] = cur;
       grandAmount += r.amount;
+      count += 1;
     }
-    return { bySource, grandAmount };
+    return { bySource, grandAmount, count };
   }, [filteredRows]);
 
   const pageRows = useMemo(
@@ -514,7 +534,7 @@ export default function PayablesPage() {
                 {formatCurrency(totals.grandAmount)}
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                {filteredRows.length} {filteredRows.length === 1 ? 'entry' : 'entries'}
+                {totals.count} {totals.count === 1 ? 'entry' : 'entries'}
               </p>
             </div>
             {(Object.keys(SOURCE_LABELS) as PayableSource[]).map((src) => {
@@ -581,6 +601,14 @@ export default function PayablesPage() {
               className="w-40"
             />
           </div>
+          <Button
+            type="button"
+            variant={showSettled ? 'secondary' : 'outline'}
+            aria-pressed={showSettled}
+            onClick={() => setShowSettled((on) => !on)}
+          >
+            {showSettled ? 'Hide paid loans' : 'Show paid loans'}
+          </Button>
           {filtersActive && (
             <Button
               type="button"
