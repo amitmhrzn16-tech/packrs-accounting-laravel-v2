@@ -555,4 +555,25 @@ class DmsCodReportTest extends TestCase
             ])
             ->assertStatus(422);
     }
+
+    /** Vendors with no COD that still have delivered parcels or charges to bill. */
+    public function test_it_can_show_only_the_zero_cod_vendors_still_to_bill(): void
+    {
+        $zero = array_fill_keys(['total_release_cod_amount', 'total_ongoing_cod_amount', 'total_ready_to_bill_amount', 'total_invoiced_amount'], 0);
+        $none = ['total_left_for_invoice' => 0, 'total_pending_delivery_charges' => 0];
+        $this->fakePanel([
+            $this->line('Has COD', 900),
+            $zero + ['total_left_for_invoice' => 57, 'total_pending_delivery_charges' => null] + $this->line('Parcels only', 0),
+            $zero + ['total_left_for_invoice' => 0, 'total_pending_delivery_charges' => 120] + $this->line('Charges only', -120),
+            $zero + $none + $this->line('Still on the way', 0),
+        ]);
+        $range = 'from=2026-12-01&to=2026-12-21';
+        $this->actingAs($this->admin)->postJson("{$this->base}/dms-sync/cod-report/refresh", ['from' => '2026-12-01', 'to' => '2026-12-21'])->assertOk();
+
+        $this->getJson("{$this->base}/dms-sync/cod-report?{$range}")->assertOk()->assertJsonPath('total', 4)->assertJsonPath('zero_cod', 2);
+        $only = $this->getJson("{$this->base}/dms-sync/cod-report?{$range}&zero_cod=1")->assertOk()
+            ->assertJsonPath('zero_cod', 2)->assertJsonPath('totals.vendors', 2)->assertJsonPath('totals.total_left_for_invoice', 57)->json('data');
+        $this->assertEqualsCanonicalizing(['Parcels only', 'Charges only'], array_column($only, 'vendor_name'));
+        $this->get("{$this->base}/dms-sync/cod-report/export?{$range}&zero_cod=1")->assertOk();
+    }
 }
