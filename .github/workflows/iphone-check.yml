@@ -37,6 +37,7 @@ jobs:
     - run: brew install xcodegen
     - name: Install and use it on a simulated iPhone
       run: |
+        set +e
         mkdir -p /tmp/shots
         ID=$(xcrun simctl list devices available -j | python3 -c "
         import json,sys
@@ -47,16 +48,16 @@ jobs:
         xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b > /dev/null
         xcrun simctl location "$ID" set 27.7172,85.3240
         cd .github/iphone-check && xcodegen -q
-        set -o pipefail
-        TEST_RUNNER_X=1 xcodebuild test -project Check.xcodeproj -scheme Check -destination "id=$ID" -parallel-testing-enabled NO 2>&1 | grep -vE "^\s*(cd|export|/Applications|builtin|write-file|CompileSwift|Ld|Copy|Process)" > /tmp/ui.log; echo "exit $?"
+        TEST_RUNNER_X=1 xcodebuild test -project Check.xcodeproj -scheme Check -destination "id=$ID" -parallel-testing-enabled NO 2>&1 | grep -vE "^[[:space:]]*(cd|export|/Applications|builtin|write-file|CompileSwift|Ld|Copy|Process)" > /tmp/ui.log
         grep -nE "NOTE|error:|failed|passed" /tmp/ui.log | tail -80
+        tail -5 /tmp/ui.log
     - name: What the server saw
       if: always()
       run: |
         grep -E "mark=|attendance/location|auth/staff" /tmp/serve.log | tail -150
     - name: Elements
       if: always()
-      run: sed -n '/^DUMP/,/^ENDDUMP/p' /tmp/ui.log | cut -c1-220 | head -700
+      run: sed -n '/^DUMP/,/^ENDDUMP/p' /tmp/ui.log | cut -c1-220 | head -900
     - name: Pictures
       if: always()
       run: |

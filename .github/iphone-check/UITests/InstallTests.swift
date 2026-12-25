@@ -28,11 +28,15 @@ final class InstallTests: XCTestCase {
 
     func testInstall() throws {
         continueAfterFailure = true
-        safari.launch()
         XCUIDevice.shared.system.open(URL(string: "http://localhost:8000/iphone")!)
+        _ = safari.wait(for: .runningForeground, timeout: 30)
+        sleep(4); shot("0-first")
+        // Safari's own welcome, shown once on a new phone.
+        let go = safari.buttons["Continue"].firstMatch
+        if go.waitForExistence(timeout: 5) { note("welcome, hittable \(go.isHittable)"); go.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); sleep(1) }
+        if safari.keyboards.firstMatch.exists { note("address bar open"); safari.typeText("\n"); sleep(3) }
         XCTAssertTrue(safari.webViews.staticTexts["Install Packrs on an iPhone"].waitForExistence(timeout: 40))
-        tap(safari, ["Continue", "Close", "Not Now"], wait: 2)
-        sleep(2); shot("1-steps")
+        sleep(2); shot("1-steps"); dump(safari, "steps page")
 
         if !tap(safari, ["Share", "ShareButton"], wait: 4) {
             note("no share button in the bar")
@@ -44,7 +48,7 @@ final class InstallTests: XCTestCase {
         var added = false
         for i in 0..<5 {
             if tap(safari, ["Add to Home Screen"], wait: 2) { added = true; break }
-            if i == 1 { tap(safari, ["View More", "More"], wait: 1) }
+            if i == 1 { tap(safari, ["View More"], wait: 1) }
             safari.swipeUp()
         }
         if !added { dump(safari, "no add to home screen"); shot("3-share-fail"); XCTFail("no Add to Home Screen"); return }
