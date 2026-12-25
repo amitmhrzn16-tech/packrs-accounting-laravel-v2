@@ -84,3 +84,16 @@ case "$FORM/$SIGN" in
     echo "Onboarding does not answer properly (form: $FORM, sign-in: $SIGN), so its address was taken away again."
     exit 1 ;;
 esac
+
+# What HR > Onboarding here signs a set-up with (App\Services\Hr\OnboardingSetUp).
+# For the web server's group and nobody else. Never print it: these logs are read.
+KEY="$(sed -n 's/^SETUP_KEY=//p' "$APP/.env")"
+FILE="$HERE/storage/app/private/onboarding-set-up.json"
+if [ -n "$KEY" ] && (umask 077; printf '{"server":"%s","pages":"%s","key":"%s"}' "$MINE/onboarding-server" "$PAGES" "$KEY" > "$FILE.new") \
+  && chgrp www-data "$FILE.new" && chmod 640 "$FILE.new"; then
+  mv -f "$FILE.new" "$FILE"
+  echo "Onboarding can be set up from HR, Onboarding."
+else
+  rm -f "$FILE.new"
+  echo "Onboarding can not be set up from HR, Onboarding: its key could not be handed over."
+fi

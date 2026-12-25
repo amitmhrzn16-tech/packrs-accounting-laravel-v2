@@ -860,6 +860,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // person's own PIN on the server: these hold ID, bank and family details.
                 Route::middleware('throttle:api-write')->group(function () {
                     Route::post('/hr/onboarding/connect', [HrOnboardingController::class, 'connect'])->middleware('feature:staff,add');
+                    Route::post('/hr/onboarding/set-up', [HrOnboardingController::class, 'setUp'])->middleware('feature:staff,add');
                     Route::post('/hr/onboarding/disconnect', [HrOnboardingController::class, 'disconnect'])->middleware('feature:staff,add');
                     Route::post('/hr/onboarding/jobs', [HrOnboardingController::class, 'storeJob'])->middleware('feature:staff,add');
                     Route::post('/hr/onboarding/jobs/{job}/ad', [HrOnboardingController::class, 'reportAd'])->middleware('feature:staff,add');

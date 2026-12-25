@@ -151,6 +151,87 @@ class HrOnboardingTest extends TestCase
         $this->assertStringNotContainsString($link['key'], EntryLog::all()->toJson());
     }
 
+    /** @return array{0: string, 1: string} the file's key, and the pages' address in it */
+    private function beside(): array
+    {
+        $key = str_repeat('s', 64);
+        $file = tempnam(sys_get_temp_dir(), 'set-up');
+        file_put_contents($file, json_encode(['server' => 'https://books.example.test/onboarding-server', 'pages' => 'https://jobs.example.test', 'key' => $key]));
+        config(['services.onboarding.set_up_file' => $file]);
+        $this->beforeApplicationDestroyed(fn () => @unlink($file));
+
+        return [$key, 'https://jobs.example.test'];
+    }
+
+    public function test_setting_up_makes_the_sign_in_and_the_connection_together(): void
+    {
+        [$key, $pages] = $this->beside();
+        Http::fake([
+            'https://books.example.test/onboarding-server/api/set-up' => Http::response(['sign_in' => "$pages/login", 'email' => 'boss@example.test']),
+            "$pages/api/hr-link/summary" => Http::response(['applied' => 0]),
+        ]);
+
+        $this->actingAs($this->admin)->postJson("{$this->base}/hr/onboarding/set-up", ['email' => 'boss@example.test', 'password' => 'chosen-by-them', 'pin' => '4821'])
+            ->assertOk()->assertJson(['sign_in' => "$pages/login", 'connected' => true, 'can_set_up' => true, 'last_error' => null])
+            ->assertJsonMissing(['password' => 'chosen-by-them']);
+
+        $link = HrOnboardingLink::sole();
+        $this->assertSame($pages, $link->site_url);
+        $this->assertNotNull($link->last_seen_at);
+
+        // Straight to the server, signed with its own key, with the code the other side needs.
+        Http::assertSent(function ($r) use ($key, $link, $pages) {
+            if (! str_ends_with($r->url(), '/api/set-up')) {
+                return false;
+            }
+            $code = json_decode(base64_decode($r->data()['code']), true);
+
+            return $r->header('X-Packrs-Signature')[0] === OnboardingSystem::signature($key, $r->header('X-Packrs-Time')[0], 'POST', 'api/set-up', $r->body())
+                && $code['key'] === $link->key && str_ends_with($code['url'], "/api/hr-onboarding/{$link->id}")
+                && $r->data()['public_url'] === $pages && $r->data()['password'] === 'chosen-by-them';
+        });
+        $this->assertStringNotContainsString('chosen-by-them', EntryLog::all()->toJson());
+    }
+
+    public function test_a_set_up_that_fails_leaves_the_connection_as_it_was(): void
+    {
+        $before = $this->connect();
+        $this->beside();
+        $ask = fn () => $this->actingAs($this->admin)->postJson("{$this->base}/hr/onboarding/set-up", ['email' => 'staff@example.test', 'password' => 'chosen-by-them', 'pin' => '4821']);
+
+        Http::fakeSequence('*/api/set-up')
+            ->push(['message' => 'That email belongs to somebody else.'], 422)
+            ->push('oops', 500);
+
+        $ask()->assertStatus(422)->assertJsonPath('message', 'That email belongs to somebody else.');
+        $ask()->assertStatus(502);
+        $this->assertSame($before['key'], HrOnboardingLink::sole()->key);
+    }
+
+    public function test_setting_up_takes_an_admin_their_pin_and_a_system_on_this_server(): void
+    {
+        $url = "{$this->base}/hr/onboarding/set-up";
+        $give = ['email' => 'boss@example.test', 'password' => 'chosen-by-them', 'pin' => '4821'];
+        Http::fake();
+        config(['services.onboarding.set_up_file' => '/nowhere/at/all.json']);
+
+        $this->actingAs($this->admin)->postJson($url, $give)->assertStatus(422);
+        $this->getJson("{$this->base}/hr/onboarding")->assertJson(['can_set_up' => false]);
+
+        [, $pages] = $this->beside();
+        $this->postJson($url, ['pin' => '0000'] + $give)->assertStatus(422);
+        $this->postJson($url, ['password' => 'short'] + $give)->assertStatus(422);
+        $this->actingAs($this->viewer)->postJson($url, $give)->assertForbidden();
+
+        // Another company has it already.
+        $other = $this->newCompany('Other Couriers');
+        (new HrOnboardingLink)->forceFill(['company_id' => $other->id, 'site_url' => $pages, 'key' => str_repeat('k', 64), 'created_by' => $this->admin->id])->save();
+        $this->actingAs($this->admin)->postJson($url, $give)->assertStatus(422);
+
+        Http::assertNothingSent();
+        $this->assertSame(1, HrOnboardingLink::count());
+    }
+
     public function test_connecting_takes_an_admin_their_pin_and_a_public_https_address(): void
     {
         $url = "{$this->base}/hr/onboarding/connect";

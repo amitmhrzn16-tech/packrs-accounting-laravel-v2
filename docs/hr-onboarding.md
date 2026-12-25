@@ -18,7 +18,19 @@ other, and a person here decides whether it becomes a staff member.
 
 ## Connecting the two (once, by a company admin)
 
-1. Here: HR, Onboarding, Connect it. Give the address the onboarding system shows under Settings, Packrs accounting, and your PIN.
+The live onboarding system runs on this server, so it is one form here: HR, Onboarding, Set it up.
+Choose the email and password for signing in there and give your PIN. That makes the admin's
+sign-in and the connection together. The same form sets a new password later.
+
+How it is trusted: `deploy-onboarding.sh` writes `storage/app/private/onboarding-set-up.json` on every
+deploy, with a key that only this server has (`SETUP_KEY` in the onboarding app's `.env`). This app
+signs `POST /api/set-up` with it (`OnboardingSetUp`), straight to the server and not through the
+pages' host. A signature works once, for five minutes. The password is passed on and never saved or
+logged here. Only one company can hold the connection.
+
+For an onboarding system anywhere else, or with no such file:
+
+1. Here: HR, Onboarding, Connect by hand. Give the address the onboarding system shows under Settings, Packrs accounting, and your PIN.
 2. Copy the code. It is shown once.
 3. There: Settings, Packrs accounting. Paste it.
 

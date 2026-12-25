@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Check, Copy, FileText, Link2, Loader2, PlugZap, RefreshCw, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { formatDate } from '@/lib/utils';
 import { localToday } from '@/lib/staffTenure';
@@ -22,6 +23,8 @@ interface State {
   last_error: string | null;
   waiting: number;
   can_connect: boolean;
+  /** The onboarding system runs beside this app, so its sign-in can be made from here. */
+  can_set_up: boolean;
 }
 
 interface Form {
@@ -106,11 +109,11 @@ const said = (err: any, or: string) => err?.response?.data?.message || or;
 const words = (key: string) => key.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()).replace(/\bno$/, 'number').replace(/^Nid/, 'National ID').replace(/^Pan/, 'PAN');
 const positionOf = (role: string | null) => POSITIONS.find((p) => p.toLowerCase() === (role ?? '').trim().toLowerCase()) ?? 'Other';
 
-function PinInput({ value, onChange }: { value: string; onChange: (pin: string) => void }) {
+function PinInput({ id = 'pin', value, onChange }: { id?: string; value: string; onChange: (pin: string) => void }) {
   return (
     <div className="space-y-2">
-      <Label htmlFor="pin">Your PIN</Label>
-      <Input id="pin" type="password" inputMode="numeric" autoComplete="off" maxLength={4} className="w-28" value={value}
+      <Label htmlFor={id}>Your PIN</Label>
+      <Input id={id} type="password" inputMode="numeric" autoComplete="off" maxLength={4} className="w-28" value={value}
         onChange={(e) => onChange(e.target.value.replace(/\D/g, ''))} />
     </div>
   );
@@ -395,11 +398,9 @@ function NewJoiningLink({ base, onMade }: { base: string; onMade: () => void }) 
 }
 
 function Connection({ state, base, mayAdd, onChange }: { state: State; base: string; mayAdd: boolean; onChange: () => void }) {
-  const [site, setSite] = useState(state.site_url ?? '');
-  const [pin, setPin] = useState('');
   const [code, setCode] = useState('');
-  const { busy, send } = useSend((d) => { setCode(d.code ?? ''); setPin(''); onChange(); }, 'That did not work.');
   const mayConnect = mayAdd && state.can_connect;
+  const maySetUp = mayAdd && state.can_set_up;
 
   return (
     <Card className="space-y-4 p-5">
@@ -417,26 +418,91 @@ function Connection({ state, base, mayAdd, onChange }: { state: State; base: str
         </div>
       )}
 
-      {mayConnect ? (
-        <details open={!state.connected}>
-          <summary className="cursor-pointer text-sm text-gray-600">{state.connected ? 'Connect again or disconnect' : 'Connect it'}</summary>
-          <form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); send(`${base}/connect`, { site_url: site, pin }); }}>
-            <div className="min-w-64 flex-1 space-y-2">
-              <Label htmlFor="site">Its address, shown there under Settings, Packrs accounting</Label>
-              <Input id="site" type="url" required placeholder="https://" value={site} onChange={(e) => setSite(e.target.value)} />
-            </div>
-            <PinInput value={pin} onChange={setPin} />
-            <Button disabled={busy || pin.length < 4}>Get a connection code</Button>
-            {state.connected && (
-              <Button type="button" variant="ghost" className="text-red-600 hover:text-red-700" disabled={busy}
-                onClick={() => confirm('Disconnect the onboarding system? New forms wait there until you connect again.') && send(`${base}/disconnect`, {})}>
-                Disconnect
-              </Button>
-            )}
-          </form>
-        </details>
-      ) : !state.connected && <p className="text-sm text-gray-500">A company admin can connect it here.</p>}
+      {maySetUp && <SetUp connected={state.connected} base={base} onDone={() => { setCode(''); onChange(); }} />}
+      {mayConnect && <ByHand state={state} base={base} open={!maySetUp && !state.connected} onDone={(made) => { setCode(made); onChange(); }} />}
+      {!mayConnect && !state.connected && <p className="text-sm text-gray-500">A company admin can connect it here.</p>}
     </Card>
+  );
+}
+
+/** The sign-in for the onboarding system, and the connection with it. The password is sent on and not kept here. */
+function SetUp({ connected, base, onDone }: { connected: boolean; base: string; onDone: () => void }) {
+  const { user } = useAuth();
+  const [email, setEmail] = useState(user?.email ?? '');
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [pin, setPin] = useState('');
+  const [made, setMade] = useState<{ sign_in: string; email: string } | null>(null);
+  const { busy, send } = useSend((d) => { setMade(d); setPassword(''); setAgain(''); setPin(''); onDone(); }, 'That did not work. Try again in a minute.');
+  const differ = again !== '' && again !== password;
+
+  return (
+    <>
+      {made && (
+        <div className="space-y-2 rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">
+          <p><strong>Your sign-in is ready.</strong> Use {made.email} and the password you just chose.</p>
+          <a className="tap-text inline-flex items-center font-medium underline underline-offset-2" href={made.sign_in} target="_blank" rel="noreferrer">Open the onboarding system</a>
+        </div>
+      )}
+      <details open={!connected}>
+        <summary className="cursor-pointer text-sm text-gray-600">{connected ? 'Set a new onboarding password' : 'Set it up'}</summary>
+        <form className="mt-3 space-y-4" onSubmit={(e) => { e.preventDefault(); send(`${base}/set-up`, { email, password, pin }); }}>
+          <p className="max-w-prose text-sm text-gray-500">
+            {connected
+              ? 'This changes the password for the email below and signs it out everywhere else.'
+              : 'Choose what you will sign in to the onboarding system with. This makes that sign-in and connects the two systems.'}
+          </p>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="space-y-2">
+              <Label htmlFor="onboarding-email">Email</Label>
+              <Input id="onboarding-email" type="email" required autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="onboarding-password">New password, 8 or more letters or numbers</Label>
+              <Input id="onboarding-password" type="password" required minLength={8} maxLength={72} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="onboarding-again">The same password again</Label>
+              <Input id="onboarding-again" type="password" required autoComplete="new-password" aria-invalid={differ} value={again} onChange={(e) => setAgain(e.target.value)} />
+              {differ && <p className="text-xs text-red-600" role="alert">The two passwords are not the same yet.</p>}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <PinInput id="set-up-pin" value={pin} onChange={setPin} />
+            <Button disabled={busy || pin.length < 4 || password.length < 8 || again !== password}>
+              {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{connected ? 'Set the new password' : 'Set up and connect'}
+            </Button>
+          </div>
+        </form>
+      </details>
+    </>
+  );
+}
+
+/** For an onboarding system somewhere else: a code to carry across. */
+function ByHand({ state, base, open, onDone }: { state: State; base: string; open: boolean; onDone: (code: string) => void }) {
+  const [site, setSite] = useState(state.site_url ?? '');
+  const [pin, setPin] = useState('');
+  const { busy, send } = useSend((d) => { setPin(''); onDone(d.code ?? ''); }, 'That did not work.');
+
+  return (
+    <details open={open}>
+      <summary className="cursor-pointer text-sm text-gray-600">{state.connected ? 'Connect by hand or disconnect' : 'Connect by hand'}</summary>
+      <form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); send(`${base}/connect`, { site_url: site, pin }); }}>
+        <div className="min-w-64 flex-1 space-y-2">
+          <Label htmlFor="site">Its address, shown there under Settings, Packrs accounting</Label>
+          <Input id="site" type="url" required placeholder="https://" value={site} onChange={(e) => setSite(e.target.value)} />
+        </div>
+        <PinInput id="by-hand-pin" value={pin} onChange={setPin} />
+        <Button variant={state.can_set_up ? 'outline' : 'default'} disabled={busy || pin.length < 4}>Get a connection code</Button>
+        {state.connected && (
+          <Button type="button" variant="ghost" className="text-red-600 hover:text-red-700" disabled={busy}
+            onClick={() => confirm('Disconnect the onboarding system? New forms wait there until you connect again.') && send(`${base}/disconnect`, {})}>
+            Disconnect
+          </Button>
+        )}
+      </form>
+    </details>
   );
 }
 

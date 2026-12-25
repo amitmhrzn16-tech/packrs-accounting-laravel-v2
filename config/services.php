@@ -130,4 +130,10 @@ return [
         'recheck_per_run' => (int) env('NCM_RECHECK_PER_RUN', 150),
     ],
 
+    'onboarding' => [
+        // Where to reach the onboarding system beside this app, and the key both
+        // read from this disk. Written by deploy-onboarding.sh, never by hand.
+        'set_up_file' => storage_path('app/private/onboarding-set-up.json'),
+    ],
+
 ];

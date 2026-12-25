@@ -7,11 +7,13 @@ use App\Http\Controllers\Controller;
 use App\Models\HrOnboardingLink;
 use App\Models\Staff;
 use App\Models\StaffForm;
+use App\Services\Hr\OnboardingSetUp;
 use App\Services\Hr\OnboardingSystem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
  * Onboarding, from this side: the link to the onboarding system, making links
@@ -25,7 +27,7 @@ class HrOnboardingController extends Controller
 {
     use ProvesPin;
 
-    public function __construct(private readonly OnboardingSystem $system) {}
+    public function __construct(private readonly OnboardingSystem $system, private readonly OnboardingSetUp $setUp) {}
 
     public function show(Request $request, string $companyId): JsonResponse
     {
@@ -54,6 +56,44 @@ class HrOnboardingController extends Controller
         $link->writeEntryLog('connected', [], $link->site_url);
 
         return response()->json(['code' => $code] + $this->state($request, $companyId));
+    }
+
+    /**
+     * For the onboarding system beside this app: the admin's sign-in there and
+     * the connection in one step. Done again, it sets a new password.
+     */
+    public function setUp(Request $request, string $companyId): JsonResponse
+    {
+        $this->adminOnly($request, $companyId);
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+            'password' => ['required', 'string', 'min:8', 'max:72'],
+        ]);
+        $beside = $this->setUp->beside();
+        abort_unless($beside, 422, 'There is no onboarding system on this server. Connect it by hand.');
+        // One system, one company: another company's admin must not take it over.
+        abort_if(HrOnboardingLink::where('site_url', $beside['pages'])->where('company_id', '!=', $companyId)->exists(), 422,
+            'The onboarding system is connected to another company. Disconnect it there first.');
+        $this->provePin($request);
+
+        // If the other side says no, the connection stays as it was.
+        $made = DB::transaction(function () use ($request, $companyId, $beside, $data) {
+            $link = HrOnboardingLink::firstOrNew(['company_id' => $companyId]);
+            $link->fill(['site_url' => $beside['pages'], 'created_by' => $request->user()->id]);
+            $made = $this->setUp->run($beside, $link, $data['email'], $data['password']);
+            $link->writeEntryLog('connected', [], $link->site_url);
+
+            return $made;
+        });
+
+        // Ask for the totals the way every page will, so "Connected" is something seen.
+        try {
+            $this->system->ask($this->link($companyId), 'GET', '/summary');
+        } catch (HttpException) {
+            // Said on the page, from last_error.
+        }
+
+        return response()->json($made + $this->state($request, $companyId));
     }
 
     public function disconnect(Request $request, string $companyId): JsonResponse
@@ -324,6 +364,7 @@ class HrOnboardingController extends Controller
             'last_error' => $link?->last_error,
             'waiting' => StaffForm::where('company_id', $companyId)->where('status', StaffForm::PENDING)->count(),
             'can_connect' => $this->isAdmin($request, $companyId),
+            'can_set_up' => $this->isAdmin($request, $companyId) && $this->setUp->beside() !== null,
         ];
     }
 
