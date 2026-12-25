@@ -1,19 +1,22 @@
 # The nightly money check
 
-Bank Reconciliation > **Money Check** puts four things side by side every night
+Bank Reconciliation > **Money Check** puts the DMS, the riders' entries, Fonepay and the bank side by side every night
 at nine, on the company's clock, and lists only what does not agree.
 
 It is **off until an admin presses Switch on**. It reads rows this app already
-has: nothing is asked of the DMS, Fonepay or a bank, no entry is written,
-changed or approved, and it uses no AI. Its own two tables are
-`money_check_settings` and `money_check_gaps`.
+has: nothing is asked of the DMS, Fonepay or a bank while it checks, no entry is
+written, changed or approved, and it uses no AI. Its own two tables are
+`money_check_settings` and `money_check_gaps`. The payments and statements it
+reads come in by the feeds below, each with a switch of its own.
 
 | Check | Agrees when | Otherwise |
 |---|---|---|
 | Riders (`handover`) | COD delivered in the DMS equals what the rider handed in, within Re 1 | short, over, no entry, no delivery |
-| Fonepay (`fonepay`) | a rider's Fonepay is on the statement, less the bank's Rs 5 for each payment | not arrived, different amount, cash and Fonepay swapped, paid with no entry |
+| Riders' Fonepay (`fonepay`) | a rider's Fonepay is among Fonepay's mails, or on the statement less the bank's Rs 5 for each payment | not arrived, different amount, cash and Fonepay swapped, paid with no entry |
+| Fonepay into the bank (`settled`) | a payment Fonepay mailed is on the statement, by its payment number | not in the bank, short, over |
 | Transfers (`transfer`) | a transfer entered into the bank is on its statement | not in the bank |
 | Cashouts (`cashout`) | settlement number and amount agree with a payment (`StatementMatcher`) | paid twice, different amount, no payment |
+| CorporatePAY (`payout`) | a payment that was started leaves the bank within five days, and one that failed is sent again | failed, not in the bank |
 
 ## Dates
 
@@ -27,7 +30,7 @@ Every night looks back 30 days, or to the oldest open difference, 120 at most.
 
 ## When it can't tell
 
-- No bank account or statement: the three bank checks say so and list nothing.
+- No bank account or statement: the bank checks say so and list nothing.
 - Days a statement does not cover are never called unpaid.
 - Days the DMS was not read for riders are left out.
 
@@ -40,7 +43,37 @@ Every night looks back 30 days, or to the oldest open difference, 120 at most.
   the switch needs a company admin.
 - The connector reads it as `cash_and_bank`, view `money_check`.
 
-## Not here yet
+## Where it reads from
 
-Fonepay's own payment messages are not stored in the app, so Fonepay is checked
-against the bank statement only, once it is uploaded.
+Three feeds, each off until an admin starts it on the Money Check page.
+
+**Fonepay's and CorporatePAY's mails** (`fonepay`, `corporatepay`). *Set up*
+gives a Google Apps Script with a new key inside. The owner of the mailbox
+pastes it at script.google.com and runs `start`; from then on it sends the text
+of those mails, and no others, to `POST /api/payment-mails` every fifteen minutes.
+A new script ends the old key, and only a hash of the key is kept.
+
+- One row for each payment (`payment_mails`), by Fonepay's own number, or the
+  batch number of a failed payment. The same mail twice is one payment.
+- A payment that has both a mail and a statement line is one payment.
+- Only days with mails around them count. A silence of more than 28 hours means
+  the mails stopped, and nobody is called late for those days.
+- CorporatePAY's mail says that a payment was *started*. It never counts as
+  paid: only the statement can say so. A failed one is listed until a later try
+  or a statement line shows it.
+- A bulk transfer reaches the statement as one line for each person, so its
+  total stays under waiting.
+
+**Bank statements from Slack** (`slack`). `money:statements` looks at one
+channel every five minutes and reads each statement file once (PDF, Excel or
+CSV), also one sent as a reply. It goes the same way as an upload under Bank
+Reconciliation, so a line that is already there is not added again, and *Take
+back* removes what a file brought. It refuses, and says why under the file:
+
+- one whose balances do not add up from line to line,
+- one it can't tell the bank account of, or can't open.
+
+The bot needs `channels:history` (or `groups:history` for a private channel),
+`files:read` and `chat:write`, and an invitation to the channel. Its token is
+stored encrypted and never sent back to the page. Answers in Slack give days and
+counts, never amounts.

@@ -4,6 +4,7 @@ namespace App\Services\MoneyCheck;
 
 use App\Models\BankAccount;
 use App\Models\BankTransaction;
+use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\DailyCashPayment;
 use App\Models\DailyCollection;
@@ -11,11 +12,15 @@ use App\Models\DmsRiderAssignment;
 use App\Models\DmsRiderSettlement;
 use App\Models\MoneyCheckGap;
 use App\Models\MoneyCheckSetting;
+use App\Models\MoneyFeed;
+use App\Models\PaymentMail;
 use App\Models\Staff;
 use App\Services\Banking\BankMatchService;
+use App\Services\Banking\StatementDays;
 use App\Services\Dms\RiderCodGroup;
 use App\Services\Dms\RiderStaffMatcher;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -23,7 +28,8 @@ use Illuminate\Support\Facades\DB;
  * Puts the DMS, the riders' entries, Fonepay and the bank statement side by
  * side, and keeps a list of what does not agree.
  *
- * It reads stored rows only: nothing is asked of the DMS, Fonepay or a bank,
+ * It reads stored rows only, those of payment mails and statement files
+ * included: nothing is asked of the DMS, Fonepay or a bank,
  * and no entry is written, changed or approved. The one thing it writes is its
  * own list ({@see MoneyCheckGap}).
  *
@@ -78,8 +84,13 @@ class MoneyCheck
 
         $checks = [MoneyCheckGap::HANDOVER => $this->handovers()];
         $accounts = $this->statements();
-        $checks[MoneyCheckGap::FONEPAY] = $this->fonepay($accounts);
+        $mails = PaymentMail::where('company_id', $this->company->id)
+            ->where('at', '>=', CarbonImmutable::parse($this->lead, $this->company->timezoneName())->utc())
+            ->orderBy('at')->orderBy('reference')->get()->groupBy('kind');
+        $paid = $this->payments($mails->get(PaymentMail::FONEPAY, collect()));
+        [$checks[MoneyCheckGap::FONEPAY], $checks[MoneyCheckGap::SETTLED]] = $this->fonepay($accounts, $paid);
         [$checks[MoneyCheckGap::TRANSFER], $checks[MoneyCheckGap::CASHOUT]] = $this->bankChecks($accounts);
+        $checks[MoneyCheckGap::PAYOUT] = $this->payouts($accounts, $mails->get(PaymentMail::STARTED, collect()), $mails->get(PaymentMail::FAILED, collect()));
 
         return DB::transaction(function () use ($setting, $checks) {
             $did = $this->keep($checks);
@@ -239,26 +250,82 @@ class MoneyCheck
         return BankAccount::where('company_id', $this->company->id)->get()->map(function (BankAccount $account) {
             $lines = BankTransaction::where('company_id', $this->company->id)->where('bank_account_id', $account->id)
                 ->whereDateFrom('date', $this->lead)
-                ->orderBy('date')->get(['id', 'date', 'description', 'credit']);
+                ->orderBy('date')->get(['id', 'date', 'description', 'debit', 'credit', 'balance']);
 
             return [
                 'account' => $account, 'lines' => $lines,
-                'covered' => BankMatchService::covered($lines->map(fn ($l) => $l->date->toDateString())->unique()->values()),
+                'covered' => StatementDays::covered($lines->toBase()->map(fn ($l) => [
+                    'date' => $l->date->toDateString(), 'debit' => (float) $l->debit, 'credit' => (float) $l->credit, 'balance' => (float) $l->balance,
+                ])),
             ];
         })->filter(fn (array $s) => $s['lines']->isNotEmpty())->values();
     }
 
-    /** @return array<string, mixed> */
-    private function fonepay(Collection $statements): array
+    /**
+     * Fonepay's payments as its mails gave them, on the company's days.
+     *
+     * @return Collection<string, array{id: string, date: string, at: CarbonInterface, reference: string, payer: string, amount: float, person: ?string}>
+     */
+    private function payments(Collection $mails): Collection
+    {
+        $riders = Staff::where('company_id', $this->company->id)->get(['id', 'name', 'phone']);
+        $byName = fn (?string $remark) => $riders->filter(fn ($s) => FonepayArrivals::names((string) $remark, (string) $s->name))->pluck('id');
+
+        // A number is a rider's when what it paid for keeps carrying that one name, or when it is the one on their record.
+        $said = $mails->groupBy('party')->map(function (Collection $theirs) use ($byName) {
+            $named = $theirs->map(fn ($m) => $byName($m->remark))->filter(fn ($ids) => $ids->count() === 1)->map->first();
+            [$who, $times] = [$named->countBy()->sortDesc()->keys()->first(), $named->countBy()->max() ?? 0];
+
+            return $times >= 2 && $times >= 0.8 * $named->count() ? (string) $who : null;
+        });
+        $onRecord = $riders->groupBy(function ($s) {
+            $number = substr(preg_replace('/\D/', '', (string) $s->phone), -10);
+
+            return strlen($number) === 10 ? substr($number, 0, 3).'****'.substr($number, -3) : '';
+        })->forget('')->filter(fn ($some) => $some->count() === 1)->map(fn ($some) => (string) $some->first()->id);
+
+        return $mails->toBase()->map(fn (PaymentMail $m) => [
+            'id' => $m->id, 'at' => $m->at, 'date' => $m->at->copy()->setTimezone($this->company->timezoneName())->toDateString(),
+            'reference' => $m->reference, 'payer' => (string) $m->remark, 'number' => (string) $m->party, 'amount' => $m->amount,
+            'person' => $said[$m->party] ?? $onRecord[$m->party] ?? null,
+        ])->keyBy('id');
+    }
+
+    /** @return array{0: array<string, mixed>, 1: array<string, mixed>} riders' Fonepay, and each payment against the bank */
+    private function fonepay(Collection $statements, Collection $paid): array
     {
         $statement = $statements
             ->map(fn (array $s) => ['lines' => $s['lines']->filter(fn ($l) => (float) $l->credit > 0 && preg_match(self::FONEPAY_LINE, (string) $l->description))] + $s)
+            ->filter(fn (array $s) => $s['lines']->isNotEmpty())
             ->sortByDesc(fn (array $s) => $s['lines']->count())->first();
-        if ($statement === null || $statement['lines']->isEmpty()) {
-            return $this->cannot('no_statement');
+        if ($statement === null && $paid->isEmpty()) {
+            return [$this->cannot('no_payments'), $this->cannot('no_payments')];
         }
 
-        $covered = $statement['covered'];
+        $lines = collect($statement['lines'] ?? [])->toBase()->map(fn ($l) => [
+            'id' => $l->id, 'date' => $l->date->toDateString(), 'text' => (string) $l->description, 'amount' => (float) $l->credit,
+        ])->keyBy('id');
+        $onStatement = $statement['covered'] ?? [];
+        $feed = MoneyFeed::for((string) $this->company->id, MoneyFeed::FONEPAY);
+        $mailed = PaymentMails::covered($paid->pluck('at')->values(), $feed->read_to, $this->company->timezoneName());
+        $pairs = PaymentPairs::fonepay($paid->values()->all(), $lines->values()->all());
+
+        // One payment is one arrival, whether its mail, its line or both are here.
+        $arrivals = $paid->map(fn ($p) => [
+            'id' => "payment:{$p['id']}", 'date' => $p['date'], 'text' => str_replace(':', ' ', $p['payer']),
+            'amount' => round($p['amount'] - FonepayArrivals::FEE, 2), 'person' => $p['person'],
+        ])->values()->concat($lines->except(array_values($pairs))->map(fn ($l) => ['id' => "line:{$l['id']}"] + $l)->values());
+
+        return [
+            $this->ridersFonepay($arrivals, $onStatement, $mailed),
+            $paid->isEmpty() ? $this->cannot('no_mails') : ($lines->isEmpty() ? $this->cannot('no_statement') : $this->settled($paid, $lines, $pairs, $onStatement)),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function ridersFonepay(Collection $arrivals, array $onStatement, array $mailed): array
+    {
+        $covered = $this->either($onStatement, $mailed);
         $entries = DailyCollection::where('company_id', $this->company->id)->where('status', '!=', 'rejected')
             ->whereDateFrom('date', $this->lead)->with('staff:id,name')->get()->keyBy('id');
         $found = (new FonepayArrivals)->match(
@@ -266,9 +333,7 @@ class MoneyCheck
                 'id' => $c->id, 'date' => $c->date->toDateString(), 'person' => (string) $c->staff_id, 'name' => (string) $c->staff?->name,
                 'amount' => (float) $c->fonepay_in, 'cash' => (float) $c->cash_in,
             ])->values()->all(),
-            $statement['lines']->map(fn ($l) => [
-                'id' => $l->id, 'date' => $l->date->toDateString(), 'text' => (string) $l->description, 'amount' => (float) $l->credit,
-            ])->values()->all(),
+            $arrivals->all(),
         );
 
         $names = $entries->mapWithKeys(fn ($c) => [(string) $c->staff_id => (string) $c->staff?->name]);
@@ -281,10 +346,12 @@ class MoneyCheck
                 continue;
             }
             $day = CarbonImmutable::parse($f['date']);
-            // Each needs the statement on both sides of its date before it can say anything.
+            // Each needs the days on both sides of its date before it can say anything. A mail
+            // comes within a minute, so two days of mails say as much as four of a statement.
             $sure = $f['what'] === 'no_entry'
                 ? BankMatchService::isCovered($covered, $day->subDays(5)->toDateString(), $f['date'])
-                : BankMatchService::isCovered($covered, $f['date'], $day->addDays(4)->toDateString());
+                : BankMatchService::isCovered($covered, $f['date'], $day->addDays(4)->toDateString())
+                    || BankMatchService::isCovered($mailed, $f['date'], $day->addDays(self::WAIT)->toDateString());
             if (! $sure || $f['date'] > $this->until) {
                 $waiting++;
 
@@ -295,7 +362,7 @@ class MoneyCheck
             }
             $entry = $f['entry'] ? $entries[$f['entry']] : null;
             $gaps[] = [
-                'gap_key' => $f['entry'] ? "entry:{$f['entry']}" : "line:{$f['lines'][0]}",
+                'gap_key' => $f['entry'] ? "entry:{$f['entry']}" : $f['lines'][0],
                 'what' => match (true) {
                     $f['what'] !== 'differs' => $f['what'],
                     $f['difference'] < 0 => 'short',
@@ -311,7 +378,149 @@ class MoneyCheck
             ];
         }
 
+        return $this->answer($gaps, $matched, $waiting, $covered) + ($mailed === [] ? [] : ['by' => 'mails']);
+    }
+
+    /** Every Fonepay payment on the statement, for its amount less the bank's fee. @return array<string, mixed> */
+    private function settled(Collection $paid, Collection $lines, array $pairs, array $covered): array
+    {
+        $names = Staff::where('company_id', $this->company->id)->pluck('name', 'id');
+        $gaps = [];
+        $matched = $waiting = 0;
+        foreach ($paid as $id => $p) {
+            if ($p['date'] < $this->from->toDateString()) {
+                continue;
+            }
+            $line = isset($pairs[$id]) ? $lines[$pairs[$id]] : null;
+            if ($line !== null && PaymentPairs::fits($p['amount'], $line['amount'])) {
+                $matched++;
+
+                continue;
+            }
+            if ($line === null && ($p['date'] > $this->until
+                || ! BankMatchService::isCovered($covered, $p['date'], CarbonImmutable::parse($p['date'])->addDay()->toDateString()))) {
+                $waiting++;
+
+                continue;
+            }
+            $got = $line === null ? 0.0 : $line['amount'] + FonepayArrivals::FEE;
+            $gaps[] = [
+                'gap_key' => "payment:{$id}",
+                'what' => $line === null ? 'not_in_bank' : ($got < $p['amount'] ? 'short' : 'over'),
+                'subject' => $names[$p['person'] ?? ''] ?? ($p['payer'] ?: $p['number']), 'staff_id' => $p['person'], 'date' => $p['date'],
+                'expected' => $p['amount'], 'found' => round($got, 2), 'difference' => round($got - $p['amount'], 2),
+                'detail' => array_filter(['arrived' => $line === null ? [] : [$line['date']], 'number' => $p['reference']]),
+            ];
+        }
+
         return $this->answer($gaps, $matched, $waiting, $covered);
+    }
+
+    // ── Money going out ─────────────────────────────────────────────────────
+
+    /**
+     * CorporatePAY's mails. One says that a transfer was started, with no
+     * payee, and only the statement shows whether it left. Another says that a
+     * batch failed, and names it.
+     *
+     * @return array<string, mixed>
+     */
+    private function payouts(Collection $statements, Collection $started, Collection $failed): array
+    {
+        if ($started->isEmpty() && $failed->isEmpty()) {
+            return $this->cannot('no_mails');
+        }
+
+        $day = fn (PaymentMail $m) => $m->at->copy()->setTimezone($this->company->timezoneName())->toDateString();
+        $debits = $statements->pluck('lines')->flatten(1)->filter(fn ($l) => (float) $l->debit > 0)->toBase()->map(fn ($l) => [
+            'id' => $l->id, 'date' => $l->date->toDateString(), 'amount' => (float) $l->debit, 'text' => (string) $l->description,
+        ])->keyBy('id');
+        $covered = $statements->pluck('covered')->flatten(1)->sortBy('from')->values()->all();
+        $gaps = [];
+        $matched = $waiting = 0;
+
+        // The start that failed is the last one before it for that amount. A later one is another try.
+        $started = $started->toBase()->keyBy('id');
+        $tries = collect();
+        foreach ($failed->sortBy('at') as $f) {
+            $tries[$f->id] = $started->filter(fn ($m) => $m->at->lte($f->at) && $m->at->gte($f->at->copy()->subDays(PaymentPairs::APPROVED_WITHIN + 1))
+                && abs($m->amount - $f->amount) < 0.01)->sortBy('at')->keys()->last();
+            $started->forget($tries[$f->id] ?? '');
+        }
+        $pairs = PaymentPairs::goingOut($started->map(fn ($m) => ['id' => $m->id, 'date' => $day($m), 'amount' => $m->amount])->values()->all(), $debits->values()->all());
+
+        $cashouts = CodCashout::where('company_id', $this->company->id)->whereNotNull('reference_no')
+            ->whereDateFrom('date', $this->from->subDays(60)->toDateString())->get(['id', 'vendor_name', 'reference_no', 'status', 'cashout_amount']);
+        foreach ($failed as $f) {
+            if ($day($f) < $this->from->toDateString()) {
+                continue;
+            }
+            preg_match('/\((\d{3,8})/', (string) $f->remark, $m);
+            $number = $m[1] ?? null;
+            $again = $started->first(fn ($s) => $s->at->gt($f->at) && abs($s->amount - $f->amount) < 0.01);
+            $left = $debits->first(fn ($d) => $d['date'] >= $day($f) && $number !== null && str_contains(preg_replace('/\s+/', '', $d['text']), "({$number}")
+                && $d['amount'] >= $f->amount && $d['amount'] - $f->amount <= 12.01);
+            if ($again !== null || $left !== null) {
+                $matched++;
+
+                continue;
+            }
+            $cashout = $number === null ? null : $cashouts->first(fn ($c) => trim((string) $c->reference_no) === $number);
+            $gaps[] = [
+                'gap_key' => 'failed:'.substr(hash('sha256', $f->reference), 0, 40), 'what' => 'failed',
+                'subject' => $cashout?->vendor_name ?: (trim(preg_replace('/\(.*/s', '', (string) $f->remark)) ?: 'CorporatePAY'), 'date' => $day($f),
+                'expected' => $f->amount, 'found' => 0.0, 'difference' => -$f->amount,
+                'detail' => array_filter(['reference' => $number, 'marked_paid' => $cashout?->status === 'completed' ?: null, 'payments' => $f->payments > 1 ? $f->payments : null]),
+            ];
+        }
+
+        foreach ($started as $id => $m) {
+            if ($day($m) < $this->from->toDateString()) {
+                continue;
+            }
+            if (isset($pairs[$id])) {
+                $matched++;
+
+                continue;
+            }
+            // A bulk transfer leaves as many lines as it has people in it, so its total is on none of them.
+            if (stripos((string) $m->remark, 'bulk') !== false
+                || ! BankMatchService::isCovered($covered, $day($m), CarbonImmutable::parse($day($m))->addDays(PaymentPairs::APPROVED_WITHIN)->toDateString())) {
+                $waiting++;
+
+                continue;
+            }
+            $gaps[] = [
+                'gap_key' => "started:{$id}", 'what' => 'not_in_bank', 'subject' => 'Started by '.($m->party ?: 'somebody'), 'date' => $day($m),
+                'expected' => $m->amount, 'found' => 0.0, 'difference' => -$m->amount,
+                'detail' => ['at' => $m->at->toIso8601String()],
+            ];
+        }
+
+        return $this->answer($gaps, $matched, $waiting, $covered);
+    }
+
+    /**
+     * Days that one or the other speaks for.
+     *
+     * @param  list<array{from: string, to: string}>  $some
+     * @param  list<array{from: string, to: string}>  $more
+     * @return list<array{from: string, to: string}>
+     */
+    private function either(array $some, array $more): array
+    {
+        $all = collect([...$some, ...$more])->sortBy('from')->values();
+        $joined = [];
+        foreach ($all as $stretch) {
+            $last = array_key_last($joined);
+            if ($last !== null && $stretch['from'] <= CarbonImmutable::parse($joined[$last]['to'])->addDay()->toDateString()) {
+                $joined[$last]['to'] = max($joined[$last]['to'], $stretch['to']);
+            } else {
+                $joined[] = $stretch;
+            }
+        }
+
+        return $joined;
     }
 
     /** @return array{0: array<string, mixed>, 1: array<string, mixed>} transfers, cashouts */

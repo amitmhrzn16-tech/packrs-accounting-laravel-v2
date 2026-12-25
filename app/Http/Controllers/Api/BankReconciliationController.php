@@ -7,16 +7,13 @@ use App\Models\BankAccount;
 use App\Models\BankTransaction;
 use App\Models\ImportBatch;
 use App\Models\Transaction;
-use App\Services\Banking\CorporatePayStatement;
+use App\Services\Banking\StatementFile;
 use App\Services\Banking\StatementLines;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
-use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use PhpOffice\PhpSpreadsheet\IOFactory;
-use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 
 class BankReconciliationController extends Controller
 {
@@ -82,6 +79,7 @@ class BankReconciliationController extends Controller
 
         $account = BankAccount::where('company_id', $companyId)->findOrFail($validated['bank_account_id']);
 
+        $reader = app(StatementFile::class);
         $file = $request->file('file');
         $filePath = $file->store('imports', 'local');
         $fileName = $file->getClientOriginalName();
@@ -93,11 +91,11 @@ class BankReconciliationController extends Controller
 
         // Hard-fail loudly on encrypted spreadsheets — silent 0-count imports
         // are how this bug went undetected for so long.
-        if ($this->isEncryptedOoxml($fullPath)) {
+        if ($reader->isLocked($fullPath)) {
             Storage::disk('local')->delete($filePath);
 
             return response()->json([
-                'message' => 'This file is password-protected. Open it in Excel/LibreOffice, enter the password, then File → Save As without password protection (or export as CSV) and upload the unencrypted copy.',
+                'message' => StatementFile::LOCKED,
                 'error_code' => 'ENCRYPTED_FILE',
             ], 422);
         }
@@ -112,11 +110,8 @@ class BankReconciliationController extends Controller
         ]);
 
         try {
-            $parsed = match (strtolower($fileType)) {
-                'csv' => $this->parseCsv($fullPath),
-                'pdf' => $this->parsePdf($fullPath, $account),
-                default => $this->parseSpreadsheet($fullPath),
-            };
+            $parsed = $reader->read($fullPath, $fileType);
+            $reader->mustBeFor($account, $parsed['account']);
         } catch (\Throwable $e) {
             $importBatch->delete();
             Storage::disk('local')->delete($filePath);
@@ -132,37 +127,16 @@ class BankReconciliationController extends Controller
             Storage::disk('local')->delete($filePath);
 
             return response()->json([
-                'message' => 'Could not find a header row with at least a Date column plus one of Debit / Credit / Balance / Description in the first 50 rows. Check the file structure.',
+                'message' => StatementFile::NO_HEADER,
                 'error_code' => 'NO_HEADER_DETECTED',
                 'sample_rows' => $parsed['sample_rows'],
             ], 422);
         }
 
         $errors = $parsed['errors'];
-        $lines = [];
-
-        foreach ($parsed['rows'] as $row) {
-            $date = $this->parseDate($row['date'] ?? null);
-            if (! $date) {
-                $errors[] = [
-                    'row' => $row['__row_number'] ?? null,
-                    'reason' => 'Missing or unparseable date',
-                ];
-
-                continue;
-            }
-
-            $lines[] = [
-                'date' => $date,
-                'description' => $row['description'] ?? null,
-                'debit' => $this->parseAmount($row['debit'] ?? null),
-                'credit' => $this->parseAmount($row['credit'] ?? null),
-                'balance' => $this->parseAmount($row['balance'] ?? null),
-            ];
-        }
 
         ['added' => $transactionCount, 'already_there' => $alreadyThere] = app(StatementLines::class)
-            ->add($account, $importBatch, $lines);
+            ->add($account, $importBatch, $parsed['lines']);
 
         return response()->json([
             'message' => "Imported {$transactionCount} transactions"
@@ -398,278 +372,5 @@ class BankReconciliationController extends Controller
         $bankTransaction->load('importBatch', 'matchedTransaction');
 
         return response()->json($bankTransaction);
-    }
-
-    /**
-     * Map raw header strings to canonical column keys. Bank exports use varied
-     * casings and synonyms ("Withdrawal"/"Deposit"), so we normalise here.
-     */
-    private function canonicalKey(string $header): ?string
-    {
-        $h = strtolower(trim($header));
-        $h = preg_replace('/[^a-z0-9]+/', '', $h) ?? '';
-
-        return match (true) {
-            in_array($h, ['date', 'txndate', 'transactiondate', 'postingdate', 'valuedate'], true) => 'date',
-            in_array($h, ['description', 'narration', 'particulars', 'details', 'memo', 'remarks'], true) => 'description',
-            in_array($h, ['debit', 'withdrawal', 'withdrawals', 'dr', 'debitamount'], true) => 'debit',
-            in_array($h, ['credit', 'deposit', 'deposits', 'cr', 'creditamount'], true) => 'credit',
-            in_array($h, ['balance', 'runningbalance', 'closingbalance'], true) => 'balance',
-            default => null,
-        };
-    }
-
-    /**
-     * Read a CSV file as a 2D positional array (row index → column index → value).
-     * Uses PHP's native fgetcsv — no third-party CSV library required.
-     */
-    private function readRawCsv(string $path): array
-    {
-        $f = @fopen($path, 'r');
-        if (! $f) {
-            throw new \RuntimeException("Could not open CSV file at {$path}");
-        }
-        // Strip a UTF-8 BOM if present so the first column header isn't
-        // silently prefixed with \xEF\xBB\xBF and unmatchable.
-        $bom = fread($f, 3);
-        if ($bom !== "\xEF\xBB\xBF") {
-            rewind($f);
-        }
-        $rows = [];
-        while (($cells = fgetcsv($f, 0, ',', '"', '\\')) !== false) {
-            $rows[] = $cells;
-        }
-        fclose($f);
-
-        return $rows;
-    }
-
-    /**
-     * Read an xlsx/xls file as a 2D positional array.
-     */
-    private function readRawSpreadsheet(string $path): array
-    {
-        $spreadsheet = IOFactory::load($path);
-        $sheet = $spreadsheet->getActiveSheet();
-
-        return $sheet->toArray(null, true, false, false);
-    }
-
-    /**
-     * Detect the most likely header row in the first 50 rows. A row qualifies
-     * if it contains a Date column plus at least one other canonical column
-     * (debit/credit/balance/description). Returns [rowIndex, colMap] or
-     * [null, []] if nothing matches.
-     *
-     * Widened from 15 → 50 because real bank exports (e.g. Laxmi Sunrise,
-     * NIC Asia) prefix the table with up to ~18 rows of branding, account
-     * metadata, statement-period info, and a blank "Account Activity"
-     * separator before the actual column header lands.
-     */
-    private function detectHeaderRow(array $raw): array
-    {
-        $bestIdx = null;
-        $bestMap = [];
-        $bestScore = 0;
-
-        $scanLimit = min(50, count($raw));
-        for ($rowIdx = 0; $rowIdx < $scanLimit; $rowIdx++) {
-            $cells = $raw[$rowIdx] ?? [];
-            $map = [];
-            foreach ($cells as $colIdx => $h) {
-                if (! is_string($h) && ! is_numeric($h)) {
-                    continue;
-                }
-                $key = $this->canonicalKey((string) $h);
-                if ($key) {
-                    $map[$colIdx] = $key;
-                }
-            }
-            $hasDate = in_array('date', $map, true);
-            $distinct = count(array_unique($map));
-            if ($hasDate && $distinct >= 2 && $distinct > $bestScore) {
-                $bestScore = $distinct;
-                $bestIdx = $rowIdx;
-                $bestMap = $map;
-            }
-        }
-
-        return [$bestIdx, $bestMap];
-    }
-
-    /**
-     * Parse a raw 2D array using the detected header row.
-     */
-    private function parseRaw(array $raw): array
-    {
-        [$headerIdx, $colMap] = $this->detectHeaderRow($raw);
-
-        if ($headerIdx === null) {
-            return [
-                'rows' => [],
-                'header_row' => null,
-                'errors' => [],
-                // Preview up to 5 rows so the user can see what we saw.
-                'sample_rows' => array_slice($raw, 0, 5),
-            ];
-        }
-
-        $rows = [];
-        $errors = [];
-        for ($i = $headerIdx + 1; $i < count($raw); $i++) {
-            $cells = $raw[$i] ?? [];
-            if ($this->isEmptyRow($cells)) {
-                continue;
-            }
-
-            $row = ['__row_number' => $i + 1]; // 1-based for humans
-            foreach ($colMap as $colIdx => $canon) {
-                $val = $cells[$colIdx] ?? null;
-                if ($canon === 'date' && is_numeric($val)) {
-                    try {
-                        $val = ExcelDate::excelToDateTimeObject((float) $val)->format('Y-m-d');
-                    } catch (\Throwable) {
-                        // leave as-is; parseDate will reject if unrecoverable
-                    }
-                }
-                $row[$canon] = $val;
-            }
-            $rows[] = $row;
-        }
-
-        return [
-            'rows' => $rows,
-            'header_row' => $headerIdx,
-            'errors' => $errors,
-            'sample_rows' => [],
-        ];
-    }
-
-    private function parseCsv(string $path): array
-    {
-        return $this->parseRaw($this->readRawCsv($path));
-    }
-
-    /**
-     * The PDF names its own account, so it can be told apart from a statement
-     * of another one, which a spreadsheet cannot.
-     */
-    private function parsePdf(string $path, BankAccount $account): array
-    {
-        $statement = app(CorporatePayStatement::class)->read($path);
-
-        $theirs = (string) $statement['account'];
-        $ours = preg_replace('/\D/', '', (string) $account->account_number);
-        if (strlen($theirs) >= 4 && strlen($ours) >= 4 && substr($theirs, -4) !== substr($ours, -4)) {
-            throw new \RuntimeException('it is for the account ending '.substr($theirs, -4)
-                .', and the one you chose ends '.substr($ours, -4).'.');
-        }
-
-        return [
-            'rows' => array_map(fn (array $row, int $i) => $row + ['__row_number' => $i + 1], $statement['rows'], array_keys($statement['rows'])),
-            'header_row' => 0,
-            'errors' => [],
-            'sample_rows' => [],
-        ];
-    }
-
-    private function parseSpreadsheet(string $path): array
-    {
-        return $this->parseRaw($this->readRawSpreadsheet($path));
-    }
-
-    /**
-     * Detect password-protected OOXML / OLE2-encrypted spreadsheets. These
-     * begin with the OLE2 magic and store streams named "EncryptedPackage"
-     * and "DataSpaces" in UTF-16LE inside the OLE directory. PhpSpreadsheet
-     * cannot decrypt them, so we reject early with a clear message instead
-     * of silently importing 0 rows.
-     */
-    private function isEncryptedOoxml(string $path): bool
-    {
-        $f = @fopen($path, 'rb');
-        if (! $f) {
-            return false;
-        }
-        try {
-            $head = fread($f, 8);
-            if ($head !== "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1") {
-                return false;
-            }
-            // Scan first 64 KB for OLE stream names (UTF-16LE) or inline XML
-            // markers. EncryptedPackage normally lives in the OLE directory
-            // within the first few KB.
-            $chunk = fread($f, 65536);
-            if (! is_string($chunk)) {
-                return false;
-            }
-
-            $utf16 = static fn (string $s): string => mb_convert_encoding($s, 'UTF-16LE', 'UTF-8');
-
-            return str_contains($chunk, $utf16('EncryptedPackage'))
-                || str_contains($chunk, $utf16('EncryptionInfo'))
-                || str_contains($chunk, $utf16('DataSpaces'))
-                || str_contains($chunk, 'EncryptedPackage')
-                || str_contains($chunk, 'schemas.microsoft.com/office/2006/encryption');
-        } finally {
-            fclose($f);
-        }
-    }
-
-    private function isEmptyRow(array $cells): bool
-    {
-        foreach ($cells as $c) {
-            if ($c !== null && $c !== '' && $c !== false) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * Parse a date value (string or Excel serial already converted upstream).
-     * Returns Y-m-d on success or null on failure.
-     */
-    private function parseDate($value): ?string
-    {
-        if ($value === null || $value === '') {
-            return null;
-        }
-        if ($value instanceof \DateTimeInterface) {
-            return $value->format('Y-m-d');
-        }
-        try {
-            return Carbon::parse((string) $value)->toDateString();
-        } catch (\Throwable) {
-            return null;
-        }
-    }
-
-    /**
-     * Parse a money cell. Handles commas, currency symbols, parentheses for
-     * negatives, and blanks.
-     */
-    private function parseAmount($value): float
-    {
-        if ($value === null || $value === '') {
-            return 0.0;
-        }
-        if (is_numeric($value)) {
-            return (float) $value;
-        }
-        $s = trim((string) $value);
-        $negative = false;
-        if (preg_match('/^\((.*)\)$/', $s, $m)) {
-            $negative = true;
-            $s = $m[1];
-        }
-        $s = preg_replace('/[^0-9.\-]/', '', $s) ?? '';
-        if ($s === '' || $s === '-' || $s === '.') {
-            return 0.0;
-        }
-        $n = (float) $s;
-
-        return $negative ? -$n : $n;
     }
 }

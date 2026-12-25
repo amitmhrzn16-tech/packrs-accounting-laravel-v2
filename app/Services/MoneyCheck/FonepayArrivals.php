@@ -7,7 +7,8 @@ namespace App\Services\MoneyCheck;
  *
  * Every Fonepay payment is a line of its own on the statement, with what the
  * payer typed in front: `ravi:IS-100-..200-FPQR`. The bank keeps Rs 5 of
- * each. A rider usually pays on the afternoon after the collection, in one go
+ * each. Where the payer typed no rider's name, whose number it came from may
+ * say it. A rider usually pays on the afternoon after the collection, in one go
  * or in a few. So, in order:
  *
  *  1. one line for the amount less the fee, the rider's name before no name;
@@ -40,21 +41,21 @@ final class FonepayArrivals
     /** @var array<string, array<string, mixed>> */
     private array $lines = [];
 
-    /** @var array<string, array<string, bool>> line => entry => carries the rider's name */
-    private array $named = [];
+    /** @var array<string, list<string>> line => the riders whose name it carries, or whose number it came from */
+    private array $whose = [];
 
     /** @var list<array<string, mixed>> */
     private array $found = [];
 
     /**
      * @param  list<array{id: string, date: string, person: string, name: string, amount: float, cash: float}>  $entries
-     * @param  list<array{id: string, date: string, text: string, amount: float}>  $lines
+     * @param  list<array{id: string, date: string, text: string, amount: float, person?: ?string}>  $lines
      * @return list<array{what: string, person: string, date: string, entry: ?string, lines: list<string>, line_dates: list<string>, expected: float, found: float, difference: float}>
      *         what: matched, swapped, differs, not_arrived or no_entry. Amounts are before the bank's fee
      */
     public function match(array $entries, array $lines): array
     {
-        $this->entries = $this->lines = $this->named = $this->found = [];
+        $this->entries = $this->lines = $this->whose = $this->found = [];
         usort($entries, fn ($a, $b) => [$a['date'], $a['id']] <=> [$b['date'], $b['id']]);
         foreach ($entries as $e) {
             $this->entries[$e['id']] = $e + ['day' => self::day($e['date']), 'start' => self::start($e['name'])];
@@ -66,7 +67,13 @@ final class FonepayArrivals
 
         // Read before anything is taken off, so a name two riders share stays shared.
         $people = array_column($this->entries, 'start', 'person');
-        $whose = array_map(fn ($l) => array_keys(array_filter($people, fn ($start) => self::carries($l['payer'], $start))), $this->lines);
+        $this->whose = array_map(function ($l) use ($people) {
+            $named = array_map('strval', array_keys(array_filter($people, fn ($start) => self::carries($l['payer'], $start))));
+            $number = $l['person'] ?? null;
+
+            // One paid for another says so in the remark. A shared name is settled by the number.
+            return count($named) === 1 || $number === null || ($named !== [] && ! in_array($number, $named, true)) ? $named : [$number];
+        }, $this->lines);
 
         foreach ([true, false] as $named) {
             foreach (self::DAYS as $days) {
@@ -83,8 +90,8 @@ final class FonepayArrivals
             $this->add('not_arrived', $e['person'], $id, []);
         }
         foreach ($this->lines as $id => $l) {
-            if (count($whose[$id]) === 1) {
-                $this->add('no_entry', (string) $whose[$id][0], null, [$id]);
+            if (count($this->whose[$id]) === 1) {
+                $this->add('no_entry', $this->whose[$id][0], null, [$id]);
             }
         }
         usort($this->found, fn ($a, $b) => [$a['date'], $a['person']] <=> [$b['date'], $b['person']]);
@@ -191,9 +198,15 @@ final class FonepayArrivals
         }
     }
 
+    /** Whether what a payer typed carries this rider's name. */
+    public static function names(string $typed, string $rider): bool
+    {
+        return self::carries(mb_strtolower($typed), self::start($rider));
+    }
+
     private function isNamed(string $line, string $entry): bool
     {
-        return $this->named[$line][$entry] ??= self::carries($this->lines[$line]['payer'], $this->entries[$entry]['start']);
+        return in_array((string) $this->entries[$entry]['person'], $this->whose[$line], true);
     }
 
     /** With the fee kept from every payment, or from none. */

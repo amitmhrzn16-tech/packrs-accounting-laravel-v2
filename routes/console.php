@@ -249,6 +249,13 @@ Schedule::command('money:check')
     ->withoutOverlapping(15)
     ->runInBackground();
 
+// Bank statements people drop in a Slack channel. Off for a company until an
+// admin gives it a channel and switches it on.
+Schedule::command('money:statements')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
 // Past parcels counted by day (Busy Days), read by rider (Parcel Sorting) and
 // counted by place (Delivery Areas). Each is off for a company until an admin
 // switches it on. The long reading is done at night, a few minutes at a time;

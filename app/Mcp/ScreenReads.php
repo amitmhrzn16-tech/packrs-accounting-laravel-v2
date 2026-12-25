@@ -79,7 +79,8 @@ final class ScreenReads
                     paged: false, maskNumbers: true, prepare: fn (array $query) => $query + ['exceptions_only' => 1]),
                 new ScreenView('money_check', 'the nightly check of the DMS, riders\' entries, Fonepay and the bank against each other: what does'
                     .' not agree, by rider or vendor, and what it cannot tell yet. enabled says whether it is on, last_run_at when it'
-                    .' last looked. A difference is a question, not a charge.', '/money-check', drop: ['explained'], paged: false),
+                    .' last looked. feeds says up to which day each statement is here, and what Fonepay\'s and CorporatePAY\'s mails and the'
+                    .' Slack channel last gave. A difference is a question, not a charge.', '/money-check', drop: ['explained'], paged: false),
                 new ScreenView('contra_entries', 'transfers between cash, wallets and banks.', '/contra-entries', self::DATES),
                 new ScreenView('cash_counts', 'daily cash reconciliations: counted against expected.', '/cash-reconciliations', self::DATES),
                 new ScreenView('intercompany', 'entries between the group\'s companies.', '/intercompany', drop: ['company']),

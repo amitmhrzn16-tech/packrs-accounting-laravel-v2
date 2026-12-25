@@ -1,7 +1,7 @@
 /** The nightly money check: its list in words, and grouped by who it is about. */
 import { formatCurrency } from './utils';
 
-export type CheckName = 'handover' | 'fonepay' | 'transfer' | 'cashout';
+export type CheckName = 'handover' | 'fonepay' | 'settled' | 'transfer' | 'cashout' | 'payout';
 
 export interface Gap {
   id: string;
@@ -24,6 +24,10 @@ export interface Gap {
     not_linked?: boolean;
     reference?: string;
     from?: string;
+    /** Fonepay's payment number. */
+    number?: string;
+    /** The cashout of a failed payment is marked paid. */
+    marked_paid?: boolean;
   };
   first_seen_at: string;
   explanation?: string;
@@ -34,7 +38,7 @@ export interface Gap {
 export interface Check {
   name: CheckName;
   can: boolean;
-  why: 'no_statement' | 'not_read' | null;
+  why: 'no_statement' | 'not_read' | 'no_payments' | 'no_mails' | null;
   matched: number;
   waiting: number;
   open: number;
@@ -42,10 +46,43 @@ export interface Check {
   extra: number;
   from?: string;
   covered?: { from: string; to: string }[];
+  /** The days were told by mails, a statement or both. */
+  by?: 'mails';
+}
+
+/** A mailbox that sends payment mails here. */
+export interface MailFeed {
+  on: boolean;
+  heard_at: string | null;
+  read_to: string | null;
+  last_payment_at: string | null;
+  payments: number;
+  note: string | null;
+}
+
+export interface SlackFile {
+  id: string;
+  name: string;
+  posted_at: string;
+  status: 'read' | 'refused' | 'trying';
+  note: string | null;
+  added: number;
+  already_there: number;
+  from: string | null;
+  to: string | null;
+  import_id: string | null;
+}
+
+export interface Feeds {
+  fonepay: MailFeed;
+  corporatepay: MailFeed;
+  slack: { on: boolean; has_token: boolean; channel_id: string | null; heard_at: string | null; note: string | null; files: SlackFile[] };
+  statements: { account: string; ends: string; to: string | null }[];
 }
 
 export interface MoneyCheck {
   settings: { enabled: boolean; checking: boolean; last_run_at: string | null; note: string | null };
+  feeds: Feeds;
   checks: Check[];
   open: number;
   oldest: string | null;
@@ -55,14 +92,18 @@ export interface MoneyCheck {
 
 export const CHECKS: Record<CheckName, { title: string; what: string }> = {
   handover: { title: 'Riders', what: 'COD delivered in the DMS against what was handed in' },
-  fonepay: { title: 'Fonepay', what: "Riders' Fonepay against the bank statement" },
+  fonepay: { title: "Riders' Fonepay", what: "What riders entered against Fonepay's mails and the bank statement" },
+  settled: { title: 'Fonepay into the bank', what: 'Each payment Fonepay mailed against the bank statement' },
   transfer: { title: 'Transfers', what: 'Transfers into the bank against its statement' },
   cashout: { title: 'Cashouts', what: 'Vendor cashouts against payments on the statement' },
+  payout: { title: 'CorporatePAY, going out', what: 'Payments started or failed, against the bank statement' },
 };
 
 const NEEDS = {
   no_statement: "Can't tell yet. Upload the bank statement under Bank Reconciliation.",
   not_read: "Can't tell yet. The DMS has not been read for riders.",
+  no_payments: "Can't tell yet. It needs Fonepay's mails or the bank statement.",
+  no_mails: "Can't tell yet. Its mails are not connected.",
 };
 
 /** "14 Dec", without a year: the list looks back a month or so. */
@@ -93,9 +134,9 @@ export function sentence(g: Gap): string {
       return `The DMS shows ${rs(g.expected)} delivered on ${days(dates)}. The entry${other} is ${rs(g.found)}.`;
     }
     case 'fonepay:not_arrived':
-      return `${rs(g.expected)} was entered as Fonepay on ${shortDate(g.date)}, and the statement does not show it.`;
+      return `${rs(g.expected)} was entered as Fonepay on ${shortDate(g.date)}, and it has not arrived.`;
     case 'fonepay:swapped':
-      return `The bank got the amount entered as cash on ${shortDate(g.date)}. Cash and Fonepay look swapped.`;
+      return `The amount entered as cash on ${shortDate(g.date)} arrived by Fonepay. Cash and Fonepay look swapped.`;
     case 'fonepay:short':
     case 'fonepay:over':
       return `${rs(g.expected)} was entered as Fonepay on ${shortDate(g.date)}, and ${rs(g.found)} arrived on ${days(arrived)}.`;
@@ -103,6 +144,15 @@ export function sentence(g: Gap): string {
       return `${rs(g.found)} arrived on ${days(arrived)} with this name, and there is no entry for it.`;
     case 'transfer:not_in_bank':
       return `A transfer of ${rs(g.expected)} from ${g.detail.from ?? 'cash'} on ${shortDate(g.date)} is not on the statement.`;
+    case 'settled:not_in_bank':
+      return `Fonepay received ${rs(g.expected)} on ${shortDate(g.date)}, and the statement does not show it.`;
+    case 'settled:short':
+    case 'settled:over':
+      return `Fonepay received ${rs(g.expected)} on ${shortDate(g.date)}, and ${rs(g.found)} reached the bank.`;
+    case 'payout:failed':
+      return `A payment of ${rs(g.expected)} failed on ${shortDate(g.date)}, and nothing shows that it was sent again.${g.detail.marked_paid ? ' Its cashout is marked paid.' : ''}`;
+    case 'payout:not_in_bank':
+      return `A payment of ${rs(g.expected)} was started on ${shortDate(g.date)}, and the statement does not show it leaving.`;
     case 'cashout:paid_twice':
       return `${rs(g.found)} was paid on ${shortDate(g.date)}, and this settlement was already paid${arrived.length ? ` on ${days(arrived)}` : ''}.`;
     case 'cashout:differs':
@@ -150,7 +200,7 @@ export function checkLine(c: Check): string {
   const parts = [`${c.matched} agree`];
   if (c.waiting) parts.push(`${c.waiting} too new to tell`);
   if (c.covered?.length) {
-    parts.push(`statement ${c.covered.slice(-2).map((s) => (s.from === s.to ? shortDate(s.from) : `${shortDate(s.from)} to ${shortDate(s.to)}`)).join(', ')}`);
+    parts.push(`${c.by === 'mails' ? 'payments known' : 'statement'} ${c.covered.slice(-2).map((s) => (s.from === s.to ? shortDate(s.from) : `${shortDate(s.from)} to ${shortDate(s.to)}`)).join(', ')}`);
   } else if (c.from) {
     parts.push(`from ${shortDate(c.from)}`);
   }

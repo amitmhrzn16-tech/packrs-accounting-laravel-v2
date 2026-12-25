@@ -15,14 +15,20 @@ class MoneyCheckGap extends Model
     /** COD the DMS shows delivered, against what the rider handed in. */
     public const HANDOVER = 'handover';
 
-    /** A rider's Fonepay, against the bank statement. */
+    /** A rider's Fonepay, against Fonepay's own mails and the bank statement. */
     public const FONEPAY = 'fonepay';
+
+    /** Every Fonepay payment, against the bank statement. */
+    public const SETTLED = 'settled';
 
     /** Transfers entered into the bank, against its statement. */
     public const TRANSFER = 'transfer';
 
     /** Vendor cashouts, against the payments on the statement. */
     public const CASHOUT = 'cashout';
+
+    /** CorporatePAY transfers that were started, against the bank statement. */
+    public const PAYOUT = 'payout';
 
     protected $fillable = [
         'company_id', 'kind', 'gap_key', 'what', 'subject', 'staff_id', 'date', 'expected', 'found', 'difference',
