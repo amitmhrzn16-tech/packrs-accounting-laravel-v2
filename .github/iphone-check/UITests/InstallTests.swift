@@ -23,6 +23,14 @@ final class InstallTests: XCTestCase {
             }
             usleep(400_000)
         }
+        // There, but something thinks it is covered: press the spot itself.
+        for q in [app.buttons, app.cells, app.collectionViews.buttons] {
+            let e = q.matching(p).firstMatch
+            if e.exists && e.frame.width > 1 {
+                note("press spot \(e.label)")
+                e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap(); return true
+            }
+        }
         return false
     }
 
@@ -38,10 +46,12 @@ final class InstallTests: XCTestCase {
         XCTAssertTrue(safari.webViews.staticTexts["Install Packrs on an iPhone"].waitForExistence(timeout: 40))
         sleep(2); shot("1-steps"); dump(safari, "steps page")
 
-        if !tap(safari, ["Share", "ShareButton"], wait: 4) {
+        // Safari's own tip about the menu, also shown once.
+        if safari.buttons["xmark.circle.fill"].firstMatch.exists { tap(safari, ["xmark.circle.fill"], wait: 3); sleep(1) }
+        if !tap(safari, ["Share", "ShareButton"], wait: 3) {
             note("no share button in the bar")
-            if !tap(safari, ["MoreMenuButton", "More", "Page Menu", "PageFormatMenuButton"], wait: 4) { dump(safari, "no menu button") }
-            sleep(1); shot("2-menu")
+            if !tap(safari, ["MoreMenuButton"], wait: 4) { dump(safari, "no menu button") }
+            sleep(1); shot("2-menu"); dump(safari, "menu")
             if !tap(safari, ["Share", "ShareButton"], wait: 5) { dump(safari, "no share in menu") }
         }
         sleep(2); shot("3-share"); dump(safari, "share sheet")
