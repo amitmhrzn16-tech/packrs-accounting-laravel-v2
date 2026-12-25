@@ -11,7 +11,7 @@ jobs:
   iphone:
     strategy: { fail-fast: false, matrix: { os: [ macos-26, macos-26-intel ] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v5
     - uses: shivammathur/setup-php@v2

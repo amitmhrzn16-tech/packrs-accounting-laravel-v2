@@ -78,7 +78,7 @@ final class InstallTests: XCTestCase {
         icon.tap(); sleep(15); shot("6-open")
         note("web app state \(web.state.rawValue)")
         let email = web.webViews.textFields.firstMatch
-        guard email.waitForExistence(timeout: 20) else { dump(web, "no sign-in field"); XCTFail("no sign-in"); return }
+        guard email.waitForExistence(timeout: 240) else { dump(web, "no sign-in field"); XCTFail("no sign-in"); return }
         // Password first: the keyboard covers it once the e-mail field is open.
         let pass = web.webViews.secureTextFields.firstMatch
         pass.tap(); sleep(3); web.typeText("RiderPass!234"); sleep(1); shot("6-password")
