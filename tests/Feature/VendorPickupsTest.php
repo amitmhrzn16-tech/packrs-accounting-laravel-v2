@@ -81,7 +81,7 @@ class VendorPickupsTest extends TestCase
         foreach (['Asha Rai', 'Bina Rai', 'Chandra Lama'] as $name) {
             $this->riders[explode(' ', $name)[0]] = Staff::create([
                 'company_id' => $this->company->id, 'name' => $name, 'position' => 'Rider', 'is_active' => true,
-                'email' => strtolower(explode(' ', $name)[0]).'@example.test', 'password' => 'StrongPass!234', 'can_login' => true,
+                'email' => strtolower(explode(' ', $name)[0]).'@example.test', 'password' => 'StrongPass!234', 'can_login' => true, 'created_by' => $this->admin->id,
             ]);
         }
         DmsSyncConfig::create([
