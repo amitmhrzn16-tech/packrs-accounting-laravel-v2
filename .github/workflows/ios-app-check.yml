@@ -1,0 +1,87 @@
+name: iPhone app check
+# Test only, on its own branch: installs the web app on a simulated iPhone with
+# a made-up rider and a throwaway database. Never merged.
+on:
+  push:
+    branches: [ ios-app-check ]
+concurrency: { group: ios-app-check, cancel-in-progress: true }
+permissions:
+  contents: read
+jobs:
+  php:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - uses: shivammathur/setup-php@v2
+      with: { php-version: '8.2', extensions: 'mbstring, dom, fileinfo, mysql, sqlite, gd, zip', coverage: none }
+    - uses: actions/setup-node@v5
+      with: { node-version: 22 }
+    - run: composer install --prefer-dist --no-progress -q && cp .env.example .env && php artisan key:generate --ansi
+    - run: php artisan test --filter='CorsApkOriginTest|IphoneInstallTest'
+    - run: npm ci --silent && npx tsc --noEmit && npx vitest run
+      working-directory: frontend
+  iphone:
+    strategy: { fail-fast: false, matrix: { os: [ macos-26, macos-26-intel ] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v5
+    - uses: shivammathur/setup-php@v2
+      with: { php-version: '8.2', extensions: 'mbstring, dom, fileinfo, sqlite, gd, zip', coverage: none }
+    - uses: actions/setup-node@v5
+      with: { node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json }
+    - run: composer install --prefer-dist --no-progress -q
+    - run: npm ci && npm run build:mobile && npx cap sync ios
+      working-directory: frontend
+      env: { VITE_API_URL: 'http://localhost:8000/api' }
+    - name: Server with a made-up rider
+      run: |
+        cp .env.example .env
+        php -r '$e=file_get_contents(".env"); foreach(["DB_CONNECTION"=>"sqlite","DB_DATABASE"=>getcwd()."/database/check.sqlite","FRONTEND_URL"=>"http://localhost:8000"] as $k=>$v) $e=preg_replace("/^$k=.*/m","$k=$v",$e); file_put_contents(".env",$e);'
+        touch database/check.sqlite
+        php artisan key:generate --ansi
+        php artisan migrate --force > /tmp/migrate.log 2>&1 || { tail -30 /tmp/migrate.log; exit 1; }
+        php artisan db:seed --class=CurrencySeeder --force
+        php artisan db:seed --class=PermissionSeeder --force
+        php artisan tinker --execute="require '.github/ios-check/seed.php';"
+        (cd public && PHP_CLI_SERVER_WORKERS=4 nohup php -S 0.0.0.0:8000 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php > /tmp/serve.log 2>&1 &)
+        sleep 4; curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/iphone; curl -s http://localhost:8000/iphone | grep -c "Add to Home Screen"
+        curl -s -X OPTIONS -H "Origin: capacitor://localhost" -H "Access-Control-Request-Method: POST" -D - -o /dev/null http://localhost:8000/api/auth/staff/login | grep -i allow-origin
+    - run: |
+        gh release download --repo yonaskolb/XcodeGen --pattern xcodegen.zip --dir /tmp
+        unzip -q /tmp/xcodegen.zip -d /tmp && echo /tmp/xcodegen/bin >> "$GITHUB_PATH"
+      env: { GH_TOKEN: '${{ github.token }}' }
+    - name: Install and use it on a simulated iPhone
+      run: |
+        set +e
+        mkdir -p /tmp/shots
+        ID=$(xcrun simctl list devices available -j | python3 -c "
+        import json,sys
+        d=json.load(sys.stdin)['devices']
+        r=sorted([k for k in d if 'iOS' in k and any('iPhone' in x['name'] for x in d[k])], key=lambda k:[int(p) for p in k.split('iOS-')[1].split('-')])[-1]
+        x=[x for x in d[r] if 'iPhone' in x['name']][0]
+        print(x['udid']); print('NOTE simulator',r,x['name'],file=sys.stderr)")
+        xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b > /dev/null
+        /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" frontend/ios/App/App/Info.plist
+        xcodebuild -project frontend/ios/App/App.xcodeproj -scheme App -configuration Debug -destination "id=$ID" -derivedDataPath /tmp/dd build > /tmp/build.log 2>&1 || { grep -E "error:" /tmp/build.log | sort -u | head -30; tail -5 /tmp/build.log; exit 1; }
+        grep -E "warning:.*(RiderTrack|MainView|AppDelegate)" /tmp/build.log | sort -u | head
+        xcrun simctl install "$ID" /tmp/dd/Build/Products/Debug-iphonesimulator/App.app
+        xcrun simctl location "$ID" start --speed=14 --interval=1 27.7172,85.3240 27.7000,85.3600 27.6700,85.3200 27.7172,85.3240 27.7000,85.3600 27.6700,85.3200 27.7172,85.3240
+        cd .github/ios-check && xcodegen -q
+        TEST_RUNNER_X=1 xcodebuild test -project Check.xcodeproj -scheme Check -destination "id=$ID" -parallel-testing-enabled NO 2>&1 | grep -vE "^[[:space:]]*(cd|export|/Applications|builtin|write-file|CompileSwift|Ld|Copy|Process)" > /tmp/ui.log
+        grep -nE "NOTE|error:|failed|passed" /tmp/ui.log | tail -80
+        tail -5 /tmp/ui.log
+    - name: What the server saw
+      if: always()
+      run: |
+        grep -E "mark=|attendance/location|auth/staff" /tmp/serve.log | tail -150
+    - name: Elements
+      if: always()
+      run: sed -n '/^DUMP/,/^ENDDUMP/p' /tmp/ui.log | grep -E '^DUMP|StaticText|Button|Cell|Switch|TextField|Alert|SecureText|WebView|Icon' | grep -v 0x.*'{{0.0, 0.0}, {0.0, 0.0}}' | cut -c1-200 | head -900
+    - name: Pictures
+      if: always()
+      run: |
+        for f in /tmp/shots/*.png; do
+          sips -Z 900 -s format jpeg -s formatOptions 55 "$f" --out /tmp/p.jpg > /dev/null
+          echo "PIC $(basename "$f" .png)"; base64 -b 180 -i /tmp/p.jpg; echo ENDPIC
+        done
