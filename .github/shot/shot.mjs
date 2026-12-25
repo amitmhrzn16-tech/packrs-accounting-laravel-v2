@@ -22,6 +22,9 @@ for (const [name, width] of [['desk', 1280], ['phone', 390]]) {
   await circles.nth(0).click({ force: true }); await p.waitForTimeout(700);
   console.log('POPUP', await p.locator('.leaflet-popup-content').innerText());
   await pic('popup');
+  await p.getByRole('button', { name: 'Rider Hari Bahadur' }).click(); await p.waitForTimeout(1500);
+  console.log('FOUND', await p.locator('.leaflet-popup-content').innerText());
+  await pic('found');
   await p.getByRole('button', { name: '5 PM' }).click(); await p.waitForTimeout(700);
   console.log('5 PM', JSON.stringify(await labels()));
 }

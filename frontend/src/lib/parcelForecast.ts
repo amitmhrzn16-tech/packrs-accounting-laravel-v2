@@ -120,10 +120,16 @@ export function festivalLine(d: ForecastDay): string {
   return `${d.festival}: ${how}, from ${plural(d.years, 'earlier year')}`;
 }
 
-/** The names beside a circle: riders usually there, two at most and a count of the rest. */
-export function spotLabel(spot: RiderSpot): string {
+/** The lines beside a circle: riders usually there, two at most and a count of the rest. */
+export function spotLabel(spot: RiderSpot): string[] {
   const names = (spot.who ?? []).filter((w) => w.usual).map((w) => w.name);
-  return names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '');
+  return names.length > 2 ? [...names.slice(0, 2), `and ${names.length - 2} more`] : names;
+}
+
+/** Every rider seen at an hour, by name, with the place they usually are. */
+export function ridersAt(spots: RiderSpot[]): { name: string; spot: number }[] {
+  return spots.flatMap((s, spot) => (s.who ?? []).filter((w) => w.usual).map((w) => ({ name: w.name, spot })))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Which labels to show so that none covers another, the first ones first. */

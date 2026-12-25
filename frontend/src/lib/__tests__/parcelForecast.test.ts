@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { apart, busiest, dayName, festivalLine, hourName, readingLine, ridersLine, spotLabel, type Forecast, type ForecastDay } from '../parcelForecast';
+import { apart, busiest, dayName, festivalLine, hourName, readingLine, ridersAt, ridersLine, spotLabel, type Forecast, type ForecastDay } from '../parcelForecast';
 
 const day = (over: Partial<ForecastDay>): ForecastDay => ({
   day: '2027-01-03', expected: 700, low: 600, high: 800, to_riders: 480, to_riders_high: 560, on: [], festival: null, change: 0, years: 0,
@@ -19,8 +19,10 @@ describe('busy days', () => {
 
   it('names riders beside a circle, and hides a label that would cover another', () => {
     const who = ['Asha', 'Bina', 'Chandra', 'Dev'].map((name, i) => ({ name, days: 3, usual: i !== 1 }));
-    expect(spotLabel({ lat: 27.7, lng: 85.3, riders: 2, who })).toBe('Asha, Chandra +1');
-    expect(spotLabel({ lat: 27.7, lng: 85.3, riders: 2 })).toBe('');
+    expect(spotLabel({ lat: 27.7, lng: 85.3, riders: 2, who })).toEqual(['Asha', 'Chandra', 'and 1 more']);
+    expect(spotLabel({ lat: 27.7, lng: 85.3, riders: 2 })).toEqual([]);
+    expect(ridersAt([{ lat: 27.7, lng: 85.3, riders: 2, who }, { lat: 27.6, lng: 85.3, riders: 1, who: [{ name: 'Bina', days: 4, usual: true }] }]))
+      .toEqual([{ name: 'Asha', spot: 0 }, { name: 'Bina', spot: 1 }, { name: 'Chandra', spot: 0 }, { name: 'Dev', spot: 0 }]);
     const box = (left: number) => ({ left, right: left + 10, top: 0, bottom: 10 });
     expect(apart([box(0), box(5), box(12)])).toEqual([true, false, true]);
   });
