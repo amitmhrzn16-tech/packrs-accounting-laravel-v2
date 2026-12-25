@@ -7,6 +7,7 @@ use App\Support\CashoutInvoiceNumber;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class CodCashout extends Model
 {
@@ -40,6 +41,7 @@ class CodCashout extends Model
         'cancellation_charges',
         'additional_charges',
         'additional_charges_label',
+        'extra_charges',
         'payment_method',
         'payment_lines',
         'reference_no',
@@ -63,6 +65,7 @@ class CodCashout extends Model
         'cancellation_charges' => 'decimal:2',
         'additional_charges' => 'decimal:2',
         'payment_lines' => 'array',
+        'extra_charges' => 'array',
         'marketing_synced_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
@@ -131,6 +134,12 @@ class CodCashout extends Model
     public function createdByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by', 'id');
+    }
+
+    /** The DMS invoices this pays. Usually one. */
+    public function dmsInvoices(): HasMany
+    {
+        return $this->hasMany(DmsInvoice::class);
     }
 
     public function staff(): BelongsTo
