@@ -90,6 +90,24 @@ final class ParcelStep
         };
     }
 
+    /**
+     * NCM's status as NCM writes it, with the day apart: "Delivered 23/12/2026"
+     * is "Delivered" on 2026-12-23. Letters only, so nothing typed into it gets
+     * out, and "Moved to return number" is our own note, not NCM's.
+     *
+     * @return array{0: ?string, 1: ?string}
+     */
+    public static function ncmWords(?string $status): array
+    {
+        if (! preg_match('/^([a-z][a-z -]{2,39}?)(?: (\d{1,2})\/(\d{1,2})\/(\d{4}))?$/i', trim((string) $status), $m)
+            || preg_match('/^moved to return/i', $m[1])) {
+            return [null, null];
+        }
+        $dated = isset($m[4]) && checkdate((int) $m[3], (int) $m[2], (int) $m[4]);
+
+        return [$m[1], $dated ? sprintf('%04d-%02d-%02d', $m[4], $m[3], $m[2]) : null];
+    }
+
     /** Office work after a delivery: its day in the DMS is not the day of the delivery. */
     public static function isPaperwork(string $status): bool
     {

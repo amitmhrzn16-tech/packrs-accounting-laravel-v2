@@ -154,10 +154,10 @@ class ParcelTrackingTest extends TestCase
         $answer->assertJsonPath('parcels', [
             ['shop' => 'Girliyapa', 'step' => 'with_rider', 'status' => 'Ready to Deliver', 'partner' => null, 'since' => '2026-12-25', 'booked_on' => '2026-12-23', 'why' => null, 'until' => null,
                 'journey' => [$booked, ['step' => 'with_rider', 'status' => 'Ready to Deliver', 'at' => '2026-12-25', 'why' => null, 'until' => null]],
-                'ncm_id' => null, 'ncm_branch' => null],
+                'ncm_id' => null, 'ncm_branch' => null, 'ncm_status' => null, 'ncm_on' => null],
             ['shop' => 'Girliyapa', 'step' => 'delivered', 'status' => 'Invoiced', 'partner' => null, 'since' => null, 'booked_on' => '2026-12-23', 'why' => null, 'until' => null,
                 'journey' => [$booked, ['step' => 'delivered', 'status' => 'Invoiced', 'at' => null, 'why' => null, 'until' => null]],
-                'ncm_id' => null, 'ncm_branch' => null],
+                'ncm_id' => null, 'ncm_branch' => null, 'ncm_status' => null, 'ncm_on' => null],
         ]);
         foreach (['Sita', 'Hidden', '4321', '9812345678', 'AAA1', '27215'] as $private) {
             $this->assertStringNotContainsString($private, $answer->getContent());
@@ -302,9 +302,25 @@ class ParcelTrackingTest extends TestCase
         // The status stays what the DMS says.
         $this->ask($key, '9812345678')->assertJsonPath('parcels.0.status', 'In Transit')->assertJsonPath('parcels.0.partner', 'at_branch')
             ->assertJsonPath('parcels.0.ncm_id', '77')->assertJsonPath('parcels.0.ncm_branch', 'BHAIRAHAWA')
+            ->assertJsonPath('parcels.0.ncm_status', 'Arrived')->assertJsonPath('parcels.0.ncm_on', null)
             ->assertJsonCount(2, 'parcels.0.journey');
         $order->update(['ncm_status' => 'Delivered 25/12/2026', 'payment_bucket' => 'cod_pending']);
-        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.status', 'In Transit')->assertJsonPath('parcels.0.partner', 'delivered');
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.status', 'In Transit')->assertJsonPath('parcels.0.partner', 'delivered')
+            ->assertJsonPath('parcels.0.ncm_status', 'Delivered')->assertJsonPath('parcels.0.ncm_on', '2026-12-25');
+
+        // On its way back: NCM gives it a second order, whose status is the one that counts.
+        $order->update(['ncm_status' => 'Moved to return number', 'payment_bucket' => 'cancelled']);
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.ncm_id', '77')->assertJsonPath('parcels.0.ncm_status', null);
+        $back = NcmOrder::create(['company_id' => $this->company->id, 'ncm_order_id' => '77-RTV', 'vendor_order_ref' => 'AAA1',
+            'destination_branch' => 'BHAIRAHAWA', 'ncm_status' => 'Dispatched', 'payment_bucket' => 'in_transit', 'match_status' => 'unmatched']);
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.ncm_id', '77')->assertJsonPath('parcels.0.ncm_status', 'Return: Dispatched')
+            ->assertJsonPath('parcels.0.partner', 'returning');
+        $back->update(['ncm_status' => 'Return stopped', 'payment_bucket' => 'cancelled']);
+        $order->update(['ncm_status' => 'Sent for Delivery', 'payment_bucket' => 'in_transit']);
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.ncm_status', 'Sent for Delivery')->assertJsonPath('parcels.0.partner', 'out');
+        // Somebody's note is not a status.
+        $order->update(['ncm_status' => 'Call Sita 9812345678']);
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.ncm_status', null);
     }
 
     public function test_steps_kept_before_the_words_are_read_again(): void
