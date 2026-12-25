@@ -45,7 +45,18 @@ final class AppTests: XCTestCase {
         sleep(5)
         mark("closed"); app.terminate(); sleep(100)
         note("state after close \(app.state.rawValue)")
-        mark("reopened"); app.activate(); sleep(15); shot("n9-reopened"); note("still signed in: \(!pass.exists)")
-        sleep(40); mark("end")
+        mark("reopened"); app.activate()
+        let portal = app.webViews.staticTexts["Rider Portal"].firstMatch
+        for _ in 0..<60 where !(portal.exists || pass.exists) { sleep(2) }
+        sleep(3); shot("n9-reopened"); note("reopened: portal \(portal.exists), sign-in \(pass.exists)")
+        guard portal.exists else { XCTFail("signed out"); return }
+        app.webViews.buttons["Open menu"].firstMatch.tap(); sleep(2)
+        app.webViews.links["Attendance"].firstMatch.tap(); sleep(6)
+        app.webViews.buttons["Check out"].firstMatch.tap(); sleep(4); shot("n10-check-out")
+        for who in [home, app] where who.alerts.firstMatch.exists {
+            note("prompt at check-out: \(who.alerts.firstMatch.label)"); who.alerts.buttons["Allow"].firstMatch.tap()
+        }
+        sleep(25); shot("n11-checked-out"); note("after: " + words())
+        mark("checked-out"); sleep(75); mark("end")
     }
 }
