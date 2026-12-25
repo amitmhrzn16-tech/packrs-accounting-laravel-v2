@@ -27,6 +27,8 @@ class OnboardingSystem
 
     private const FRESH_MINUTES = 10;
 
+    public function __construct(private readonly OnboardingSetUp $setUp) {}
+
     public static function signature(string $key, string $time, string $method, string $path, string $body): string
     {
         return hash_hmac('sha256', implode("\n", [
@@ -41,7 +43,13 @@ class OnboardingSystem
      */
     public function ask(HrOnboardingLink $link, string $method, string $path, array $data = [], int $timeout = 15): array
     {
-        $url = rtrim($link->site_url, '/').'/api/hr-link'.$path;
+        // The one beside this app is asked on this server. Out to its pages'
+        // host and back in, the live site was refused; the set-up, which goes
+        // straight, was not.
+        $beside = $this->setUp->beside();
+        $host = $beside && rtrim($beside['pages'], '/') === rtrim($link->site_url, '/') ? $beside['server'] : $link->site_url;
+        $signed = 'api/hr-link'.$path;
+        $url = rtrim($host, '/').'/'.$signed;
         $body = $method === 'GET' ? '' : (string) json_encode($data);
         $time = (string) time();
 
@@ -50,7 +58,7 @@ class OnboardingSystem
                 ->withHeaders([
                     'Accept' => 'application/json',
                     self::TIME_HEADER => $time,
-                    self::SIGNATURE_HEADER => self::signature($link->key, $time, $method, (string) parse_url($url, PHP_URL_PATH), $body),
+                    self::SIGNATURE_HEADER => self::signature($link->key, $time, $method, $signed, $body),
                 ])
                 ->when($body !== '', fn ($http) => $http->withBody($body, 'application/json'))
                 ->send($method, $url);
@@ -65,9 +73,11 @@ class OnboardingSystem
             throw new HttpException(422, mb_substr((string) ($answer->json('message') ?: 'The onboarding system did not accept that.'), 0, 300));
         }
         if (! $answer->successful() || ! is_array($answer->json())) {
-            $this->failed($link, 502, in_array($answer->status(), [401, 403, 404], true)
+            Log::warning('Onboarding system refused', ['link' => $link->id, 'status' => $answer->status(), 'json' => is_array($answer->json())]);
+            // Its own no is a 401. Any other refusal came from something in between.
+            $this->failed($link, 502, $answer->status() === 401
                 ? 'The onboarding system does not know this connection. Connect it again with a new code.'
-                : 'The onboarding system answered with an error.');
+                : "The onboarding system could not be reached (answer {$answer->status()}). Try again in a minute.");
         }
 
         $link->forceFill(['last_seen_at' => now(), 'last_error' => null])->save();

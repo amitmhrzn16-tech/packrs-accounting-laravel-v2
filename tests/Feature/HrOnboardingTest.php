@@ -168,7 +168,7 @@ class HrOnboardingTest extends TestCase
         [$key, $pages] = $this->beside();
         Http::fake([
             'https://books.example.test/onboarding-server/api/set-up' => Http::response(['sign_in' => "$pages/login", 'email' => 'boss@example.test']),
-            "$pages/api/hr-link/summary" => Http::response(['applied' => 0]),
+            'https://books.example.test/onboarding-server/api/hr-link/summary' => Http::response(['applied' => 0]),
         ]);
 
         $this->actingAs($this->admin)->postJson("{$this->base}/hr/onboarding/set-up", ['email' => 'boss@example.test', 'password' => 'chosen-by-them', 'pin' => '4821'])
@@ -191,6 +191,23 @@ class HrOnboardingTest extends TestCase
                 && $r->data()['public_url'] === $pages && $r->data()['password'] === 'chosen-by-them';
         });
         $this->assertStringNotContainsString('chosen-by-them', EntryLog::all()->toJson());
+
+        // Later questions stay on this server too, signed for the path the other side sees.
+        Http::assertSent(fn ($r) => $r->url() === 'https://books.example.test/onboarding-server/api/hr-link/summary'
+            && $r->header('X-Packrs-Signature')[0] === OnboardingSystem::signature($link->key, $r->header('X-Packrs-Time')[0], 'GET', 'api/hr-link/summary', ''));
+        Http::assertNotSent(fn ($r) => str_starts_with($r->url(), $pages));
+    }
+
+    public function test_a_refusal_on_the_way_is_not_taken_for_an_unknown_connection(): void
+    {
+        $this->connect();
+        Http::fakeSequence('*/api/hr-link/links')
+            ->push(['message' => 'Unauthorized.'], 401)
+            ->push('<html>One moment, please</html>', 403);
+        $ask = fn () => $this->actingAs($this->admin)->getJson("{$this->base}/hr/onboarding/links")->assertStatus(502)->json('message');
+
+        $this->assertStringContainsString('does not know this connection', $ask());
+        $this->assertStringContainsString('answer 403', $ask());
     }
 
     public function test_a_set_up_that_fails_leaves_the_connection_as_it_was(): void

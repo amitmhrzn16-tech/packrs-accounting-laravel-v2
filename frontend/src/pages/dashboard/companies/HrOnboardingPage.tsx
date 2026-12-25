@@ -406,7 +406,7 @@ function Connection({ state, base, mayAdd, onChange }: { state: State; base: str
     <Card className="space-y-4 p-5">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="flex items-center gap-2 text-base font-semibold text-gray-900"><PlugZap className="h-4 w-4" /> Onboarding system</h2>
-        <Badge variant={state.connected && !state.last_error ? 'default' : 'secondary'}>{state.connected ? 'Connected' : 'Not connected'}</Badge>
+        <Badge variant={state.connected && !state.last_error ? 'default' : 'secondary'}>{!state.connected ? 'Not connected' : state.last_error ? 'Not answering' : 'Connected'}</Badge>
         {state.connected && <span className="text-xs text-gray-500">{state.site_url}{state.last_seen_at ? `, last heard from ${formatDate(state.last_seen_at)}` : ', not heard from yet'}</span>}
       </div>
       {state.last_error && <p className="text-sm text-amber-800">{state.last_error}</p>}
