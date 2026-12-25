@@ -7,6 +7,8 @@ use App\Models\ParcelTrackingLink;
 use App\Models\TrackedParcel;
 use App\Services\Dms\LabelEntry\SameParcel;
 use App\Services\Dms\StatusReport\StatusReportPackage;
+use App\Services\Dms\StatusReport\StatusReportPageException;
+use App\Services\Dms\StatusReport\StatusReportParser;
 use App\Services\Dms\StatusReport\StatusReportReader;
 use App\Services\Dms\VendorName;
 use Carbon\CarbonImmutable;
@@ -27,6 +29,14 @@ class TrackingReader
     private const BACK_DAYS = 21;
 
     private const BACK_DAYS_A_RUN = 3;
+
+    /**
+     * Parcels whose own page is opened in one run, one at a time. The rest wait
+     * for the next hour and show the steps seen so far.
+     */
+    private const LOGS_A_RUN = 150;
+
+    private const LOG_SECONDS = 600;
 
     /** A parcel nothing has happened to for this long is not worth showing. */
     private const KEEP_DAYS = 45;
@@ -64,7 +74,53 @@ class TrackingReader
         TrackedParcel::where('company_id', $link->company_id)
             ->where('changed_on', '<', $today->subDays(self::KEEP_DAYS)->format('Y-m-d'))->delete();
 
+        $this->readLogs($link->company_id, $today);
+
         return $read;
+    }
+
+    /**
+     * When each step happened and why a parcel is late: only the parcel's own
+     * page says. Open parcels first, then the newest changes.
+     */
+    private function readLogs(string $companyId, CarbonImmutable $today): void
+    {
+        $due = TrackedParcel::where('company_id', $companyId)->where('log_due', true)->whereNotNull('dms_id')
+            ->orderByRaw("CASE WHEN status LIKE 'Delivered%' THEN 1 ELSE 0 END")->orderByDesc('changed_on')
+            ->limit(self::LOGS_A_RUN * 2)->get()->unique('package_number')->take(self::LOGS_A_RUN);
+
+        $parser = new StatusReportParser($today->getTimezone());
+        $stop = microtime(true) + self::LOG_SECONDS;
+        $failed = 0;
+        foreach ($due as $p) {
+            if (microtime(true) > $stop || $failed === 3) {
+                break;
+            }
+            $steps = null;
+            try {
+                $log = $this->dms->logs([new StatusReportPackage($p->package_number, $p->status, url: '/dmsadmin/package/view/'.$p->dms_id)]);
+                $steps = isset($log[$p->package_number]) ? Journey::fromLog($log[$p->package_number], $parser) : null;
+                $failed = 0;
+            } catch (StatusReportPageException $e) {
+                // Not worth the hour's reading: the steps seen so far stand.
+                $failed++;
+                report($e);
+            }
+
+            $new = ['log_due' => false];
+            if ($steps) {
+                $step = ParcelStep::of($p->status);
+                if ($step !== 'with_us' && end($steps)['step'] !== $step) {
+                    $steps = Journey::add($steps, $step, $p->since?->format('Y-m-d'));
+                }
+                $new += [
+                    'journey' => json_encode($steps),
+                    'log_read_on' => $today->format('Y-m-d'),
+                    'since' => end($steps)['at'] ? substr(end($steps)['at'], 0, 10) : null,
+                ];
+            }
+            TrackedParcel::where('company_id', $companyId)->where('package_number', $p->package_number)->update($new);
+        }
     }
 
     private function readDay(ParcelTrackingLink $link, DmsSyncConfig $config, CarbonImmutable $day): int
@@ -98,6 +154,8 @@ class TrackingReader
                     $was === null && ParcelStep::isPaperwork($p->status) => null,
                     default => $day,
                 };
+                $step = ParcelStep::of($p->status);
+                $moved = $was === null || ParcelStep::of($was->status) !== $step;
                 foreach (SameParcel::phones($p) as $phone) {
                     $rows[] = [
                         'id' => (string) Str::uuid7(),
@@ -109,6 +167,14 @@ class TrackingReader
                         'changed_on' => $day,
                         'since' => $since,
                         'booked_on' => $p->createdAt?->format('Y-m-d'),
+                        'journey' => json_encode($moved ? Journey::add($was->journey ?? [], $step, $since) : ($was->journey ?? [])),
+                        'dms_id' => preg_match('#/view/(\d{1,20})$#', $p->url, $m) ? $m[1] : null,
+                        // Once per change, and once a day for a parcel that is late:
+                        // a second call without an answer leaves the status as it was.
+                        'log_due' => ($was?->log_due ?? false)
+                            || ($moved && ! ($was === null && $step === ParcelStep::DELIVERED))
+                            || (ParcelStep::isDelay($step) && $was?->log_read_on?->format('Y-m-d') < $day),
+                        'log_read_on' => $was?->log_read_on?->format('Y-m-d'),
                     ];
                 }
             }

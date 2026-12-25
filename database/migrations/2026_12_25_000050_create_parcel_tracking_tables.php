@@ -43,10 +43,18 @@ return new class extends Migration
             $table->date('changed_on');
             $table->date('since')->nullable();
             $table->date('booked_on')->nullable();
+            // The steps so far with their times, and a reason in our words for
+            // each delay. The staff's own notes are never kept.
+            $table->json('journey')->nullable();
+            // The parcel's page in the DMS, whose log is read once per change.
+            $table->string('dms_id', 20)->nullable();
+            $table->boolean('log_due')->default(false);
+            $table->date('log_read_on')->nullable();
 
             $table->unique(['company_id', 'package_number', 'phone']);
             $table->index(['company_id', 'phone']);
             $table->index(['company_id', 'changed_on']);
+            $table->index(['company_id', 'log_due']);
         });
     }
 

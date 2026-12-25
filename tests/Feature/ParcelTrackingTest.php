@@ -7,11 +7,14 @@ use App\Models\CompanyModule;
 use App\Models\CompanyUser;
 use App\Models\Currency;
 use App\Models\DmsSyncConfig;
+use App\Models\NcmOrder;
 use App\Models\ParcelTrackingLink;
 use App\Models\TrackedParcel;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
+use App\Services\Dms\Tracking\DelayReason;
 use App\Services\Dms\Tracking\ParcelStep;
+use Carbon\CarbonImmutable;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -36,6 +39,11 @@ class ParcelTrackingTest extends TestCase
 
     /** day => rows of [package, status, shop, name, mobile, address, amount, created] */
     private array $changed = [];
+
+    /** row on the list => entries of [status, time, remark] */
+    private array $logs = [];
+
+    private array $opened = [];
 
     protected function setUp(): void
     {
@@ -72,6 +80,7 @@ class ParcelTrackingTest extends TestCase
 
         Http::preventStrayRequests();
         Http::fake(fn (Request $r) => match (true) {
+            (bool) preg_match('#/package/view/(\d+)#', $r->url(), $m) => $this->logPage((int) $m[1]),
             str_contains($r->url(), '/dmsadmin/package') => Http::response($this->list($r->data())),
             $r->method() === 'POST' => Http::response('<a href="/dmsadmin/logout">Logout</a>'),
             default => Http::response('<form><input name="_token" value="t"><input name="username"><input name="password"></form>'),
@@ -94,6 +103,18 @@ class ParcelTrackingTest extends TestCase
         }
 
         return $html.'</tr></table>';
+    }
+
+    /** The parcel's own page, newest entry first. The list numbers its rows 0, 1, 2. */
+    private function logPage(int $row)
+    {
+        $this->opened[] = $row;
+        $html = '<table><tr><th>User Name</th><th>Package Status</th><th>Remarks</th><th>Date &amp; Time</th></tr>';
+        foreach ($this->logs[$row] ?? [] as [$status, $at, $remark]) {
+            $html .= "<tr><td>Ram Rider</td><td>$status</td><td>$remark</td><td>$at</td></tr>";
+        }
+
+        return Http::response($html.'</table>');
     }
 
     private function parcel(string $id, string $status, string $mobile = '9812345678'): array
@@ -129,9 +150,12 @@ class ParcelTrackingTest extends TestCase
         $this->artisan('dms:track-parcels')->assertSuccessful();
 
         $answer = $this->ask($key, '+977 9812345678')->assertOk();
+        $booked = ['step' => 'booked', 'at' => '2026-12-23', 'why' => null, 'until' => null];
         $answer->assertJsonPath('parcels', [
-            ['shop' => 'Girliyapa', 'step' => 'with_rider', 'since' => '2026-12-25', 'booked_on' => '2026-12-23'],
-            ['shop' => 'Girliyapa', 'step' => 'delivered', 'since' => null, 'booked_on' => '2026-12-23'],
+            ['shop' => 'Girliyapa', 'step' => 'with_rider', 'since' => '2026-12-25', 'booked_on' => '2026-12-23', 'why' => null, 'until' => null,
+                'journey' => [$booked, ['step' => 'with_rider', 'at' => '2026-12-25', 'why' => null, 'until' => null]]],
+            ['shop' => 'Girliyapa', 'step' => 'delivered', 'since' => null, 'booked_on' => '2026-12-23', 'why' => null, 'until' => null,
+                'journey' => [$booked, ['step' => 'delivered', 'at' => null, 'why' => null, 'until' => null]]],
         ]);
         foreach (['Sita', 'Hidden', '4321', '9812345678', 'AAA1'] as $private) {
             $this->assertStringNotContainsString($private, $answer->getContent());
@@ -193,6 +217,83 @@ class ParcelTrackingTest extends TestCase
 
         $this->assertSame(1, TrackedParcel::count());
         $this->assertStringContainsString('DMS Sync', ParcelTrackingLink::first()->problem);
+    }
+
+    public function test_the_whole_way_with_times_and_why_it_is_late(): void
+    {
+        $key = $this->makeLink();
+        $this->changed['2026-12-25'] = [$this->parcel('AAA1', 'Postponed')];
+        $this->logs[0] = [
+            ['Postponed', 'December 25, 2026 01:10 PM', 'dec 27 receive, ask Hari 9800000009'],
+            ['Call Not Received', 'December 24, 2026 04:00 PM', 'switched off'],
+            ['Call Not Received', 'December 24, 2026 02:00 PM', 'call not received'],
+            ['Ready to Deliver', 'December 24, 2026 11:00 AM', ''],
+            ['Receive', 'December 23, 2026 06:30 PM', ''],
+            ['Ready to Pick', 'December 23, 2026 10:00 AM', ''],
+        ];
+        $this->artisan('dms:track-parcels')->assertSuccessful();
+
+        $answer = $this->ask($key, '9812345678')->assertOk();
+        $answer->assertJsonPath('parcels.0.step', 'postponed')->assertJsonPath('parcels.0.until', '2026-12-27')
+            ->assertJsonPath('parcels.0.journey', [
+                ['step' => 'booked', 'at' => '2026-12-23T10:00', 'why' => null, 'until' => null],
+                ['step' => 'at_office', 'at' => '2026-12-23T18:30', 'why' => null, 'until' => null],
+                ['step' => 'with_rider', 'at' => '2026-12-24T11:00', 'why' => null, 'until' => null],
+                ['step' => 'no_answer', 'at' => '2026-12-24T14:00', 'why' => 'phone_off', 'until' => null],
+                ['step' => 'postponed', 'at' => '2026-12-25T13:10', 'why' => null, 'until' => '2026-12-27'],
+            ]);
+        foreach (['Hari', '9800000009', 'Ram', 'receive'] as $private) {
+            $this->assertStringNotContainsString($private, $answer->getContent());
+            $this->assertStringNotContainsString($private, TrackedParcel::all()->toJson().json_encode(TrackedParcel::pluck('journey')));
+        }
+
+        // Nothing new the same day opens nothing; a late parcel touched the next day is opened again.
+        $this->assertSame([0], $this->opened);
+        $this->artisan('dms:track-parcels')->assertSuccessful();
+        $this->assertSame([0], $this->opened);
+        $this->travel(1)->days();
+        $this->changed = ['2026-12-26' => [$this->parcel('AAA1', 'Postponed')]];
+        $this->artisan('dms:track-parcels')->assertSuccessful();
+        $this->assertSame([0, 0], $this->opened);
+    }
+
+    public function test_a_page_that_fails_costs_only_its_own_times(): void
+    {
+        $key = $this->makeLink();
+        $this->changed['2026-12-25'] = [$this->parcel('AAA1', 'In Transit')];
+        $this->artisan('dms:track-parcels')->assertSuccessful();
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.journey.1', ['step' => 'on_the_way', 'at' => '2026-12-25', 'why' => null, 'until' => null]);
+    }
+
+    public function test_nepal_can_move_is_asked_when_the_dms_stops_knowing(): void
+    {
+        $key = $this->makeLink();
+        $this->changed['2026-12-25'] = [$this->parcel('AAA1', 'In Transit')];
+        $this->artisan('dms:track-parcels')->assertSuccessful();
+        $order = NcmOrder::create(['company_id' => $this->company->id, 'ncm_order_id' => '77', 'vendor_order_ref' => 'AAA1',
+            'ncm_status' => 'Arrived', 'payment_bucket' => 'in_transit', 'match_status' => 'unmatched']);
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.step', 'at_branch')->assertJsonCount(3, 'parcels.0.journey');
+        $order->update(['ncm_status' => 'Delivered 25/12/2026', 'payment_bucket' => 'cod_pending']);
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.step', 'delivered');
+    }
+
+    public function test_notes_become_one_of_our_own_reasons(): void
+    {
+        foreach (['call not received after reaching at a location' => 'no_answer', 'switched off' => 'phone_off',
+            'location change to chitwan' => 'address', 'hold by vendor' => 'shop_hold', 'Coustmor not in location' => 'away',
+            'Bato banda voli re' => 'road', 'Hold for 1 week' => 'on_hold', 'Ma nam 98123' => null, '' => null] as $note => $why) {
+            $this->assertSame($why, DelayReason::of($note, 'postponed'), $note);
+        }
+        $this->assertSame('by_shop', DelayReason::of('cancel by vendor', 'cancelled'));
+        $this->assertSame('by_customer', DelayReason::of('Cancelled by costumer Location ma', 'cancelled'));
+        $this->assertNull(DelayReason::of('call not received', 'with_rider'));
+
+        $written = CarbonImmutable::parse('2026-12-24 18:00', 'Asia/Kathmandu');
+        foreach (['dec 25 receive' => '2026-12-25', 'dec 26/27 receive' => '2026-12-26', 'dec 25 or 27 receive' => '2026-12-25',
+            '2 jan receive' => '2027-01-02', '18 nov receive' => null, 'dec 45' => null, 'marg 5' => null, 'call not received' => null] as $note => $day) {
+            $this->assertSame($day, DelayReason::until($note, $written), $note);
+        }
+        $this->assertTrue(DelayReason::isPassedOn('forward to next customer 9700000000'));
     }
 
     public function test_every_status_has_a_step_a_customer_understands(): void

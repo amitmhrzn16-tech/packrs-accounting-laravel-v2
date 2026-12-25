@@ -14,11 +14,14 @@ class TrackedParcel extends Model
 
     protected $guarded = [];
 
-    protected $hidden = ['id', 'company_id', 'package_number', 'phone'];
+    protected $hidden = ['id', 'company_id', 'package_number', 'phone', 'dms_id'];
 
     protected $casts = [
         'changed_on' => 'date:Y-m-d',
         'since' => 'date:Y-m-d',
         'booked_on' => 'date:Y-m-d',
+        'journey' => 'array',
+        'log_due' => 'boolean',
+        'log_read_on' => 'date:Y-m-d',
     ];
 }

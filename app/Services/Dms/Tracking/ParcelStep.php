@@ -3,6 +3,7 @@
 namespace App\Services\Dms\Tracking;
 
 use App\Services\Dms\StatusReport\StatusReportParser;
+use App\Services\VendorMessages\EveningCount;
 
 /**
  * The DMS's many statuses as the few steps a customer cares about.
@@ -45,6 +46,28 @@ final class ParcelStep
             str_starts_with($key, 'invoiced') => self::DELIVERED,
             str_starts_with($key, 'return'), $key === 'delivery return receive' => 'returning',
             default => 'with_us',
+        };
+    }
+
+    /** Tried or meant for today, and it did not happen. */
+    public static function isDelay(string $step): bool
+    {
+        return in_array($step, ['no_answer', 'postponed', 'address_change'], true);
+    }
+
+    /**
+     * What Nepal Can Move says of a parcel the DMS last saw leaving. Null when
+     * that adds nothing.
+     */
+    public static function fromNcm(string $status): ?string
+    {
+        return match (true) {
+            $status === EveningCount::DELIVERED => self::DELIVERED,
+            $status === EveningCount::COMING_BACK => 'returning',
+            (bool) preg_match('/^sent for delivery/i', $status) => 'out',
+            (bool) preg_match('/^arrived/i', $status) => 'at_branch',
+            (bool) preg_match('/^dispatched/i', $status) => 'on_the_way',
+            default => null,
         };
     }
 
