@@ -40,6 +40,7 @@ import TypedTransactionsPage from '@/pages/dashboard/companies/TypedTransactions
 import IntercompanyPage from '@/pages/dashboard/companies/IntercompanyPage';
 import DeliveryAreasPage from '@/pages/dashboard/companies/DeliveryAreasPage';
 import LabelEntryPage from '@/pages/dashboard/companies/LabelEntryPage';
+import MoneyCheckPage from '@/pages/dashboard/companies/MoneyCheckPage';
 import ParcelForecastPage from '@/pages/dashboard/companies/ParcelForecastPage';
 import ParcelSortingPage from '@/pages/dashboard/companies/ParcelSortingPage';
 import DmsCodReportPage from '@/pages/dashboard/companies/DmsCodReportPage';
@@ -144,6 +145,7 @@ export default function App() {
           <Route path="companies/:companyId/intercompany" element={<IntercompanyPage />} />
           <Route path="companies/:companyId/contra" element={<ContraEntriesPage />} />
           <Route path="companies/:companyId/bank-recon" element={<BankReconciliationPage />} />
+          <Route path="companies/:companyId/money-check" element={<MoneyCheckPage />} />
           <Route path="companies/:companyId/reconciliation" element={<BankReconciliationPage />} />
           <Route path="companies/:companyId/cash-reconciliation" element={<CashReconciliationPage />} />
           <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
