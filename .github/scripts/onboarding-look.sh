@@ -1,24 +1,21 @@
 #!/bin/sh
-# On the onboarding site: an account that still has the demo password from the
-# old sign-in page can no longer sign in, and is signed out. No account is
-# removed. These logs are public, so the result is printed sealed.
+# Reads only: the job posts the onboarding site has. Printed sealed, because
+# these logs are public.
 set -eu
 HERE="$(cd "$DEPLOY_PATH" && pwd -P)"
 CLONE="$(cd "$HERE/../private_html/packrs-onboarding" && pwd -P)"
 SITE="$(sed -n 's/^PUBLISH_TO=//p' "$CLONE/.env" | tr -d '"')"
-grep -q '^APP_URL=.*//onboarding\.packrscourier\.com\.np' "$SITE/.env" || { echo "The site was not found."; exit 1; }
-umask 002
-cat <<'PHP' | (cd "$SITE" && php 2>/dev/null) || { echo "It did not finish."; exit 1; }
+for w in site:"$SITE" second:"$CLONE"; do
+echo "== ${w%%:*}"
+cat <<'PHP' | (cd "${w#*:}" && php 2>/dev/null) || echo "It did not finish."
 <?php
 require 'vendor/autoload.php';
 $app = require 'bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-use App\Models\User; use Illuminate\Support\Facades\DB;
-$old = User::orderBy('id')->get()->filter(fn ($u) => password_verify('password', $u->password));
-DB::transaction(fn () => $old->each(function ($u) { $u->forceFill(['is_active' => false])->save(); $u->tokens()->delete(); }));
-$left = User::where('is_active', true)->get();
-$bad = $left->filter(fn ($u) => password_verify('password', $u->password))->count();
-openssl_public_encrypt(json_encode(['blocked' => $old->countBy('role'), 'left' => $left->countBy('role'), 'missed' => $bad]), $out, <<<'KEY'
+use App\Models\JobPost; use App\Models\HiringLink; use App\Models\AccountingLink;
+$r = ['jobs' => JobPost::with('hiringLink')->latest('id')->limit(10)->get()->map(fn ($j) => [$j->title, $j->role, $j->place, $j->last_date?->toDateString(), $j->is_open, $j->ad_state, $j->ad_budget, $j->created_via, (string) $j->created_at, $j->hiringLink?->slug, $j->hiringLink?->opens])->all(),
+  'links' => HiringLink::count(), 'connected' => (bool) AccountingLink::current(), 'last_ok' => (string) AccountingLink::current()?->last_ok_at];
+foreach (str_split(json_encode($r), 200) as $part) { openssl_public_encrypt($part, $out, <<<'KEY'
 -----BEGIN PUBLIC KEY-----
 MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjWHRrOHuEW5WHyAZjFJN
 5FET9iImhj91StVIoBBvnxW4x2I2e4hDZtSL5JdCNdOJCcZURmZzLDtf3lUOh0lq
@@ -28,6 +25,6 @@ ep9g3JUV1neCGyuTZrOktEAyUJr0zPMp+oAb89mIP3Jj21m06q1U75yJkEC8X6E3
 mndnEUjPFXHld6EksoUMfbICrYBN+miRouaCeavZ8oe/17bqJV9f3qPJiLd4gvdX
 XwIDAQAB
 -----END PUBLIC KEY-----
-KEY);
-echo 'Finished. Result, sealed: '.base64_encode($out)."\n";
+KEY); echo 'sealed: '.base64_encode($out)."\n"; }
 PHP
+done
