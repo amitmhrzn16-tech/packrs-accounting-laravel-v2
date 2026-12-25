@@ -47,7 +47,8 @@ class OnboardingSystem
         // host and back in, the live site was refused; the set-up, which goes
         // straight, was not.
         $beside = $this->setUp->beside();
-        $host = $beside && rtrim($beside['pages'], '/') === rtrim($link->site_url, '/') ? $beside['server'] : $link->site_url;
+        $here = $beside && in_array(rtrim($link->site_url, '/'), $this->setUp->addresses($beside), true);
+        $host = $here ? $beside['server'] : $link->site_url;
         $signed = 'api/hr-link'.$path;
         $url = rtrim($host, '/').'/'.$signed;
         $body = $method === 'GET' ? '' : (string) json_encode($data);
@@ -80,7 +81,7 @@ class OnboardingSystem
                 : "The onboarding system could not be reached (answer {$answer->status()}). Try again in a minute.");
         }
 
-        $link->forceFill(['last_seen_at' => now(), 'last_error' => null])->save();
+        $link->forceFill(['last_seen_at' => now(), 'last_error' => null] + ($here ? ['site_url' => $beside['pages']] : []))->save();
 
         return $answer->json();
     }

@@ -72,7 +72,7 @@ class HrOnboardingController extends Controller
         $beside = $this->setUp->beside();
         abort_unless($beside, 422, 'There is no onboarding system on this server. Connect it by hand.');
         // One system, one company: another company's admin must not take it over.
-        abort_if(HrOnboardingLink::where('site_url', $beside['pages'])->where('company_id', '!=', $companyId)->exists(), 422,
+        abort_if(HrOnboardingLink::whereIn('site_url', $this->setUp->addresses($beside))->where('company_id', '!=', $companyId)->exists(), 422,
             'The onboarding system is connected to another company. Disconnect it there first.');
         $this->provePin($request);
 

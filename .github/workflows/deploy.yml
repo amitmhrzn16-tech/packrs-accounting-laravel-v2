@@ -119,15 +119,12 @@ jobs:
           script_path: .github/scripts/deploy-remote.sh
 
       # The onboarding system lives beside this app on the same server. In a step
-      # of its own, so nothing that goes wrong in it can fail this deploy, and so
-      # its first admin's sign-in is not in the environment of the step above.
+      # of its own, so nothing that goes wrong in it can fail this deploy.
       - name: Set up onboarding beside this app
         continue-on-error: true
         uses: appleboy/ssh-action@v1
         env:
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-          ONBOARDING_ADMIN_EMAIL: ${{ secrets.ONBOARDING_ADMIN_EMAIL }}
-          ONBOARDING_ADMIN_PASSWORD: ${{ secrets.ONBOARDING_ADMIN_PASSWORD }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
@@ -135,7 +132,7 @@ jobs:
           port: ${{ secrets.DEPLOY_PORT || 22 }}
           timeout: 60s
           command_timeout: 10m
-          envs: DEPLOY_PATH,ONBOARDING_ADMIN_EMAIL,ONBOARDING_ADMIN_PASSWORD
+          envs: DEPLOY_PATH
           script_path: .github/scripts/deploy-onboarding.sh
 
       # A first attempt that failed is only a warning in the UI, so say plainly
