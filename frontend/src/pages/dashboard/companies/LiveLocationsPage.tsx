@@ -2,10 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Navigation, RefreshCw, Bike, User, Search, Phone, X, MapPin, Clock, Route } from 'lucide-react';
+import { RefreshCw, Search, Phone, X, MapPin, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
 import api from '@/lib/api';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
+import {
+  STATE_COLOR,
+  dayEntries,
+  durationText,
+  initials,
+  riderState,
+  stateLabel,
+  type DayEntry,
+  type RiderState,
+} from '@/lib/liveMap';
 
 interface RiderLocation {
   staff_id: string;
@@ -19,6 +28,9 @@ interface RiderLocation {
   age_minutes: number | null;
   is_live: boolean;
   check_in: string | null;
+  motion?: 'moving' | 'stopped' | null;
+  stopped_since?: string | null;
+  tracker?: 'background' | 'app_open' | null;
 }
 
 interface TrailPoint {
@@ -46,6 +58,7 @@ interface TrailDetail {
 type RoleFilter = 'all' | 'rider' | 'staff';
 
 const REFRESH_MS = 15_000;
+const STATE_ORDER: Record<RiderState, number> = { moving: 0, stopped: 1, not_sharing: 2 };
 const DEFAULT_CENTER: [number, number] = [27.7172, 85.324]; // Kathmandu
 
 function isRiderRole(pos: string | null): boolean {
@@ -65,32 +78,25 @@ function fmtTime(iso: string | null): string {
 }
 
 function markerIcon(loc: RiderLocation, selected: boolean): L.DivIcon {
-  const color = selected ? '#6366f1' : loc.is_live ? '#10b981' : '#9ca3af';
-  const size = selected ? 36 : 30;
-  const initial = (loc.name ?? '?').charAt(0).toUpperCase();
+  const state = riderState(loc);
+  const color = STATE_COLOR[state];
+  const size = selected ? 46 : 40;
+  const first = escapeHtml((loc.name ?? '?').split(/\s+/)[0]);
   return L.divIcon({
     className: 'rider-marker',
-    html: `<div style="
-      width:${size}px;height:${size}px;border-radius:50% 50% 50% 0;
-      transform:rotate(-45deg);background:${color};
-      border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);
-      display:flex;align-items:center;justify-content:center;">
-        <span style="transform:rotate(45deg);color:#fff;font-weight:700;font-size:${selected ? 14 : 12}px;">${initial}</span>
-      </div>`,
-    iconSize: [size, size],
-    iconAnchor: [size / 2, size - 2],
-    popupAnchor: [0, -size + 2],
+    html: `<div style="display:flex;flex-direction:column;align-items:center;opacity:${state === 'not_sharing' ? 0.75 : 1}">
+      <div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};
+        border:3px solid #fff;box-shadow:0 2px 6px rgba(20,20,40,.3)${selected ? `,0 0 0 4px ${color}55` : ''};
+        display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:${selected ? 15 : 13}px">${escapeHtml(initials(loc.name))}</div>
+      <div style="margin-top:3px;padding:1px 6px;border-radius:6px;background:#fff;color:#1a1a2b;font-size:11px;font-weight:600;white-space:nowrap;box-shadow:0 1px 3px rgba(20,20,40,.25)">${first}</div>
+    </div>`,
+    iconSize: [80, size + 22],
+    iconAnchor: [40, size / 2],
   });
 }
 
-function popupHtml(loc: RiderLocation): string {
-  const km = loc.distance_km.toFixed(2);
-  return `<div style="min-width:150px">
-    <div style="font-weight:700">${loc.name ?? 'Unknown'}</div>
-    <div style="color:#6b7280;text-transform:capitalize">${loc.position ?? 'staff'}</div>
-    <div style="margin-top:4px">Today: <b>${km} km</b></div>
-    <div style="color:#6b7280">Seen: ${agoText(loc.age_minutes)}</div>
-  </div>`;
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 }
 
 export default function LiveLocationsPage() {
@@ -100,21 +106,20 @@ export default function LiveLocationsPage() {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
   // Filters.
-  const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>('rider');
   const [search, setSearch] = useState('');
-  const [liveOnly, setLiveOnly] = useState(false);
+  const [stateFilter, setStateFilter] = useState<RiderState | 'all'>('all');
 
   // Selection / details.
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [trail, setTrail] = useState<TrailDetail | null>(null);
+  const [showFixes, setShowFixes] = useState(false);
 
   const mapRef = useRef<L.Map | null>(null);
   const markersRef = useRef<Record<string, L.Marker>>({});
-  const trailLayerRef = useRef<L.Polyline | null>(null);
+  const trailLayerRef = useRef<L.LayerGroup | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fittedRef = useRef(false);
-  const selectedIdRef = useRef<string | null>(null);
-  selectedIdRef.current = selectedId;
 
   const load = useCallback(async () => {
     if (!companyId) return;
@@ -136,19 +141,41 @@ export default function LiveLocationsPage() {
     return () => clearInterval(t);
   }, [load]);
 
-  const filtered = useMemo(() => {
+  // Role and name filters; the state chips count within these.
+  const inScope = useMemo(() => {
     const q = search.trim().toLowerCase();
     return locations.filter((l) => {
       if (roleFilter === 'rider' && !isRiderRole(l.position)) return false;
       if (roleFilter === 'staff' && isRiderRole(l.position)) return false;
-      if (liveOnly && !l.is_live) return false;
       if (q && !(l.name ?? '').toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [locations, roleFilter, liveOnly, search]);
+  }, [locations, roleFilter, search]);
+
+  const counts = useMemo(() => {
+    const c: Record<RiderState, number> = { moving: 0, stopped: 0, not_sharing: 0 };
+    for (const l of inScope) c[riderState(l)]++;
+    return c;
+  }, [inScope]);
+
+  const filtered = useMemo(
+    () =>
+      inScope
+        .filter((l) => stateFilter === 'all' || riderState(l) === stateFilter)
+        .sort(
+          (a, b) =>
+            STATE_ORDER[riderState(a)] - STATE_ORDER[riderState(b)] ||
+            (a.age_minutes ?? 1e9) - (b.age_minutes ?? 1e9) ||
+            (a.name ?? '').localeCompare(b.name ?? ''),
+        ),
+    [inScope, stateFilter],
+  );
+
+  const selected = useMemo(() => locations.find((l) => l.staff_id === selectedId) ?? null, [locations, selectedId]);
 
   const selectRider = useCallback((loc: RiderLocation) => {
     setSelectedId(loc.staff_id);
+    setShowFixes(false);
     mapRef.current?.setView([loc.lat, loc.lng], 15);
   }, []);
 
@@ -183,17 +210,21 @@ export default function LiveLocationsPage() {
       if (existing) {
         existing.setLatLng([loc.lat, loc.lng]);
         existing.setIcon(markerIcon(loc, isSel));
-        existing.setPopupContent(popupHtml(loc));
+        existing.setZIndexOffset(isSel ? 1000 : 0);
       } else {
-        const m = L.marker([loc.lat, loc.lng], { icon: markerIcon(loc, isSel) })
-          .addTo(map)
-          .bindPopup(popupHtml(loc));
-        m.on('click', () => setSelectedId(loc.staff_id));
+        const m = L.marker([loc.lat, loc.lng], {
+          icon: markerIcon(loc, isSel),
+          title: loc.name ?? undefined,
+          zIndexOffset: isSel ? 1000 : 0,
+        }).addTo(map);
+        m.on('click', () => {
+          setSelectedId(loc.staff_id);
+          setShowFixes(false);
+        });
         markersRef.current[loc.staff_id] = m;
       }
     }
 
-    // Drop markers no longer in the filtered set.
     for (const id of Object.keys(markersRef.current)) {
       if (!seen.has(id)) {
         markersRef.current[id].remove();
@@ -228,7 +259,9 @@ export default function LiveLocationsPage() {
     };
   }, [selectedId, companyId, locations]);
 
-  // Draw the selected rider's route line.
+  const day = useMemo<DayEntry[]>(() => (trail ? dayEntries(trail.points) : []), [trail]);
+
+  // Draw the selected rider's route and their stops.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -236,184 +269,246 @@ export default function LiveLocationsPage() {
       trailLayerRef.current.remove();
       trailLayerRef.current = null;
     }
-    if (trail && trail.points.length > 1) {
-      const latlngs = trail.points.map((p) => [p.lat, p.lng] as [number, number]);
-      trailLayerRef.current = L.polyline(latlngs, {
-        color: '#6366f1',
-        weight: 4,
-        opacity: 0.85,
-      }).addTo(map);
+    if (!trail || trail.points.length === 0) return;
+    const group = L.layerGroup();
+    if (trail.points.length > 1) {
+      L.polyline(
+        trail.points.map((p) => [p.lat, p.lng] as [number, number]),
+        { color: '#3a2fd1', weight: 5, opacity: 0.8, lineJoin: 'round', lineCap: 'round' },
+      ).addTo(group);
     }
-  }, [trail]);
-
-  const liveCount = useMemo(() => filtered.filter((l) => l.is_live).length, [filtered]);
+    const first = trail.points[0];
+    L.circleMarker([first.lat, first.lng], { radius: 7, color: '#3a2fd1', weight: 3, fillColor: '#fff', fillOpacity: 1 })
+      .bindTooltip(`Started ${fmtTime(first.recorded_at)}`)
+      .addTo(group);
+    for (const e of day) {
+      if (e.kind === 'stop') {
+        L.circleMarker([e.lat, e.lng], { radius: 6, color: '#fff', weight: 2, fillColor: '#3a2fd1', fillOpacity: 1 })
+          .bindTooltip(`Stopped ${durationText(e.minutes)}, ${fmtTime(e.from)} to ${fmtTime(e.to)}`)
+          .addTo(group);
+      }
+    }
+    group.addTo(map);
+    trailLayerRef.current = group;
+  }, [trail, day]);
 
   const roleTabs: { key: RoleFilter; label: string }[] = [
-    { key: 'all', label: 'All' },
     { key: 'rider', label: 'Riders' },
     { key: 'staff', label: 'Staff' },
+    { key: 'all', label: 'Everyone' },
+  ];
+
+  const chips: { key: RiderState; label: string; bg: string; ink: string }[] = [
+    { key: 'moving', label: 'moving', bg: 'bg-emerald-50', ink: 'text-emerald-800' },
+    { key: 'stopped', label: 'stopped', bg: 'bg-indigo-50', ink: 'text-indigo-800' },
+    { key: 'not_sharing', label: 'not sharing', bg: 'bg-orange-50', ink: 'text-orange-800' },
   ];
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold">
-            <Navigation className="h-6 w-6 text-emerald-500" />
-            Live Locations
-          </h1>
+          <h1 className="text-2xl font-bold">Riders right now</h1>
           <p className="text-sm text-muted-foreground">
-            Realtime positions of riders &amp; staff · auto-refresh every 15s
+            Live Locations · refreshes every 15 seconds
+            {lastUpdated && ` · updated ${lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
           </p>
         </div>
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Badge variant="secondary" className="gap-1">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" /> {liveCount} live
-          </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          {chips.map((c) => (
+            <button
+              key={c.key}
+              onClick={() => setStateFilter(stateFilter === c.key ? 'all' : c.key)}
+              aria-pressed={stateFilter === c.key}
+              className={`tap inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-sm font-semibold ${c.bg} ${c.ink} ${
+                stateFilter === c.key ? 'ring-2 ring-current' : ''
+              }`}
+            >
+              <span className="h-2 w-2 rounded-full" style={{ background: STATE_COLOR[c.key] }} />
+              {counts[c.key]} {c.label}
+            </button>
+          ))}
           <button
             onClick={load}
-            className="tap flex items-center gap-1 rounded-md border px-2 py-1 hover:bg-muted"
+            className="tap flex min-h-9 items-center gap-1 rounded-md border px-3 text-sm hover:bg-muted"
           >
             <RefreshCw className="h-3.5 w-3.5" /> Refresh
           </button>
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="inline-flex rounded-md border p-0.5">
-          {roleTabs.map((t) => (
-            <button
-              key={t.key}
-              onClick={() => setRoleFilter(t.key)}
-              className={`tap rounded px-3 py-1 text-sm transition-colors ${
-                roleFilter === t.key ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name…"
-            className="h-9 w-52 rounded-md border pl-8 pr-3 text-sm outline-none focus:ring-2 focus:ring-primary/30"
-          />
-        </div>
-        <label className="flex cursor-pointer items-center gap-1.5 text-sm">
-          <input
-            type="checkbox"
-            checked={liveOnly}
-            onChange={(e) => setLiveOnly(e.target.checked)}
-            className="h-4 w-4 accent-primary"
-          />
-          Live only
-        </label>
-        <span className="text-sm text-muted-foreground">
-          {filtered.length} shown
-        </span>
-      </div>
-
       {error && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
-          {error}
-        </div>
+        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</div>
       )}
 
-      <Card className="overflow-hidden">
-        <div ref={containerRef} className="h-[58vh] w-full" style={{ background: '#e5e7eb' }} />
-      </Card>
+      <div className="flex flex-col gap-4 lg:flex-row">
+        <Card className="min-w-0 flex-1 overflow-hidden">
+          <div ref={containerRef} className="h-[52vh] w-full lg:h-[72vh]" style={{ background: '#eef0ec' }} />
+        </Card>
 
-      {/* Details panel for the selected rider */}
-      {trail && (
-        <Card className="border-primary/40">
-          <CardHeader className="flex flex-row items-start justify-between space-y-0">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <span
-                className={`flex h-8 w-8 items-center justify-center rounded-full ${
-                  isRiderRole(trail.staff.position) ? 'bg-orange-100 text-orange-600' : 'bg-indigo-100 text-indigo-600'
-                }`}
-              >
-                {isRiderRole(trail.staff.position) ? <Bike className="h-4 w-4" /> : <User className="h-4 w-4" />}
-              </span>
-              {trail.staff.name ?? 'Unknown'}
-              {trail.is_live ? (
-                <Badge className="ml-1">live</Badge>
-              ) : (
-                <Badge variant="secondary" className="ml-1">offline</Badge>
-              )}
-            </CardTitle>
-            <button
-              onClick={() => setSelectedId(null)}
-              className="tap rounded p-1 text-muted-foreground hover:bg-muted"
-              aria-label="Close"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
-              <Detail icon={<Route className="h-4 w-4" />} label="Distance today" value={`${trail.distance_km.toFixed(2)} km`} />
-              <Detail icon={<Clock className="h-4 w-4" />} label="First seen" value={fmtTime(trail.first_seen)} />
-              <Detail icon={<Clock className="h-4 w-4" />} label="Last seen" value={`${fmtTime(trail.last_seen)} (${agoText(trail.age_minutes)})`} />
-              <Detail icon={<MapPin className="h-4 w-4" />} label="Fixes logged" value={String(trail.points.length)} />
-              <Detail
-                icon={<MapPin className="h-4 w-4" />}
-                label="Coordinates"
-                value={
-                  trail.last_lat != null && trail.last_lng != null
-                    ? `${trail.last_lat.toFixed(5)}, ${trail.last_lng.toFixed(5)}`
-                    : '—'
-                }
-              />
-              <Detail
-                icon={<User className="h-4 w-4" />}
-                label="Role"
-                value={<span className="capitalize">{trail.staff.position ?? 'staff'}</span>}
-              />
-              <Detail
-                icon={<Phone className="h-4 w-4" />}
-                label="Phone"
-                value={
-                  trail.staff.phone ? (
-                    <a href={`tel:${trail.staff.phone}`} className="text-blue-600 underline">
-                      {trail.staff.phone}
-                    </a>
-                  ) : (
-                    '—'
-                  )
-                }
-              />
-              <Detail
-                icon={<MapPin className="h-4 w-4" />}
-                label="Open"
-                value={
-                  trail.last_lat != null && trail.last_lng != null ? (
-                    <a
-                      href={`https://www.google.com/maps?q=${trail.last_lat},${trail.last_lng}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-blue-600 underline"
-                    >
-                      Google Maps
-                    </a>
-                  ) : (
-                    '—'
-                  )
-                }
-              />
+        <div className="flex w-full flex-col gap-4 lg:w-[400px] lg:flex-none">
+          <Card className="p-2">
+            <div className="flex flex-wrap items-center gap-2 p-1">
+              <div className="inline-flex rounded-md border p-0.5">
+                {roleTabs.map((t) => (
+                  <button
+                    key={t.key}
+                    onClick={() => setRoleFilter(t.key)}
+                    className={`tap rounded px-2.5 py-1 text-sm transition-colors ${
+                      roleFilter === t.key ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search name"
+                  aria-label="Search name"
+                  className="h-9 w-full rounded-md border pl-8 pr-3 text-sm outline-none focus:ring-2 focus:ring-primary/30"
+                />
+              </div>
             </div>
 
-            {/* Pin logs — the raw GPS fixes behind the trail */}
-            {trail.points.length > 0 && (
-              <div className="mt-4 border-t pt-3">
-                <p className="mb-2 text-sm font-semibold">
-                  Pin logs <span className="text-muted-foreground">({trail.points.length})</span>
-                </p>
-                <div className="max-h-64 overflow-y-auto rounded-md border">
+            {filtered.length === 0 ? (
+              <p className="px-2 py-6 text-center text-sm text-muted-foreground">
+                {locations.length === 0
+                  ? 'No positions yet today. Riders show here once their app sends one.'
+                  : 'No one matches these filters.'}
+              </p>
+            ) : (
+              <div className="max-h-[40vh] overflow-y-auto lg:max-h-[30vh]">
+                {filtered.map((l) => {
+                  const st = riderState(l);
+                  const on = l.staff_id === selectedId;
+                  return (
+                    <button
+                      key={l.staff_id}
+                      onClick={() => selectRider(l)}
+                      className={`flex min-h-14 w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/60 ${
+                        on ? 'bg-primary/10' : ''
+                      }`}
+                    >
+                      <span
+                        className="flex h-9 w-9 flex-none items-center justify-center rounded-full text-sm font-bold text-white"
+                        style={{ background: STATE_COLOR[st] }}
+                      >
+                        {initials(l.name)}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold">{l.name ?? 'Unknown'}</span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {st === 'not_sharing' ? `Last seen ${agoText(l.age_minutes)}` : `Seen ${agoText(l.age_minutes)}`}
+                          {l.tracker === 'app_open' && ' · older app'}
+                        </span>
+                      </span>
+                      <span className="flex flex-col items-end">
+                        <span
+                          className={`text-xs font-semibold ${
+                            st === 'moving' ? 'text-emerald-700' : st === 'stopped' ? 'text-indigo-700' : 'text-orange-700'
+                          }`}
+                        >
+                          {stateLabel(l)}
+                        </span>
+                        <span className="text-[11px] tabular-nums text-muted-foreground">{l.distance_km.toFixed(1)} km</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+
+          {selected && trail && (
+            <Card className="p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="truncate text-base font-bold">{trail.staff.name ?? 'Unknown'}'s day</h2>
+                  <p className="text-xs text-muted-foreground">
+                    {trail.distance_km.toFixed(1)} km · first seen {fmtTime(trail.first_seen)} · last seen{' '}
+                    {fmtTime(trail.last_seen)}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setSelectedId(null)}
+                  className="tap rounded p-1 text-muted-foreground hover:bg-muted"
+                  aria-label="Close"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {!trail.is_live && (
+                <div className="mt-3 flex gap-2 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-900">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" />
+                  <span>
+                    The phone stopped sending at {fmtTime(trail.last_seen)}.
+                    {selected.tracker === 'app_open'
+                      ? ' It runs an older app that shares only while open, so ask them to update.'
+                      : ' The rider may have turned off location or the phone may be off.'}
+                  </span>
+                </div>
+              )}
+              {trail.is_live && selected.tracker === 'app_open' && (
+                <div className="mt-3 flex gap-2 rounded-lg bg-orange-50 px-3 py-2 text-sm text-orange-900">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" />
+                  <span>Older app: sharing ends when they close it. Ask them to update.</span>
+                </div>
+              )}
+
+              <ol className="mt-3 max-h-[32vh] overflow-y-auto">
+                {day.map((e, i) => (
+                  <DayRow
+                    key={i}
+                    entry={e}
+                    last={i === day.length - 1}
+                    onShow={(lat, lng) => mapRef.current?.setView([lat, lng], 16)}
+                  />
+                ))}
+                {trail.is_live && (
+                  <li className="flex gap-3">
+                    <span className="mt-1 h-3 w-3 flex-none rounded-full" style={{ background: STATE_COLOR[riderState(selected)] }} />
+                    <span className="text-sm font-semibold">{stateLabel(selected)} now</span>
+                  </li>
+                )}
+              </ol>
+
+              <div className="mt-3 flex flex-wrap gap-2">
+                {trail.staff.phone && (
+                  <a
+                    href={`tel:${trail.staff.phone}`}
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground"
+                  >
+                    <Phone className="h-4 w-4" /> Call {trail.staff.phone}
+                  </a>
+                )}
+                {trail.last_lat != null && trail.last_lng != null && (
+                  <a
+                    href={`https://www.google.com/maps?q=${trail.last_lat},${trail.last_lng}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 text-sm font-semibold hover:bg-muted"
+                  >
+                    <MapPin className="h-4 w-4" /> Google Maps
+                  </a>
+                )}
+                {trail.points.length > 0 && (
+                  <button
+                    onClick={() => setShowFixes((v) => !v)}
+                    className="tap inline-flex min-h-10 items-center gap-1 rounded-lg border px-3 text-sm hover:bg-muted"
+                  >
+                    {showFixes ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                    All {trail.points.length} positions
+                  </button>
+                )}
+              </div>
+
+              {showFixes && (
+                <div className="mt-3 max-h-64 overflow-auto rounded-md border">
                   <table className="w-full text-xs">
                     <thead className="sticky top-0 bg-muted/60">
                       <tr className="border-b">
@@ -421,15 +516,21 @@ export default function LiveLocationsPage() {
                         <th className="px-2 py-1.5 text-left font-semibold text-muted-foreground">Coordinates</th>
                         <th className="px-2 py-1.5 text-right font-semibold text-muted-foreground">Acc.</th>
                         <th className="px-2 py-1.5 text-right font-semibold text-muted-foreground">Leg</th>
-                        <th className="px-2 py-1.5 text-center font-semibold text-muted-foreground">Map</th>
                       </tr>
                     </thead>
                     <tbody>
                       {[...trail.points].reverse().map((p, i) => (
-                        <tr key={i} className="border-b last:border-0 hover:bg-muted/40">
+                        <tr key={i} className="border-b last:border-0">
                           <td className="px-2 py-1.5 tabular-nums">{fmtTime(p.recorded_at)}</td>
                           <td className="px-2 py-1.5 tabular-nums text-muted-foreground">
-                            {p.lat.toFixed(5)}, {p.lng.toFixed(5)}
+                            <a
+                              href={`https://www.google.com/maps?q=${p.lat},${p.lng}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="underline"
+                            >
+                              {p.lat.toFixed(5)}, {p.lng.toFixed(5)}
+                            </a>
                           </td>
                           <td className="px-2 py-1.5 text-right tabular-nums text-muted-foreground">
                             {p.accuracy != null ? `${Math.round(p.accuracy)}m` : '—'}
@@ -437,89 +538,78 @@ export default function LiveLocationsPage() {
                           <td className="px-2 py-1.5 text-right tabular-nums text-muted-foreground">
                             {p.segment_km > 0 ? `${(p.segment_km * 1000).toFixed(0)}m` : '—'}
                           </td>
-                          <td className="px-2 py-1.5 text-center">
-                            <a
-                              href={`https://www.google.com/maps?q=${p.lat},${p.lng}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-blue-600 underline"
-                            >
-                              open
-                            </a>
-                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">
-            On the road {lastUpdated && (
-              <span className="ml-2 text-xs font-normal text-muted-foreground">
-                updated {lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-              </span>
-            )}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {filtered.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              {locations.length === 0
-                ? 'No location reports yet today. Riders appear here once their app sends a fix.'
-                : 'No one matches these filters.'}
-            </p>
-          ) : (
-            <div className="divide-y">
-              {filtered.map((l) => (
-                <button
-                  key={l.staff_id}
-                  onClick={() => selectRider(l)}
-                  className={`flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-muted/50 ${
-                    l.staff_id === selectedId ? 'bg-primary/5' : ''
-                  }`}
-                >
-                  <span
-                    className={`flex h-8 w-8 items-center justify-center rounded-full ${
-                      l.is_live ? 'bg-emerald-100 text-emerald-600' : 'bg-muted text-muted-foreground'
-                    }`}
-                  >
-                    {isRiderRole(l.position) ? <Bike className="h-4 w-4" /> : <User className="h-4 w-4" />}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium">{l.name ?? '—'}</p>
-                    <p className="truncate text-xs capitalize text-muted-foreground">
-                      {l.position ?? 'staff'} · seen {agoText(l.age_minutes)}
-                    </p>
-                  </div>
-                  <div className="text-right text-sm">
-                    <p className="font-semibold tabular-nums">{l.distance_km.toFixed(2)} km</p>
-                  </div>
-                  {l.is_live && <Badge className="ml-1">live</Badge>}
-                </button>
-              ))}
-            </div>
+              )}
+            </Card>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </div>
   );
 }
 
-function Detail({ icon, label, value }: { icon: React.ReactNode; label: string; value: React.ReactNode }) {
+function DayRow({
+  entry,
+  last,
+  onShow,
+}: {
+  entry: DayEntry;
+  last: boolean;
+  onShow: (lat: number, lng: number) => void;
+}) {
+  let dot = '#9a9aab';
+  let title = '';
+  let when = '';
+  let place: [number, number] | null = null;
+  switch (entry.kind) {
+    case 'start':
+      dot = STATE_COLOR.moving;
+      title = 'First position';
+      when = fmtTime(entry.at);
+      place = [entry.lat, entry.lng];
+      break;
+    case 'drive':
+      dot = STATE_COLOR.moving;
+      title = `Driving ${durationText(entry.minutes)}${entry.km >= 0.1 ? `, ${entry.km.toFixed(1)} km` : ''}`;
+      when = `${fmtTime(entry.from)} to ${fmtTime(entry.to)}`;
+      break;
+    case 'stop':
+      dot = STATE_COLOR.stopped;
+      title = `Stopped ${durationText(entry.minutes)}`;
+      when = `${fmtTime(entry.from)} to ${fmtTime(entry.to)}`;
+      place = [entry.lat, entry.lng];
+      break;
+    case 'gap':
+      dot = STATE_COLOR.not_sharing;
+      title = `No positions for ${durationText(entry.minutes)}`;
+      when = `${fmtTime(entry.from)} to ${fmtTime(entry.to)}`;
+      place = [entry.lat, entry.lng];
+      break;
+  }
   return (
-    <div>
-      <p className="flex items-center gap-1 text-xs text-muted-foreground">
-        {icon}
-        {label}
-      </p>
-      <p className="mt-0.5 text-sm font-medium">{value}</p>
-    </div>
+    <li className="flex gap-3">
+      <span className="flex w-3 flex-none flex-col items-center">
+        <span className="mt-1 h-3 w-3 rounded-full" style={{ background: dot }} />
+        <span className={`w-0.5 flex-1 ${last ? '' : 'bg-border'}`} style={{ minHeight: 14 }} />
+      </span>
+      <span className="pb-3">
+        <span className="block text-sm font-semibold">{title}</span>
+        <span className="block text-xs text-muted-foreground">
+          {when}
+          {place && (
+            <>
+              {' · '}
+              <button onClick={() => onShow(place![0], place![1])} className="underline hover:text-foreground">
+                show on map
+              </button>
+            </>
+          )}
+        </span>
+      </span>
+    </li>
   );
 }
