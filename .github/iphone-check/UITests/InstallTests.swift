@@ -54,13 +54,14 @@ final class InstallTests: XCTestCase {
             sleep(1); shot("2-menu"); dump(safari, "menu")
             if !tap(safari, ["Share", "ShareButton"], wait: 5) { dump(safari, "no share in menu") }
         }
-        sleep(2); shot("3-share"); dump(safari, "share sheet")
+        sleep(5); shot("3-share"); dump(safari, "share sheet")
         var added = false
         for i in 0..<5 {
             if tap(safari, ["Add to Home Screen"], wait: 2) { added = true; break }
             if i == 1 { tap(safari, ["View More"], wait: 1) }
             safari.swipeUp()
         }
+        dump(safari, "after add")
         if !added { dump(safari, "no add to home screen"); shot("3-share-fail"); XCTFail("no Add to Home Screen"); return }
         sleep(3); shot("4-add"); dump(safari, "add sheet")
         note("switch shown: \(safari.switches.firstMatch.exists) value \(safari.switches.firstMatch.exists ? String(describing: safari.switches.firstMatch.value) : "-")")

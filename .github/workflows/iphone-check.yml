@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   iphone:
-    strategy: { fail-fast: false, matrix: { os: [ macos-26 ] } }
+    strategy: { fail-fast: false, matrix: { os: [ macos-26, macos-26-intel ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -34,7 +34,10 @@ jobs:
         (cd public && PHP_CLI_SERVER_WORKERS=4 nohup php -S 0.0.0.0:8000 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php > /tmp/serve.log 2>&1 &)
         sleep 4; curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/iphone; curl -s http://localhost:8000/iphone | grep -c "Add to Home Screen"
         curl -s -o /dev/null -w "%{http_code} %{content_type}\n" http://localhost:8000/iphone-install/manifest.json
-    - run: brew install xcodegen
+    - run: |
+        gh release download --repo yonaskolb/XcodeGen --pattern xcodegen.zip --dir /tmp
+        unzip -q /tmp/xcodegen.zip -d /tmp && echo /tmp/xcodegen/bin >> "$GITHUB_PATH"
+      env: { GH_TOKEN: '${{ github.token }}' }
     - name: Install and use it on a simulated iPhone
       run: |
         set +e
@@ -57,7 +60,7 @@ jobs:
         grep -E "mark=|attendance/location|auth/staff" /tmp/serve.log | tail -150
     - name: Elements
       if: always()
-      run: sed -n '/^DUMP/,/^ENDDUMP/p' /tmp/ui.log | grep -E '^DUMP|Button|Cell|Switch|TextField|Alert|SecureText|WebView|Icon' | grep -v 0x.*'{{0.0, 0.0}, {0.0, 0.0}}' | cut -c1-200 | head -900
+      run: sed -n '/^DUMP/,/^ENDDUMP/p' /tmp/ui.log | grep -E '^DUMP|StaticText|Button|Cell|Switch|TextField|Alert|SecureText|WebView|Icon' | grep -v 0x.*'{{0.0, 0.0}, {0.0, 0.0}}' | cut -c1-200 | head -900
     - name: Pictures
       if: always()
       run: |
