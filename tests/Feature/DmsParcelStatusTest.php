@@ -82,6 +82,25 @@ class DmsParcelStatusTest extends TestCase
         $this->assertArrayNotHasKey('package_status', $this->asked[0]);
     }
 
+    public function test_an_invoiced_parcel_keeps_its_invoice_number_and_no_other_does(): void
+    {
+        $this->parcels[] = ['INVOICE2', 'Sample shoes', '9841000004', 'Invoiced', '2026/12/02'];
+        $this->parcels[] = ['HOLD0001', 'Sample shoes', '9841000005', 'Postponed # 3', '2026/12/03'];
+        $this->artisan('dms:follow-parcels')->assertSuccessful();
+
+        $this->assertSame(
+            ['HOLD0001' => null, 'INVOICE1' => '24638', 'INVOICE2' => null, 'PREPAID1' => null, 'RETURN01' => null],
+            DmsParcelStatus::orderBy('package_number')->pluck('invoice_no', 'package_number')->all(),
+        );
+
+        $token = McpConnection::issue($this->company->id, $this->admin->id, 'laptop')['token'];
+        $text = $this->withHeaders(['Authorization' => 'Bearer '.$token])->postJson('/api/mcp', [
+            'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call',
+            'params' => ['name' => 'dms_and_ncm', 'arguments' => ['view' => 'parcel_status', 'search' => '9841000003']],
+        ])->assertOk()->json('result.content.0.text');
+        $this->assertSame('24638', json_decode($text, true)['rows'][0]['invoice_no']);
+    }
+
     public function test_the_books_are_not_touched(): void
     {
         $this->artisan('dms:follow-parcels')->assertSuccessful();
