@@ -26,7 +26,8 @@ How it is trusted: `deploy-onboarding.sh` writes `storage/app/private/onboarding
 deploy, with a key that only this server has (`SETUP_KEY` in the onboarding app's `.env`). This app
 signs `POST /api/set-up` with it (`OnboardingSetUp`), straight to the server and not through the
 pages' host. A signature works once, for five minutes. The password is passed on and never saved or
-logged here. Only one company can hold the connection.
+logged here. Only one company can hold the connection. Everything asked after that goes straight to
+the server too (`OnboardingSystem::ask`): sent out to the pages' host and back in, it was refused.
 
 For an onboarding system anywhere else, or with no such file:
 
