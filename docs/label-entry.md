@@ -27,6 +27,25 @@ Inside or outside is told from the address: the valley's places are in
 is in `config/label_places.php`. An address naming two places, a district alone,
 or no place we know is never guessed.
 
+## Which client a group is
+
+A new group finds its DMS client by itself. The office typed some of its labels
+in, so each half hour the labels' phones are looked up among everybody's parcels
+of the last days, and the client they were booked under gets a vote. It is
+matched when one client is well ahead: one label is enough when the names are
+alike and nobody else has a vote, and three when the group is called something
+else. Anything closer, a client another group has already, or a name alone is
+only offered on the page, and a person presses it. What a person chose or
+cleared is never changed (`GroupMatch`).
+
+## Is it in the DMS?
+
+Every label says so, also the ones left for staff: in the DMS with its number, in
+it with another phone or COD, in it more than once, or not in it yet. A phone a
+digit or two off counts as found when the client, and the name or amount, are the
+same, and is shown as differing. Labels left for staff are looked for again each
+half hour for three days, so what staff type or correct shows. This only reads.
+
 ## What goes to staff
 
 A label marked unclear, a phone or amount read differently the second time, no
@@ -61,8 +80,8 @@ that no longer has the fields this was written for.
    nothing else.
 2. Set up the reader on the Mac with that connector.
 3. WhatsApp Labels: press **Practice**. The first run fills the lists of clients
-   and branches. Choose the branch, where parcels leave from, and which DMS client
-   each group is.
+   and branches. Choose the branch and where parcels leave from, and answer for the
+   groups that could be two clients.
 4. Tick **By hand, don't read** for groups
    that aren't clients: every photo read uses some of the Claude plan. After some days look at the practice score. Then press **Live**.
 

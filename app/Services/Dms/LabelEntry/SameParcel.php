@@ -51,6 +51,43 @@ final class SameParcel
         return count($found) === 1 ? $found[0] : null;
     }
 
+    /**
+     * The parcel whose phone is a digit or two off, when the name or the amount
+     * is the same. Either the label was read wrong or the DMS has it wrong.
+     *
+     * @param  list<string>  $phones
+     * @param  iterable<StatusReportPackage>  $parcels  one client's
+     */
+    public static function nearly(array $phones, string $name, ?int $amount, iterable $parcels, CarbonImmutable $since): ?StatusReportPackage
+    {
+        $found = [];
+        foreach ($parcels as $parcel) {
+            $digits = (string) preg_replace('/\D+/', '', $parcel->phone);
+            $close = $digits !== '' && strlen($digits) <= 12
+                && array_filter($phones, fn ($phone) => levenshtein($phone, $digits) <= 2) !== [];
+            if ($close && self::madeSince($parcel, $since)
+                && (($amount !== null && self::amount($parcel) === $amount) || self::sameFirstName($name, $parcel->customer))) {
+                $found[] = $parcel;
+            }
+        }
+
+        return count($found) === 1 ? $found[0] : null;
+    }
+
+    /** The office often types only the first name. */
+    private static function sameFirstName(string $a, string $b): bool
+    {
+        $first = fn (string $name) => preg_split('/[^\p{L}\p{M}]+/u', mb_strtolower($name), -1, PREG_SPLIT_NO_EMPTY)[0] ?? '';
+
+        return mb_strlen($first($a)) >= 3 && $first($a) === $first($b);
+    }
+
+    /** One number with a digit missing or one too many: nobody can call it. */
+    public static function phoneIsOff(StatusReportPackage $parcel): bool
+    {
+        return preg_match('/^9(\d{8}|\d{10})$/', (string) preg_replace('/\D+/', '', $parcel->phone)) === 1;
+    }
+
     /** @return list<string> */
     public static function phones(StatusReportPackage $parcel): array
     {
