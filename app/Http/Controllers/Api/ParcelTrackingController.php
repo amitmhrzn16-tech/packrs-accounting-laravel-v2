@@ -4,9 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Company;
+use App\Models\NcmOrder;
 use App\Models\ParcelTrackingLink;
 use App\Models\TrackedParcel;
-use App\Services\Dms\Tracking\Journey;
 use App\Services\Dms\Tracking\ParcelStep;
 use App\Services\VendorMessages\EveningCount;
 use App\Support\PhoneNormalizer;
@@ -19,7 +19,7 @@ use Illuminate\Http\Request;
  * `find` is asked by the website's server, never by a visitor's browser: the
  * key proves the caller, and the website limits how often one visitor asks.
  * Anyone can type anyone's number there, so the answer names the shop and the
- * step and nothing about the person, the address or the money.
+ * DMS's status and nothing about the person, the address or the money.
  */
 class ParcelTrackingController extends Controller
 {
@@ -46,18 +46,40 @@ class ParcelTrackingController extends Controller
         $fresh = now()->subDays(self::DELIVERED_DAYS)->format('Y-m-d');
         $found = TrackedParcel::where('company_id', $link->company_id)->where('phone', $phone)
             ->orderByDesc('changed_on')->orderByDesc('booked_on')->limit(50)->get();
-        $ncm = $found->isEmpty() ? [] : $evening->ncm($link->company_id, $found->pluck('package_number')->all());
+        $numbers = $found->pluck('package_number')->all();
+        $ncm = $numbers === [] ? [] : $evening->ncm($link->company_id, $numbers);
+        $handed = $this->handedToNcm($link->company_id, $numbers);
         $parcels = $found
-            ->map(fn (TrackedParcel $p) => $this->parcel($p, $ncm[$p->package_number]['status'] ?? null))
-            ->reject(fn (array $p) => $p['step'] === ParcelStep::DELIVERED && ($p['since'] ?? $p['changed_on']) < $fresh)
+            ->map(fn (TrackedParcel $p) => $this->parcel($p, $ncm[$p->package_number]['status'] ?? null) + ($handed[$p->package_number] ?? ['ncm_id' => null, 'ncm_branch' => null]))
+            ->reject(fn (array $p) => $p['delivered_on'] !== null && $p['delivered_on'] < $fresh)
             // Named one by one: nothing added to the table later can end up here by accident.
-            ->map(fn (array $p) => array_diff_key($p, ['changed_on' => 1]))
+            ->map(fn (array $p) => array_diff_key($p, ['delivered_on' => 1]))
             ->take(self::MOST)->values();
 
         return response()->json([
             'read_at' => $link->read_at?->utc()->format('Y-m-d\TH:i:s\Z'),
             'parcels' => $parcels,
         ], 200, $headers);
+    }
+
+    /**
+     * Nepal Can Move's own number for each parcel and the branch it goes to, so
+     * the customer can call that branch. The return's "-RTV" twin is not theirs.
+     *
+     * @return array<string, array{ncm_id: string, ncm_branch: ?string}>
+     */
+    private function handedToNcm(string $companyId, array $numbers): array
+    {
+        if ($numbers === []) {
+            return [];
+        }
+
+        return NcmOrder::where('company_id', $companyId)->whereIn('vendor_order_ref', $numbers)->orderBy('created_at')
+            ->get(['ncm_order_id', 'vendor_order_ref', 'destination_branch', 'ncm_status'])
+            ->reject(fn (NcmOrder $o) => ! ctype_digit((string) $o->ncm_order_id) || preg_match('/cancel/i', (string) $o->ncm_status))
+            ->keyBy('vendor_order_ref')
+            ->map(fn (NcmOrder $o) => ['ncm_id' => $o->ncm_order_id, 'ncm_branch' => filled($o->destination_branch) ? trim($o->destination_branch) : null])
+            ->all();
     }
 
     /** Nothing here but the shop, the steps, their times and a reason from our own list. */
@@ -68,26 +90,34 @@ class ParcelTrackingController extends Controller
         $journey = $p->journey ?? [];
 
         // Handed to Nepal Can Move, the DMS often stays at In Transit while NCM knows more.
-        $further = $ncm !== null && in_array($step, ['picked_up', 'at_office', 'on_the_way', 'with_us'], true)
+        // The status stays the DMS's own; what NCM knows is said beside it.
+        $partner = $ncm !== null && in_array($step, ['picked_up', 'at_office', 'on_the_way', 'with_us'], true)
             ? ParcelStep::fromNcm($ncm) : null;
-        if ($further !== null && $further !== $step) {
-            [$step, $since] = [$further, null];
-            $journey = Journey::add($journey, $further, null);
+
+        // Kept before the DMS's words were, and not read again yet.
+        $at = array_key_last($journey);
+        if ($at !== null && $journey[$at]['step'] === $step) {
+            $journey[$at]['status'] ??= ParcelStep::words($p->status);
         }
+        $journey = array_map(fn (array $s) => ['step' => $s['step'], 'status' => $s['status'] ?? null] + $s, $journey);
         if ($p->booked_on && ($journey[0]['step'] ?? null) !== 'booked') {
-            array_unshift($journey, ['step' => 'booked', 'at' => $p->booked_on->format('Y-m-d'), 'why' => null, 'until' => null]);
+            array_unshift($journey, ['step' => 'booked', 'status' => null, 'at' => $p->booked_on->format('Y-m-d'), 'why' => null, 'until' => null]);
         }
         $last = $journey === [] ? null : end($journey);
+        $delivered = collect($journey)->firstWhere('step', ParcelStep::DELIVERED);
 
         return [
             'shop' => $p->shop,
             'step' => $step,
+            'status' => ParcelStep::words($p->status),
+            'partner' => $partner === $step ? null : $partner,
             'since' => $since,
             'booked_on' => $p->booked_on?->format('Y-m-d'),
             'why' => ($last['step'] ?? null) === $step ? $last['why'] : null,
             'until' => ($last['step'] ?? null) === $step ? $last['until'] : null,
             'journey' => $journey,
-            'changed_on' => $p->changed_on->format('Y-m-d'),
+            'delivered_on' => in_array(ParcelStep::DELIVERED, [$step, $partner], true)
+                ? substr($delivered['at'] ?? $since ?? $p->changed_on->format('Y-m-d'), 0, 10) : null,
         ];
     }
 
