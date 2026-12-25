@@ -29,9 +29,9 @@ pages' host. A signature works once, for five minutes. The password is passed on
 logged here. Only one company can hold the connection. Everything asked after that goes straight to
 the server too (`OnboardingSystem::ask`): sent out to the pages' host and back in, it was refused.
 
-The pages people open are on Vercel. `deploy-onboarding.sh` looks for them under
-`jobs.packrscourier.com.np` too. The first deploy that finds them there moves everything to that
-name: new links, the sign-in address and this connection. Links sent before keep opening.
+That system is https://onboarding.packrscourier.com.np, an application of its own on the same server.
+`deploy-onboarding.sh` keeps a checkout beside this app, and the checkout puts each new version on
+that site after a backup. Links and connections made under its earlier address keep working.
 
 For an onboarding system anywhere else, or with no such file:
 
