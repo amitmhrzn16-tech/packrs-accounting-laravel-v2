@@ -1,0 +1,26 @@
+name: Look for the onboarding site
+
+# Reads only, and only from this branch. Not for main.
+on:
+  push:
+    branches: [onboarding-real-site]
+    paths: [.github/scripts/onboarding-look.sh, .github/workflows/onboarding-look.yml]
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v5
+      - uses: appleboy/ssh-action@v1
+        env:
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_PORT || 22 }}
+          timeout: 60s
+          command_timeout: 2m
+          envs: DEPLOY_PATH
+          script_path: .github/scripts/onboarding-look.sh
