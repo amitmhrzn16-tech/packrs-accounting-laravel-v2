@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-react';
@@ -121,12 +122,16 @@ export default function LoginPage() {
         </Button>
       </form>
 
-      <p className="text-center text-sm text-muted-foreground">
-        Don&apos;t have an account?{' '}
-        <Link to="/register" className="font-medium text-primary hover:underline">
-          Create one
-        </Link>
-      </p>
+      {/* Staff get their sign-in from the office. In an iPhone app, Apple asks any
+          sign-up to come with a way to delete the account as well. */}
+      {Capacitor.getPlatform() !== 'ios' && (
+        <p className="text-center text-sm text-muted-foreground">
+          Don&apos;t have an account?{' '}
+          <Link to="/register" className="font-medium text-primary hover:underline">
+            Create one
+          </Link>
+        </p>
+      )}
     </AuthLayout>
   );
 }

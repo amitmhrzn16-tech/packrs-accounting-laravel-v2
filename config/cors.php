@@ -24,6 +24,8 @@ return [
     // SPA is separately protected by SameSite. See docs/mobile-apk.md.
     'allowed_origins_patterns' => [
         '#^https?://(localhost|127\.0\.0\.1)(:\d+)?$#',
+        // The iPhone app's own address. Only an installed app can have it.
+        '#^capacitor://localhost$#',
     ],
 
     'allowed_headers' => ['*'],

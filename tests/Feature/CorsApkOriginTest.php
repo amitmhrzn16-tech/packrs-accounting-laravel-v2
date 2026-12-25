@@ -38,4 +38,15 @@ class CorsApkOriginTest extends TestCase
             'Preflight from the APK origin must be permitted by CORS.',
         );
     }
+
+    /** The iPhone app's pages come from capacitor://localhost. */
+    public function test_preflight_returns_cors_header_for_the_iphone_app(): void
+    {
+        $res = $this->call('OPTIONS', '/api/auth/staff/login', [], [], [], [
+            'HTTP_ORIGIN' => 'capacitor://localhost',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'POST',
+        ]);
+
+        $this->assertSame('capacitor://localhost', $res->headers->get('Access-Control-Allow-Origin'));
+    }
 }
