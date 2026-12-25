@@ -4,6 +4,7 @@ name: iPhone check
 on:
   push:
     branches: [ iphone-check ]
+concurrency: { group: iphone-check, cancel-in-progress: true }
 permissions:
   contents: read
 jobs:
@@ -30,8 +31,8 @@ jobs:
         php artisan db:seed --class=CurrencySeeder --force
         php artisan db:seed --class=PermissionSeeder --force
         php artisan tinker --execute="require '.github/iphone-check/seed.php';"
-        PHP_CLI_SERVER_WORKERS=4 nohup php -S 0.0.0.0:8000 -t public vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php > /tmp/serve.log 2>&1 &
-        sleep 4; curl -sf http://localhost:8000/iphone | grep -c "Add to Home Screen"
+        (cd public && PHP_CLI_SERVER_WORKERS=4 nohup php -S 0.0.0.0:8000 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php > /tmp/serve.log 2>&1 &)
+        sleep 4; curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/iphone; curl -s http://localhost:8000/iphone | grep -c "Add to Home Screen"
         curl -s -o /dev/null -w "%{http_code} %{content_type}\n" http://localhost:8000/iphone-install/manifest.json
     - run: brew install xcodegen
     - name: Install and use it on a simulated iPhone
