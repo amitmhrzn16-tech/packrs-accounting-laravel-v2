@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import TrackingLink from '@/components/dms/TrackingLink';
 
 interface Provider {
   key: string;
@@ -1157,6 +1158,8 @@ export default function DmsSyncPage() {
           </select>
         </CardContent>
       </Card>
+
+      <TrackingLink companyId={companyId} />
 
       <Card>
         <CardHeader>

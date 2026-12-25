@@ -76,6 +76,7 @@ use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OnboardingInboxController;
 use App\Http\Controllers\Api\ParcelForecastController;
 use App\Http\Controllers\Api\ParcelSortingController;
+use App\Http\Controllers\Api\ParcelTrackingController;
 use App\Http\Controllers\Api\PaymentBalanceController;
 use App\Http\Controllers\Api\PaymentMethodController;
 use App\Http\Controllers\Api\PayrollRunController;
@@ -231,6 +232,12 @@ Route::middleware('throttle:api-write')
 Route::middleware('throttle:30,1')
     ->get('/ncm/balance/{secret}', [NcmBalanceLinkController::class, 'read'])
     ->name('ncm.balance');
+
+// Tracking by mobile number, asked by the website's server with its key in the
+// Authorization header, out of the logs. The website limits each visitor.
+Route::middleware('throttle:120,1')
+    ->post('/parcel-tracking', [ParcelTrackingController::class, 'find'])
+    ->name('parcel-tracking');
 
 // The account balances for a phone widget, on the same terms, but the secret
 // comes in a header, out of the logs. It only reads, and it stops with its
@@ -629,6 +636,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/dms-sync/rider-assignments', [DmsRiderController::class, 'assignments'])->middleware('feature:dms_sync,view');
                 // Nepal Can Move vendor API — read-only pull + COD reconciliation.
                 Route::get('/ncm/config', [NcmController::class, 'config'])->middleware('feature:ncm,view');
+                Route::get('/dms-sync/tracking-link', [ParcelTrackingController::class, 'show'])->middleware('feature:dms_sync,view');
                 Route::get('/ncm/balance-link', [NcmBalanceLinkController::class, 'show'])->middleware('feature:ncm,view');
                 Route::get('/ncm/logs', [NcmController::class, 'logs'])->middleware('feature:ncm,view');
                 Route::get('/ncm/orders', [NcmController::class, 'orders'])->middleware('feature:ncm,view');
@@ -721,6 +729,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::post('/dms-sync/vendors/discover', [DmsVendorController::class, 'discoverVendors'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/followed-shops', [DmsVendorController::class, 'followShop'])->middleware('feature:dms_sync,edit');
                 Route::put('/dms-sync/vendors/{vendorAccountId}', [DmsVendorController::class, 'updateVendor'])->middleware('feature:dms_sync,edit');
+                Route::post('/dms-sync/tracking-link', [ParcelTrackingController::class, 'issue'])->middleware('feature:dms_sync,edit');
+                Route::put('/dms-sync/tracking-link', [ParcelTrackingController::class, 'update'])->middleware('feature:dms_sync,edit');
                 Route::post('/ncm/balance-link', [NcmBalanceLinkController::class, 'issue'])->middleware('feature:ncm,edit');
                 Route::put('/ncm/balance-link', [NcmBalanceLinkController::class, 'update'])->middleware('feature:ncm,edit');
                 Route::put('/ncm/config', [NcmController::class, 'updateConfig'])->middleware('feature:ncm,edit');
