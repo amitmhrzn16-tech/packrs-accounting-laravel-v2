@@ -1,0 +1,32 @@
+# Temporary: checks this branch only. Taken out before any merge.
+name: Pickups check
+on:
+  push:
+    branches: [ "feature/vendor-pickups" ]
+permissions:
+  contents: read
+jobs:
+  php:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ "--filter=Pickup", "" ]
+    steps:
+    - uses: actions/checkout@v5
+    - uses: shivammathur/setup-php@v2
+      with: { php-version: '8.2', extensions: 'mbstring, dom, fileinfo, mysql, sqlite, gd, zip', coverage: none }
+    - run: composer install --prefer-dist --no-progress
+    - run: cp .env.example .env && php artisan key:generate --ansi
+    - run: php artisan test ${{ matrix.part }}
+  pages:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-node@v4
+      with: { node-version: '22', cache: npm, cache-dependency-path: frontend/package-lock.json }
+    - run: npm ci
+    - run: npx tsc --noEmit
+    - run: npx vitest run
+    - run: npx vite build

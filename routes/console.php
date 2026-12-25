@@ -294,3 +294,10 @@ Schedule::command('vendors:messages', ['--phones'])
     ->withoutOverlapping(60)
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.live_sync'));
+
+// The morning question to vendors, the second one, and each yes made a pickup
+// with a rider. Off until an admin switches it on under DMS > Pickups.
+Schedule::command('pickups:run')
+    ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground();
