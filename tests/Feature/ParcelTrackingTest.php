@@ -150,14 +150,14 @@ class ParcelTrackingTest extends TestCase
         $this->artisan('dms:track-parcels')->assertSuccessful();
 
         $answer = $this->ask($key, '+977 9812345678')->assertOk();
-        $booked = ['step' => 'booked', 'at' => '2026-12-23', 'why' => null, 'until' => null];
+        $booked = ['step' => 'booked', 'status' => null, 'at' => '2026-12-23', 'why' => null, 'until' => null];
         $answer->assertJsonPath('parcels', [
-            ['shop' => 'Girliyapa', 'step' => 'with_rider', 'since' => '2026-12-25', 'booked_on' => '2026-12-23', 'why' => null, 'until' => null,
-                'journey' => [$booked, ['step' => 'with_rider', 'at' => '2026-12-25', 'why' => null, 'until' => null]]],
-            ['shop' => 'Girliyapa', 'step' => 'delivered', 'since' => null, 'booked_on' => '2026-12-23', 'why' => null, 'until' => null,
-                'journey' => [$booked, ['step' => 'delivered', 'at' => null, 'why' => null, 'until' => null]]],
+            ['shop' => 'Girliyapa', 'step' => 'with_rider', 'status' => 'Ready to Deliver', 'partner' => null, 'since' => '2026-12-25', 'booked_on' => '2026-12-23', 'why' => null, 'until' => null,
+                'journey' => [$booked, ['step' => 'with_rider', 'status' => 'Ready to Deliver', 'at' => '2026-12-25', 'why' => null, 'until' => null]]],
+            ['shop' => 'Girliyapa', 'step' => 'delivered', 'status' => 'Invoiced', 'partner' => null, 'since' => null, 'booked_on' => '2026-12-23', 'why' => null, 'until' => null,
+                'journey' => [$booked, ['step' => 'delivered', 'status' => 'Invoiced', 'at' => null, 'why' => null, 'until' => null]]],
         ]);
-        foreach (['Sita', 'Hidden', '4321', '9812345678', 'AAA1'] as $private) {
+        foreach (['Sita', 'Hidden', '4321', '9812345678', 'AAA1', '27215'] as $private) {
             $this->assertStringNotContainsString($private, $answer->getContent());
         }
         $this->ask($key, '9841111111')->assertJsonCount(1, 'parcels');
@@ -166,7 +166,7 @@ class ParcelTrackingTest extends TestCase
         $this->withToken($key)->postJson('/api/parcel-tracking', ['phone' => ['x']])->assertUnprocessable();
     }
 
-    public function test_paperwork_keeps_the_delivery_day_and_older_days_never_win(): void
+    public function test_paperwork_shows_but_the_parcel_still_goes_two_weeks_after_its_delivery_and_older_days_never_win(): void
     {
         $key = $this->makeLink();
         $this->changed['2026-12-25'] = [$this->parcel('AAA1', 'Delivered')];
@@ -180,8 +180,9 @@ class ParcelTrackingTest extends TestCase
 
         // The phone was corrected in the DMS, so the old one finds nothing.
         $this->ask($key, '9812345678')->assertJsonCount(0, 'parcels');
-        $this->ask($key, '9822222222')->assertJsonPath('parcels.0.since', '2026-12-25');
-        $this->travel(15)->days();
+        $this->ask($key, '9822222222')->assertJsonPath('parcels.0.status', 'Verified')->assertJsonPath('parcels.0.since', '2026-12-26')
+            ->assertJsonPath('parcels.0.journey.1.status', 'Delivered')->assertJsonPath('parcels.0.journey.2.status', 'Verified');
+        $this->travel(14)->days();
         $this->ask($key, '9822222222')->assertJsonCount(0, 'parcels');
     }
 
@@ -248,6 +249,7 @@ class ParcelTrackingTest extends TestCase
             ['Call Not Received', 'December 24, 2026 04:00 PM', 'switched off'],
             ['Call Not Received', 'December 24, 2026 02:00 PM', 'call not received'],
             ['Ready to Deliver', 'December 24, 2026 11:00 AM', ''],
+            ['Warehouse', 'December 23, 2026 07:15 PM', ''],
             ['Receive', 'December 23, 2026 06:30 PM', ''],
             ['Ready to Pick', 'December 23, 2026 10:00 AM', ''],
         ];
@@ -256,13 +258,14 @@ class ParcelTrackingTest extends TestCase
         $answer = $this->ask($key, '9812345678')->assertOk();
         $answer->assertJsonPath('parcels.0.step', 'postponed')->assertJsonPath('parcels.0.until', '2026-12-27')
             ->assertJsonPath('parcels.0.journey', [
-                ['step' => 'booked', 'at' => '2026-12-23T10:00', 'why' => null, 'until' => null],
-                ['step' => 'at_office', 'at' => '2026-12-23T18:30', 'why' => null, 'until' => null],
-                ['step' => 'with_rider', 'at' => '2026-12-24T11:00', 'why' => null, 'until' => null],
-                ['step' => 'no_answer', 'at' => '2026-12-24T14:00', 'why' => 'phone_off', 'until' => null],
-                ['step' => 'postponed', 'at' => '2026-12-25T13:10', 'why' => null, 'until' => '2026-12-27'],
+                ['step' => 'booked', 'status' => 'Ready to Pick', 'at' => '2026-12-23T10:00', 'why' => null, 'until' => null],
+                ['step' => 'at_office', 'status' => 'Receive', 'at' => '2026-12-23T18:30', 'why' => null, 'until' => null],
+                ['step' => 'at_office', 'status' => 'Warehouse', 'at' => '2026-12-23T19:15', 'why' => null, 'until' => null],
+                ['step' => 'with_rider', 'status' => 'Ready to Deliver', 'at' => '2026-12-24T11:00', 'why' => null, 'until' => null],
+                ['step' => 'no_answer', 'status' => 'Call Not Received', 'at' => '2026-12-24T14:00', 'why' => 'phone_off', 'until' => null],
+                ['step' => 'postponed', 'status' => 'Postponed', 'at' => '2026-12-25T13:10', 'why' => null, 'until' => '2026-12-27'],
             ]);
-        foreach (['Hari', '9800000009', 'Ram', 'receive'] as $private) {
+        foreach (['Hari', '9800000009', 'Ram', 'ask'] as $private) {
             $this->assertStringNotContainsString($private, $answer->getContent());
             $this->assertStringNotContainsString($private, TrackedParcel::all()->toJson().json_encode(TrackedParcel::pluck('journey')));
         }
@@ -282,7 +285,7 @@ class ParcelTrackingTest extends TestCase
         $key = $this->makeLink();
         $this->changed['2026-12-25'] = [$this->parcel('AAA1', 'In Transit')];
         $this->artisan('dms:track-parcels')->assertSuccessful();
-        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.journey.1', ['step' => 'on_the_way', 'at' => '2026-12-25', 'why' => null, 'until' => null]);
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.journey.1', ['step' => 'on_the_way', 'status' => 'In Transit', 'at' => '2026-12-25', 'why' => null, 'until' => null]);
     }
 
     public function test_nepal_can_move_is_asked_when_the_dms_stops_knowing(): void
@@ -292,9 +295,28 @@ class ParcelTrackingTest extends TestCase
         $this->artisan('dms:track-parcels')->assertSuccessful();
         $order = NcmOrder::create(['company_id' => $this->company->id, 'ncm_order_id' => '77', 'vendor_order_ref' => 'AAA1',
             'ncm_status' => 'Arrived', 'payment_bucket' => 'in_transit', 'match_status' => 'unmatched']);
-        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.step', 'at_branch')->assertJsonCount(3, 'parcels.0.journey');
+        // The status stays what the DMS says.
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.status', 'In Transit')->assertJsonPath('parcels.0.partner', 'at_branch')
+            ->assertJsonCount(2, 'parcels.0.journey');
         $order->update(['ncm_status' => 'Delivered 25/12/2026', 'payment_bucket' => 'cod_pending']);
-        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.step', 'delivered');
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.status', 'In Transit')->assertJsonPath('parcels.0.partner', 'delivered');
+    }
+
+    public function test_steps_kept_before_the_words_are_read_again(): void
+    {
+        $key = $this->makeLink();
+        $this->changed['2026-12-25'] = [$this->parcel('AAA1', 'Warehouse')];
+        $this->logs[0] = [['Warehouse', 'December 25, 2026 01:10 PM', ''], ['Receive', 'December 25, 2026 01:00 PM', ''], ['Picked', 'December 24, 2026 01:00 PM', '']];
+        $this->artisan('dms:track-parcels')->assertSuccessful();
+        $old = fn (string $step, string $at) => ['step' => $step, 'at' => $at, 'why' => null, 'until' => null];
+        TrackedParcel::query()->update(['journey' => json_encode([$old('picked_up', '2026-12-24T13:00'), $old('at_office', '2026-12-25T13:00')])]);
+        $this->ask($key, '9812345678')->assertJsonPath('parcels.0.status', 'Warehouse')
+            ->assertJsonPath('parcels.0.journey.1.status', null)->assertJsonPath('parcels.0.journey.2.status', 'Warehouse');
+
+        (require database_path('migrations/2026_12_26_000010_read_tracked_parcels_again_for_the_dms_words.php'))->up();
+        $this->artisan('dms:track-parcels --new')->assertSuccessful();
+        $words = array_column($this->ask($key, '9812345678')->json('parcels.0.journey'), 'status');
+        $this->assertSame([null, 'Picked', 'Receive', 'Warehouse'], $words);
     }
 
     public function test_notes_become_one_of_our_own_reasons(): void
@@ -322,6 +344,10 @@ class ParcelTrackingTest extends TestCase
             'Call Not Received' => 'no_answer', 'Returned to Warehouse' => 'returning', 'Delivery Return Receive' => 'returning',
             'Something New' => 'with_us'] as $status => $step) {
             $this->assertSame($step, ParcelStep::of($status), $status);
+        }
+        foreach (['Ready to Deliver ' => 'Ready to Deliver', 'Invoiced # 27215' => 'Invoiced', "Call  Not\nReceived" => 'Call Not Received',
+            'Something New' => 'Something New', 'Call 9800000000' => null, ' ' => null] as $status => $words) {
+            $this->assertSame($words, ParcelStep::words($status), $status);
         }
     }
 }

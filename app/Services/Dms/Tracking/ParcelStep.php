@@ -49,6 +49,25 @@ final class ParcelStep
         };
     }
 
+    /**
+     * The status as the DMS writes it, which is what the website shows.
+     *
+     * "Invoiced # 27215" loses its number: that is the shop's paperwork. A
+     * status with a longer number in it is somebody's note, so it says nothing.
+     */
+    public static function words(?string $status): ?string
+    {
+        $words = trim((string) preg_replace('/\s+/u', ' ', (string) preg_replace('/#.*$/us', '', (string) $status)));
+
+        return $words === '' || preg_match('/\d{5}/', $words) ? null : mb_substr($words, 0, 40);
+    }
+
+    /** 'Ready_To-Deliver ' and 'Ready to Deliver' are one status, and so is every invoice number. */
+    public static function same(?string $a, ?string $b): bool
+    {
+        return StatusReportParser::key((string) self::words($a)) === StatusReportParser::key((string) self::words($b));
+    }
+
     /** Tried or meant for today, and it did not happen. */
     public static function isDelay(string $step): bool
     {
