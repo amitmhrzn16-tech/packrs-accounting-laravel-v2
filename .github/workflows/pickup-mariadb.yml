@@ -1,0 +1,25 @@
+name: Pickup tables on MariaDB
+on:
+  push:
+    branches: [ "check/pickup-mariadb" ]
+permissions:
+  contents: read
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: mariadb:10.11
+        env: { MARIADB_ROOT_PASSWORD: test, MARIADB_DATABASE: test }
+        ports: [ "3306:3306" ]
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env: { DB_CONNECTION: mysql, DB_HOST: 127.0.0.1, DB_PORT: 3306, DB_DATABASE: test, DB_USERNAME: root, DB_PASSWORD: test }
+    steps:
+    - uses: actions/checkout@v5
+    - uses: shivammathur/setup-php@v2
+      with: { php-version: '8.2', extensions: 'mbstring, dom, fileinfo, mysql, sqlite, gd, zip', coverage: none }
+    - run: composer install --prefer-dist --no-progress
+    - run: cp .env.example .env && php artisan key:generate --ansi
+    - run: php artisan migrate --force
+    - run: php artisan migrate:rollback --step=1 --force && php artisan migrate --force
+    - run: php artisan pickups:run
