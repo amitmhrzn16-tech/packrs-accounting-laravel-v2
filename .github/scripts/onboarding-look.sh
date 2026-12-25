@@ -1,6 +1,6 @@
 #!/bin/sh
 # Reads only: the job posts the onboarding site has. Printed sealed, because
-# these logs are public.
+# these logs are public. Run again to compare the posted salary with the ad.
 set -eu
 HERE="$(cd "$DEPLOY_PATH" && pwd -P)"
 CLONE="$(cd "$HERE/../private_html/packrs-onboarding" && pwd -P)"
