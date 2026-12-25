@@ -86,9 +86,16 @@ final class InstallTests: XCTestCase {
         note("typed: \(String(describing: email.value)) / \(String(describing: pass.value))")
         web.typeText("\n")
         sleep(8)
-        for _ in 0..<3 {
-            tap(home, ["Allow While Using App", "Allow Once", "Allow"], wait: 5)
-            tap(web, ["Allow", "Not Now"], wait: 2)
+        // The question can take a while on a slow Mac.
+        var asked = 0
+        for _ in 0..<40 where asked < 2 {
+            for who in [home, web] {
+                for l in ["Allow While Using App", "Allow"] {
+                    let q = who.alerts.buttons[l].firstMatch
+                    if q.exists { note("prompt \(who.alerts.firstMatch.label) -> \(l)"); q.tap(); asked += 1; sleep(3) }
+                }
+            }
+            sleep(3)
         }
         sleep(4); shot("7-signed-in")
         note("page: " + web.webViews.staticTexts.allElementsBoundByIndex.prefix(25).map { $0.label }.joined(separator: " | "))
@@ -96,8 +103,10 @@ final class InstallTests: XCTestCase {
         mark("home"); XCUIDevice.shared.press(.home); sleep(70)
         mark("back"); icon.tap(); sleep(50); shot("8-back")
         mark("killed"); web.terminate(); sleep(5)
-        icon.tap(); sleep(8); shot("9-reopened")
-        note("still signed in: \(!web.webViews.secureTextFields.firstMatch.exists)")
+        icon.tap()
+        for _ in 0..<60 where !(web.webViews.staticTexts["Rider Portal"].exists || web.webViews.secureTextFields.firstMatch.exists) { sleep(2) }
+        sleep(3); shot("9-reopened")
+        note("reopened: portal \(web.webViews.staticTexts["Rider Portal"].exists), sign-in \(web.webViews.secureTextFields.firstMatch.exists)")
         mark("end")
     }
 
