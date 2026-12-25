@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\CashoutInvoiceSetting;
 use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\DailyCashPayment;
@@ -10,6 +11,8 @@ use App\Models\PaymentMethod;
 use App\Models\ScheduledPayment;
 use App\Models\Transaction;
 use App\Models\Vendor;
+use App\Services\Dms\Invoices\CashoutsFromInvoices;
+use App\Services\Dms\Invoices\InvoiceNumbers;
 use App\Services\MarketingCodSync;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
@@ -465,7 +468,10 @@ class CodCashoutController extends Controller
         ]);
 
         $query = CodCashout::where('company_id', $companyId)
-            ->with(['createdByUser', 'staff:id,name']);
+            ->with(['createdByUser', 'staff:id,name'])
+            // Asked for by the COD Cashout page. Left out elsewhere: a
+            // connector's list of a hundred is long enough already.
+            ->when($request->boolean('with_invoices'), fn ($q) => $q->with('dmsInvoices'));
 
         if (! empty($validated['start_date'])) {
             $query->whereDateFrom('date', $validated['start_date']);
@@ -522,6 +528,9 @@ class CodCashoutController extends Controller
             'cancellation_charges' => 'nullable|numeric|min:0',
             'additional_charges' => 'nullable|numeric|min:0',
             'additional_charges_label' => 'nullable|string|max:255',
+            'extra_charges' => 'nullable|array|max:20',
+            'extra_charges.*.label' => 'required|string|max:100',
+            'extra_charges.*.amount' => 'required|numeric|min:0.01',
             'payment_method' => 'nullable|string|max:100',
             'payment_lines' => 'nullable|array|min:1',
             'payment_lines.*.payment_method' => 'required_with:payment_lines|string|max:100',
@@ -535,6 +544,8 @@ class CodCashoutController extends Controller
         $validated['company_id'] = $companyId;
         $validated['created_by'] = $request->user()->id;
         $validated['status'] = $validated['status'] ?? 'pending';
+        $this->itemiseExtraCharges($validated);
+        $this->refuseSecondCashout($companyId, $validated['reference_no']);
 
         // Normalise the payout allocation (single method vs. split across
         // methods) and block the entry when a chosen method lacks balance.
@@ -610,6 +621,9 @@ class CodCashoutController extends Controller
             'cancellation_charges' => 'sometimes|nullable|numeric|min:0',
             'additional_charges' => 'sometimes|nullable|numeric|min:0',
             'additional_charges_label' => 'sometimes|nullable|string|max:255',
+            'extra_charges' => 'sometimes|nullable|array|max:20',
+            'extra_charges.*.label' => 'required|string|max:100',
+            'extra_charges.*.amount' => 'required|numeric|min:0.01',
             'payment_method' => 'sometimes|nullable|string|max:100',
             'payment_lines' => 'sometimes|nullable|array|min:1',
             'payment_lines.*.payment_method' => 'required_with:payment_lines|string|max:100',
@@ -619,6 +633,11 @@ class CodCashoutController extends Controller
             'status' => 'sometimes|required|in:pending,completed,cancelled',
             'attachment_url' => 'sometimes|nullable|url',
         ]);
+
+        $this->itemiseExtraCharges($validated);
+        if (isset($validated['reference_no']) && $validated['reference_no'] !== $codCashout->reference_no) {
+            $this->refuseSecondCashout($companyId, $validated['reference_no'], $codCashout->id);
+        }
 
         // Re-normalise the allocation when the payout or its split changes.
         // Match the historical update() behaviour of not re-checking balance.
@@ -648,6 +667,12 @@ class CodCashoutController extends Controller
             return response()->json(['message' => 'Only admins or accountants can approve entries'], 403);
         }
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
+        // One filled in from a DMS invoice has no payment method until the
+        // person paying chooses it. Approved like that, the money would leave
+        // no account and its charges would never reach the books.
+        if (blank($entry->payment_method)) {
+            return response()->json(['message' => 'Choose how it was paid first: open Edit and pick the payment method.'], 422);
+        }
         $entry->updateQuietly([
             'status' => 'completed',
             'approved_by' => $request->user()->id,
@@ -722,6 +747,34 @@ class CodCashoutController extends Controller
         });
 
         return response()->json(['message' => 'COD cashout entry deleted successfully']);
+    }
+
+    /**
+     * Extra charges sent one by one become the total and label everything else
+     * reads. A caller that only knows the total drops the list, so the two
+     * never disagree.
+     */
+    private function itemiseExtraCharges(array &$validated): void
+    {
+        if (array_key_exists('extra_charges', $validated)) {
+            $validated = array_merge($validated, CashoutsFromInvoices::extras($validated['extra_charges']));
+        } elseif (array_key_exists('additional_charges', $validated)) {
+            $validated['extra_charges'] = null;
+        }
+    }
+
+    /** One DMS invoice, one cashout: only while cashouts are filled from invoices. */
+    private function refuseSecondCashout(string $companyId, string $reference, ?string $except = null): void
+    {
+        if (! CashoutInvoiceSetting::isOn($companyId)) {
+            return;
+        }
+        $first = InvoiceNumbers::paidBy($companyId, InvoiceNumbers::in($reference), $except);
+        if ($first) {
+            abort(response()->json([
+                'message' => "Invoice {$first->reference_no} already has a cashout for {$first->vendor_name}, {$first->invoice_no}. Open that one instead.",
+            ], 422));
+        }
     }
 
     /**

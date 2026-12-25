@@ -213,6 +213,14 @@ Schedule::command('dms:enter-labels')
     ->withoutOverlapping(60)
     ->runInBackground();
 
+// A pending COD cashout for each new DMS invoice. Every minute so that Read now
+// answers soon; otherwise it reads once an hour in the day. Off for a company
+// until an admin switches it on. Never two at once: one invoice, one cashout.
+Schedule::command('dms:fill-cashouts')
+    ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
 // Past parcels counted by day (Busy Days), read by rider (Parcel Sorting) and
 // counted by place (Delivery Areas). Each is off for a company until an admin
 // switches it on. The long reading is done at night, a few minutes at a time;

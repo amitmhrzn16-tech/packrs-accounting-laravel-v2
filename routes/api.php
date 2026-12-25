@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\BankSortController;
 use App\Http\Controllers\Api\BillController;
 use App\Http\Controllers\Api\BiometricCollectorController;
 use App\Http\Controllers\Api\BiometricController;
+use App\Http\Controllers\Api\CashoutInvoiceController;
 use App\Http\Controllers\Api\CashReconciliationController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\ChatController;
@@ -927,6 +928,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     // books — the answer to "the charges say one thing and my
                     // expenses say another".
                     Route::get('/cod-cashouts/ledger-reconciliation', [CodCashoutController::class, 'ledgerReconciliation'])->middleware('feature:cod_cashout,view');
+                    // Cashouts filled from the DMS's invoices, and the invoice itself.
+                    Route::get('/cashout-invoices', [CashoutInvoiceController::class, 'index'])->middleware('feature:cod_cashout,view');
+                    Route::get('/cashout-invoices/{number}/pdf', [CashoutInvoiceController::class, 'pdf'])->where('number', '[0-9]{3,8}')->middleware('feature:cod_cashout,view');
                     Route::get('/payment-balances', [PaymentBalanceController::class, 'index'])->middleware('feature:bank_recon,view');
                 });
                 Route::middleware('throttle:api-write')->group(function () {
@@ -947,6 +951,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::delete('/cod-cashouts/{id}', [CodCashoutController::class, 'destroy'])->middleware('feature:cod_cashout,delete');
                     Route::post('/cod-cashouts/{id}/approve', [CodCashoutController::class, 'approve'])->middleware('feature:cod_cashout,approve');
                     Route::post('/cod-cashouts/{id}/reject', [CodCashoutController::class, 'reject'])->middleware('feature:cod_cashout,approve');
+                    Route::put('/cashout-invoices/settings', [CashoutInvoiceController::class, 'updateSettings'])->middleware('feature:cod_cashout,approve');
+                    Route::post('/cashout-invoices/read', [CashoutInvoiceController::class, 'read'])->middleware('feature:cod_cashout,edit');
+                    Route::post('/cashout-invoices/{id}/cashout', [CashoutInvoiceController::class, 'make'])->middleware('feature:cod_cashout,add');
+                    Route::post('/cod-cashouts/{id}/combine', [CashoutInvoiceController::class, 'combine'])->middleware('feature:cod_cashout,edit');
                     Route::post('/payment-balances', [PaymentBalanceController::class, 'store'])->middleware('feature:bank_recon,edit');
                 });
 
