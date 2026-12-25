@@ -74,8 +74,8 @@ class OnboardingSystem
         }
         if (! $answer->successful() || ! is_array($answer->json())) {
             Log::warning('Onboarding system refused', ['link' => $link->id, 'status' => $answer->status(), 'json' => is_array($answer->json())]);
-            // Its own no is a 401 in JSON. Any other refusal came from something in between.
-            $this->failed($link, 502, $answer->status() === 401 && is_array($answer->json())
+            // Its own no is a 401. Any other refusal came from something in between.
+            $this->failed($link, 502, $answer->status() === 401
                 ? 'The onboarding system does not know this connection. Connect it again with a new code.'
                 : "The onboarding system could not be reached (answer {$answer->status()}). Try again in a minute.");
         }
