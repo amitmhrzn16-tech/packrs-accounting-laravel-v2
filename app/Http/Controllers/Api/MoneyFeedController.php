@@ -9,6 +9,7 @@ use App\Models\Company;
 use App\Models\MoneyFeed;
 use App\Models\PaymentMail;
 use App\Models\StatementFile;
+use App\Services\Banking\AccountHeading;
 use App\Services\MoneyCheck\MailStatements;
 use App\Services\MoneyCheck\PaymentMails;
 use App\Services\MoneyCheck\SlackStatements;
@@ -92,6 +93,10 @@ class MoneyFeedController extends Controller
             'file.data' => ['required_with:file', 'string', 'max:14000000'],
         ]);
         $feed->update(['heard_at' => now()]);
+
+        if (! isset($sent['file'])) {
+            $statements->headings($feed);
+        }
 
         return response()->json(isset($sent['file'])
             ? ['status' => $statements->take($feed, $sent['file'])->status]
@@ -215,9 +220,14 @@ class MoneyFeedController extends Controller
 
         // Up to which day each account's statement is here, however it came.
         $last = BankTransaction::where('company_id', $companyId)->selectRaw('bank_account_id, max(date) as day')->groupBy('bank_account_id')->pluck('day', 'bank_account_id');
+        $headings = app(AccountHeading::class);
+        $choices = $headings->choices($companyId)->map(fn ($m) => ['id' => $m->id, 'label' => $m->label])->all();
         $out['statements'] = BankAccount::where('company_id', $companyId)->orderBy('account_name')->get()->map(fn (BankAccount $a) => [
-            'account' => $a->bank_name ?: $a->account_name, 'ends' => substr((string) preg_replace('/\D/', '', (string) $a->account_number), -4),
+            'id' => $a->id, 'account' => $a->bank_name ?: $a->account_name, 'ends' => substr((string) preg_replace('/\D/', '', (string) $a->account_number), -4),
             'to' => isset($last[$a->id]) ? substr((string) $last[$a->id], 0, 10) : null,
+            'heading' => $heading = $headings->of($a)?->label,
+            // Not plain which one it is, so a person says.
+            'choices' => $heading === null ? $choices : [],
         ]);
 
         return $out;

@@ -46,7 +46,8 @@ class PaymentsDue
             return $this;
         }
 
-        $this->usual = VendorInvoiceDay::where('company_id', $this->company->id)->orderBy('vendor_name')->get();
+        $this->usual = VendorInvoiceDay::where('company_id', $this->company->id)->orderBy('vendor_name')->get()
+            ->filter(fn (VendorInvoiceDay $u) => $u->days !== [])->values();
         $since = $from->min($this->today->subDays(self::OVERDUE_DAYS));
         $invoices = DmsInvoice::where('company_id', $this->company->id)->whereNull('gone_at')->whereNull('vendor_bill_id')
             ->whereDateFrom('issued_on', $since->toDateString())->whereDateUpTo('issued_on', $to->toDateString())

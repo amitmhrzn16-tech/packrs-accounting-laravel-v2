@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\CashoutInvoiceSetting;
 use App\Services\Dms\Invoices\CashoutsFromInvoices;
+use App\Services\Dms\Invoices\InvoiceMaker;
 use App\Services\Dms\Invoices\UsualInvoiceDays;
 use App\Services\Dms\Invoices\VendorBills;
 use Illuminate\Console\Command;
@@ -24,7 +25,7 @@ class FillCashoutsFromInvoices extends Command
 
     protected $description = 'Make a pending COD cashout for each new DMS invoice';
 
-    public function handle(CashoutsFromInvoices $filler, VendorBills $bills, UsualInvoiceDays $days): int
+    public function handle(CashoutsFromInvoices $filler, VendorBills $bills, UsualInvoiceDays $days, InvoiceMaker $maker): int
     {
         if (! config('services.dms.live_sync')) {
             $this->warn('DMS live sync is off (DMS_LIVE_SYNC_ENABLED=false).');
@@ -34,8 +35,12 @@ class FillCashoutsFromInvoices extends Command
 
         foreach (CashoutInvoiceSetting::with('company')->where('enabled', true)->get() as $setting) {
             if ($this->due($setting)) {
-                $this->read($filler, $bills, $setting);
+                $reported = $this->read($filler, $bills, $setting);
                 $this->learn($days, $setting);
+                // After both, because it reads the vendors that those two say are due.
+                if ($reported && $setting->making_enabled) {
+                    $this->readDue($maker, $setting);
+                }
             }
         }
 
@@ -55,7 +60,8 @@ class FillCashoutsFromInvoices extends Command
         return $s->last_read_at === null || $s->last_read_at->lte(now()->subMinutes(self::EVERY_MINUTES));
     }
 
-    private function read(CashoutsFromInvoices $filler, VendorBills $bills, CashoutInvoiceSetting $setting): void
+    /** @return bool whether the COD report was read too */
+    private function read(CashoutsFromInvoices $filler, VendorBills $bills, CashoutInvoiceSetting $setting): bool
     {
         // Taken off first, so one press is one reading even when it fails.
         $asked = $setting->requested_at !== null;
@@ -63,16 +69,30 @@ class FillCashoutsFromInvoices extends Command
 
         try {
             // The bills' own part is once a day. Tried once, so a failure waits for tomorrow or Read now.
-            $withBills = $setting->bills_enabled && ($asked || ! $setting->bills_tried_at?->isSameDay(now()));
-            $did = $filler->run($setting, $withBills);
+            $daily = $asked || ! $setting->bills_tried_at?->isSameDay(now());
+            $did = $filler->run($setting, $daily && $setting->bills_enabled);
             $setting->update(['last_read_at' => now(), 'note' => null]);
             $this->info("{$setting->company_id}: {$did['read']} read, {$did['made']} made, {$did['updated']} updated.");
-            if ($withBills) {
-                $this->report($bills, $setting);
+            // The COD report also says which vendors have parcels to invoice.
+            if ($daily && ($setting->bills_enabled || $setting->making_enabled)) {
+                return $this->report($bills, $setting);
             }
         } catch (\Throwable $e) {
             report($e);
             $setting->update(['note' => mb_substr($e instanceof RuntimeException ? $e->getMessage() : 'The DMS invoices could not be read.', 0, 500)]);
+            $this->error("{$setting->company_id}: {$e->getMessage()}");
+        }
+
+        return false;
+    }
+
+    /** The parcels waiting at the vendors due now. Without it the list still has the COD report's counts. */
+    private function readDue(InvoiceMaker $maker, CashoutInvoiceSetting $setting): void
+    {
+        try {
+            $this->info("{$setting->company_id}: {$maker->readDue($setting)} vendors due read.");
+        } catch (\Throwable $e) {
+            report($e);
             $this->error("{$setting->company_id}: {$e->getMessage()}");
         }
     }
@@ -92,15 +112,19 @@ class FillCashoutsFromInvoices extends Command
     }
 
     /** The COD report the bills are held against. Without it they still work, so its failure stays its own. */
-    private function report(VendorBills $bills, CashoutInvoiceSetting $setting): void
+    private function report(VendorBills $bills, CashoutInvoiceSetting $setting): bool
     {
         $setting->update(['bills_tried_at' => now()]);
         try {
             $bills->readReport($setting);
             $setting->update(['bills_note' => null]);
+
+            return true;
         } catch (\Throwable $e) {
             report($e);
             $setting->update(['bills_note' => mb_substr($e instanceof RuntimeException ? $e->getMessage() : 'The COD report could not be read.', 0, 500)]);
+
+            return false;
         }
     }
 }

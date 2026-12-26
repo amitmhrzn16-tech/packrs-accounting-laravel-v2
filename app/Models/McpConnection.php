@@ -31,7 +31,14 @@ class McpConnection extends Model
     /** Only what reads labels in WhatsApp needs: the two tools in LabelTools. */
     public const LABEL_READER = 'label_reader';
 
-    public const SCOPES = [self::HR_AGENT, self::LABEL_READER];
+    /**
+     * Not Claude's at all: the key of the support system, which reads each
+     * vendor's parcels, COD and WhatsApp problems (SupportSiteController).
+     * It has no tools, and never writes.
+     */
+    public const SUPPORT_SITE = 'support_site';
+
+    public const SCOPES = [self::HR_AGENT, self::LABEL_READER, self::SUPPORT_SITE];
 
     protected $fillable = [
         'company_id', 'user_id', 'name', 'scope', 'token_hash',

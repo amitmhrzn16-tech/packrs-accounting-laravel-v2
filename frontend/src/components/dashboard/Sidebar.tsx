@@ -228,6 +228,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
             { to: `/dashboard/companies/${companyId}/parcel-sorting`, label: 'Parcel Sorting', icon: Truck, feature: 'dms_sync' },
             { to: `/dashboard/companies/${companyId}/pickups`, label: 'Pickups', icon: PackageCheck, feature: 'dms_sync' },
             { to: `/dashboard/companies/${companyId}/label-entry`, label: 'WhatsApp Labels', icon: ClipboardList, feature: 'dms_sync' },
+            { to: `/dashboard/companies/${companyId}/new-vendors`, label: 'New Vendors', icon: Store, feature: 'dms_sync' },
             { to: `/dashboard/companies/${companyId}/dms-cod-report`, label: 'COD Report', icon: Truck, feature: 'dms_sync' },
             { to: `/dashboard/companies/${companyId}/rider-cod-check`, label: 'Rider COD Check', icon: Users, feature: 'dms_sync' },
           ],

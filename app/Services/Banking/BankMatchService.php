@@ -38,7 +38,7 @@ class BankMatchService
     /** How far back to look for the first payment when one turns up twice. */
     private const LOOK_BACK = 45;
 
-    private const NOT_A_BANK = '/cash|fonepay|e-?sewa|khalti|ime|wallet|qr/i';
+    public const NOT_A_BANK = '/cash|fonepay|e-?sewa|khalti|ime|wallet|qr/i';
 
     public function __construct(private readonly StatementMatcher $matcher) {}
 

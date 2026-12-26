@@ -75,11 +75,21 @@ export interface StatementFile {
   import_id: string | null;
 }
 
+export interface StatementAccount {
+  id: string;
+  account: string;
+  ends: string;
+  to: string | null;
+  /** The payment method it is in the books. Null when that is not plain. */
+  heading: string | null;
+  choices: { id: number; label: string }[];
+}
+
 export interface Feeds {
   fonepay: MailFeed;
   corporatepay: MailFeed & { files: StatementFile[] };
   slack: { on: boolean; has_token: boolean; channel_id: string | null; heard_at: string | null; note: string | null; files: StatementFile[] };
-  statements: { account: string; ends: string; to: string | null }[];
+  statements: StatementAccount[];
 }
 
 export interface MoneyCheck {

@@ -65,6 +65,7 @@ use App\Http\Controllers\Api\LiabilityController;
 use App\Http\Controllers\Api\LiveLocationController;
 use App\Http\Controllers\Api\LogisticsReportController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
+use App\Http\Controllers\Api\MarketingNewVendorController;
 use App\Http\Controllers\Api\MarketingVendorController;
 use App\Http\Controllers\Api\MarketingVendorFiguresController;
 use App\Http\Controllers\Api\McpConnectionController;
@@ -75,6 +76,7 @@ use App\Http\Controllers\Api\NcmBalanceLinkController;
 use App\Http\Controllers\Api\NcmCodTransferController;
 use App\Http\Controllers\Api\NcmController;
 use App\Http\Controllers\Api\NcmWebhookController;
+use App\Http\Controllers\Api\NewVendorController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OnboardingInboxController;
 use App\Http\Controllers\Api\OnlineOrderController;
@@ -88,6 +90,7 @@ use App\Http\Controllers\Api\PayrollRunController;
 use App\Http\Controllers\Api\PhoneBalanceLinkController;
 use App\Http\Controllers\Api\PickupController;
 use App\Http\Controllers\Api\PinController;
+use App\Http\Controllers\Api\ReadyToInvoiceController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RiderAttendanceController;
 use App\Http\Controllers\Api\RiderParcelController;
@@ -99,12 +102,14 @@ use App\Http\Controllers\Api\SlackController;
 use App\Http\Controllers\Api\StaffAuthController;
 use App\Http\Controllers\Api\StaffController;
 use App\Http\Controllers\Api\StockController;
+use App\Http\Controllers\Api\SupportSiteController;
 use App\Http\Controllers\Api\TransactionController;
 use App\Http\Controllers\Api\TwoFactorController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\VendorBillController;
 use App\Http\Controllers\Api\VendorController;
+use App\Http\Controllers\Api\VendorHoldController;
 use App\Http\Controllers\Api\VendorMessageController;
 use App\Http\Controllers\Api\VendorPaymentController;
 use App\Http\Controllers\Api\VendorShopApiController;
@@ -114,7 +119,8 @@ use App\Http\Middleware\AuthenticateMcpConnection;
 use App\Http\Middleware\BiometricDeviceToken;
 use App\Http\Middleware\DashboardTokenMiddleware;
 use App\Http\Middleware\MarketingApiTokenMiddleware;
-use App\Http\Middleware\MarketingFiguresMiddleware;
+use App\Http\Middleware\MarketingSiteMiddleware;
+use App\Http\Middleware\SupportSiteMiddleware;
 use App\Http\Middleware\VerifyOnboardingSignature;
 use App\Http\Middleware\VerifySlackSignature;
 use App\Models\Currency;
@@ -221,15 +227,33 @@ Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
 
 // Each vendor's parcels and COD over the last month, as totals. The same token,
 // or the secret the cash-outs go to marketing with.
-Route::middleware([MarketingFiguresMiddleware::class, 'throttle:api-read'])
+Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-read'])
     ->get('/marketing/vendor-figures', MarketingVendorFiguresController::class)
     ->name('marketing.vendor-figures');
+
+// The support system reads each vendor's parcels, COD and WhatsApp problems, and
+// where a parcel is, with a key an admin makes under Settings, Claude. Reads only.
+Route::middleware([SupportSiteMiddleware::class, 'throttle:api-read'])->prefix('support')->group(function () {
+    Route::get('/vendors', [SupportSiteController::class, 'vendors'])->name('support.vendors');
+    Route::get('/parcels', [SupportSiteController::class, 'parcels'])->name('support.parcels');
+});
 
 // Inbound: upsert marketing clients into accounting as vendors (default
 // company), deduped by normalized phone. Same MARKETING_API_TOKEN credential.
 Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-write'])
     ->post('/marketing/vendors', [MarketingVendorController::class, 'upsert'])
     ->name('marketing.vendors.upsert');
+
+// A vendor typed once in marketing and approved there: made here and in the DMS
+// by vendors:make-new, when a company admin has switched that on. The same token
+// or secret as the figures.
+Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-write'])->prefix('marketing/new-vendors')->group(function () {
+    Route::get('/setup', [MarketingNewVendorController::class, 'setup']);
+    Route::post('/check', [MarketingNewVendorController::class, 'check']);
+    Route::post('/', [MarketingNewVendorController::class, 'store']);
+    Route::get('/{ref}', [MarketingNewVendorController::class, 'show']);
+    Route::post('/{ref}/again', [MarketingNewVendorController::class, 'again']);
+});
 
 // ===== WHATSAPP MESSAGES FROM WHATCHIMP =====
 // What vendors write (in) and what the team answers (out). WhatChimp signs
@@ -678,6 +702,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/parcel-forecast', [ParcelForecastController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/parcel-forecast/daily', [ParcelForecastController::class, 'daily'])->middleware('feature:dms_sync,view');
                 Route::get('/parcel-forecast/hours', [ParcelForecastController::class, 'hours'])->middleware('feature:dms_sync,view');
+                Route::get('/new-vendors', [NewVendorController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/label-entry', [LabelEntryController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/rider-assignments', [DmsRiderController::class, 'assignments'])->middleware('feature:dms_sync,view');
                 // Nepal Can Move vendor API — read-only pull + COD reconciliation.
@@ -775,6 +800,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/pickups/answers/{vendorId}', [PickupController::class, 'answer'])->middleware('feature:dms_sync,edit');
                 Route::put('/pickups/{id}', [PickupController::class, 'update'])->middleware('feature:dms_sync,edit');
                 Route::put('/dms-sync/collection-match', [DmsRiderController::class, 'collectionMatch'])->middleware('feature:dms_sync,edit');
+                Route::put('/new-vendors/settings', [NewVendorController::class, 'updateSettings'])->middleware('feature:dms_sync,edit');
                 Route::put('/label-entry/settings', [LabelEntryController::class, 'updateSettings'])->middleware('feature:dms_sync,edit');
                 Route::post('/label-entry/run', [LabelEntryController::class, 'run'])->middleware('feature:dms_sync,edit');
                 Route::put('/label-entry/clients/{id}', [LabelEntryController::class, 'updateClient'])->middleware('feature:dms_sync,edit');
@@ -1002,6 +1028,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     // Cashouts filled from the DMS's invoices, and the invoice itself.
                     Route::get('/cashout-invoices', [CashoutInvoiceController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/vendor-bills', [VendorBillController::class, 'index'])->middleware('feature:cod_cashout,view');
+                    // Vendors' parcels waiting for an invoice in the DMS, and COD kept back.
+                    Route::get('/ready-to-invoice', [ReadyToInvoiceController::class, 'index'])->middleware('feature:cod_cashout,view');
+                    Route::get('/ready-to-invoice/parcels', [ReadyToInvoiceController::class, 'parcels'])->middleware('feature:cod_cashout,view');
+                    Route::get('/ready-to-invoice/dates', [ReadyToInvoiceController::class, 'dates'])->middleware('feature:cod_cashout,view');
+                    Route::get('/vendor-holds', [VendorHoldController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/cashout-invoices/lookup', [CashoutInvoiceController::class, 'lookup'])->middleware('feature:cod_cashout,view');
                     Route::get('/cashout-invoices/{number}/pdf', [CashoutInvoiceController::class, 'pdf'])->where('number', '[0-9]{3,8}')->middleware('feature:cod_cashout,view');
                     Route::get('/payment-balances', [PaymentBalanceController::class, 'index'])->middleware('feature:bank_recon,view');
@@ -1038,6 +1069,12 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::post('/vendor-bills/{id}/payment', [VendorBillController::class, 'pay'])->middleware('feature:cod_cashout,edit');
                     Route::post('/vendor-bills/{id}/cashout', [VendorBillController::class, 'takeOff'])->middleware('feature:cod_cashout,edit');
                     Route::post('/vendor-bills/{id}/cancel', [VendorBillController::class, 'cancel'])->middleware('feature:cod_cashout,delete');
+                    // Makes a real invoice in the DMS, for one vendor and only when a person presses.
+                    Route::post('/ready-to-invoice', [ReadyToInvoiceController::class, 'store'])->middleware('feature:cod_cashout,add');
+                    Route::put('/ready-to-invoice/settings', [ReadyToInvoiceController::class, 'updateSettings'])->middleware('feature:cod_cashout,approve');
+                    Route::post('/cod-cashouts/{id}/hold', [VendorHoldController::class, 'store'])->middleware('feature:cod_cashout,edit');
+                    Route::post('/vendor-holds/{id}/release', [VendorHoldController::class, 'release'])->middleware('feature:cod_cashout,edit');
+                    Route::post('/vendor-holds/{id}/cancel', [VendorHoldController::class, 'cancel'])->middleware('feature:cod_cashout,edit');
                     Route::post('/cod-cashouts/{id}/combine', [CashoutInvoiceController::class, 'combine'])->middleware('feature:cod_cashout,edit');
                     Route::post('/payment-balances', [PaymentBalanceController::class, 'store'])->middleware('feature:bank_recon,edit');
                 });

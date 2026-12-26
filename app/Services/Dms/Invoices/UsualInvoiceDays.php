@@ -5,6 +5,7 @@ namespace App\Services\Dms\Invoices;
 use App\Models\CashoutInvoiceSetting;
 use App\Models\VendorInvoiceDay;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -12,13 +13,13 @@ use RuntimeException;
  * On which weekdays each vendor is paid, learnt from the DMS.
  *
  * A vendor is paid on its invoice, so the days its invoices were made over the
- * last three months are its payment days. Learnt again every week, so a vendor
+ * last six months are its payment days. Learnt again every week, so a vendor
  * moved from Monday to Tuesday moves here too. A vendor without a habit gets no
- * day: its payment is due when its invoice is made, and not before.
+ * day, only the number of days that usually pass between two of its invoices.
  */
 class UsualInvoiceDays
 {
-    private const WEEKS = 13;
+    private const WEEKS = 26;
 
     private const LEARN_EVERY_DAYS = 7;
 
@@ -33,6 +34,9 @@ class UsualInvoiceDays
 
     /** A habit not seen on any of the last three such weekdays has ended. */
     private const RECENT = 3;
+
+    /** Invoices needed before the days between them say anything. */
+    private const GAPS = 4;
 
     /** Fewer invoices than this in a day is not a day of invoicing, as on a holiday. */
     private const WORKING_DAY = 5;
@@ -72,12 +76,12 @@ class UsualInvoiceDays
         });
         $setting->update(['days_learnt_at' => now()]);
 
-        return count($found);
+        return count(array_filter($found, fn (array $h) => $h['days'] !== []));
     }
 
     /**
      * @param  list<array<string, mixed>>  $invoices
-     * @return array<string, array{days: array<string, array{int, int}>, invoices: int, last_issued_on: string}>
+     * @return array<string, array{days: array<string, array{int, int}>, invoices: int, last_issued_on: string, every_days: ?int}>
      */
     public function habits(array $invoices): array
     {
@@ -101,11 +105,28 @@ class UsualInvoiceDays
                     $days[$weekday] = [$did->count(), $could->count()];
                 }
             }
-            if ($days !== []) {
-                $habits[$vendor] = ['days' => $days, 'invoices' => $rows->count(), 'last_issued_on' => $had->last()];
-            }
+            $habits[$vendor] = [
+                'days' => $days, 'invoices' => $rows->count(), 'last_issued_on' => $had->last(),
+                'every_days' => $days === [] ? $this->every($had) : null,
+            ];
         }
 
         return $habits;
+    }
+
+    /**
+     * The middle one of a vendor's last gaps, once there are enough to tell.
+     * A rough guess: it is a reason to look at the vendor, not a day it is owed.
+     *
+     * @param  Collection<int, string>  $had
+     */
+    private function every(Collection $had): ?int
+    {
+        if ($had->count() < self::GAPS) {
+            return null;
+        }
+        $last = $had->take(-9)->values();
+
+        return (int) round($last->skip(1)->values()->map(fn (string $day, int $i) => CarbonImmutable::parse($last[$i])->diffInDays($day))->median());
     }
 }

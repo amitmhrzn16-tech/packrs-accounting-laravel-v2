@@ -10,7 +10,7 @@ class VendorInvoiceDay extends Model
 {
     use HasUuids;
 
-    protected $fillable = ['company_id', 'vendor_name', 'days', 'invoices', 'last_issued_on'];
+    protected $fillable = ['company_id', 'vendor_name', 'days', 'invoices', 'last_issued_on', 'every_days'];
 
-    protected $casts = ['days' => 'array', 'invoices' => 'integer', 'last_issued_on' => 'date:Y-m-d'];
+    protected $casts = ['days' => 'array', 'invoices' => 'integer', 'every_days' => 'integer', 'last_issued_on' => 'date:Y-m-d'];
 }
