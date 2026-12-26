@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Store } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { LIVE_QUESTION, MODE_LINE, inOrder, stepLine, type Mode, type NewVendor } from '@/lib/newVendors';
+import { LIVE_QUESTION, MODE_LINE, inOrder, kycLine, payLine, stepLine, type Mode, type NewVendor } from '@/lib/newVendors';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -89,6 +89,8 @@ export default function NewVendorsPage() {
                     {(['accounting', 'dms'] as const).map((w) => (
                       <p key={w}>{stepLine(w, v.steps[w])}{v.steps[w].note && <span className="text-muted-foreground">. {v.steps[w].note}</span>}</p>
                     ))}
+                    {v.steps.kyc && <p>{kycLine(v.steps.kyc)}{v.steps.kyc.note && <span className="text-muted-foreground">. {v.steps.kyc.note}</span>}</p>}
+                    {payLine(v) && <p className="text-muted-foreground">{payLine(v)}</p>}
                   </div>
                   <div className="md:text-right">
                     <Badge variant={v.state === 'needs a person' ? 'destructive' : v.state === 'done' ? 'secondary' : 'outline'}>{v.state}</Badge>

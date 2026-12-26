@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\NewVendorRequest;
 use App\Models\NewVendorSetting;
+use App\Services\Vendors\NewVendor\Kyc;
 use App\Services\Vendors\NewVendor\NewVendor;
 use App\Services\Vendors\NewVendor\NewVendorRunner;
 use App\Services\Vendors\NewVendor\VendorFlow;
@@ -59,7 +60,7 @@ class MarketingNewVendorController extends Controller
         abort_if($wrong !== [], 422, implode(' ', $wrong));
 
         $made = NewVendorRequest::firstOrCreate(['company_id' => $this->company()->id, 'marketing_ref' => $data['ref']], [
-            'vendor' => $typed, 'asked_by' => $data['asked_by'] ?? null, 'approved_by' => $data['approved_by'],
+            'vendor' => $typed, 'details' => $this->details($request), 'asked_by' => $data['asked_by'] ?? null, 'approved_by' => $data['approved_by'],
             'steps' => NewVendorRequest::freshSteps(),
         ]);
 
@@ -98,10 +99,52 @@ class MarketingNewVendorController extends Controller
             'The vendor is in accounting with the old number, so the number can\'t be changed here.');
         // One that was sent and not answered is kept too: the list is looked at before anything goes out again.
         $kept = array_filter($row->steps ?? [], fn ($s) => $s['state'] === 'sending');
-        $row->update(['vendor' => $typed, 'state' => NewVendorRequest::APPROVED, 'next_try_at' => null, 'finished_at' => null,
+        // A KYC that was only practised goes the whole way too.
+        $kyc = $row->kyc_state === NewVendorRequest::PRACTISED ? ['kyc_state' => NewVendorRequest::APPROVED, 'kyc_next_try_at' => null] : [];
+        $row->update($kyc + ['vendor' => $typed, 'details' => $this->details($request) ?? $row->details, 'state' => NewVendorRequest::APPROVED, 'next_try_at' => null, 'finished_at' => null,
             'steps' => array_merge(NewVendorRequest::freshSteps(), $done, $kept)]);
 
         return response()->json($row->forMarketing());
+    }
+
+    /** POST …/{ref}/kyc: the KYC an admin checked in marketing. It goes to the DMS after the vendor. */
+    public function kyc(Request $request, string $ref): JsonResponse
+    {
+        abort_if(NewVendorSetting::for($this->company()->id)->mode === VendorFlow::OFF, 409, 'Making new vendors is switched off in accounting.');
+        $row = $this->find($ref);
+        $data = $request->validate(Kyc::rules());
+        $lock = Cache::lock("new-vendors:{$this->company()->id}", 10);
+        abort_unless($lock->get(), 409, 'Accounting is working on new vendors just now. Try again in a minute.');
+        try {
+            $row->refresh();
+            // Handed in twice, it stays one.
+            if ($row->kyc_state === NewVendorRequest::DONE) {
+                return response()->json($row->forMarketing());
+            }
+            $file = Kyc::keep($request->file('document'), $row->id);
+            if (($was = $row->kyc['file'] ?? null) !== $file) {
+                Kyc::drop($was);
+            }
+            unset($data['document']);
+            // One that was sent and not answered stays "sending": the list is looked at before anything goes out again.
+            $sent = ($row->steps['kyc']['state'] ?? '') === 'sending' ? [] : NewVendorRequest::freshSteps(['kyc']);
+            $row->update(['kyc' => $data + ['file' => $file], 'kyc_state' => NewVendorRequest::APPROVED, 'kyc_next_try_at' => null, 'steps' => $sent + ($row->steps ?? NewVendorRequest::freshSteps())]);
+        } finally {
+            $lock->release();
+        }
+
+        return response()->json($row->forMarketing());
+    }
+
+    /** PAN, COD days and bank, or null when none was typed. */
+    private function details(Request $request): ?array
+    {
+        $text = ['nullable', 'string', 'max:100'];
+        $data = $request->validate(['details' => ['nullable', 'array'], 'details.pan' => ['nullable', 'string', 'max:40'],
+            'details.cod_days' => ['nullable', 'array', 'max:7'], 'details.cod_days.*' => ['in:Sunday,Monday,Tuesday,Wednesday,Thursday,Friday,Saturday'],
+            'details.bank' => ['nullable', 'array'], 'details.bank.name' => $text, 'details.bank.branch' => $text, 'details.bank.holder' => $text, 'details.bank.number' => ['nullable', 'string', 'max:50']]);
+
+        return $data['details'] ?? null ?: null;
     }
 
     /** @return array<string, string> */
@@ -111,7 +154,7 @@ class MarketingNewVendorController extends Controller
         $data = $request->validate([
             'vendor' => ['required', 'array'], 'vendor.shop' => $text(160), 'vendor.firstName' => $text(80), 'vendor.lastName' => $text(80),
             'vendor.phone' => $text(40), 'vendor.email' => $text(160), 'vendor.city' => $text(80), 'vendor.branch' => $text(80),
-            'vendor.address' => $text(255), 'vendor.kind' => $text(120),
+            'vendor.address' => $text(255), 'vendor.kind' => $text(120), 'vendor.middleName' => $text(80), 'vendor.otherPhone' => $text(40), 'vendor.postalCode' => $text(20),
         ]);
 
         return array_map(fn ($v) => (string) $v, $data['vendor']);

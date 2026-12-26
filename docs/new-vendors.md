@@ -26,6 +26,16 @@ role is Admin: the role is looked up by its name, and without exactly one
 "Vendor" nothing is sent. The same goes for city, branch and status, and for a
 form that has lost a field. SMS and the daily report start off.
 
+## COD days, bank and KYC
+
+- COD days, bank and PAN typed in marketing come along with the vendor. The days
+  go into the vendor's payment days, which COD Cashout already reads, so there is
+  one set of days. On a vendor that was here before only blanks are filled, and a
+  bank account is never mixed or changed.
+- A KYC an admin checked in marketing (`POST …/{ref}/kyc`) goes to the DMS's own
+  KYC form as verified, after its vendor is there. One that is there stays as it is.
+- Both are kept encrypted. The KYC and its picture are deleted once the DMS has them.
+
 ## Setting it up
 
 1. Marketing needs `ACCOUNTING_NEW_VENDORS_URL` (this app's
@@ -38,7 +48,7 @@ form that has lost a field. SMS and the daily report start off.
 ## Where things are
 
 `app/Services/Vendors/NewVendor/`: `VendorFlow` decides and knows no database.
-`BooksVendors` and `DmsUsers` are the two places; `DmsUsers` is the only class
+`BooksVendors`, `DmsUsers` and `DmsKyc` are the places, `DmsPanel` how the DMS is read; `DmsUsers` is the only class
 that makes a user in the DMS. `NewVendorRunner` puts them together
 (`vendors:make-new`, every minute). Marketing asks through
 `MarketingNewVendorController`.

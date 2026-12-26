@@ -16,8 +16,11 @@ use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Sleep;
 use Laravel\Sanctum\Sanctum;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -35,12 +38,20 @@ class NewVendorTest extends TestCase
     private const VENDOR = ['shop' => 'Sample Threads', 'firstName' => 'Test', 'lastName' => 'Owner', 'phone' => '+977 980-0000099',
         'email' => 'threads@example.com', 'city' => 'Lalitpur', 'branch' => 'Head Office', 'kind' => 'Clothing', 'address' => 'Sample Marg 1'];
 
+    private const DETAILS = ['pan' => '600000001', 'cod_days' => ['Wednesday', 'Sunday'], 'bank' => ['name' => 'Sample Bank', 'branch' => 'Lalitpur', 'holder' => 'Sample Threads', 'number' => '000-MADE-UP-1']];
+
+    private const KYC = ['full_name' => 'Test Owner', 'father_name' => 'Father Owner', 'grandfather_name' => 'Grandfather Owner', 'gender' => 'female', 'nationality' => 'Nepal',
+        'occupation' => 'Business', 'address' => 'Sample Marg 1', 'document_type' => 'citizenship', 'document_number' => 'MADE-UP-7', 'pan' => '600000001'];
+
     private Company $company;
 
     private User $admin;
 
     /** @var array<int, array<string, string>> the stand-in's users */
     private array $dms;
+
+    /** @var list<array<string, string>> its KYC */
+    private array $kyc = [];
 
     /** @var list<array<string, string>> every form sent to it */
     private array $sent = [];
@@ -91,6 +102,9 @@ class NewVendorTest extends TestCase
         if ($this->panel === 'down') {
             return Http::response('bad gateway', 502);
         }
+        if (str_starts_with($path, '/dmsadmin/kyc')) {
+            return $this->kycPanel($r, $path);
+        }
         if ($path === '/dmsadmin/users/add') {
             return $r->method() === 'POST' ? $this->taken($this->read($r)) : Http::response($this->form());
         }
@@ -109,6 +123,34 @@ class NewVendorTest extends TestCase
 
         return Http::response('<table><thead><tr><th>S.no.</th><th>Branch</th><th>Name</th><th>User Role</th><th>Vendor Name</th><th>Mobile Number</th><th>Email</th><th>Submitted Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>'
             .($rows ?: '<tr><td colspan="10">No Users Found</td></tr>').'</tbody></table>');
+    }
+
+    private function kycPanel(Request $r, string $path): mixed
+    {
+        if ($path === '/dmsadmin/kyc/create') {
+            if ($r->method() === 'POST') {
+                $this->kyc[] = $this->read($r);
+
+                return $this->panel === 'kyc refused' ? Http::response('<div class="alert alert-danger">The Document field is required.</div><input name="father_name">') : Http::response('<table></table>');
+            }
+            $users = implode('', array_map(fn ($id) => "<option value=\"{$id}\">x</option>", array_keys($this->dms)));
+
+            return Http::response('<form method="post"><input type="hidden" name="csrf_test_name" value="k1"><select name="user_id"><option value="">Select User</option>'.$users.'</select>'
+                .implode('', array_map(fn ($n) => "<input name=\"{$n}\">", ['full_name', 'father_name', 'grandfather_name', 'occupation', 'email', 'phone_number', 'address', 'temporary_address']))
+                .'<select name="gender"><option value="male">Male</option></select><select name="nationality"><option value="1">India</option><option value="153">Nepal</option></select>'
+                .'<input type="radio" name="temporary_address_same_as_address" value="1"><select name="identification_document_type"></select><input type="file" name="identification_document">'
+                .'<select name="kyc_status"><option value="">Select Status</option><option value="pending">Pending</option><option value="verified">Verified</option></select></form>');
+        }
+        parse_str((string) parse_url($r->url(), PHP_URL_QUERY), $q);
+        $rows = implode('', array_map(fn ($k) => "<tr><td>1</td><td>Sample Threads(Head Office)</td><td>{$k['full_name']}</td><td>{$k['email']}</td><td>{$k['phone_number']}</td><td>x</td><td>1 Dec</td><td>".ucfirst($k['kyc_status']).'</td><td><a href="/dmsadmin/kyc/edit/31">Edit</a></td></tr>',
+            $this->panel === 'kyc refused' ? [] : array_filter($this->kyc, fn ($k) => $k['phone_number'] === $q['phone_number'])));
+
+        return Http::response('<table><thead><tr><th>S.no.</th><th>Vendor Name</th><th>Name</th><th>Email</th><th>Phone</th><th>Gender</th><th>Submitted Date</th><th>Status</th><th>Actions</th></tr></thead><tbody>'.($rows ?: '<tr><td colspan="9">No KYC Found</td></tr>').'</tbody></table>');
+    }
+
+    private function sendKyc(array $change = [])
+    {
+        return $this->withToken('made-up')->post('/api/marketing/new-vendors/7/kyc', $change + self::KYC + ['document' => UploadedFile::fake()->createWithContent('card.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='))], ['Accept' => 'application/json']);
     }
 
     /** What PHP on the other side would make of it: nothing, when the header doesn't fit the body. */
@@ -161,9 +203,9 @@ class NewVendorTest extends TestCase
             .$select('status', [1 => 'Active', 0 => 'Inactive']).$select('sms_status', ['yes' => 'Active', 'no' => 'Inactive']).$select('can_receive_daily_report', ['yes' => 'Active', 'no' => 'Inactive']).'</form>';
     }
 
-    private function hand(array $change = [], string $ref = '7')
+    private function hand(array $change = [], string $ref = '7', ?array $details = null)
     {
-        return $this->withToken('made-up')->postJson('/api/marketing/new-vendors', ['ref' => $ref, 'asked_by' => 'Sales', 'approved_by' => 'Admin', 'vendor' => $change + self::VENDOR]);
+        return $this->withToken('made-up')->postJson('/api/marketing/new-vendors', ['details' => $details, 'ref' => $ref, 'asked_by' => 'Sales', 'approved_by' => 'Admin', 'vendor' => $change + self::VENDOR]);
     }
 
     private function work(array $change = []): NewVendorRequest
@@ -274,6 +316,101 @@ class NewVendorTest extends TestCase
         $this->putJson("/api/companies/{$this->company->id}/new-vendors/settings", ['mode' => 'practice'])->assertOk()->assertJsonPath('mode', 'practice');
         $shop = Company::create(['name' => 'Sample Shop', 'base_currency_id' => $this->company->base_currency_id, 'currency' => 'NPR', 'fiscal_year_start_month' => 4, 'created_by_id' => $this->admin->id]);
         $this->putJson("/api/companies/{$shop->id}/new-vendors/settings", ['mode' => 'practice'])->assertStatus(422);
+    }
+
+    public function test_cod_days_and_bank_come_along_and_nothing_filled_in_is_changed(): void
+    {
+        $this->hand([], '7', self::DETAILS)->assertCreated();
+        $this->assertStringNotContainsString('MADE-UP', (string) DB::table('new_vendor_requests')->value('details'), 'Kept encrypted.');
+        $this->artisan('vendors:make-new');
+        $here = Vendor::sole();
+        $this->assertSame([['Sunday', 'Wednesday'], 'Sample Bank', 'Lalitpur', 'Sample Threads', '000-MADE-UP-1', '600000001'],
+            [$here->payment_days_list, $here->bank_name, $here->bank_branch, $here->bank_account_name, $here->bank_account_number, $here->pan_vat]);
+
+        // Another one is here already with its own bank and no COD days: only the days are added.
+        $old = Vendor::withoutEvents(fn () => Vendor::create(['company_id' => $this->company->id, 'name' => 'Old Sample Shop', 'phone' => '9800000011', 'phone_normalized' => '9800000011', 'vendor_type' => 'client',
+            'is_active' => true, 'created_by' => $this->admin->id, 'bank_name' => 'Its Own Bank', 'bank_account_number' => 'OWN-1']));
+        $this->hand(['phone' => '9800000011'], '8', self::DETAILS)->assertCreated();
+        $this->artisan('vendors:make-new');
+        $old->refresh();
+        $this->assertSame([['Sunday', 'Wednesday'], 'Its Own Bank', 'OWN-1', null], [$old->payment_days_list, $old->bank_name, $old->bank_account_number, $old->bank_branch]);
+        $row = NewVendorRequest::where('marketing_ref', '8')->sole();
+        $this->assertStringContainsString('its bank account too', $row->steps['accounting']['note']);
+
+        Sanctum::actingAs($this->admin);
+        $page = $this->getJson("/api/companies/{$this->company->id}/new-vendors")->assertOk()->assertJsonPath('vendors.0.has_bank', true)->getContent();
+        $this->assertStringNotContainsString('MADE-UP', $page);
+        $this->hand([], '9', ['cod_days' => ['Someday']])->assertStatus(422);
+    }
+
+    public function test_a_checked_kyc_goes_to_the_dms_after_its_vendor_and_once(): void
+    {
+        Storage::fake('local');
+        $this->sendKyc()->assertNotFound();
+        $this->hand()->assertCreated();
+        $this->sendKyc()->assertOk()->assertJsonPath('kyc_state', 'approved');
+        $this->sendKyc(['father_name' => ''])->assertStatus(422);
+        $this->artisan('vendors:make-new');
+        $r = NewVendorRequest::sole();
+        $this->assertSame(['done', 'done', 'made'], [$r->state, $r->kyc_state, $r->steps['kyc']['state']]);
+        $k = $this->kyc[0];
+        $this->assertSame([(string) $r->steps['dms']['ref'], 'Test Owner', 'Father Owner', 'female', '153', '1', 'Sample Marg 1', 'citizenship', 'verified', '9800000099', 'k1'],
+            [$k['user_id'], $k['full_name'], $k['father_name'], $k['gender'], $k['nationality'], $k['temporary_address_same_as_address'], $k['temporary_address'], $k['identification_document_type'], $k['kyc_status'], $k['phone_number'], $k['csrf_test_name']]);
+        $this->assertStringStartsWith("file:\x89PNG", $k['identification_document']);
+        $this->assertSame(['MADE-UP-7', '600000001'], [Vendor::sole()->citizenship_number, Vendor::sole()->pan_vat]);
+        $this->assertNull($r->kyc);
+        $this->assertSame([], Storage::disk('local')->allFiles());
+
+        // Handed in again it stays one.
+        $this->sendKyc()->assertOk()->assertJsonPath('kyc_state', 'done');
+        $this->artisan('vendors:make-new');
+        $this->assertCount(1, $this->kyc);
+    }
+
+    public function test_a_kyc_the_vendor_sent_in_the_dms_itself_stays_and_a_no_goes_to_a_person(): void
+    {
+        Storage::fake('local');
+        $this->kyc[] = ['full_name' => 'Test', 'email' => 'x', 'phone_number' => '9800000099', 'kyc_status' => 'pending'];
+        $this->work();
+        $this->sendKyc();
+        $this->artisan('vendors:make-new');
+        $r = NewVendorRequest::sole();
+        $this->assertSame(['linked', 'Already there as Sample Threads (pending).'], [$r->steps['kyc']['state'], $r->steps['kyc']['note']]);
+        $this->assertCount(1, $this->kyc);
+    }
+
+    public function test_the_dms_refuses_a_kyc_and_the_vendor_stays_made(): void
+    {
+        Storage::fake('local');
+        $this->work();
+        $this->panel = 'kyc refused';
+        $this->sendKyc();
+        $this->artisan('vendors:make-new');
+        $r = NewVendorRequest::sole();
+        $this->assertSame(['done', 'needs a person'], [$r->state, $r->kyc_state]);
+        $this->assertStringContainsString('Document field is required', $r->steps['kyc']['note']);
+        $this->panel = 'saves';
+        $this->kyc = [];
+        $this->sendKyc()->assertJsonPath('kyc_state', 'approved');
+        $this->artisan('vendors:make-new');
+        $this->assertSame('done', $r->fresh()->kyc_state);
+    }
+
+    public function test_practice_makes_no_kyc_and_live_later_makes_it(): void
+    {
+        Storage::fake('local');
+        $this->mode('practice');
+        $this->hand()->assertCreated();
+        $this->sendKyc();
+        $this->artisan('vendors:make-new');
+        $r = NewVendorRequest::sole();
+        $this->assertSame(['practised', 'practised', 'would make'], [$r->state, $r->kyc_state, $r->steps['kyc']['state']]);
+        $this->assertSame([], $this->kyc);
+        $this->mode('live');
+        $this->withToken('made-up')->postJson('/api/marketing/new-vendors/7/again', ['vendor' => self::VENDOR])->assertOk();
+        $this->artisan('vendors:make-new');
+        $this->assertSame(['done', 'done'], [$r->refresh()->state, $r->kyc_state]);
+        $this->assertCount(1, $this->kyc);
     }
 
     public function test_an_incomplete_vendor_is_not_taken(): void

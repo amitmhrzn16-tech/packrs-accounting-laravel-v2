@@ -253,6 +253,7 @@ Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-write'])->prefi
     Route::post('/', [MarketingNewVendorController::class, 'store']);
     Route::get('/{ref}', [MarketingNewVendorController::class, 'show']);
     Route::post('/{ref}/again', [MarketingNewVendorController::class, 'again']);
+    Route::post('/{ref}/kyc', [MarketingNewVendorController::class, 'kyc']);
 });
 
 // ===== WHATSAPP MESSAGES FROM WHATCHIMP =====

@@ -17,6 +17,9 @@ final class NewVendor
         public readonly string $branch,
         public readonly string $address = '',
         public readonly string $kind = '',
+        public readonly string $middleName = '',
+        public readonly string $otherPhone = '',
+        public readonly string $postalCode = '',
     ) {}
 
     public static function from(array $v): self
@@ -24,7 +27,7 @@ final class NewVendor
         $t = fn (string $k) => trim((string) preg_replace('/\s+/u', ' ', (string) ($v[$k] ?? '')));
 
         return new self($t('shop'), $t('firstName'), $t('lastName'), $t('phone'), mb_strtolower($t('email')),
-            $t('city'), $t('branch'), $t('address'), $t('kind'));
+            $t('city'), $t('branch'), $t('address'), $t('kind'), $t('middleName'), $t('otherPhone'), $t('postalCode'));
     }
 
     /** The number both systems compare by, or null when it can't be a mobile. */
