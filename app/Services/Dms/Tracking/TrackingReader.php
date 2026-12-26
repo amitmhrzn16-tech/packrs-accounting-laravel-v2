@@ -109,9 +109,8 @@ class TrackingReader
 
             $new = ['log_due' => false];
             if ($steps) {
-                $step = ParcelStep::of($p->status);
-                if ($step !== 'with_us' && end($steps)['step'] !== $step) {
-                    $steps = Journey::add($steps, $step, $p->since?->format('Y-m-d'));
+                if (! ParcelStep::same(end($steps)['status'], $p->status)) {
+                    $steps = Journey::add($steps, $p->status, $p->since?->format('Y-m-d'));
                 }
                 $new += [
                     'journey' => json_encode($steps),
@@ -150,12 +149,14 @@ class TrackingReader
             foreach ($parcels as $p) {
                 $was = $known->get($p->tracking);
                 $since = match (true) {
-                    $was !== null && ParcelStep::of($was->status) === ParcelStep::of($p->status) => $was->since?->format('Y-m-d'),
+                    $was !== null && ParcelStep::same($was->status, $p->status) => $was->since?->format('Y-m-d'),
                     $was === null && ParcelStep::isPaperwork($p->status) => null,
                     default => $day,
                 };
                 $step = ParcelStep::of($p->status);
-                $moved = $was === null || ParcelStep::of($was->status) !== $step;
+                $moved = $was === null || ! ParcelStep::same($was->status, $p->status);
+                // The day is enough for the office's paperwork on a parcel already seen delivered.
+                $filed = $was !== null && $step === ParcelStep::DELIVERED && ParcelStep::of($was->status) === $step;
                 foreach (SameParcel::phones($p) as $phone) {
                     $rows[] = [
                         'id' => (string) Str::uuid7(),
@@ -167,12 +168,12 @@ class TrackingReader
                         'changed_on' => $day,
                         'since' => $since,
                         'booked_on' => $p->createdAt?->format('Y-m-d'),
-                        'journey' => json_encode($moved ? Journey::add($was->journey ?? [], $step, $since) : ($was->journey ?? [])),
+                        'journey' => json_encode($moved ? Journey::add($was->journey ?? [], $p->status, $since) : ($was->journey ?? [])),
                         'dms_id' => preg_match('#/view/(\d{1,20})$#', $p->url, $m) ? $m[1] : null,
                         // Once per change, and once a day for a parcel that is late:
                         // a second call without an answer leaves the status as it was.
                         'log_due' => ($was?->log_due ?? false)
-                            || ($moved && ! ($was === null && $step === ParcelStep::DELIVERED))
+                            || ($moved && ! $filed && ! ($was === null && $step === ParcelStep::DELIVERED))
                             || (ParcelStep::isDelay($step) && $was?->log_read_on?->format('Y-m-d') < $day),
                         'log_read_on' => $was?->log_read_on?->format('Y-m-d'),
                     ];

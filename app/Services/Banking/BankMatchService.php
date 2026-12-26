@@ -52,21 +52,23 @@ class BankMatchService
             ->whereDateFrom('date', $from->subDays(self::LOOK_BACK)->toDateString())
             ->whereDateUpTo('date', $to->toDateString())
             ->orderBy('date')->orderBy('created_at')
-            ->get(['id', 'date', 'description', 'debit', 'credit', 'is_matched'])
+            ->get(['id', 'date', 'description', 'debit', 'credit', 'balance', 'is_matched'])
             ->map(fn (BankTransaction $line) => [
                 'id' => $line->id,
                 'date' => $line->date->toDateString(),
                 'description' => (string) $line->description,
                 'debit' => (float) $line->debit,
                 'credit' => (float) $line->credit,
+                'balance' => (float) $line->balance,
                 'matched' => $line->is_matched,
             ])->keyBy('id');
+        $own = ['matched' => 1, 'balance' => 1];
 
         $asked = $all->filter(fn (array $line) => $line['date'] >= $from->toDateString());
         $methods = $this->methods($account);
         $entries = $this->entriesAround($account, $methods, $from, $to);
         $found = $this->matcher->match(
-            $all->where('matched', false)->map(fn ($line) => array_diff_key($line, ['matched' => 1]))->values()->all(),
+            $all->where('matched', false)->map(fn ($line) => array_diff_key($line, $own))->values()->all(),
             $entries,
             $this->alreadyPaid(array_column($entries['cashouts'], 'id')),
         );
@@ -74,7 +76,7 @@ class BankMatchService
         $groups = collect($found['groups'])->filter(fn (array $g) => array_filter($g['lines'], fn ($id) => $asked->has($id)) !== []);
         $earlier = $this->lines($account, $groups->pluck('earlier')->flatten()->unique()->diff($all->keys()));
         $named = $this->describe($account, $groups->pluck('entries')->flatten(1), $methods, $namePay);
-        $line = fn (string $id) => array_diff_key($all[$id] ?? $earlier[$id], ['matched' => 1]);
+        $line = fn (string $id) => array_diff_key($all[$id] ?? $earlier[$id], $own);
         $isKnown = fn (string $id) => isset($all[$id]) || isset($earlier[$id]);
 
         $groups = $groups->map(fn (array $g) => [
@@ -87,7 +89,7 @@ class BankMatchService
             'earlier' => array_map($line, array_values(array_filter($g['earlier'], $isKnown))),
         ])->values();
 
-        $covered = $this->covered($asked->pluck('date')->unique()->values());
+        $covered = StatementDays::covered($asked->values());
         $unpaid = $this->unpaid($entries['cashouts'], $found['unpaid'], $covered);
 
         return [
@@ -101,6 +103,7 @@ class BankMatchService
             'groups' => $groups->all(),
             'unmatched' => array_values(array_map($line, array_filter($found['unmatched'], fn ($id) => $asked->has($id)))),
             'cashouts_without_payment' => $unpaid,
+            'transfers_without_line' => $this->transfersWithoutLine($entries['deposits'], $found['groups'], $from, $covered),
         ];
     }
 
@@ -113,31 +116,6 @@ class BankMatchService
         ])->all();
     }
 
-    /**
-     * The stretches of days the uploaded statement speaks for.
-     *
-     * A courier's account moves every working day, so more than three quiet
-     * days in a row means that the statement for them has not been uploaded. A
-     * cash-out in such a hole is not missing a payment; nobody can tell yet.
-     *
-     * @param  Collection<int, string>  $days
-     * @return list<array{from: string, to: string}>
-     */
-    private function covered(Collection $days): array
-    {
-        $stretches = [];
-        foreach ($days->sort() as $day) {
-            $last = array_key_last($stretches);
-            if ($last !== null && CarbonImmutable::parse($stretches[$last]['to'])->diffInDays($day) <= 4) {
-                $stretches[$last]['to'] = $day;
-            } else {
-                $stretches[] = ['from' => $day, 'to' => $day];
-            }
-        }
-
-        return $stretches;
-    }
-
     /** Settlements the books call paid from this account, on days the statement covers, with no such payment on it. */
     private function unpaid(array $cashouts, array $ids, array $covered): array
     {
@@ -145,21 +123,37 @@ class BankMatchService
 
         return collect($cashouts)
             ->filter(fn (array $c) => isset($ids[$c['id']]) && $c['status'] === 'completed')
-            ->filter(function (array $c) use ($covered) {
-                // Paid the day it was settled or the day after, as a rule.
-                $next = CarbonImmutable::parse($c['date'])->addDay()->toDateString();
-                foreach ($covered as $stretch) {
-                    if ($c['date'] >= $stretch['from'] && $next <= $stretch['to']) {
-                        return true;
-                    }
-                }
-
-                return false;
-            })
+            // Paid the day it was settled or the day after, as a rule.
+            ->filter(fn (array $c) => self::isCovered($covered, $c['date'], CarbonImmutable::parse($c['date'])->addDay()->toDateString()))
             ->map(fn (array $c) => [
                 'type' => 'cod_cashout', 'id' => $c['id'], 'date' => $c['date'], 'title' => $c['vendor'],
                 'reference' => $c['reference'], 'amount' => $c['amount'],
             ])->values()->all();
+    }
+
+    /** Money entered as moved into this account, on days the statement covers, that the statement does not show. */
+    private function transfersWithoutLine(array $deposits, array $groups, CarbonImmutable $from, array $covered): array
+    {
+        $onIt = collect($groups)->pluck('entries')->flatten(1)->where('type', 'contra')->pluck('id')->flip();
+
+        return collect($deposits)
+            ->filter(fn (array $d) => $d['date'] >= $from->toDateString() && ! $onIt->has($d['id'])
+                && self::isCovered($covered, $d['date'], CarbonImmutable::parse($d['date'])->addDays(3)->toDateString()))
+            ->map(fn (array $d) => [
+                'type' => 'contra', 'id' => $d['id'], 'date' => $d['date'], 'reference' => $d['reference'], 'amount' => $d['amount'], 'cash' => $d['cash'],
+            ])->values()->all();
+    }
+
+    /** @param list<array{from: string, to: string}> $covered */
+    public static function isCovered(array $covered, string $first, string $last): bool
+    {
+        foreach ($covered as $stretch) {
+            if ($first >= $stretch['from'] && $last <= $stretch['to']) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, array<string, mixed>> */

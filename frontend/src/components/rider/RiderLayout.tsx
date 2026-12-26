@@ -14,6 +14,7 @@ import {
   ReceiptText,
   Phone,
   Package,
+  Store,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageOutlet } from '@/components/PageOutlet';
@@ -25,6 +26,7 @@ import { toast } from 'sonner';
 
 const NAV = [
   { to: '/r', end: true, label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/r/pickups', label: 'My Pickups', icon: Store },
   { to: '/r/parcels', label: 'My Parcels', icon: Package },
   { to: '/r/call-list', label: 'Call List', icon: Phone },
   { to: '/r/collections', label: 'Daily Collection', icon: Coins },

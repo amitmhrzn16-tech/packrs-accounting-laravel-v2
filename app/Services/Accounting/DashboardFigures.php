@@ -258,10 +258,11 @@ class DashboardFigures
     }
 
     /**
-     * Posted, unreversed lines for a company in a date range.
+     * Posted lines for a company in a date range.
      *
-     * Draft and reversed entries are excluded deliberately — a dashboard that
-     * counts unposted drafts reports money that hasn't happened.
+     * Drafts are excluded deliberately — a dashboard that counts them reports
+     * money that hasn't happened. A reversed entry stays in, because the entry
+     * that reverses it is here too and the two cancel out.
      */
     private function lineQuery(string $companyId, CarbonImmutable $from, CarbonImmutable $to)
     {
@@ -269,7 +270,6 @@ class DashboardFigures
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
             ->where('journal_entries.company_id', $companyId)
             ->where('journal_entries.is_posted', true)
-            ->where('journal_entries.is_reversed', false)
             ->whereNull('journal_entries.deleted_at')
             // whereDate for the same reason as the transactions queries: a
             // range compared as raw strings loses the last day when the column
