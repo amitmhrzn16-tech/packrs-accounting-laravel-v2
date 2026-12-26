@@ -8,7 +8,7 @@ an Apple Developer account and a Mac.
 - **Version:** 1.5.2, build 7. Runs on iOS 15 and later, iPhone only.
 - **Address it talks to:** `https://accounts.packrscourier.com.np`
 
-What has been tested, on a simulated iPhone 17 Pro with iOS 26.5 and a made-up rider: signing in, the location questions, and positions reaching the server with the app open and off screen. It also builds for a real iPhone. It has not run on a real iPhone yet, so do the test below before riders get it.
+Tested on a simulated iPhone 17 Pro with iOS 26.5 and a made-up rider, through a whole shift: signing in, both location questions, positions sent with the app open, off screen and closed, still signed in when reopened, and nothing sent after check-out. It also builds for a real iPhone. It has not run on a real iPhone yet, so do the test below before riders get it.
 
 ## Before you start
 
@@ -56,7 +56,7 @@ An unlisted app fits Packrs best in the end: staff install it from a link, and i
 2. Open **Attendance** and tap **Allow location all the time**, then **Change to Always Allow**.
 3. Lock the phone and move for 20 minutes. The office's Live Locations page should keep up, about one position every 30 seconds.
 4. Swipe the app away and move more than 500 metres. The app should wake and carry on. iOS decides when, so there can be a gap. Without "Always", it waits until the rider opens the app.
-5. Check out. The location mark goes away.
+5. Tap **Check out**. The iPhone asks once more, in the name of "localhost", which is the app itself: tap **Allow**. The location mark goes away.
 
 ## Change the app later
 
