@@ -28,6 +28,32 @@ final class RidersIn
             ->orderBy('name')
             ->get(['id', 'name', 'is_relief_rider', 'weekly_off_days']);
 
+        [$gone, $half] = self::notIn($company, $date, $riders);
+        $in = $away = [];
+
+        foreach ($riders as $r) {
+            $row = [
+                'id' => (string) $r->id, 'name' => (string) $r->name,
+                'areas' => $r->is_relief_rider ? [] : $r->areas->map(fn ($a) => (string) $a->id)->all(),
+            ];
+            if ($row['id'] === $alsoAway || isset($gone[$row['id']])) {
+                $away[] = $row;
+            } else {
+                $in[] = $row + ['half' => isset($half[$row['id']])];
+            }
+        }
+
+        return new self($in, $away);
+    }
+
+    /**
+     * Who of these is on leave, marked away or on their day off.
+     *
+     * @param  iterable<Staff>  $riders  with weekly_off_days
+     * @return array{array<string, true>, array<string, true>} away, and in for half the day
+     */
+    public static function notIn(Company $company, string $date, iterable $riders): array
+    {
         $leave = LeaveRequest::where('company_id', $company->id)
             ->where('status', 'approved')
             ->whereDateUpTo('start_date', $date)
@@ -42,33 +68,27 @@ final class RidersIn
             ->keyBy('staff_id');
 
         $weekday = CarbonImmutable::parse($date)->dayOfWeekIso;
-        $in = $away = [];
+        $away = $half = [];
 
         foreach ($riders as $r) {
-            $row = [
-                'id' => (string) $r->id, 'name' => (string) $r->name,
-                'areas' => $r->is_relief_rider ? [] : $r->areas->map(fn ($a) => (string) $a->id)->all(),
-            ];
             $l = $leave->get($r->id);
             $m = $marked->get($r->id);
             // Their own days off only. The office being shut does not mean
             // nobody delivers.
             $offDays = is_array($r->weekly_off_days) ? $r->weekly_off_days : [];
 
-            $isAway = $row['id'] === $alsoAway
-                || ($m?->checked_in_at === null && (
-                    ($l !== null && ! $l->is_half_day)
-                    || in_array($m?->status, ['absent', 'leave'], true)
-                    || in_array($weekday, array_map('intval', $offDays), true)
-                ));
-
-            if ($isAway) {
-                $away[] = $row;
-            } else {
-                $in[] = $row + ['half' => (bool) $l?->is_half_day];
+            if ($m?->checked_in_at === null && (
+                ($l !== null && ! $l->is_half_day)
+                || in_array($m?->status, ['absent', 'leave'], true)
+                || in_array($weekday, array_map('intval', $offDays), true)
+            )) {
+                $away[(string) $r->id] = true;
+            }
+            if ($l?->is_half_day) {
+                $half[(string) $r->id] = true;
             }
         }
 
-        return new self($in, $away);
+        return [$away, $half];
     }
 }

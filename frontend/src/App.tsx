@@ -40,8 +40,10 @@ import TypedTransactionsPage from '@/pages/dashboard/companies/TypedTransactions
 import IntercompanyPage from '@/pages/dashboard/companies/IntercompanyPage';
 import DeliveryAreasPage from '@/pages/dashboard/companies/DeliveryAreasPage';
 import LabelEntryPage from '@/pages/dashboard/companies/LabelEntryPage';
+import MoneyCheckPage from '@/pages/dashboard/companies/MoneyCheckPage';
 import ParcelForecastPage from '@/pages/dashboard/companies/ParcelForecastPage';
 import ParcelSortingPage from '@/pages/dashboard/companies/ParcelSortingPage';
+import PickupsPage from '@/pages/dashboard/companies/PickupsPage';
 import DmsCodReportPage from '@/pages/dashboard/companies/DmsCodReportPage';
 import RiderCodCheckPage from '@/pages/dashboard/companies/RiderCodCheckPage';
 import DocumentsPage from '@/pages/dashboard/companies/DocumentsPage';
@@ -68,12 +70,14 @@ import ExchangeOrdersPage from '@/pages/dashboard/companies/ExchangeOrdersPage';
 import DeletedEntriesPage from '@/pages/dashboard/companies/DeletedEntriesPage';
 
 // Rider portal
+import PickupAnswerPage from '@/pages/PickupAnswerPage';
 import RiderLayout from '@/components/rider/RiderLayout';
 import RiderDashboardPage from '@/pages/rider/RiderDashboardPage';
 import RiderParcelsPage from '@/pages/rider/RiderParcelsPage';
 import RiderCollectionsPage from '@/pages/rider/RiderCollectionsPage';
 import RiderLeavesPage from '@/pages/rider/RiderLeavesPage';
 import RiderCallListPage from '@/pages/rider/RiderCallListPage';
+import RiderPickupsPage from '@/pages/rider/RiderPickupsPage';
 import RiderComplaintsPage from '@/pages/rider/RiderComplaintsPage';
 import RiderAttendancePage from '@/pages/rider/RiderAttendancePage';
 import RiderExchangeOrdersPage from '@/pages/rider/RiderExchangeOrdersPage';
@@ -109,6 +113,8 @@ export default function App() {
         <Route path="/login" element={<GuestRoute><LoginPage /></GuestRoute>} />
         <Route path="/register" element={<GuestRoute><RegisterPage /></GuestRoute>} />
         <Route path="/forgot-password" element={<GuestRoute><ForgotPasswordPage /></GuestRoute>} />
+        {/* A vendor's own page, opened from their group. No sign-in. */}
+        <Route path="/pickup/:key" element={<PickupAnswerPage />} />
         <Route path="/reset-password" element={<GuestRoute><ResetPasswordPage /></GuestRoute>} />
 
         <Route path="/dashboard" element={<ProtectedRoute><DashboardLayout /></ProtectedRoute>}>
@@ -144,6 +150,7 @@ export default function App() {
           <Route path="companies/:companyId/intercompany" element={<IntercompanyPage />} />
           <Route path="companies/:companyId/contra" element={<ContraEntriesPage />} />
           <Route path="companies/:companyId/bank-recon" element={<BankReconciliationPage />} />
+          <Route path="companies/:companyId/money-check" element={<MoneyCheckPage />} />
           <Route path="companies/:companyId/reconciliation" element={<BankReconciliationPage />} />
           <Route path="companies/:companyId/cash-reconciliation" element={<CashReconciliationPage />} />
           <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
@@ -151,6 +158,7 @@ export default function App() {
           <Route path="companies/:companyId/label-entry" element={<LabelEntryPage />} />
           <Route path="companies/:companyId/busy-days" element={<ParcelForecastPage />} />
           <Route path="companies/:companyId/parcel-sorting" element={<ParcelSortingPage />} />
+          <Route path="companies/:companyId/pickups" element={<PickupsPage />} />
           <Route path="companies/:companyId/dms-cod-report" element={<DmsCodReportPage />} />
           <Route path="companies/:companyId/rider-cod-check" element={<RiderCodCheckPage />} />
           <Route path="companies/:companyId/documents" element={<DocumentsPage />} />
@@ -180,6 +188,7 @@ export default function App() {
           <Route path="collections" element={<RiderCollectionsPage />} />
           <Route path="leaves" element={<RiderLeavesPage />} />
           <Route path="call-list" element={<RiderCallListPage />} />
+          <Route path="pickups" element={<RiderPickupsPage />} />
           <Route path="attendance" element={<RiderAttendancePage />} />
           <Route path="complaints" element={<RiderComplaintsPage />} />
           <Route path="exchange-orders" element={<RiderExchangeOrdersPage />} />

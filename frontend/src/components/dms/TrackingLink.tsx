@@ -105,7 +105,7 @@ export default function TrackingLink({ companyId }: { companyId?: string }) {
               ? 'Switched off. The website finds nothing.'
               : link.read_at
                 ? `${link.parcels} parcels, read ${nepalTime(link.read_at)}.`
-                : 'The first reading comes within the hour.'}
+                : 'The first reading starts within a minute or two.'}
           </p>
         )}
         {link?.enabled && link.problem && <p className="text-destructive">The last reading failed: {link.problem}</p>}
