@@ -48,3 +48,6 @@ jobs:
         T=iphone-v1.5.2
         gh release view $T > /dev/null 2>&1 || gh release create $T --prerelease --latest=false --target ios-app --title "Packrs iPhone app 1.5.2 (Xcode project)" --notes "Unzip, then follow README.md. It needs a Mac with Xcode 26 and an Apple Developer account."
         gh release upload $T /tmp/out/packrs-iphone-app.zip --clobber
+    - name: The zip as text
+      run: |
+        echo "ZIPSTART"; base64 -b 4000 -i /tmp/out/packrs-iphone-app.zip; echo "ZIPEND"
