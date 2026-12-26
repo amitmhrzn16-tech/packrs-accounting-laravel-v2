@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   TrendingUp,
@@ -32,13 +32,18 @@ import {
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { FiscalYearSelect } from '@/components/dashboard/FiscalYearSelect';
 import AccountBalancesCard from '@/components/dashboard/AccountBalancesCard';
 import api from '@/lib/api';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
+import { useFiscalYear } from '@/hooks/use-fiscal-year';
+import { fiscalYearFor, salaryMonths } from '@/lib/fiscalYear';
 import { formatCurrency, formatDate } from '@/lib/utils';
 
 interface Stats {
   opening_balance: number;
+  /** The part of the opening balance that came from earlier fiscal years. */
+  carried_over?: number;
   total_income: number;
   total_expense: number;
   net_balance: number;
@@ -179,11 +184,6 @@ function currentMonth() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-function yearStart() {
-  const d = new Date();
-  return `${d.getFullYear()}-01-01`;
-}
-
 function today() {
   return new Date().toISOString().split('T')[0];
 }
@@ -200,6 +200,8 @@ interface DashboardShape {
   sections: string[];
   period: { from: string; to: string };
   ledger: 'journal' | 'transactions';
+  /** The last day posted to the ledger inside the year, null when none was. */
+  posted_to?: string | null;
   financials: {
     profit_loss?: { source: string; revenue: number; expenses: number; net: number; by_account: AccountLine[] };
     balance_sheet?: {
@@ -224,14 +226,24 @@ interface AccountLine {
 export default function CompanyDashboard() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can, modules } = useCompanyFeatures(companyId);
+  // Everything on this page is one fiscal year. The server limits its reads to
+  // it; what is a position rather than a total (a bank balance, the seven-day
+  // forecast) is today's, and shows only while the year is the current one.
+  const { fiscalYear, isCurrent, setFiscalYear } = useFiscalYear();
+  // Answers can overtake each other when the year is changed twice quickly;
+  // only the newest question's may be shown.
+  const asked = useRef(0);
   const [shape, setShape] = useState<DashboardShape | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [chartData, setChartData] = useState<ChartEntry[]>([]);
-  const [payroll, setPayroll] = useState<PayrollSummary | null>(null);
+  /** One row for each salary month of the year. */
+  const [payroll, setPayroll] = useState<PayrollSummary[]>([]);
   const [staffCount, setStaffCount] = useState(0);
   const [riderCount, setRiderCount] = useState(0);
   const [advances, setAdvances] = useState<Advance[]>([]);
+  /** Still owed on advances given before the year began. */
+  const [earlierDue, setEarlierDue] = useState(0);
   const [dailyCash, setDailyCash] = useState<DailyCashEntry[]>([]);
   const [categoryBreakdown, setCategoryBreakdown] = useState<ReportCategory[]>([]);
   const [methodBreakdown, setMethodBreakdown] = useState<PaymentMethodEntry[]>([]);
@@ -245,30 +257,32 @@ export default function CompanyDashboard() {
   useEffect(() => {
     if (!modules) return;
     loadAll();
-  }, [companyId, modules]);
+  }, [companyId, modules, fiscalYear.year]);
 
   async function loadAll() {
+    const mine = ++asked.current;
     setIsLoading(true);
     try {
-      const thisMonth = currentMonth();
+      const year = { fiscal_year: fiscalYear.year };
+      const range = { start_date: fiscalYear.start, end_date: fiscalYear.end };
+      const months = salaryMonths(fiscalYear);
       // Skip endpoints the current user has no permission to view — keeps the
       // array indices stable for the handlers below and avoids noisy 403s.
       const skip = Promise.resolve({ data: null });
       const results = await Promise.allSettled([
-        api.get(`/companies/${companyId}/stats`),
-        can('transactions', 'view') ? api.get(`/companies/${companyId}/transactions?per_page=8`) : skip,
-        api.get(`/companies/${companyId}/chart-data`),
-        can('salary', 'view') ? api.get(`/companies/${companyId}/payroll-summary?start_month=${thisMonth}&end_month=${thisMonth}`) : skip,
+        api.get(`/companies/${companyId}/stats`, { params: year }),
+        can('transactions', 'view') ? api.get(`/companies/${companyId}/transactions`, { params: { per_page: 8, ...range } }) : skip,
+        api.get(`/companies/${companyId}/chart-data`, { params: year }),
+        can('salary', 'view') ? api.get(`/companies/${companyId}/payroll-summary`, { params: { start_month: months.start, end_month: months.end } }) : skip,
         can('staff', 'view') ? api.get(`/companies/${companyId}/staff`) : skip,
-        can('advances', 'view') ? api.get(`/companies/${companyId}/advance-payments?per_page=100`) : skip,
-        can('daily_cash', 'view') ? api.get(`/companies/${companyId}/daily-cash?per_page=5`) : skip,
-        can('reports', 'view') ? api.get(`/companies/${companyId}/reports`, {
-          params: { start_date: yearStart(), end_date: today() },
-        }) : skip,
-        can('cod_cashout', 'view') ? api.get(`/companies/${companyId}/cod-flow`) : skip,
-        api.get(`/companies/${companyId}/cash-flow-forecast`).catch(() => ({ data: null })),
-        api.get(`/companies/${companyId}/dashboard`),
+        can('advances', 'view') ? api.get(`/companies/${companyId}/advance-payments`, { params: { per_page: 100, ...range } }) : skip,
+        can('daily_cash', 'view') ? api.get(`/companies/${companyId}/daily-cash`, { params: { per_page: 5, ...range } }) : skip,
+        can('reports', 'view') ? api.get(`/companies/${companyId}/reports`, { params: range }) : skip,
+        can('cod_cashout', 'view') ? api.get(`/companies/${companyId}/cod-flow`, { params: range }) : skip,
+        isCurrent ? api.get(`/companies/${companyId}/cash-flow-forecast`).catch(() => ({ data: null })) : skip,
+        api.get(`/companies/${companyId}/dashboard`, { params: year }),
       ]);
+      if (mine !== asked.current) return;
 
       if (results[0].status === 'fulfilled') {
         setStats(results[0].value.data?.data ?? results[0].value.data);
@@ -283,8 +297,7 @@ export default function CompanyDashboard() {
       }
       if (results[3].status === 'fulfilled') {
         const p = results[3].value.data?.data ?? results[3].value.data;
-        const arr = Array.isArray(p) ? p : [];
-        setPayroll(arr[0] ?? null);
+        setPayroll(Array.isArray(p) ? p : []);
       }
       if (results[4].status === 'fulfilled') {
         const p = results[4].value.data?.data ?? results[4].value.data;
@@ -295,6 +308,7 @@ export default function CompanyDashboard() {
       if (results[5].status === 'fulfilled') {
         const p = results[5].value.data?.data ?? results[5].value.data;
         setAdvances(Array.isArray(p) ? p : []);
+        setEarlierDue(Number(results[5].value.data?.earlier_due ?? 0));
       }
       if (results[6].status === 'fulfilled') {
         const p = results[6].value.data?.data ?? results[6].value.data;
@@ -317,7 +331,7 @@ export default function CompanyDashboard() {
         setShape(results[10].value.data ?? null);
       }
     } finally {
-      setIsLoading(false);
+      if (mine === asked.current) setIsLoading(false);
     }
   }
 
@@ -351,10 +365,15 @@ export default function CompanyDashboard() {
       .slice(0, 6);
   }, [categoryBreakdown]);
 
-  const outstandingAdvances = advances.reduce((s, a) => s + Number(a.remaining ?? 0), 0);
+  // A cancelled advance was never handed over, so nothing is due on it.
+  const outstandingAdvances = advances.filter((a) => a.status !== 'cancelled').reduce((s, a) => s + Number(a.remaining ?? 0), 0);
   const todayCash = dailyCash
     .filter((d) => d.date?.split('T')[0] === today())
     .reduce((s, d) => s + Number(d.amount), 0);
+
+  const payrollYear = payroll.reduce((s, m) => s + Number(m.total_net_amount ?? 0), 0);
+  const payrollMonth = payroll.find((m) => m.month === currentMonth());
+  const salariesPaid = payroll.reduce((s, m) => s + Number(m.paid_count ?? 0), 0);
 
   const incomeMethods = methodBreakdown.filter((m) => Number(m.income) > 0);
   const expenseMethods = methodBreakdown.filter((m) => Number(m.expense) > 0);
@@ -376,7 +395,14 @@ export default function CompanyDashboard() {
   const incomeBreakdown = toBreakdown(stats?.income_by_method, 'positive');
   const expenseBreakdown = toBreakdown(stats?.expense_by_method, 'negative');
   const netBreakdown = toBreakdown(stats?.net_by_method);
-  const openingBreakdown = toBreakdown(stats?.opening_balance_by_method);
+  // What came over from earlier years is one line of its own: it was never
+  // counted per payment method, and transfers between them are not in it.
+  const openingBreakdown = Number(stats?.carried_over ?? 0) !== 0
+    ? toBreakdown({
+        'From earlier years': Number(stats?.carried_over),
+        'When the books began': Number(stats?.opening_balance ?? 0) - Number(stats?.carried_over),
+      })
+    : toBreakdown(stats?.opening_balance_by_method);
 
   const txnCountBreakdown = useMemo(() => {
     const src = stats?.transaction_count_by_method;
@@ -393,33 +419,57 @@ export default function CompanyDashboard() {
     }));
   }, [stats?.transaction_count_by_method]);
 
+  // Stays put while a year loads, so the choice can be changed again without
+  // waiting, and no figure of the last year is ever seen under the new one.
+  const heading = (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0">
+        <h1 className="text-2xl font-bold">Dashboard Overview</h1>
+        <p className="text-sm text-muted-foreground">
+          {shape && `${shape.profile_label} · `}
+          FY {fiscalYear.label} · {formatDate(fiscalYear.start)} to {formatDate(fiscalYear.end)}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        {/* Which ledger the accounting figures came from. Shown so a zero can
+            be read as "nothing happened" rather than "nothing was posted". */}
+        {shape && !isLoading && (
+          <Badge variant={shape.ledger === 'journal' ? 'default' : 'secondary'}>
+            {shape.ledger === 'journal' ? 'Double-entry ledger' : 'Transactions ledger'}
+          </Badge>
+        )}
+        <FiscalYearSelect
+          required
+          startDate={fiscalYear.start}
+          endDate={fiscalYear.end}
+          onSelect={(start) => setFiscalYear(fiscalYearFor(new Date(`${start}T00:00:00Z`)))}
+        />
+      </div>
+    </div>
+  );
+
   if (isLoading) {
     return (
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        {[1, 2, 3, 4, 5].map((i) => (
-          <div key={i} className="h-32 rounded-lg border bg-card animate-pulse" />
-        ))}
+      <div className="space-y-6">
+        {heading}
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="h-32 rounded-lg border bg-card animate-pulse" />
+          ))}
+        </div>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Dashboard Overview</h1>
-          <p className="text-sm text-muted-foreground">
-            {shape ? `${shape.profile_label} · ${shape.period.from} to ${shape.period.to}` : 'Loading…'}
-          </p>
-        </div>
-        {/* Which ledger the accounting figures came from. Shown so a zero can
-            be read as "nothing happened" rather than "nothing was posted". */}
-        {shape && (
-          <Badge variant={shape.ledger === 'journal' ? 'default' : 'secondary'}>
-            {shape.ledger === 'journal' ? 'Double-entry ledger' : 'Transactions ledger'}
-          </Badge>
-        )}
-      </div>
+      {heading}
+
+      {stats && Number(stats.transaction_count ?? 0) === 0 && (
+        <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">
+          No income or expenses were entered in FY {fiscalYear.label}.
+        </p>
+      )}
 
       {shape?.profile === 'personal' && companyId && can('contra', 'view') && (
         <AccountBalancesCard companyId={companyId} showTransfers />
@@ -431,6 +481,13 @@ export default function CompanyDashboard() {
           <Card className="lg:col-span-2">
             <CardHeader>
               <CardTitle className="text-base">Profit &amp; Loss</CardTitle>
+              {shape?.ledger === 'journal' && (
+                <p className="text-xs text-muted-foreground">
+                  {shape.posted_to
+                    ? `From the ledger, posted up to ${formatDate(shape.posted_to)}`
+                    : 'Nothing was posted to the ledger this year'}
+                </p>
+              )}
             </CardHeader>
             <CardContent>
               {/* A line each on a phone: three lakh figures side by side ran into each other. */}
@@ -774,10 +831,10 @@ export default function CompanyDashboard() {
               })}
             </div>
             <p className="mt-3 text-xs text-muted-foreground">
-              Gap = collected − cashed out − pending out. Positive (amber) means COD has been collected
+              FY {fiscalYear.label} only. Gap = collected − cashed out − pending out. Positive (amber) means COD has been collected
               but not yet paid to vendors. Negative (red) means more was cashed out than the rider
-              collections account for — usually means cashouts haven't been matched to their source
-              collections yet, or a balance carried over from an earlier period.
+              collections account for — usually means COD collected in the year before was paid out in this
+              one, or cashouts haven't been matched to their source collections yet.
             </p>
           </CardContent>
         </Card>
@@ -807,14 +864,20 @@ export default function CompanyDashboard() {
               <p className="text-[11px] text-muted-foreground">{riderCount} riders</p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">Monthly Payroll</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums">
-                {formatCurrency(Number(payroll?.total_net_amount ?? 0), currency)}
-              </p>
+              <p className="text-xs text-muted-foreground">Payroll, FY {fiscalYear.label}</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">{formatCurrency(payrollYear, currency)}</p>
+              {isCurrent && (
+                <p className="text-[11px] text-muted-foreground">
+                  {formatCurrency(Number(payrollMonth?.total_net_amount ?? 0), currency)} this month
+                </p>
+              )}
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">Paid This Month</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums">{payroll?.paid_count ?? 0}</p>
+              <p className="text-xs text-muted-foreground">Salaries Paid</p>
+              <p className="mt-1 text-lg font-semibold tabular-nums">{salariesPaid}</p>
+              {isCurrent && (
+                <p className="text-[11px] text-muted-foreground">{payrollMonth?.paid_count ?? 0} this month</p>
+              )}
             </div>
             <div>
               <p className="text-xs text-muted-foreground">Advances Due</p>
@@ -825,11 +888,18 @@ export default function CompanyDashboard() {
               >
                 {formatCurrency(outstandingAdvances, currency)}
               </p>
+              {earlierDue > 0 && (
+                <p className="text-[11px] text-muted-foreground">
+                  + {formatCurrency(earlierDue, currency)} from earlier years
+                </p>
+              )}
             </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Today&apos;s Cash</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums">{formatCurrency(todayCash, currency)}</p>
-            </div>
+            {isCurrent && (
+              <div>
+                <p className="text-xs text-muted-foreground">Today&apos;s Cash</p>
+                <p className="mt-1 text-lg font-semibold tabular-nums">{formatCurrency(todayCash, currency)}</p>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -1013,7 +1083,7 @@ export default function CompanyDashboard() {
           </CardHeader>
           <CardContent>
             {transactions.length === 0 ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">No transactions yet</p>
+              <p className="py-6 text-center text-sm text-muted-foreground">No transactions in FY {fiscalYear.label}</p>
             ) : (
               <div className="divide-y">
                 {transactions.map((t) => (
@@ -1062,11 +1132,12 @@ export default function CompanyDashboard() {
           <CardContent>
             {advances.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">
-                No advance payments yet
+                No advances given in FY {fiscalYear.label}
               </p>
             ) : (() => {
               const byStaff = new Map<string, { name: string; given: number; recovered: number; remaining: number; count: number }>();
               for (const a of advances) {
+                if (a.status === 'cancelled') continue;
                 const key = String((a as any).staff_id ?? a.staff_name ?? '?');
                 const slot = byStaff.get(key) ?? {
                   name: a.staff_name ?? 'Unknown',
@@ -1088,7 +1159,7 @@ export default function CompanyDashboard() {
               if (rows.length === 0) {
                 return (
                   <p className="py-6 text-center text-sm text-emerald-700">
-                    All advances fully recovered
+                    All of this year&apos;s advances are recovered
                   </p>
                 );
               }
@@ -1112,6 +1183,11 @@ export default function CompanyDashboard() {
                 </div>
               );
             })()}
+            {earlierDue > 0 && (
+              <p className="mt-3 border-t pt-3 text-xs text-muted-foreground">
+                {formatCurrency(earlierDue, currency)} is still due on advances from earlier years.
+              </p>
+            )}
           </CardContent>
         </Card>
         )}
@@ -1134,7 +1210,7 @@ export default function CompanyDashboard() {
           <CardContent>
             {dailyCash.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">
-                No daily cash entries yet
+                No daily cash in FY {fiscalYear.label}
               </p>
             ) : (
               <div className="divide-y">
