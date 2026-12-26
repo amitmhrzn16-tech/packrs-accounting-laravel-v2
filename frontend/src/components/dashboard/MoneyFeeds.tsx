@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { shortDate, type Feeds, type MailFeed } from '@/lib/moneyCheck';
+import { shortDate, type Feeds, type MailFeed, type StatementFile } from '@/lib/moneyCheck';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -16,7 +16,7 @@ const QUIET_MS = 2 * 60 * 60 * 1000;
 
 const MAILS = {
   fonepay: { title: 'Fonepay mails', what: 'Payments coming in', mailbox: 'the Gmail that gets Fonepay\'s "PAYMENT" mails' },
-  corporatepay: { title: 'CorporatePAY mails', what: 'Payments going out, started or failed', mailbox: 'the Gmail that gets CorporatePAY\'s "Transaction Alert" mails' },
+  corporatepay: { title: 'CorporatePAY mails', what: 'Payments going out, and the bank statements it mails you', mailbox: 'the Gmail that gets CorporatePAY\'s "Transaction Alert" and "Account Statement" mails' },
 };
 
 interface Props {
@@ -75,6 +75,11 @@ export function MoneyFeeds({ base, companyId, feeds, canEdit, onChange, reload }
     }
   }
 
+  async function takeBack(importId: string) {
+    await act(() => api.delete(`/companies/${companyId}/bank-reconciliation/imports/${importId}`), 'Its lines are gone');
+    reload();
+  }
+
   const slack = feeds.slack;
 
   return (
@@ -99,6 +104,7 @@ export function MoneyFeeds({ base, companyId, feeds, canEdit, onChange, reload }
               )}
             </Row>
             {script?.kind === kind && <Script text={script.text} mailbox={MAILS[kind].mailbox} onClose={() => { setScript(null); reload(); }} />}
+            {kind === 'corporatepay' && <Files files={feeds.corporatepay.files} busy={busy} onTakeBack={canEdit ? takeBack : undefined} />}
           </div>
         ))}
 
@@ -128,29 +134,31 @@ export function MoneyFeeds({ base, companyId, feeds, canEdit, onChange, reload }
               </div>
             </form>
           )}
-          {slack.files.length > 0 && (
-            <ul className="divide-y text-sm">
-              {slack.files.map((f) => (
-                <li key={f.id} className="flex items-start justify-between gap-3 py-2">
-                  <div className="min-w-0">
-                    <p className="break-words">{f.name} <span className="text-muted-foreground">{when(f.posted_at)}</span></p>
-                    <p className={f.status === 'refused' ? 'text-destructive' : 'text-muted-foreground'}>
-                      {f.status === 'read' ? `${f.added} new, ${f.already_there} already there${f.from && f.to ? `, ${f.from === f.to ? shortDate(f.from) : `${shortDate(f.from)} to ${shortDate(f.to)}`}` : ''}` : f.note}
-                    </p>
-                  </div>
-                  {canEdit && f.import_id && (
-                    <Button size="sm" variant="ghost" disabled={busy}
-                      onClick={async () => { await act(() => api.delete(`/companies/${companyId}/bank-reconciliation/imports/${f.import_id}`), 'Its lines are gone'); reload(); }}>
-                      Take back
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
+          <Files files={slack.files} busy={busy} onTakeBack={canEdit ? takeBack : undefined} />
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/** Statements that came by themselves, and what became of each. */
+function Files({ files, busy, onTakeBack }: { files: StatementFile[]; busy: boolean; onTakeBack?: (importId: string) => void }) {
+  if (files.length === 0) return null;
+  const days = (f: StatementFile) => (f.from && f.to ? `, ${f.from === f.to ? shortDate(f.from) : `${shortDate(f.from)} to ${shortDate(f.to)}`}` : '');
+  return (
+    <ul className="divide-y text-sm">
+      {files.map((f) => (
+        <li key={f.id} className="flex items-start justify-between gap-3 py-2">
+          <div className="min-w-0">
+            <p className="break-words">{f.name} <span className="text-muted-foreground">{when(f.posted_at)}</span></p>
+            <p className={f.status === 'refused' ? 'text-destructive' : 'text-muted-foreground'}>
+              {f.status === 'read' ? `${f.added} new, ${f.already_there} already there${days(f)}` : f.note}
+            </p>
+          </div>
+          {onTakeBack && f.import_id && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onTakeBack(f.import_id!)}>Take back</Button>}
+        </li>
+      ))}
+    </ul>
   );
 }
 

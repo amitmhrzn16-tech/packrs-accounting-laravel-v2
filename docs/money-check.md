@@ -45,7 +45,7 @@ Every night looks back 30 days, or to the oldest open difference, 120 at most.
 
 ## Where it reads from
 
-Three feeds, each off until an admin starts it on the Money Check page.
+Each source below is off until an admin starts it on the Money Check page.
 
 **Fonepay's and CorporatePAY's mails** (`fonepay`, `corporatepay`). *Set up*
 gives a Google Apps Script with a new key inside. The owner of the mailbox
@@ -63,6 +63,13 @@ A new script ends the old key, and only a hash of the key is kept.
   or a statement line shows it.
 - A bulk transfer reaches the statement as one line for each person, so its
   total stays under waiting.
+
+**Bank statements CorporatePAY mails** come with the same `corporatepay` script,
+to `POST /api/payment-mails/statements`. CorporatePAY sends one as an attachment
+when somebody asks for it there; it does not send them by itself. The script
+names the ones it sees, and sends only those not read before. Each goes the same
+way as one from Slack, below, and is refused for the same reasons. One that came
+before its bank account was in the app waits, and is read after the account is added.
 
 **Bank statements from Slack** (`slack`). `money:statements` looks at one
 channel every five minutes and reads each statement file once (PDF, Excel or

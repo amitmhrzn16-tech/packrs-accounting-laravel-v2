@@ -60,7 +60,7 @@ export interface MailFeed {
   note: string | null;
 }
 
-export interface SlackFile {
+export interface StatementFile {
   id: string;
   name: string;
   posted_at: string;
@@ -75,8 +75,8 @@ export interface SlackFile {
 
 export interface Feeds {
   fonepay: MailFeed;
-  corporatepay: MailFeed;
-  slack: { on: boolean; has_token: boolean; channel_id: string | null; heard_at: string | null; note: string | null; files: SlackFile[] };
+  corporatepay: MailFeed & { files: StatementFile[] };
+  slack: { on: boolean; has_token: boolean; channel_id: string | null; heard_at: string | null; note: string | null; files: StatementFile[] };
   statements: { account: string; ends: string; to: string | null }[];
 }
 

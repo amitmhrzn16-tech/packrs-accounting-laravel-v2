@@ -161,8 +161,10 @@ Route::middleware([VerifySlackSignature::class, 'throttle:slack'])->group(functi
 // ===== PAYMENT MAILS (IN) =====
 // A script in the company's own mailbox sends Fonepay's and CorporatePAY's
 // mails here. No session: its key says whose they are, and it can do nothing
-// else. They are evidence for the money check, and write no entry.
+// else. They are evidence for the money check, and write no entry. A statement
+// CorporatePAY mailed goes where an upload on Bank Reconciliation would.
 Route::middleware('throttle:60,1')->post('/payment-mails', [MoneyFeedController::class, 'receive'])->name('payment-mails');
+Route::middleware('throttle:60,1')->post('/payment-mails/statements', [MoneyFeedController::class, 'statements'])->name('payment-mails.statements');
 
 // ===== MASTER DASHBOARD SNAPSHOT =====
 // Bearer-token-protected read-only endpoint consumed by the Master Dashboard.
