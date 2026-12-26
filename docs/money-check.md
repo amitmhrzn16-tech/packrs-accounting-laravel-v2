@@ -68,8 +68,17 @@ A new script ends the old key, and only a hash of the key is kept.
 to `POST /api/payment-mails/statements`. CorporatePAY sends one as an attachment
 when somebody asks for it there; it does not send them by itself. The script
 names the ones it sees, and sends only those not read before. Each goes the same
-way as one from Slack, below, and is refused for the same reasons. One that came
-before its bank account was in the app waits, and is read after the account is added.
+way as one from Slack, below, and is refused for the same reasons.
+
+- **Its account** is the one whose number is in the PDF's heading. When the app
+  does not have it, it is added with the heading's name, number, type and branch
+  and the bank in the mail's subject, if the holder is this company by its name or
+  legal name. Any other statement waits, and is read once its account is here.
+- **Its lines** are matched when they are certain: the settlement number and the
+  amount, a day's NCM transfers, a payment the bank sent back. It is the same
+  note a person makes under Suggested Matches, shown as *by itself*. Anything
+  less stays a suggestion. *Undo* takes one back, and it is not made again.
+- No cash-out, income, expense or transfer is written, approved or changed.
 
 **Bank statements from Slack** (`slack`). `money:statements` looks at one
 channel every five minutes and reads each statement file once (PDF, Excel or

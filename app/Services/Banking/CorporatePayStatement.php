@@ -27,7 +27,7 @@ class CorporatePayStatement
         .' Download the statement from CorporatePay as PDF, or upload it as Excel or CSV.';
 
     /**
-     * @return array{account: ?string, rows: list<array{date: string, description: string, debit: float, credit: float, balance: float}>}
+     * @return array{account: ?string, about: array{holder: ?string, type: ?string, branch: ?string}, rows: list<array{date: string, description: string, debit: float, credit: float, balance: float}>}
      */
     public function read(string $path): array
     {
@@ -41,10 +41,12 @@ class CorporatePayStatement
 
         $rows = [];
         $account = null;
+        $about = ['holder' => null, 'type' => null, 'branch' => null];
         foreach ($this->pages($pdf) as $i => $page) {
             $pieces = $this->pieces($page);
             if ($i === 0) {
                 $account = $this->account($pieces);
+                $about = $this->about($pieces);
             }
             $this->collect($pieces, $rows);
         }
@@ -56,7 +58,7 @@ class CorporatePayStatement
         $rows = array_map(fn (array $row) => ['description' => trim(preg_replace('/\s+/', ' ', $row['description']))] + $row, $rows);
         $this->mustAddUp($rows);
 
-        return ['account' => $account, 'rows' => $rows];
+        return ['account' => $account, 'about' => $about, 'rows' => $rows];
     }
 
     /** The drawing instructions of each page, in order. @return list<string> */
@@ -82,26 +84,26 @@ class CorporatePayStatement
         return $pages;
     }
 
-    /** Every piece of text on a page and where it sits. @return list<array{x: float, text: string}> */
+    /** Every piece of text on a page and where it sits. @return list<array{x: float, y: float, text: string}> */
     private function pieces(string $page): array
     {
-        preg_match_all('~1 0 0 1 (-?[\d.]+) -?[\d.]+ Tm|\(((?:\\\\.|[^\\\\)])*)\)\s*Tj~s', $page, $found, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
+        preg_match_all('~1 0 0 1 (-?[\d.]+) (-?[\d.]+) Tm|\(((?:\\\\.|[^\\\\)])*)\)\s*Tj~s', $page, $found, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
 
         $pieces = [];
-        $x = 0.0;
+        $x = $y = 0.0;
         foreach ($found as $match) {
             if ($match[1] !== null) {
-                $x = (float) $match[1];
+                [$x, $y] = [(float) $match[1], (float) $match[2]];
 
                 continue;
             }
             $text = preg_replace_callback('~\\\\([0-7]{1,3}|.)~s', fn (array $m) => match (true) {
                 ctype_digit($m[1]) => chr(octdec($m[1]) & 0xFF),
                 default => ['n' => ' ', 'r' => ' ', 't' => ' ', 'b' => '', 'f' => ''][$m[1]] ?? $m[1],
-            }, (string) $match[2]);
+            }, (string) $match[3]);
             $text = trim(mb_convert_encoding($text, 'UTF-8', 'Windows-1252'));
             if ($text !== '') {
-                $pieces[] = ['x' => $x, 'text' => $text];
+                $pieces[] = ['x' => $x, 'y' => $y, 'text' => $text];
             }
         }
 
@@ -120,6 +122,36 @@ class CorporatePayStatement
         }
 
         return null;
+    }
+
+    /**
+     * Whose account it is, as the cover says. A long name takes two lines, set
+     * around its label, so each value goes with the label nearest in height.
+     *
+     * @param  list<array{x: float, y: float, text: string}>  $pieces
+     * @return array{holder: ?string, type: ?string, branch: ?string}
+     */
+    private function about(array $pieces): array
+    {
+        $labels = array_filter($pieces, fn (array $p) => $p['x'] > 340 && $p['x'] < 450);
+        $said = [];
+        foreach ($pieces as $piece) {
+            if ($piece['x'] < 454 || $piece['x'] > 460 || $labels === []) {
+                continue;
+            }
+            usort($labels, fn (array $a, array $b) => abs($a['y'] - $piece['y']) <=> abs($b['y'] - $piece['y']));
+            if (abs($labels[0]['y'] - $piece['y']) < 9) {
+                $said[$labels[0]['text']][] = $piece;
+            }
+        }
+        $value = function (string $label) use ($said): ?string {
+            $parts = $said[$label] ?? [];
+            usort($parts, fn (array $a, array $b) => $b['y'] <=> $a['y']);
+
+            return $parts === [] ? null : mb_substr(implode(' ', array_column($parts, 'text')), 0, 255);
+        };
+
+        return ['holder' => $value('Account Name'), 'type' => $value('Account Type'), 'branch' => $value('Branch Name')];
     }
 
     /**

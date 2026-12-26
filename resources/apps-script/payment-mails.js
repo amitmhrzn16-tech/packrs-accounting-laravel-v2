@@ -76,14 +76,14 @@ function statements() {
   GmailApp.getMessagesForThreads(GmailApp.search(STATEMENTS, 0, 50)).forEach((messages) => messages.forEach((m) => {
     if (!isFrom(m.getFrom()) || tidy(m.getSubject()).indexOf('account statement') !== 0) return;
     m.getAttachments({ includeInlineImages: false }).forEach((a, i) => {
-      if (/\.(pdf|xlsx?|csv)$/i.test(a.getName()) && a.getSize() < 10 * 1024 * 1024) files.push({ id: m.getId() + ':' + i, at: m.getDate(), file: a });
+      if (/\.(pdf|xlsx?|csv)$/i.test(a.getName()) && a.getSize() < 10 * 1024 * 1024) files.push({ id: m.getId() + ':' + i, at: m.getDate(), subject: m.getSubject(), file: a });
     });
   }));
   if (files.length === 0) return;
   files.sort((a, b) => a.at - b.at);
   const want = post('/statements', { ids: files.map((f) => f.id) }).want;
   files.filter((f) => want.indexOf(f.id) >= 0).forEach((f) => post('/statements', {
-    file: { id: f.id, at: f.at.toISOString(), name: f.file.getName(), data: Utilities.base64Encode(f.file.getBytes()) },
+    file: { id: f.id, at: f.at.toISOString(), name: f.file.getName(), subject: f.subject.slice(0, 255), data: Utilities.base64Encode(f.file.getBytes()) },
   }));
 }
 

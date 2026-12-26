@@ -6,9 +6,17 @@ namespace Tests\Support;
 class StatementPdf
 {
     /** @param  list<array{0: string, 1: string, 2: float, 3: float, 4: float}>  $rows  date, description, debit, credit, balance */
-    public static function make(array $rows, string $account = '00112233441234', int $perPage = 3): string
+    public static function make(array $rows, string $account = '00112233441234', int $perPage = 3, ?string $holder = null): string
     {
         $pages = [self::text(100, 'Account Activity').self::text(455, $account)];
+        if ($holder !== null) {
+            $pages[0] .= self::text(350, 'Account Name', 716).self::text(350, 'Account Type', 698).self::text(350, 'Branch Name', 680)
+                .self::text(455, 'NPR CURRENT ACCOUNT', 698).self::text(455, 'SAMAKHUSI', 680);
+            // A long name is set on two lines around its label.
+            foreach (explode("\n", wordwrap($holder, 22)) as $i => $part) {
+                $pages[0] .= self::text(455, $part, 721 - 9 * $i);
+            }
+        }
         foreach (array_chunk($rows, $perPage) as $some) {
             $page = '';
             foreach ([[34.17, 'Date'], [243.99, 'Description'], [357.23, 'Debit Amount'], [435.28, 'Credit Amount'], [523.33, 'Balance']] as [$x, $heading]) {
@@ -38,8 +46,8 @@ class StatementPdf
         return $pdf."trailer\n<<>>\n%%EOF";
     }
 
-    private static function text(float $x, string $text): string
+    private static function text(float $x, string $text, float $y = 700): string
     {
-        return sprintf("BT\n1 0 0 1 %.2f 700 Tm\n/F1 8 Tf\n(%s)Tj\nET\n", $x, addcslashes($text, '()\\'));
+        return sprintf("BT\n1 0 0 1 %.2f %.2f Tm\n/F1 8 Tf\n(%s)Tj\nET\n", $x, $y, addcslashes($text, '()\\'));
     }
 }

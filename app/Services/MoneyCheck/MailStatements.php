@@ -5,18 +5,21 @@ namespace App\Services\MoneyCheck;
 use App\Models\BankAccount;
 use App\Models\MoneyFeed;
 use App\Models\StatementFile;
+use App\Services\Banking\BankMatchService;
 use App\Services\Banking\StatementFile as Reader;
 use Carbon\CarbonImmutable;
 use RuntimeException;
 
 /**
  * The bank statements CorporatePAY mails, handed in by the script in that
- * mailbox. Each is read once. One that came before its bank account was in the
- * app is asked for again after an account is added or changed.
+ * mailbox. Each is read once. It finds its bank account, or adds it from what
+ * the statement says, and marks the lines that are certain. Anything else stays
+ * a suggestion, and no entry is changed. One with no account to go to waits,
+ * and is asked for again after an account changes, or the day after.
  */
 class MailStatements
 {
-    public function __construct(private readonly StatementInbox $inbox) {}
+    public function __construct(private readonly StatementInbox $inbox, private readonly BankMatchService $matches) {}
 
     /**
      * @param  list<string>  $ids
@@ -32,11 +35,12 @@ class MailStatements
             $row = $known[StatementFile::MAILED.$id] ?? null;
 
             return $row === null
-                || ($row->status === StatementFile::TRYING && $changed !== null && CarbonImmutable::parse($changed)->gte($row->updated_at));
+                || ($row->status === StatementFile::TRYING && ($row->updated_at->lt(now()->subDay())
+                    || ($changed !== null && CarbonImmutable::parse($changed)->gte($row->updated_at))));
         }));
     }
 
-    /** @param array{id: string, at: string, name: string, data: string} $file */
+    /** @param array{id: string, at: string, name: string, data: string, subject?: ?string} $file */
     public function take(MoneyFeed $feed, array $file): StatementFile
     {
         $row = StatementFile::firstOrNew(['company_id' => $feed->company_id, 'slack_file_id' => StatementFile::MAILED.$file['id']]);
@@ -51,9 +55,14 @@ class MailStatements
             if ($contents === false || ! in_array($type, Reader::TYPES, true)) {
                 throw new RuntimeException('It is not a PDF, Excel or CSV file.');
             }
-            $row->fill($this->inbox->put($feed, $file['name'], $type, $contents) + ['status' => StatementFile::READ, 'note' => null]);
+            // "Account Statement (Some Bank Limited)": the PDF itself does not name its bank.
+            preg_match('/\(([^()]{3,100})\)/', (string) ($file['subject'] ?? ''), $bank);
+            $did = $this->inbox->put($feed, $file['name'], $type, $contents, trim($bank[1] ?? '') ?: 'Bank');
+            $ends = substr((string) $did['account']->account_number, -4);
+            $row->fill($did + ['status' => StatementFile::READ, 'note' => $did['new_account'] ? "The account ending {$ends} was added from this statement." : null]);
+            $row->matched = $this->mark($did);
         } catch (NoSuchBankAccount $e) {
-            $row->fill(['status' => StatementFile::TRYING, 'note' => $e->getMessage().' It is read by itself after you add it.']);
+            $row->fill(['status' => StatementFile::TRYING, 'note' => $e->getMessage().' It is read by itself after that.']);
         } catch (RuntimeException $e) {
             $row->fill(['status' => StatementFile::REFUSED, 'note' => mb_substr($e->getMessage(), 0, 500)]);
         }
@@ -61,5 +70,17 @@ class MailStatements
         $row->exists ? $row->touch() : $row->save();
 
         return $row;
+    }
+
+    /** The statement is in either way, so trouble here is told to the log and not to the mailbox. */
+    private function mark(array $did): int
+    {
+        try {
+            return $this->matches->markCertain($did['account'], CarbonImmutable::parse($did['from_day']), CarbonImmutable::parse($did['to_day']));
+        } catch (\Throwable $e) {
+            report($e);
+
+            return 0;
+        }
     }
 }
