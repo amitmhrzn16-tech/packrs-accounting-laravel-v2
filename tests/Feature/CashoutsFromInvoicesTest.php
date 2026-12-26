@@ -358,6 +358,19 @@ class CashoutsFromInvoicesTest extends TestCase
         $this->putJson($this->url('cashout-invoices/settings'), ['start_from' => '2026-06-01'])->assertStatus(422);
     }
 
+    public function test_a_cashout_has_only_the_invoice_of_its_own_day(): void
+    {
+        // The same shop on two days, the first one only read on the second.
+        $this->switchOn();
+        $this->travelTo(CarbonImmutable::parse('2026-12-26 11:00', 'Asia/Kathmandu'));
+        $this->invoices['30003'] = [2, '2026-12-26', 'Sample Shop', 4000, 0, 200, 0, 'Unpaid'];
+        $this->read();
+
+        $of = fn (string $day) => CodCashout::whereDate('date', $day)->orderBy('reference_no')->pluck('total_cod_payment', 'reference_no')->map(fn ($v) => (float) $v)->all();
+        $this->assertSame([30001 => 10000.0, 30002 => 2500.0], $of('2026-12-25'));
+        $this->assertSame([30003 => 4000.0], $of('2026-12-26'));
+    }
+
     public function test_a_page_that_does_not_add_up_changes_nothing(): void
     {
         $this->switchOn();
