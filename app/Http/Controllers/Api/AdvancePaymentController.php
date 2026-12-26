@@ -9,6 +9,7 @@ use App\Models\Company;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class AdvancePaymentController extends Controller
 {
@@ -44,6 +45,8 @@ class AdvancePaymentController extends Controller
             'staff_id' => 'nullable|string',
             'status' => 'nullable|in:pending,partial,recovered,cancelled',
             'search' => 'nullable|string|max:255',
+            'start_date' => 'nullable|date_format:Y-m-d',
+            'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
             'include_inactive' => 'nullable|boolean',
             'per_page' => 'nullable|integer|between:1,100',
         ]);
@@ -72,11 +75,30 @@ class AdvancePaymentController extends Controller
             });
         }
 
+        // What is still owed on advances given before the range: a debt does not
+        // end with the year it was given in, so a page showing one year has to
+        // be able to say so.
+        $earlierDue = empty($validated['start_date']) ? null : round((float) (clone $query)
+            ->whereDateBefore('date', $validated['start_date'])
+            ->where('status', '!=', 'cancelled')
+            ->whereColumn('amount', '>', DB::raw('COALESCE(recovered_amount, 0)'))
+            ->sum(DB::raw('amount - COALESCE(recovered_amount, 0)')), 2);
+
+        if (! empty($validated['start_date'])) {
+            $query->whereDateFrom('date', $validated['start_date']);
+        }
+
+        if (! empty($validated['end_date'])) {
+            $query->whereDateUpTo('date', $validated['end_date']);
+        }
+
         $perPage = $validated['per_page'] ?? 20;
         $advances = $query->orderBy('date', 'desc')
             ->paginate($perPage);
 
-        return response()->json($advances);
+        return response()->json($earlierDue === null
+            ? $advances
+            : ['earlier_due' => $earlierDue] + $advances->toArray());
     }
 
     /**

@@ -24,6 +24,8 @@ class DailyCashController extends Controller
 
         $validated = $request->validate([
             'date' => 'nullable|date_format:Y-m-d',
+            'start_date' => 'nullable|date_format:Y-m-d',
+            'end_date' => 'nullable|date_format:Y-m-d|after_or_equal:start_date',
             'staff_id' => 'nullable|string',
             'status' => 'nullable|in:pending,approved,rejected',
             'per_page' => 'nullable|integer|between:1,100',
@@ -35,6 +37,14 @@ class DailyCashController extends Controller
         if (! empty($validated['date'])) {
             $query->whereDateFrom('date', $validated['date'])
                 ->whereDateUpTo('date', $validated['date']);
+        }
+
+        if (! empty($validated['start_date'])) {
+            $query->whereDateFrom('date', $validated['start_date']);
+        }
+
+        if (! empty($validated['end_date'])) {
+            $query->whereDateUpTo('date', $validated['end_date']);
         }
 
         if (! empty($validated['staff_id'])) {

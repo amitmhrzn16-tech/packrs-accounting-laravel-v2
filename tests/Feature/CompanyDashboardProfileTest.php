@@ -272,6 +272,8 @@ class CompanyDashboardProfileTest extends TestCase
         $res = $this->dashboard($company)->assertOk();
 
         $this->assertSame('journal', $res->json('ledger'));
+        // How far the ledger is posted, so half a year is not read as a whole.
+        $this->assertSame(now()->toDateString(), $res->json('posted_to'));
         $this->assertTrue($res->json('financials.receivables.available'));
         $this->assertSame(3000.0, (float) $res->json('financials.receivables.balance'));
         // Payable is a credit balance; it reads positive as "we owe this much".

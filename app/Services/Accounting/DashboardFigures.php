@@ -45,6 +45,20 @@ class DashboardFigures
         )->exists();
     }
 
+    /** The latest day with a posted entry in a range, or null when there is none. */
+    public function postedTo(string $companyId, CarbonImmutable $from, CarbonImmutable $to): ?string
+    {
+        $last = DB::table('journal_entries')
+            ->where('company_id', $companyId)
+            ->where('is_posted', true)
+            ->whereNull('deleted_at')
+            ->whereDateFrom('entry_date', $from->toDateString())
+            ->whereDateUpTo('entry_date', $to->toDateString())
+            ->max('entry_date');
+
+        return $last === null ? null : substr((string) $last, 0, 10);
+    }
+
     /**
      * Revenue, expenses and the resulting profit for a date range.
      *
