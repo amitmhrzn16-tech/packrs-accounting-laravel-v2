@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import api from '@/lib/api';
-import { createdText, estimate, holdProblem, oldestFirst, some, type MadeInvoice, type ReadyParcel, type ReadyVendor } from '@/lib/readyInvoices';
+import { chargeOf, createdText, estimate, holdProblem, oldestFirst, some, type CancelledPayload, type MadeInvoice, type ReadyParcel, type ReadyVendor } from '@/lib/readyInvoices';
 import { formatCurrency, formatDate } from '@/lib/utils';
+import { CancelledList } from '@/components/cashouts/CancelledList';
 import { HoldFields } from '@/components/cashouts/HoldFields';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -24,6 +25,8 @@ export function MakeInvoiceDialog({ companyId, vendor, from, to, bank, canMake, 
   const [more, setMore] = useState(false);
   // Null while the DMS looks them up, which takes longer than the parcels themselves.
   const [dates, setDates] = useState<Record<string, string> | null>(null);
+  const [cancelled, setCancelled] = useState<CancelledPayload>({ rows: [], taken_on: null });
+  const [taking, setTaking] = useState<string[]>([]);
   const [leftOut, setLeftOut] = useState<string[]>([]);
   const [holding, setHolding] = useState(false);
   const [amount, setAmount] = useState('');
@@ -40,6 +43,9 @@ export function MakeInvoiceDialog({ companyId, vendor, from, to, bank, canMake, 
       const res = await api.get(`${base}/parcels`, { params: { vendor: vendor.vendor_name, ...(from ? { from } : {}), ...(to ? { to } : {}) }, timeout: 120_000 });
       setParcels(res.data.parcels);
       setMore(res.data.more);
+      const found: CancelledPayload = res.data.cancelled;
+      setCancelled(found);
+      setTaking((found?.rows ?? []).filter((r) => !r.earlier).map((r) => r.number));
     } catch (err: any) {
       setProblem(err?.response?.data?.message || 'The DMS did not answer. Try again in a minute.');
     }
@@ -61,11 +67,16 @@ export function MakeInvoiceDialog({ companyId, vendor, from, to, bank, canMake, 
   const listed = oldestFirst(parcels ?? [], dates);
   const picked = listed.filter((p) => !leftOut.includes(p.number));
   const hold = holding ? amount : '';
-  const sums = estimate(picked, bank, Number(hold) || 0);
+  const unpaid = estimate(picked, bank, 0).pays && !vendor.left_out ? (cancelled?.rows ?? []) : [];
+  const taken = unpaid.filter((r) => taking.includes(r.number));
+  const off = chargeOf(taken);
+  const sums = estimate(picked, bank, Number(hold) || 0, off);
   const cashout = sums.pays && !vendor.left_out;
 
   function ask() {
-    const wrong = cashout && holding ? holdProblem(amount, reason, sums.payable) : null;
+    const wrong = cashout && off > 0 && sums.left <= 0
+      ? 'The cancelled invoices come to as much as this payment. Untick some of them.'
+      : cashout && holding ? holdProblem(amount, reason, sums.left) : null;
     setProblem(wrong);
     if (!wrong) setStep('sure');
   }
@@ -77,6 +88,7 @@ export function MakeInvoiceDialog({ companyId, vendor, from, to, bank, canMake, 
       const res = await api.post(base, {
         vendor: vendor.vendor_name,
         parcels: picked.map((p) => p.number),
+        ...(taken.length > 0 ? { cancelled: taken.map((r) => r.number) } : {}),
         ...(cashout && Number(hold) > 0 ? { hold_amount: Number(hold), hold_reason: reason.trim() } : {}),
       }, { timeout: 420_000 });
       setMade(res.data);
@@ -156,10 +168,20 @@ export function MakeInvoiceDialog({ companyId, vendor, from, to, bank, canMake, 
                   })}
                 </ul>
 
+                {cancelled === null && !vendor.left_out && (
+                  <p className="text-sm text-muted-foreground">
+                    Its cancelled invoices could not be read, so none are taken off. <Button size="sm" variant="ghost" disabled={step !== 'pick'} onClick={read}>Try again</Button>
+                  </p>
+                )}
+                {unpaid.length > 0 && (
+                  <CancelledList rows={unpaid} takenOn={cancelled?.taken_on ?? null} taking={taking} fixed={step !== 'pick' || !canMake} onTaking={setTaking} />
+                )}
+
                 <div className="space-y-1.5 text-sm">
                   <Row label={`COD of ${some(picked.length, 'parcel')}`} value={formatCurrency(sums.cod)} />
                   <Row label="Pickup and delivery" value={`- ${formatCurrency(sums.charges)}`} />
                   {cashout && <Row label="Bank charge" value={`- ${formatCurrency(bank)}`} />}
+                  {cashout && off > 0 && <Row label={some(taken.length, 'cancelled invoice')} value={`- ${formatCurrency(off)}`} />}
                   {cashout && Number(hold) > 0 && <Row label="Held back" value={`- ${formatCurrency(Number(hold))}`} />}
                   <div className="flex items-baseline justify-between gap-3 border-t pt-2">
                     <span>{cashout ? 'To pay the vendor' : 'No cashout'}</span>

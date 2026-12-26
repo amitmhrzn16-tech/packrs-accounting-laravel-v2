@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { compare, heldOn, warning } from '../cashoutInvoices';
-import { createdText, oldestFirst, dueReason, estimate, holdProblem, readyChoices, readyRows, some, type DueState, type ReadyVendor } from '../readyInvoices';
+import { chargeOf, createdText, oldestFirst, dueReason, estimate, holdProblem, readyChoices, readyRows, some, type DueState, type ReadyVendor } from '../readyInvoices';
 
 const parcel = (cod: number, delivery = 100, pickup = 0) => ({ number: 'AA11BB22', customer: '', address: '', cod, delivery, pickup });
 
 describe('what an invoice comes to', () => {
   it('takes the charges, the bank and the hold off the COD', () => {
-    expect(estimate([parcel(3000), parcel(2000, 150, 50)], 10, 1000)).toEqual({ cod: 5000, charges: 300, payable: 4690, pays: true, toPay: 3690 });
+    expect(estimate([parcel(3000), parcel(2000, 150, 50)], 10, 1000)).toEqual({ cod: 5000, charges: 300, payable: 4690, pays: true, left: 4690, toPay: 3690 });
   });
   it('pays nothing when the charges eat the COD', () => {
     const s = estimate([parcel(0, 120)], 10, 0);
@@ -26,6 +26,13 @@ it('puts the parcel created first on top', () => {
   expect(order({ A: '2026-12-24', C: '2026-11-30', D: '2026-12-24', E: '2026-12-02' })).toBe('CEADB');
   expect(order(null)).toBe('ABCDE');
   expect(order({})).toBe('ABCDE');
+});
+
+it('takes cancelled charges off what is paid, and not off the invoice', () => {
+  const parcels = [{ number: 'A', customer: '', address: '', cod: 1000, pickup: 0, delivery: 100 }];
+  expect(estimate(parcels, 10, 50, 40.5)).toMatchObject({ payable: 890, left: 849.5, toPay: 799.5, pays: true });
+  expect(estimate(parcels, 10, 0, 900)).toMatchObject({ left: -10, toPay: 0, pays: true });
+  expect(chargeOf([{ number: '1', issued_on: '2026-12-01', parcels: 1, charge: 20.1, earlier: false }, { number: '2', issued_on: '2026-12-01', parcels: 1, charge: 145.2, earlier: false }])).toBe(165.3);
 });
 
 describe('a hold', () => {

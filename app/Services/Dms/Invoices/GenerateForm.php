@@ -33,6 +33,8 @@ class GenerateForm
 
     private const VERIFIED = '9';
 
+    private const CANCELLED = '/dmsadmin/invoice/cancelled-invoice';
+
     /** More than any vendor has. A full page is said to be one. */
     private const LIMIT = 500;
 
@@ -129,6 +131,26 @@ class GenerateForm
         }
 
         return $dates;
+    }
+
+    /**
+     * The vendor's cancelled and return invoices the DMS calls Unpaid. Their
+     * COD never came in, so only their charges mean anything here.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function unpaidCancelled(string $vendor): array
+    {
+        $this->blank ??= $this->page([]);
+        [$id, $name] = $this->vendor($this->blank, $vendor);
+        $res = $this->session()->get($this->base.self::CANCELLED, ['vendor' => $id, 'status' => 'Unpaid', 'action' => 'search', 'limit' => 5000]);
+        if (! $res->successful()) {
+            throw new RuntimeException("The DMS page for cancelled invoices answered with HTTP {$res->status()}.");
+        }
+
+        // Its filters are not trusted: another shop's charge must never be taken off this one.
+        return array_values(array_filter(app(InvoiceReader::class)->parse($res->body(), InvoiceReader::CANCELLED)['invoices'],
+            fn (array $i) => ! $i['paid_in_dms'] && VendorName::same($i['vendor_name'], $name)));
     }
 
     /**
