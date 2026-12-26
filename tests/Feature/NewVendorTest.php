@@ -250,6 +250,32 @@ class NewVendorTest extends TestCase
         $this->assertSame([1, 1], $this->made());
     }
 
+    public function test_it_starts_off_and_then_nothing_is_asked_of_the_dms(): void
+    {
+        $this->hand()->assertCreated();
+        NewVendorSetting::query()->delete();
+        $this->artisan('vendors:make-new')->assertSuccessful();
+        $this->withToken('made-up')->getJson('/api/marketing/new-vendors/setup')->assertOk()->assertExactJson(['mode' => 'off', 'cities' => [], 'branches' => []]);
+        $this->withToken('made-up')->postJson('/api/marketing/new-vendors/check', ['vendor' => self::VENDOR])->assertOk()->assertJsonMissingPath('same.dms');
+        $this->hand()->assertConflict();
+        Http::assertNothingSent();
+        $this->assertSame([0, 0], $this->made());
+        $this->assertSame('approved', NewVendorRequest::sole()->state);
+    }
+
+    public function test_the_secret_both_sites_share_works_without_a_second_key(): void
+    {
+        config(['app.marketing_api_token' => '', 'app.marketing_api_default_company_id' => null, 'app.marketing_sync_secret' => 'shared-already']);
+        $this->withToken('shared-already')->getJson('/api/marketing/new-vendors/setup')->assertOk()->assertJsonPath('mode', 'live');
+        $this->withToken('wrong')->getJson('/api/marketing/new-vendors/setup')->assertUnauthorized();
+
+        // The courier's own company can be switched, another one can't.
+        Sanctum::actingAs($this->admin);
+        $this->putJson("/api/companies/{$this->company->id}/new-vendors/settings", ['mode' => 'practice'])->assertOk()->assertJsonPath('mode', 'practice');
+        $shop = Company::create(['name' => 'Sample Shop', 'base_currency_id' => $this->company->base_currency_id, 'currency' => 'NPR', 'fiscal_year_start_month' => 4, 'created_by_id' => $this->admin->id]);
+        $this->putJson("/api/companies/{$shop->id}/new-vendors/settings", ['mode' => 'practice'])->assertStatus(422);
+    }
+
     public function test_an_incomplete_vendor_is_not_taken(): void
     {
         $this->hand(['email' => ''])->assertStatus(422);

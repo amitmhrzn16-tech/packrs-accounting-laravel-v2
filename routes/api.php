@@ -118,7 +118,7 @@ use App\Http\Middleware\AuthenticateMcpConnection;
 use App\Http\Middleware\BiometricDeviceToken;
 use App\Http\Middleware\DashboardTokenMiddleware;
 use App\Http\Middleware\MarketingApiTokenMiddleware;
-use App\Http\Middleware\MarketingFiguresMiddleware;
+use App\Http\Middleware\MarketingSiteMiddleware;
 use App\Http\Middleware\VerifyOnboardingSignature;
 use App\Http\Middleware\VerifySlackSignature;
 use App\Models\Currency;
@@ -225,7 +225,7 @@ Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
 
 // Each vendor's parcels and COD over the last month, as totals. The same token,
 // or the secret the cash-outs go to marketing with.
-Route::middleware([MarketingFiguresMiddleware::class, 'throttle:api-read'])
+Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-read'])
     ->get('/marketing/vendor-figures', MarketingVendorFiguresController::class)
     ->name('marketing.vendor-figures');
 
@@ -236,8 +236,9 @@ Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-write'])
     ->name('marketing.vendors.upsert');
 
 // A vendor typed once in marketing and approved there: made here and in the DMS
-// by vendors:make-new, when a company admin has switched that on. Same credential.
-Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-write'])->prefix('marketing/new-vendors')->group(function () {
+// by vendors:make-new, when a company admin has switched that on. The same token
+// or secret as the figures.
+Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-write'])->prefix('marketing/new-vendors')->group(function () {
     Route::get('/setup', [MarketingNewVendorController::class, 'setup']);
     Route::post('/check', [MarketingNewVendorController::class, 'check']);
     Route::post('/', [MarketingNewVendorController::class, 'store']);

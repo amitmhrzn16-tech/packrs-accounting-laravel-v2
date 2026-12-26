@@ -29,7 +29,8 @@ form that has lost a field. SMS and the daily report start off.
 ## Setting it up
 
 1. Marketing needs `ACCOUNTING_NEW_VENDORS_URL` (this app's
-   `/api/marketing/new-vendors`) and the key it already uses for vendors.
+   `/api/marketing/new-vendors`) and a key: `MARKETING_API_TOKEN`, or the secret
+   the two sites share already (`MARKETING_SYNC_SECRET` here).
 2. New Vendors: press **Practice**. The first run reads the DMS's cities and
    branches, which marketing's form then offers.
 3. Look at some practice vendors. Then press **Live**.

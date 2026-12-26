@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\NewVendorRequest;
 use App\Models\NewVendorSetting;
 use App\Services\Vendors\NewVendor\VendorFlow;
+use App\Support\MarketingCompany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -40,7 +41,7 @@ class NewVendorController extends Controller
             'dms_messages' => ['sometimes', 'boolean'],
         ]);
         // Marketing's vendors go into one company. Anywhere else this switch would do nothing.
-        abort_if(($data['mode'] ?? VendorFlow::OFF) !== VendorFlow::OFF && config('app.marketing_api_default_company_id') !== $companyId, 422,
+        abort_if(($data['mode'] ?? VendorFlow::OFF) !== VendorFlow::OFF && MarketingCompany::find()?->id !== $companyId, 422,
             'Marketing is not connected to this company.');
         $setting = NewVendorSetting::for($companyId);
         $setting->fill($data + ['changed_by' => $request->user()->id, 'changed_at' => now()])->save();
