@@ -41,6 +41,7 @@ import IntercompanyPage from '@/pages/dashboard/companies/IntercompanyPage';
 import DeliveryAreasPage from '@/pages/dashboard/companies/DeliveryAreasPage';
 import LabelEntryPage from '@/pages/dashboard/companies/LabelEntryPage';
 import MoneyCheckPage from '@/pages/dashboard/companies/MoneyCheckPage';
+import OnlineOrdersPage from '@/pages/dashboard/companies/OnlineOrdersPage';
 import ParcelForecastPage from '@/pages/dashboard/companies/ParcelForecastPage';
 import ParcelSortingPage from '@/pages/dashboard/companies/ParcelSortingPage';
 import PickupsPage from '@/pages/dashboard/companies/PickupsPage';
@@ -143,6 +144,7 @@ export default function App() {
           <Route path="companies/:companyId/ledger" element={<LedgerPage />} />
           <Route path="companies/:companyId/settings" element={<SettingsPage />} />
 
+          <Route path="companies/:companyId/online-orders" element={<OnlineOrdersPage />} />
           <Route path="companies/:companyId/income" element={<TypedTransactionsPage type="income" />} />
           <Route path="companies/:companyId/expenses" element={<TypedTransactionsPage type="expense" />} />
 

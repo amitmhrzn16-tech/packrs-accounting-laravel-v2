@@ -77,6 +77,8 @@ use App\Http\Controllers\Api\NcmController;
 use App\Http\Controllers\Api\NcmWebhookController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OnboardingInboxController;
+use App\Http\Controllers\Api\OnlineOrderController;
+use App\Http\Controllers\Api\OnlineOrderIntakeController;
 use App\Http\Controllers\Api\ParcelForecastController;
 use App\Http\Controllers\Api\ParcelSortingController;
 use App\Http\Controllers\Api\ParcelTrackingController;
@@ -319,6 +321,14 @@ Route::prefix('biometric')
         Route::post('/sync', [BiometricCollectorController::class, 'sync']);
         Route::post('/punches/{id}/media', [BiometricCollectorController::class, 'media']);
     });
+
+// ===== ONLINE ORDERS (IN) =====
+// The shop's own Google account hands in its order sheet and Fonepay mails.
+// Outside Sanctum by necessity: a script on a timer holds no session. The
+// token names one company, and is made and withdrawn on the Online Orders page.
+Route::post('/online-orders/intake', OnlineOrderIntakeController::class)
+    ->middleware('throttle:30,1')
+    ->name('online-orders.intake');
 
 // ===== RIDER (Staff guard) ROUTES =====
 // auth.staff.token lets native riders authenticate with a Bearer token; web
@@ -628,6 +638,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             // === Legacy: always-available (transactions, categories, chat/comments, DMS, entry logs) ===
             Route::middleware('throttle:api-read')->group(function () {
                 Route::get('/transactions', [TransactionController::class, 'index']);
+                // Online sales read from the shop's sheet and Fonepay mails, and the COD the courier still owes.
+                Route::get('/online-orders', [OnlineOrderController::class, 'index'])->middleware('feature:income,view');
                 Route::get('/categories', [CategoryController::class, 'index']);
                 Route::get('/categories/meta', [CategoryController::class, 'meta']);
                 // The catalogue of delivery systems, read before the form
@@ -721,6 +733,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
 
             Route::middleware('throttle:api-write')->group(function () {
                 Route::post('/transactions', [TransactionController::class, 'store']);
+                Route::put('/online-orders/settings', [OnlineOrderController::class, 'updateSettings'])->middleware('feature:income,edit');
+                Route::post('/online-orders/script', [OnlineOrderController::class, 'script'])->middleware('feature:income,edit');
+                Route::post('/online-orders/accept-short', [OnlineOrderController::class, 'acceptShort'])->middleware('feature:income,edit');
+                Route::post('/online-orders/payments/{id}/right', [OnlineOrderController::class, 'right'])->middleware('feature:income,edit');
+                Route::put('/online-orders/invoices/{number}', [OnlineOrderController::class, 'invoicePaid'])->where('number', '[0-9]{3,20}')->middleware('feature:income,edit');
                 Route::put('/transactions/{id}', [TransactionController::class, 'update']);
                 Route::delete('/transactions/{id}', [TransactionController::class, 'destroy']);
                 Route::post('/transactions/batch-delete', [TransactionController::class, 'batchDelete']);

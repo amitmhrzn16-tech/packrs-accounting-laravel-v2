@@ -30,6 +30,7 @@ import {
   Repeat,
   Landmark,
   ShieldCheck,
+  ShoppingBag,
   MapPin,
   PackageCheck,
   Truck,
@@ -132,6 +133,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
           icon: ArrowDownUp,
           children: [
             { to: `/dashboard/companies/${companyId}/income`, label: 'Income', icon: TrendingUp, feature: 'income' },
+            { to: `/dashboard/companies/${companyId}/online-orders`, label: 'Online Orders', icon: ShoppingBag, feature: 'income' },
             { to: `/dashboard/companies/${companyId}/expenses`, label: 'Expenses', icon: TrendingDown, feature: 'expenses' },
             { to: `/dashboard/companies/${companyId}/payables`, label: 'Payables', icon: ClipboardCheck, feature: 'payables' },
             { to: `/dashboard/companies/${companyId}/transactions`, label: 'All Transactions', icon: ArrowDownUp, feature: 'transactions' },
