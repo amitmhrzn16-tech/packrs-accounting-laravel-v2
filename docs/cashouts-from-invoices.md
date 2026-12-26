@@ -60,7 +60,7 @@ Off until somebody who can approve cashouts switches it on, under Ready to invoi
 - For the vendors late, due today or likely due, the day's reading also asks the DMS for their Verified parcels and keeps the count, the COD and the charges in `dms_ready_vendors`. For the others the list shows the COD report's own figures, which count parcels not verified yet too.
 - The parcel dates are the DMS page's own From and To: the day a parcel was created.
 - Opening a vendor asks the DMS for its Verified parcels at that moment. Names and addresses are shown and not kept.
-- Each parcel shows its number and the day it was created. The day comes from the DMS's parcel list, which is slower, so it fills in a little later. An invoice doesn't wait for it.
+- Each parcel shows its number and the day it was created. The day comes from the DMS's parcel list, which is slower, so it fills in a little later, and the oldest then move to the top. An invoice doesn't wait for it.
 - A person unticks what should stay out, can hold part of the COD, and presses Generate, then confirms. It is one vendor and one invoice at a time. Nothing schedules it.
 - The parcels are read once more before anything is sent. If one is not waiting any more, it stops.
 - The press is written to `dms_invoice_requests` first, and the DMS is asked once. Whether the invoice exists is read off the DMS's own invoice list, never off its answer.

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import api from '@/lib/api';
-import { createdText, estimate, holdProblem, some, type MadeInvoice, type ReadyParcel, type ReadyVendor } from '@/lib/readyInvoices';
+import { createdText, estimate, holdProblem, oldestFirst, some, type MadeInvoice, type ReadyParcel, type ReadyVendor } from '@/lib/readyInvoices';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { HoldFields } from '@/components/cashouts/HoldFields';
 import { Button } from '@/components/ui/button';
@@ -58,7 +58,8 @@ export function MakeInvoiceDialog({ companyId, vendor, from, to, bank, canMake, 
     return () => { gone = true; };
   }, [ready, base, vendor.vendor_name]);
 
-  const picked = (parcels ?? []).filter((p) => !leftOut.includes(p.number));
+  const listed = oldestFirst(parcels ?? [], dates);
+  const picked = listed.filter((p) => !leftOut.includes(p.number));
   const hold = holding ? amount : '';
   const sums = estimate(picked, bank, Number(hold) || 0);
   const cashout = sums.pays && !vendor.left_out;
@@ -131,7 +132,7 @@ export function MakeInvoiceDialog({ companyId, vendor, from, to, bank, canMake, 
               <>
                 {more && <p className="text-sm text-muted-foreground">These are the first {parcels.length}. The rest come after this invoice.</p>}
                 <ul className={`max-h-72 divide-y overflow-y-auto border-y ${step === 'pick' ? '' : 'opacity-60'}`}>
-                  {parcels.map((p) => {
+                  {listed.map((p) => {
                     const out = leftOut.includes(p.number);
                     return (
                       <li key={p.number}>

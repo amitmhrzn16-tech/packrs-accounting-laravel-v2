@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compare, heldOn, warning } from '../cashoutInvoices';
-import { createdText, dueReason, estimate, holdProblem, readyChoices, readyRows, some, type DueState, type ReadyVendor } from '../readyInvoices';
+import { createdText, oldestFirst, dueReason, estimate, holdProblem, readyChoices, readyRows, some, type DueState, type ReadyVendor } from '../readyInvoices';
 
 const parcel = (cod: number, delivery = 100, pickup = 0) => ({ number: 'AA11BB22', customer: '', address: '', cod, delivery, pickup });
 
@@ -18,6 +18,14 @@ it('says when a parcel was created', () => {
   expect(createdText(null, 'A1')).toBe('Finding its date');
   expect(createdText({ A1: '2026-12-22' }, 'A1')).toMatch(/^Created .*22/);
   expect(createdText({}, 'A1')).toBe('Date not found');
+});
+
+it('puts the parcel created first on top', () => {
+  const list = ['A', 'B', 'C', 'D', 'E'].map((number) => ({ number, customer: '', address: '', cod: 0, pickup: 0, delivery: 0 }));
+  const order = (dates: Record<string, string> | null) => oldestFirst(list, dates).map((p) => p.number).join('');
+  expect(order({ A: '2026-12-24', C: '2026-11-30', D: '2026-12-24', E: '2026-12-02' })).toBe('CEADB');
+  expect(order(null)).toBe('ABCDE');
+  expect(order({})).toBe('ABCDE');
 });
 
 describe('a hold', () => {
