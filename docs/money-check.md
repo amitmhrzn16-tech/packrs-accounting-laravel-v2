@@ -74,6 +74,12 @@ way as one from Slack, below, and is refused for the same reasons.
   does not have it, it is added with the heading's name, number, type and branch
   and the bank in the mail's subject, if the holder is this company by its name or
   legal name. Any other statement waits, and is read once its account is here.
+- **Its heading** in the books is the payment method that account stands for.
+  It is found from the bank's name in the mail's subject and from the entries its
+  lines were matched to: at least 20, nine in ten under one heading. Where these
+  disagree, or two headings fit, or none, the page asks. An account whose bank is
+  not known takes the heading's name. This moves no entry and changes no balance;
+  *Account balances* then also shows what the bank last said beside the heading.
 - **Its lines** are matched when they are certain: the settlement number and the
   amount, a day's NCM transfers, a payment the bank sent back. It is the same
   note a person makes under Suggested Matches, shown as *by itself*. Anything

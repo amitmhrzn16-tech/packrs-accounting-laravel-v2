@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { shortDate, type Feeds, type MailFeed, type StatementFile } from '@/lib/moneyCheck';
+import { shortDate, type Feeds, type MailFeed, type StatementAccount, type StatementFile } from '@/lib/moneyCheck';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -91,6 +91,10 @@ export function MoneyFeeds({ base, companyId, feeds, canEdit, onChange, reload }
             ? 'No bank account is in the app yet. Add it under Bank Reconciliation.'
             : feeds.statements.map((s) => `${s.account}${s.ends ? ` ending ${s.ends}` : ''}: ${s.to ? `statement up to ${shortDate(s.to)}` : 'no statement yet'}`).join('. ')}
         </p>
+        {feeds.statements.filter((s) => s.heading === null).map((s) => (
+          <Heading key={s.id} account={s} busy={busy} canEdit={canEdit}
+            onChoose={async (method) => { await act(() => api.put(`/companies/${companyId}/payment-methods/${method}`, { bank_account_id: s.id }), 'Linked'); reload(); }} />
+        ))}
       </CardHeader>
       <CardContent className="divide-y pt-0">
         {(Object.keys(MAILS) as (keyof typeof MAILS)[]).map((kind) => (
@@ -138,6 +142,29 @@ export function MoneyFeeds({ base, companyId, feeds, canEdit, onChange, reload }
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/** Asks which heading in the books an account is, when the statement and the entries do not settle it. */
+function Heading({ account, busy, canEdit, onChoose }: { account: StatementAccount; busy: boolean; canEdit: boolean; onChoose: (method: string) => void }) {
+  const [method, setMethod] = useState('');
+  const id = `heading-${account.id}`;
+  return (
+    <div className="space-y-2 rounded-md border p-3 text-sm">
+      <Label htmlFor={id}>Which payment method in your books is the account ending {account.ends}?</Label>
+      {account.choices.length === 0 ? (
+        <p className="text-muted-foreground">None fits yet. Add one under Settings, Payment Methods.</p>
+      ) : canEdit && (
+        <div className="flex flex-wrap gap-2">
+          <select id={id} className="h-10 min-w-0 flex-1 rounded-md border bg-background px-3" value={method} onChange={(e) => setMethod(e.target.value)}>
+            <option value="">Choose one</option>
+            {account.choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
+          <Button size="sm" className="h-10" disabled={busy || !method} onClick={() => onChoose(method)}>Link</Button>
+        </div>
+      )}
+      <p className="text-muted-foreground">It changes no entry and no balance.</p>
+    </div>
   );
 }
 
