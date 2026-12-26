@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { some, type ReadyPayload, type ReadyVendor } from '@/lib/readyInvoices';
+import { dueReason, readyChoices, readyRows, some, type DueFilter, type ReadyPayload, type ReadyVendor } from '@/lib/readyInvoices';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { MakeInvoiceDialog } from '@/components/cashouts/MakeInvoiceDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Combobox } from '@/components/ui/combobox';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { LoadingRows } from '@/components/ui/loading-rows';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 const SHORT = 20;
 
@@ -23,7 +26,10 @@ export function ReadyToInvoice({ companyId, canSwitch, canAdd, onChanged, onOpen
   const [data, setData] = useState<ReadyPayload | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<ReadyVendor | null>(null);
-  const [find, setFind] = useState('');
+  const [kind, setKind] = useState<DueFilter>('now');
+  const [vendor, setVendor] = useState('all');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const base = `/companies/${companyId}/ready-to-invoice`;
@@ -79,9 +85,13 @@ export function ReadyToInvoice({ companyId, canSwitch, canAdd, onChanged, onOpen
     );
   }
 
-  const found = data.vendors.filter((v) => v.vendor_name.toLowerCase().includes(find.trim().toLowerCase()));
-  const shown = all || find ? found : found.slice(0, SHORT);
-  const today = data.vendors.filter((v) => v.usual_today).length;
+  const choices = readyChoices(data.vendors);
+  // A day with nothing due shows them all.
+  const shownKind = choices.some((c) => c.value === kind) ? kind : 'all';
+  const found = readyRows(data.vendors, shownKind, vendor, from);
+  const shown = all ? found : found.slice(0, SHORT);
+  const due = data.vendors.filter((v) => v.due.state === 'late' || v.due.state === 'today');
+  const filtered = vendor !== 'all' || from !== '' || to !== '';
 
   return (
     <Card>
@@ -90,7 +100,7 @@ export function ReadyToInvoice({ companyId, canSwitch, canAdd, onChanged, onOpen
           <div className="min-w-0">
             <CardTitle className="text-base">Ready to invoice</CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">
-              {some(data.vendors.length, 'vendor')}{today > 0 && `, ${today} usually invoiced today`}.{' '}
+              {due.length} due now of {some(data.vendors.length, 'vendor')} with parcels waiting.{' '}
               {reading ? 'Reading the DMS now, which takes a few minutes' : data.read_at ? `COD report read ${formatDate(data.read_at)}` : 'COD report not read yet'}
             </p>
           </div>
@@ -107,28 +117,65 @@ export function ReadyToInvoice({ companyId, canSwitch, canAdd, onChanged, onOpen
             The DMS did not say whether the invoice for {u.vendor_name} was made ({some(u.parcels, 'parcel')}). Look on its invoice page before making another.
           </p>
         ))}
-        {data.vendors.length > 10 && <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a vendor" aria-label="Find a vendor" className="sm:max-w-xs" />}
+        {data.vendors.length > 0 && (
+          <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
+            <div className="col-span-2 space-y-1 sm:col-span-1">
+              <Label className="text-xs text-muted-foreground">Invoice due</Label>
+              <Select value={shownKind} onValueChange={(v) => { setKind(v as DueFilter); setVendor('all'); setAll(false); }}>
+                <SelectTrigger className="sm:w-44" aria-label="Which vendors to show"><SelectValue /></SelectTrigger>
+                <SelectContent>{choices.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="col-span-2 space-y-1 sm:col-span-1">
+              <Label className="text-xs text-muted-foreground">Vendor</Label>
+              <Combobox value={vendor} onChange={setVendor} placeholder="Search vendor" className="sm:w-56"
+                options={[{ value: 'all', label: 'All vendors' }, ...data.vendors.map((v) => ({ value: v.vendor_name, label: v.vendor_name })).sort((a, b) => a.label.localeCompare(b.label))]} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="parcels-from" className="text-xs text-muted-foreground">Parcels from</Label>
+              <Input id="parcels-from" type="date" value={from} max={to || data.today} onChange={(e) => setFrom(e.target.value)} className="sm:w-40" />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="parcels-to" className="text-xs text-muted-foreground">Parcels to</Label>
+              <Input id="parcels-to" type="date" value={to} min={from} max={data.today} onChange={(e) => setTo(e.target.value)} className="sm:w-40" />
+            </div>
+            {filtered && <Button variant="ghost" className="justify-self-start" onClick={() => { setVendor('all'); setFrom(''); setTo(''); }}>Clear</Button>}
+          </div>
+        )}
         {data.vendors.length === 0 && <p className="text-sm text-muted-foreground">No parcels are waiting for an invoice.</p>}
+        {data.vendors.length > 0 && found.length === 0 && <p className="text-sm text-muted-foreground">No vendor fits these filters.</p>}
         <ul className="divide-y">
           {shown.map((v) => (
             <li key={v.vendor_name} className="flex items-center justify-between gap-3 py-2.5 text-sm">
               <div className="min-w-0">
-                <p className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="break-words font-medium">{v.vendor_name}</span>{v.usual_today && <Badge>Today</Badge>}</p>
-                <p className="text-xs text-muted-foreground">{some(v.parcels, 'parcel')}{v.left_out && ', left out of cashouts'}</p>
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="break-words font-medium">{v.vendor_name}</span>
+                  {v.due.state === 'late' && <Badge variant="destructive">Late</Badge>}
+                  {v.due.state === 'today' && <Badge>Today</Badge>}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {v.due.on && `Due ${formatDate(v.due.on)}. `}{dueReason(v.due)}{v.due.last ? `, last invoiced ${formatDate(v.due.last)}` : ''}{v.left_out && ', left out of cashouts'}
+                </p>
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
-                <span className="whitespace-nowrap tabular-nums">{formatCurrency(v.amount)}</span>
+                <span className="whitespace-nowrap text-right tabular-nums">
+                  {formatCurrency(v.verified ? v.verified.cod : v.amount)}
+                  <span className="block text-xs text-muted-foreground">{v.verified ? `${v.verified.parcels} verified` : some(v.parcels, 'parcel')}</span>
+                </span>
                 <Button size="sm" variant="outline" onClick={() => setOpen(v)}>Open</Button>
               </div>
             </li>
           ))}
         </ul>
         {shown.length < found.length && <Button size="sm" variant="ghost" onClick={() => setAll(true)}>Show all {found.length}</Button>}
-        <p className="text-xs text-muted-foreground">Amounts are COD before charges. Parcels the DMS hasn&apos;t verified yet count here too, and can&apos;t be invoiced until they are.</p>
+        <p className="text-xs text-muted-foreground">
+          Amounts are COD before charges. &quot;Verified&quot; is what the DMS can invoice now. The others come from the COD report, where parcels not verified yet count too. Parcel dates are the days they were created, and apply when you open a vendor.
+          {!data.learnt_at && ' Invoice days are learnt from six months of DMS invoices at the next reading.'}
+        </p>
       </CardContent>
 
       {open && (
-        <MakeInvoiceDialog companyId={companyId} vendor={open} bank={data.banking_charge} canMake={canAdd}
+        <MakeInvoiceDialog companyId={companyId} vendor={open} from={from} to={to} bank={data.banking_charge} canMake={canAdd}
           onClose={() => setOpen(null)} onOpenCashout={onOpenCashout}
           onChanged={async () => { await load(); await onChanged(); }} />
       )}

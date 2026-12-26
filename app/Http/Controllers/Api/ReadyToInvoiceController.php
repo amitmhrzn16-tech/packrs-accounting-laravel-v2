@@ -10,7 +10,6 @@ use App\Models\DmsInvoiceRequest;
 use App\Models\Vendor;
 use App\Services\Dms\Invoices\CashoutsFromInvoices;
 use App\Services\Dms\Invoices\InvoiceMaker;
-use App\Services\Dms\Invoices\PaymentsDue;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,7 +18,7 @@ use RuntimeException;
 /** Vendors whose parcels wait for a DMS invoice, and making that invoice from here. */
 class ReadyToInvoiceController extends Controller
 {
-    public function __construct(private readonly InvoiceMaker $maker, private readonly CashoutsFromInvoices $filler) {}
+    public function __construct(private readonly InvoiceMaker $maker) {}
 
     /** GET …/ready-to-invoice */
     public function index(string $companyId): JsonResponse
@@ -28,11 +27,6 @@ class ReadyToInvoiceController extends Controller
         $setting = CashoutInvoiceSetting::for($companyId);
         $available = $setting->enabled && config('services.dms.live_sync') && CashoutsFromInvoices::courierConfig($companyId) !== null;
         $on = $available && $setting->making_enabled;
-
-        $today = $company->today()->toImmutable();
-        $vendors = Vendor::where('company_id', $companyId)->get();
-        $usual = $on ? (new PaymentsDue($company, $vendors, $this->filler))->load($today, $today)->expectedOn($today) : [];
-        $byHand = $vendors->filter(fn (Vendor $v) => in_array($today->format('l'), $v->payment_days_list, true))->pluck('name')->all();
 
         return response()->json([
             'available' => $available,
@@ -43,7 +37,9 @@ class ReadyToInvoiceController extends Controller
             'reading' => $setting->requested_at !== null,
             'note' => $setting->bills_note,
             'banking_charge' => $setting->banking_charge,
-            'vendors' => $on ? $this->maker->ready($setting, [...$usual, ...$byHand]) : [],
+            'today' => $company->today()->toDateString(),
+            'learnt_at' => $setting->days_learnt_at?->toIso8601String(),
+            'vendors' => $on ? $this->maker->ready($setting) : [],
             // A press whose answer got lost needs a person to look in the DMS.
             'unsure' => $on ? DmsInvoiceRequest::where('company_id', $companyId)->whereIn('state', ['sent', 'unsure'])
                 ->where('created_at', '>', now()->subDays(2))->latest()->get()
@@ -73,9 +69,13 @@ class ReadyToInvoiceController extends Controller
     /** GET …/ready-to-invoice/parcels?vendor=: asked of the DMS now. It is shown and not kept. */
     public function parcels(Request $request, string $companyId): JsonResponse
     {
-        $data = $request->validate(['vendor' => ['required', 'string', 'max:255']]);
+        $data = $request->validate([
+            'vendor' => ['required', 'string', 'max:255'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+        ]);
 
-        return $this->answer(fn () => $this->maker->parcels(CashoutInvoiceSetting::for($companyId), $data['vendor']));
+        return $this->answer(fn () => $this->maker->parcels(CashoutInvoiceSetting::for($companyId), $data['vendor'], $data['from'] ?? null, $data['to'] ?? null));
     }
 
     /** POST …/ready-to-invoice: one invoice, for one vendor's picked parcels. */

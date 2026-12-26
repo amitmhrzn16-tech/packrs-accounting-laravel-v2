@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import api from '@/lib/api';
 import { estimate, holdProblem, some, type MadeInvoice, type ReadyParcel, type ReadyVendor } from '@/lib/readyInvoices';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency, formatDate } from '@/lib/utils';
 import { HoldFields } from '@/components/cashouts/HoldFields';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { LoadingRows } from '@/components/ui/loading-rows';
 
 /** One vendor's parcels, what the invoice comes to, and the one press that makes it in the DMS. */
-export function MakeInvoiceDialog({ companyId, vendor, bank, canMake, onClose, onChanged, onOpenCashout }: {
+export function MakeInvoiceDialog({ companyId, vendor, from, to, bank, canMake, onClose, onChanged, onOpenCashout }: {
   companyId: string;
   vendor: ReadyVendor;
+  /** The days the parcels were created, or empty for all. */
+  from: string;
+  to: string;
   bank: number;
   canMake: boolean;
   onClose: () => void;
@@ -32,13 +35,13 @@ export function MakeInvoiceDialog({ companyId, vendor, bank, canMake, onClose, o
     setParcels(null);
     setProblem(null);
     try {
-      const res = await api.get(`${base}/parcels`, { params: { vendor: vendor.vendor_name }, timeout: 120_000 });
+      const res = await api.get(`${base}/parcels`, { params: { vendor: vendor.vendor_name, ...(from ? { from } : {}), ...(to ? { to } : {}) }, timeout: 120_000 });
       setParcels(res.data.parcels);
       setMore(res.data.more);
     } catch (err: any) {
       setProblem(err?.response?.data?.message || 'The DMS did not answer. Try again in a minute.');
     }
-  }, [base, vendor.vendor_name]);
+  }, [base, vendor.vendor_name, from, to]);
   useEffect(() => { read(); }, [read]);
 
   const picked = (parcels ?? []).filter((p) => !leftOut.includes(p.number));
@@ -80,7 +83,7 @@ export function MakeInvoiceDialog({ companyId, vendor, bank, canMake, onClose, o
       <DialogContent className="max-h-[92vh] max-w-2xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="break-words pr-8">{vendor.vendor_name}</DialogTitle>
-          <DialogDescription>{made ? 'DMS invoice' : 'Verified parcels waiting for a DMS invoice'}</DialogDescription>
+          <DialogDescription>{made ? 'DMS invoice' : `Verified parcels waiting for a DMS invoice${from ? `, from ${formatDate(from)}` : ''}${to ? `, to ${formatDate(to)}` : ''}`}</DialogDescription>
         </DialogHeader>
 
         {made ? (
@@ -108,7 +111,7 @@ export function MakeInvoiceDialog({ companyId, vendor, bank, canMake, onClose, o
             {problem && <p className="rounded-md bg-amber-100 px-3 py-2 text-sm text-amber-900" role="alert">{problem}</p>}
             {!parcels && !problem && <><p className="text-sm text-muted-foreground">Asking the DMS</p><LoadingRows /></>}
             {!parcels && problem && <div className="flex justify-end"><Button variant="outline" onClick={read}>Try again</Button></div>}
-            {parcels?.length === 0 && <p className="text-sm text-muted-foreground">No verified parcels now. The DMS can only invoice a parcel after it is verified.</p>}
+            {parcels?.length === 0 && <p className="text-sm text-muted-foreground">No verified parcels {from || to ? 'from these dates' : 'now'}. The DMS can only invoice a parcel after it is verified.</p>}
 
             {parcels && parcels.length > 0 && (
               <>

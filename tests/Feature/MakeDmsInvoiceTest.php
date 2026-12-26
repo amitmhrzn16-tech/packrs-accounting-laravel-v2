@@ -9,10 +9,12 @@ use App\Models\CompanyUser;
 use App\Models\Currency;
 use App\Models\DmsInvoice;
 use App\Models\DmsInvoiceRequest;
+use App\Models\DmsReadyVendor;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorLedgerEntry;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Models\Vendor;
 use App\Models\VendorHold;
 use App\Models\VendorInvoiceDay;
 use App\Services\Accounting\CompanyProvisioningService;
@@ -176,16 +178,57 @@ class MakeDmsInvoiceTest extends TestCase
         return $this->postJson($this->url('ready-to-invoice'), $with + ['vendor' => 'Sample Shop', 'parcels' => ['AA11BB22', 'CC33DD44']]);
     }
 
-    public function test_the_list_comes_from_the_cod_report_with_todays_vendors_first(): void
+    public function test_the_list_has_the_vendors_that_are_due_first_with_what_the_dms_would_invoice(): void
     {
+        // Second Shop is invoiced on Sundays and was last week. Sample Shop has an invoice of today already.
+        CashoutInvoiceSetting::query()->update(['days_learnt_at' => now()]);
+        VendorInvoiceDay::create(['company_id' => $this->company->id, 'vendor_name' => 'Second Shop', 'days' => ['Sunday' => [20, 24]], 'invoices' => 20, 'last_issued_on' => '2026-12-20']);
+        VendorInvoiceDay::create(['company_id' => $this->company->id, 'vendor_name' => 'Sample Shop', 'days' => [], 'every_days' => 9, 'invoices' => 12, 'last_issued_on' => '2026-12-18']);
         $this->artisan('dms:fill-cashouts')->assertSuccessful();
-        VendorInvoiceDay::create(['company_id' => $this->company->id, 'vendor_name' => 'Second Shop', 'days' => ['Sunday' => [3, 3]], 'invoices' => 3, 'last_issued_on' => '2026-12-20']);
 
         $got = $this->getJson($this->url('ready-to-invoice'))->assertOk()->assertJsonPath('enabled', true)->json('vendors');
 
         $this->assertSame(['Second Shop', 'Sample Shop'], array_column($got, 'vendor_name'));
-        $this->assertTrue($got[0]['usual_today']);
+        $this->assertSame(['state' => 'today', 'on' => '2026-12-27', 'last' => '2026-12-20', 'days' => ['Sunday'], 'every' => null], $got[0]['due']);
+        $this->assertSame(['later', '2027-01-05'], [$got[1]['due']['state'], $got[1]['due']['on']]);
+        // Only the vendor that is due was read parcel by parcel, and none of its customers is kept.
+        $this->assertSame([['parcels' => 1, 'cod' => 0, 'charges' => 120], null], array_column($got, 'verified'));
+        $this->assertSame(['Second Shop'], DmsReadyVendor::pluck('vendor_name')->all());
         $this->assertSame([], $this->sent, 'a reading never makes an invoice');
+    }
+
+    public function test_a_missed_day_is_late_and_days_set_by_hand_win(): void
+    {
+        CashoutInvoiceSetting::query()->update(['days_learnt_at' => now()]);
+        VendorInvoiceDay::create(['company_id' => $this->company->id, 'vendor_name' => 'Second Shop', 'days' => ['Friday' => [20, 24]], 'invoices' => 20, 'last_issued_on' => '2026-12-18']);
+        $this->artisan('dms:fill-cashouts')->assertSuccessful();
+        $due = fn () => collect($this->getJson($this->url('ready-to-invoice'))->json('vendors'))->firstWhere('vendor_name', 'Second Shop')['due'];
+
+        $this->assertSame(['late', '2026-12-25'], [$due()['state'], $due()['on']]);
+
+        Vendor::create(['company_id' => $this->company->id, 'name' => 'Second Shop', 'payment_days' => 'Monday', 'is_active' => true, 'created_by' => $this->user->id]);
+        // The first Monday after its last invoice.
+        $this->assertSame(['late', '2026-12-21', ['Monday']], [$due()['state'], $due()['on'], $due()['days']]);
+    }
+
+    public function test_an_invoice_moves_the_vendor_on_to_its_next_day(): void
+    {
+        CashoutInvoiceSetting::query()->update(['days_learnt_at' => now()]);
+        VendorInvoiceDay::create(['company_id' => $this->company->id, 'vendor_name' => 'Second Shop', 'days' => ['Sunday' => [20, 24]], 'invoices' => 20, 'last_issued_on' => '2026-12-20']);
+        $this->artisan('dms:fill-cashouts')->assertSuccessful();
+        $this->travel(1)->minutes();
+
+        $this->press(['vendor' => 'Second Shop', 'parcels' => ['EE55FF66']])->assertOk()->assertJsonPath('state', 'made');
+
+        $this->assertNull(collect($this->getJson($this->url('ready-to-invoice'))->json('vendors'))->firstWhere('vendor_name', 'Second Shop'));
+    }
+
+    public function test_the_parcel_dates_go_to_the_dms_own_filter(): void
+    {
+        $this->getJson($this->url('ready-to-invoice/parcels?vendor=Sample%20Shop&from=2026-12-01&to=2026-12-10'))->assertOk();
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), 'from_date=2026-12-01') && str_contains($r->url(), 'to_date=2026-12-10'));
+
+        $this->getJson($this->url('ready-to-invoice/parcels?vendor=Sample%20Shop&from=2026-12-10&to=2026-12-01'))->assertStatus(422);
     }
 
     public function test_nothing_is_asked_of_the_dms_while_it_is_switched_off(): void

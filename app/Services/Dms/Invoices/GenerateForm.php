@@ -44,6 +44,9 @@ class GenerateForm
 
     private string $base = '';
 
+    /** The page before a vendor is picked, for its list of vendors. */
+    private ?DOMXPath $blank = null;
+
     private string $token = '';
 
     private string $cancelled = '';
@@ -54,20 +57,23 @@ class GenerateForm
     {
         $this->base = rtrim((string) $config->dms_base_url, '/');
         $this->session = $this->panel->openSession($config);
+        $this->blank = null;
 
         return $this;
     }
 
     /**
-     * One vendor's parcels that can be invoiced now.
+     * One vendor's parcels that can be invoiced now, or those of some dates,
+     * as the page's own From and To filter them.
      *
      * @return array{vendor: string, parcels: list<array{number: string, customer: string, address: string, cod: float, pickup: float, delivery: float}>, more: bool}
      */
-    public function parcels(string $vendor): array
+    public function parcels(string $vendor, ?string $from = null, ?string $to = null): array
     {
-        [$id, $name] = $this->vendor($this->page([]), $vendor);
+        $this->blank ??= $this->page([]);
+        [$id, $name] = $this->vendor($this->blank, $vendor);
         $page = $this->page([
-            'package_type' => '', 'vendor' => $id, 'from_date' => '', 'to_date' => '', 'action' => 'search', 'limit' => self::LIMIT,
+            'package_type' => '', 'vendor' => $id, 'from_date' => $from ?? '', 'to_date' => $to ?? '', 'action' => 'search', 'limit' => self::LIMIT,
         ]);
         $this->token = $this->hidden($page, '//input[@name="csrf_test_name"]');
         $this->cancelled = $this->hidden($page, '//input[@name="cancelled"]', required: false);

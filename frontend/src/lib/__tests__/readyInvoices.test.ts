@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compare, heldOn, warning } from '../cashoutInvoices';
-import { estimate, holdProblem, some } from '../readyInvoices';
+import { dueReason, estimate, holdProblem, readyChoices, readyRows, some, type DueState, type ReadyVendor } from '../readyInvoices';
 
 const parcel = (cod: number, delivery = 100, pickup = 0) => ({ number: 'AA11BB22', customer: '', address: '', cod, delivery, pickup });
 
@@ -33,3 +33,27 @@ describe('a hold', () => {
 });
 
 it('counts in words', () => expect([some(1, 'parcel'), some(3, 'parcel')]).toEqual(['1 parcel', '3 parcels']));
+
+describe('the vendors to invoice', () => {
+  const vendor = (vendor_name: string, state: DueState, last_parcel_on: string | null = '2026-12-20'): ReadyVendor =>
+    ({ vendor_name, parcels: 2, amount: 0, verified: null, last_parcel_on, left_out: false, due: { state, on: null, last: null, days: [], every: null } });
+  const rows = [vendor('A', 'late'), vendor('B', 'today', '2026-12-26'), vendor('C', 'later'), vendor('D', 'none', null)];
+  const names = (...a: [Parameters<typeof readyRows>[1], string, string]) => readyRows(rows, ...a).map((v) => v.vendor_name).join('');
+
+  it('offers what is due now first, and only kinds there are', () => {
+    expect(readyChoices(rows).map((c) => c.label)).toEqual(['Due now (2)', 'Late (1)', 'Due today (1)', 'Due later (1)', 'No usual day (1)', 'All (4)']);
+    expect(readyChoices([rows[2]]).map((c) => c.label)).toEqual(['Due later (1)', 'All (1)']);
+  });
+  it('filters by due day, by vendor and by parcel date', () => {
+    expect(names('now', 'all', '')).toBe('AB');
+    expect(names('all', 'all', '')).toBe('ABCD');
+    expect(names('now', 'C', '')).toBe('C');
+    // D's last parcel is not known, so it is not hidden.
+    expect(names('all', 'all', '2026-12-25')).toBe('BD');
+  });
+  it('says why', () => {
+    const due = (days: string[], every: number | null) => dueReason({ state: 'today', on: null, last: null, days, every });
+    expect([due(['Sunday', 'Tuesday'], null), due([], 9), due([], null)]).toEqual(['Usually Sun, Tue', 'About every 9 days', 'No usual day']);
+    expect(due(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'], null)).toBe('Usually every day');
+  });
+});

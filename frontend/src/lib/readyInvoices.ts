@@ -1,11 +1,16 @@
 /** Vendors' parcels waiting for a DMS invoice, and COD kept back from a vendor. */
 
+export type DueState = 'late' | 'today' | 'later' | 'none';
+
 export interface ReadyVendor {
   vendor_name: string;
+  /** From the COD report, so parcels not verified yet count too. */
   parcels: number;
   amount: number;
-  /** Its invoice usually comes on this weekday. */
-  usual_today: boolean;
+  /** What the DMS would invoice, read for the vendors that are due. */
+  verified: { parcels: number; cod: number; charges: number } | null;
+  due: { state: DueState; on: string | null; last: string | null; days: string[]; every: number | null };
+  last_parcel_on: string | null;
   /** No cashout is made for it, as chosen in the settings. */
   left_out: boolean;
 }
@@ -17,6 +22,9 @@ export interface ReadyPayload {
   reading: boolean;
   note: string | null;
   banking_charge: number;
+  /** Today on the company's clock. */
+  today: string;
+  learnt_at: string | null;
   vendors: ReadyVendor[];
   unsure: { vendor_name: string; parcels: number; at: string }[];
 }
@@ -55,6 +63,32 @@ export interface HoldsPayload {
   held: Hold[];
   total: number;
   ended: Hold[];
+}
+
+export type DueFilter = 'now' | 'all' | DueState;
+
+const isDue = (v: ReadyVendor, kind: DueFilter) => kind === 'all' || v.due.state === kind || (kind === 'now' && ['late', 'today'].includes(v.due.state));
+
+/** The menu: what is due now, everything, then each kind there is, with how many. */
+export function readyChoices(rows: ReadyVendor[]): { value: DueFilter; label: string }[] {
+  const all: [DueFilter, string][] = [['now', 'Due now'], ['late', 'Late'], ['today', 'Due today'], ['later', 'Due later'], ['none', 'No usual day'], ['all', 'All']];
+  return all.map(([value, name]) => ({ value, name, n: rows.filter((v) => isDue(v, value)).length }))
+    .filter((c) => c.n > 0 || c.value === 'all').map((c) => ({ value: c.value, label: `${c.name} (${c.n})` }));
+}
+
+/** The rows for a due kind, a vendor and the parcel dates. A vendor whose last parcel is older than From has none in them. */
+export function readyRows(rows: ReadyVendor[], kind: DueFilter, vendor: string, from: string): ReadyVendor[] {
+  return rows.filter((v) => (vendor === 'all' ? isDue(v, kind) : v.vendor_name === vendor)
+    && (!from || !v.last_parcel_on || v.last_parcel_on >= from));
+}
+
+const days = (d: string[]) => (d.length >= 6 ? 'every day' : d.map((x) => x.slice(0, 3)).join(', '));
+
+/** Why a vendor is due when it is. */
+export function dueReason(due: ReadyVendor['due']): string {
+  if (due.days.length) return `Usually ${days(due.days)}`;
+  if (due.every) return `About every ${some(due.every, 'day')}`;
+  return 'No usual day';
 }
 
 const round = (v: number) => Math.round(v * 100) / 100;

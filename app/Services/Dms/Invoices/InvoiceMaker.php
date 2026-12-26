@@ -8,11 +8,14 @@ use App\Models\Company;
 use App\Models\DmsCodReportVendor;
 use App\Models\DmsInvoice;
 use App\Models\DmsInvoiceRequest;
+use App\Models\DmsReadyVendor;
 use App\Models\DmsSyncConfig;
 use App\Services\Dms\VendorName;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
 use RuntimeException;
 
@@ -30,6 +33,9 @@ class InvoiceMaker
     /** After an answer that got lost, the DMS may still be working on it. */
     private const WAIT_MINUTES = 10;
 
+    /** How long the vendors due may be read for at once. The panel takes some seconds for each. */
+    private const READ_SECONDS = 360;
+
     public function __construct(
         private readonly GenerateForm $form,
         private readonly InvoiceReader $reader,
@@ -38,46 +44,99 @@ class InvoiceMaker
     ) {}
 
     /**
-     * Vendors with parcels waiting for an invoice, from the DMS's COD report.
-     * What was invoiced since that report was read is taken off.
+     * Vendors with parcels waiting for an invoice, from the DMS's COD report,
+     * with the day each one's invoice is due. Those due now come first, with
+     * what the DMS would really put on the invoice (see `readDue`).
      *
-     * @param  list<string>  $today  vendors usually invoiced today
-     * @return list<array{vendor_name: string, parcels: int, amount: float, usual_today: bool, left_out: bool}>
+     * @return list<array<string, mixed>>
      */
-    public function ready(CashoutInvoiceSetting $setting, array $today): array
+    public function ready(CashoutInvoiceSetting $setting): array
     {
         if (! $setting->report_from || ! $setting->report_to) {
             return [];
         }
-        $usual = array_fill_keys(array_map(VendorName::key(...), $today), true);
-        $nameOf = $this->filler->namer($setting->company_id);
+        $next = new NextInvoice($setting->company, $this->filler->namer($setting->company_id));
+        $exact = DmsReadyVendor::where('company_id', $setting->company_id)->get()->keyBy(fn (DmsReadyVendor $r) => VendorName::key($r->vendor_name));
         $since = DmsInvoice::where('company_id', $setting->company_id)->whereNull('gone_at')
             ->whereDateFrom('issued_on', $setting->report_to->toDateString())->get()
             ->groupBy(fn (DmsInvoice $i) => VendorName::key($i->vendor_name));
+        $order = ['late' => 0, 'today' => 1, 'later' => 2, 'none' => 3];
 
-        return DmsCodReportVendor::where('company_id', $setting->company_id)
-            ->whereDateOn('from_date', $setting->report_from->toDateString())
-            ->whereDateOn('to_date', $setting->report_to->toDateString())
-            ->where('total_left_for_invoice', '>', 0)->get()
-            ->map(function (DmsCodReportVendor $r) use ($usual, $nameOf, $since, $setting) {
-                $after = ($since[VendorName::key($r->vendor_name)] ?? collect())->filter(fn (DmsInvoice $i) => $i->created_at?->gt($r->fetched_at));
+        return $this->reported($setting)
+            ->map(function (DmsCodReportVendor $r) use ($next, $exact, $since, $setting) {
+                $key = VendorName::key($r->vendor_name);
+                $made = fn ($after) => ($since[$key] ?? collect())->filter(fn (DmsInvoice $i) => $i->created_at?->gt($after));
+                $left = max(0, (int) $r->total_left_for_invoice - $made($r->fetched_at)->sum('parcels'));
+                // An invoice made after it was read has taken those parcels.
+                $read = isset($exact[$key]) && $made($exact[$key]->read_at)->isEmpty() ? $exact[$key] : null;
 
                 return [
                     'vendor_name' => $r->vendor_name,
-                    'parcels' => max(0, (int) $r->total_left_for_invoice - $after->sum('parcels')),
-                    'amount' => max(0.0, round((float) $r->total_ready_to_bill_amount - $after->sum('cod'), 2)),
-                    'usual_today' => isset($usual[VendorName::key($r->vendor_name)]) || isset($usual[VendorName::key($nameOf($r->vendor_name))]),
+                    'parcels' => $left,
+                    'amount' => max(0.0, round((float) $r->total_ready_to_bill_amount - $made($r->fetched_at)->sum('cod'), 2)),
+                    'verified' => $read ? ['parcels' => $read->parcels, 'cod' => $read->cod, 'charges' => $read->charges] : null,
+                    'due' => $next->of($r->vendor_name),
+                    'last_parcel_on' => $r->last_package_created_date?->toDateString(),
                     'left_out' => $setting->skips($r->vendor_name),
                 ];
             })
-            ->filter(fn (array $r) => $r['parcels'] > 0)
-            ->sortBy([['usual_today', 'desc'], ['amount', 'desc'], ['vendor_name', 'asc']])->values()->all();
+            ->filter(fn (array $r) => $r['parcels'] > 0 || ($r['verified']['parcels'] ?? 0) > 0)
+            ->sortBy(fn (array $r) => [$order[$r['due']['state']], $r['due']['on'], -$r['amount'], $r['vendor_name']])->values()->all();
+    }
+
+    /**
+     * What the DMS would put on an invoice now, for every vendor whose invoice
+     * is due today or late. One vendor at a time, and not for ever.
+     *
+     * @return int how many were read
+     */
+    public function readDue(CashoutInvoiceSetting $setting): int
+    {
+        $next = new NextInvoice($setting->company, $this->filler->namer($setting->company_id));
+        $due = $this->reported($setting)->map(fn (DmsCodReportVendor $r) => $r->vendor_name)
+            ->filter(fn (string $name) => in_array($next->of($name)['state'], ['late', 'today'], true));
+
+        $form = $this->form->open($this->config($setting));
+        $until = now()->addSeconds(self::READ_SECONDS);
+        $kept = [];
+        foreach ($due as $name) {
+            if (now()->gt($until)) {
+                break;
+            }
+            Sleep::for(300)->milliseconds();
+            try {
+                $parcels = $form->parcels($name)['parcels'];
+            } catch (RuntimeException $e) {
+                // One vendor the DMS can't show, as with two of one name, is no reason to skip the rest.
+                Log::info("Ready to invoice: {$e->getMessage()}", ['company_id' => $setting->company_id]);
+
+                continue;
+            }
+            $kept[] = DmsReadyVendor::updateOrCreate(['company_id' => $setting->company_id, 'vendor_name' => $name], [
+                'parcels' => count($parcels),
+                'cod' => round(array_sum(array_column($parcels, 'cod')), 2),
+                'charges' => round(array_sum(array_column($parcels, 'pickup')) + array_sum(array_column($parcels, 'delivery')), 2),
+                'read_at' => now(),
+            ])->id;
+        }
+        DmsReadyVendor::where('company_id', $setting->company_id)->whereNotIn('id', $kept)->delete();
+
+        return count($kept);
+    }
+
+    /** @return Collection<int, DmsCodReportVendor> */
+    private function reported(CashoutInvoiceSetting $setting): Collection
+    {
+        return DmsCodReportVendor::where('company_id', $setting->company_id)
+            ->whereDateOn('from_date', $setting->report_from?->toDateString())
+            ->whereDateOn('to_date', $setting->report_to?->toDateString())
+            ->where('total_left_for_invoice', '>', 0)->orderBy('vendor_name')->get();
     }
 
     /** @return array{vendor: string, parcels: list<array<string, mixed>>, more: bool} */
-    public function parcels(CashoutInvoiceSetting $setting, string $vendor): array
+    public function parcels(CashoutInvoiceSetting $setting, string $vendor, ?string $from = null, ?string $to = null): array
     {
-        return $this->form->open($this->config($setting))->parcels($vendor);
+        return $this->form->open($this->config($setting))->parcels($vendor, $from, $to);
     }
 
     /**

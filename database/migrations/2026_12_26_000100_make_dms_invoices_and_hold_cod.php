@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -9,6 +10,7 @@ use Illuminate\Support\Facades\Schema;
  *
  *   dms_invoice_requests   each time somebody pressed Generate, written before
  *                          the DMS is asked, so a lost answer leaves a trace
+ *   dms_ready_vendors      what waits for an invoice at the vendors due now
  *   vendor_holds           COD kept back from one cashout, until it is
  *                          released into a cashout of its own
  */
@@ -49,9 +51,31 @@ return new class extends Migration
             $table->index(['company_id', 'cancelled_at'], 'vendor_holds_company_open');
         });
 
+        // What the DMS would put on a vendor's invoice now: its Verified parcels,
+        // read for the vendors whose invoice is due. Counts only, no customer.
+        Schema::create('dms_ready_vendors', function (Blueprint $table) {
+            $table->uuid('id')->primary();
+            $table->foreignUuid('company_id')->constrained('companies')->cascadeOnDelete();
+            $table->string('vendor_name');
+            $table->unsignedInteger('parcels');
+            $table->decimal('cod', 15, 2);
+            $table->decimal('charges', 15, 2);
+            $table->timestamp('read_at')->nullable();
+            $table->timestamps();
+
+            $table->unique(['company_id', 'vendor_name'], 'dms_ready_vendors_company_vendor');
+        });
+
+        Schema::table('vendor_invoice_days', function (Blueprint $table) {
+            // For a vendor with no usual weekday: how many days usually pass between two invoices.
+            $table->unsignedSmallInteger('every_days')->nullable();
+        });
+
         Schema::table('cashout_invoice_settings', function (Blueprint $table) {
             $table->boolean('making_enabled')->default(false);
         });
+        // Learnt from three months so far. The next reading learns from six.
+        DB::table('cashout_invoice_settings')->update(['days_tried_at' => null, 'days_learnt_at' => null]);
     }
 
     public function down(): void
@@ -59,6 +83,10 @@ return new class extends Migration
         Schema::table('cashout_invoice_settings', function (Blueprint $table) {
             $table->dropColumn('making_enabled');
         });
+        Schema::table('vendor_invoice_days', function (Blueprint $table) {
+            $table->dropColumn('every_days');
+        });
+        Schema::dropIfExists('dms_ready_vendors');
         Schema::dropIfExists('vendor_holds');
         Schema::dropIfExists('dms_invoice_requests');
     }
