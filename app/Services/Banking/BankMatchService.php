@@ -343,9 +343,10 @@ class BankMatchService
      * it wants a note saying why: that is a decision, not a match.
      *
      * @param  list<array{lines: list<string>, entries?: list<array{type: string, id: string}>, note?: ?string}>  $matches
+     * @param  ?User  $by  nobody when the app marks what is certain
      * @return array{confirmed: int, refused: list<array{index: int, message: string}>}
      */
-    public function confirm(BankAccount $account, array $matches, User $by): array
+    public function confirm(BankAccount $account, array $matches, ?User $by): array
     {
         $confirmed = 0;
         $refused = [];
@@ -368,7 +369,7 @@ class BankMatchService
         return ['confirmed' => $confirmed, 'refused' => $refused];
     }
 
-    private function confirmOne(BankAccount $account, array $match, User $by, \Closure $isBank): void
+    private function confirmOne(BankAccount $account, array $match, ?User $by, \Closure $isBank): void
     {
         $ids = array_values(array_unique($match['lines']));
         $lines = BankTransaction::where('company_id', $account->company_id)->where('bank_account_id', $account->id)
@@ -460,12 +461,12 @@ class BankMatchService
         }
     }
 
-    private function record(BankAccount $account, Collection $lines, string $kind, string $label, float $bank, float $total, string $note, User $by, Collection $entries): void
+    private function record(BankAccount $account, Collection $lines, string $kind, string $label, float $bank, float $total, string $note, ?User $by, Collection $entries): void
     {
         $match = BankMatch::create([
             'company_id' => $account->company_id, 'bank_account_id' => $account->id, 'kind' => $kind,
             'label' => mb_substr($label, 0, 255), 'bank_total' => $bank, 'entry_total' => $total,
-            'difference' => round($bank - $total, 2), 'note' => $note === '' ? null : mb_substr($note, 0, 500), 'confirmed_by' => $by->id,
+            'difference' => round($bank - $total, 2), 'note' => $note === '' ? null : mb_substr($note, 0, 500), 'confirmed_by' => $by?->id, 'automatic' => $by === null,
         ]);
         $match->entries()->createMany($entries->map(fn ($e) => ['entry_type' => $e['type'], 'entry_id' => $e['id']])->all());
 
@@ -478,13 +479,40 @@ class BankMatchService
         ]);
     }
 
-    /** Takes a confirmed match back. The lines are open again and the entries are as they were. */
+    /**
+     * Marks what is certain on lines that came by themselves.
+     *
+     * Only what the settlement number, a day's NCM total or the like settles
+     * beyond a guess, and it passes the same checks as one a person confirms.
+     * All else stays a suggestion, and so does a line whose automatic match
+     * somebody took back.
+     *
+     * @return int lines marked
+     */
+    public function markCertain(BankAccount $account, CarbonImmutable $from, CarbonImmutable $to): int
+    {
+        $byHand = BankTransaction::where('bank_account_id', $account->id)->where('by_hand', true)->pluck('id')->flip();
+        $certain = collect($this->review($account, $from, $to)['groups'])
+            ->filter(fn (array $g) => in_array($g['state'], ['certain', 'returned'], true)
+                && ! collect($g['lines'])->contains(fn (array $l) => $byHand->has($l['id'])))
+            ->map(fn (array $g) => [
+                'lines' => array_column($g['lines'], 'id'),
+                'entries' => array_map(fn (array $e) => ['type' => $e['type'], 'id' => $e['id']], $g['entries']),
+            ])->values()->all();
+        $open = fn () => BankTransaction::where('bank_account_id', $account->id)->where('is_matched', false)->count();
+        $before = $open();
+        $this->confirm($account, $certain, null);
+
+        return $before - $open();
+    }
+
+    /** Takes a match back. The lines are open again and the entries are as they were. */
     public function undo(BankMatch $match): void
     {
         DB::transaction(function () use ($match) {
             BankTransaction::where('bank_match_id', $match->id)->update([
                 'is_matched' => false, 'bank_match_id' => null, 'matched_txn_id' => null, 'match_confidence' => 0,
-            ]);
+            ] + ($match->automatic ? ['by_hand' => true] : []));
             $match->delete();
         });
     }

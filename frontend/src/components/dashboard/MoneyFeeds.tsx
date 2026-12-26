@@ -152,7 +152,7 @@ function Files({ files, busy, onTakeBack }: { files: StatementFile[]; busy: bool
           <div className="min-w-0">
             <p className="break-words">{f.name} <span className="text-muted-foreground">{when(f.posted_at)}</span></p>
             <p className={f.status === 'refused' ? 'text-destructive' : 'text-muted-foreground'}>
-              {f.status === 'read' ? `${f.added} new, ${f.already_there} already there${days(f)}` : f.note}
+              {f.status === 'read' ? `${f.added} new, ${f.already_there} already there${days(f)}.${f.matched ? ` ${f.matched} matched by themselves.` : ''}${f.note ? ` ${f.note}` : ''}` : f.note}
             </p>
           </div>
           {onTakeBack && f.import_id && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onTakeBack(f.import_id!)}>Take back</Button>}

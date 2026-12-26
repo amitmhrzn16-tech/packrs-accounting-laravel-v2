@@ -88,6 +88,7 @@ class MoneyFeedController extends Controller
             'file.id' => ['required_with:file', 'string', 'max:30', 'regex:/^[\w:-]+$/'],
             'file.at' => ['required_with:file', 'date', 'before:+1 hour'],
             'file.name' => ['required_with:file', 'string', 'max:255'],
+            'file.subject' => ['nullable', 'string', 'max:255'],
             'file.data' => ['required_with:file', 'string', 'max:14000000'],
         ]);
         $feed->update(['heard_at' => now()]);
@@ -230,7 +231,7 @@ class MoneyFeedController extends Controller
         return StatementFile::where('company_id', $companyId)->where('slack_file_id', $mailed ? 'like' : 'not like', StatementFile::MAILED.'%')
             ->orderByDesc('posted_at')->limit(8)->get()->map(fn (StatementFile $f) => [
                 'id' => $f->id, 'name' => $f->name, 'posted_at' => $iso($f->posted_at), 'status' => $f->status, 'note' => $f->note,
-                'added' => $f->added, 'already_there' => $f->already_there, 'from' => $f->from_day?->toDateString(), 'to' => $f->to_day?->toDateString(),
+                'added' => $f->added, 'already_there' => $f->already_there, 'matched' => $f->matched, 'from' => $f->from_day?->toDateString(), 'to' => $f->to_day?->toDateString(),
                 'import_id' => $f->import_batch_id,
             ])->all();
     }
