@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CashoutCancelledInvoice;
 use App\Models\CashoutInvoiceSetting;
 use App\Models\CodCashout;
 use App\Models\Company;
@@ -51,6 +52,9 @@ class MakeDmsInvoiceTest extends TestCase
 
     /** number => [vendor, parcels, cod, pickup, rider] */
     private array $invoices = [];
+
+    /** number => [vendor, issued on, package amount, rider charge, courier charge, status] on the page for cancelled invoices */
+    private array $gone = [];
 
     /** What the DMS does when it is asked: makes it, says no, or makes it and never answers. */
     private string $mood = 'makes';
@@ -132,6 +136,9 @@ class MakeDmsInvoiceTest extends TestCase
 
             return Http::response($this->invoicePage());
         }
+        if ($path === '/dmsadmin/invoice/cancelled-invoice') {
+            return $this->mood === 'no cancelled' ? Http::response('down', 500) : Http::response($this->cancelledPage());
+        }
         if ($path === '/dmsadmin/reports/load-cod-report') {
             return Http::response(['success' => true, 'totals' => [], 'totalRows' => 3, 'currentPage' => 1, 'totalPages' => 1, 'data' => [
                 ['vendor_name' => 'Sample Shop', 'total_left_for_invoice' => '2', 'total_ready_to_bill_amount' => '5,000'],
@@ -175,6 +182,18 @@ class MakeDmsInvoiceTest extends TestCase
         }
 
         return $html.'<tr><th>Total</th><th colspan="9">No. of Invoices: '.count($this->invoices).'</th></tr></tbody></table>';
+    }
+
+    /** Every shop's, whatever the filter says: the panel's filters fall open. */
+    private function cancelledPage(): string
+    {
+        $html = '<table><tr><th></th><th>Branch</th><th>P. ID</th><th>Total Package</th><th>Date of Issue</th><th>Vendor Name</th><th>Package Charge</th>'
+            .'<th>Pick Up Charge</th><th>Rider Charge</th><th>Courier Charge</th><th>Proforma Invoice Status</th><th>Action</th></tr>';
+        foreach ($this->gone as $n => $i) {
+            $html .= "<tr><td></td><td>Main</td><td>{$n}</td><td>1</td><td>{$i[1]}</td><td>{$i[0]}</td><td>{$i[2]}</td><td>0</td><td>{$i[3]}</td><td>{$i[4]}</td><td>{$i[5]}</td><td></td></tr>";
+        }
+
+        return $html.'<tr><th></th><th></th><th>Total</th><th>No. of Invoices: '.count($this->gone).'</th></tr></table>';
     }
 
     private function url(string $path): string
@@ -304,6 +323,90 @@ class MakeDmsInvoiceTest extends TestCase
         $this->assertSame(1, CodCashout::where('reference_no', '30002')->count());
         $this->press()->assertStatus(422);
         $this->assertCount(1, $this->sent);
+    }
+
+    private function openCancelled(): array
+    {
+        return $this->getJson($this->url('ready-to-invoice/parcels?vendor=Sample%20Shop'))->assertOk()->json('cancelled');
+    }
+
+    public function test_unpaid_cancelled_invoices_come_off_the_payment_once(): void
+    {
+        $this->gone = [
+            '30001' => ['Sample Shop', '2026-12-20', 900, 0, 145, 'Unpaid'],
+            '29990' => ['Sample Shop', '2026-12-02', 0, 20, 0, 'Unpaid'],
+            '29991' => ['Sample Shop', '2026-12-03', 500, 0, 0, 'Unpaid'],
+            '29992' => ['Sample Shop', '2026-12-04', 0, 60, 0, 'Paid'],
+            '29993' => ['Second Shop', '2026-12-05', 0, 70, 0, 'Unpaid'],
+        ];
+        // Oldest first, and not the one with no charge, the paid one or another shop's.
+        $this->assertSame(['rows' => [
+            ['number' => '29990', 'issued_on' => '2026-12-02', 'parcels' => 1, 'charge' => 20, 'earlier' => false],
+            ['number' => '30001', 'issued_on' => '2026-12-20', 'parcels' => 1, 'charge' => 145, 'earlier' => false],
+        ], 'taken_on' => null], $this->openCancelled());
+
+        $this->press(['cancelled' => ['29993']])->assertStatus(422);
+        $this->press(['cancelled' => ['29992']])->assertStatus(422);
+        $this->assertSame([], $this->sent);
+
+        $this->press(['parcels' => ['AA11BB22'], 'cancelled' => ['29990', '30001'], 'hold_amount' => 100, 'hold_reason' => 'Damaged item'])
+            ->assertOk()->assertJsonPath('state', 'made')->assertJsonPath('message', null)->assertJsonPath('cashout.cashout_amount', '2625.00');
+        $cashout = CodCashout::sole();
+        $this->assertEquals([2900, 100, 165, 2625], [$cashout->total_cod_payment, $cashout->inside_valley_charges, $cashout->cancellation_charges, $cashout->cashout_amount]);
+        $this->assertSame('Cancelled invoices: 29990, 30001', $cashout->description);
+        $this->assertSame([], array_filter($this->sent[0], fn ($k) => ! in_array($k, ['csrf_test_name', 'invoice_package_numbers', 'cancelled'], true), ARRAY_FILTER_USE_KEY));
+
+        // The DMS still says Unpaid, and it isn't offered again.
+        $this->assertSame([], $this->openCancelled()['rows']);
+        $this->travel(11)->minutes();
+        $this->press(['parcels' => ['CC33DD44'], 'cancelled' => ['30001']])->assertStatus(422);
+
+        // The next reading keeps the charge where it is.
+        $this->artisan('dms:fill-cashouts')->assertSuccessful();
+        $this->assertEquals([165, 2625], [$cashout->fresh()->cancellation_charges, $cashout->fresh()->cashout_amount]);
+        $cashout->fresh()->update(['status' => 'cancelled']);
+        $this->assertCount(2, $this->openCancelled()['rows'], 'a rejected cashout took nothing');
+    }
+
+    public function test_cancelled_charges_a_person_took_by_hand_are_told_apart(): void
+    {
+        $this->gone = ['29990' => ['Sample Shop', '2026-12-02', 0, 20, 0, 'Unpaid'], '29995' => ['Sample Shop', '2026-12-15', 0, 30, 0, 'Unpaid']];
+        $hand = CodCashout::create(['company_id' => $this->company->id, 'vendor_name' => 'sample shop', 'date' => '2026-12-09', 'total_cod_payment' => 500, 'cancellation_charges' => 20,
+            'cashout_amount' => 480, 'reference_no' => '29950', 'status' => 'completed', 'created_by' => $this->user->id]);
+
+        $open = $this->openCancelled();
+        $this->assertSame('2026-12-09', $open['taken_on']);
+        $this->assertSame(['29990' => true, '29995' => false], array_column($open['rows'], 'earlier', 'number'));
+
+        $hand->update(['status' => 'cancelled']);
+        $this->assertNull($this->openCancelled()['taken_on']);
+    }
+
+    public function test_cancelled_charges_never_take_the_whole_payment_and_a_lowered_charge_is_open_again(): void
+    {
+        $this->gone = ['29990' => ['Sample Shop', '2026-12-02', 0, 4690, 0, 'Unpaid'], '29995' => ['Sample Shop', '2026-12-15', 0, 30, 0, 'Unpaid']];
+        $this->press(['cancelled' => ['29990', '29995']])->assertStatus(422);
+        $this->assertSame([], $this->sent);
+
+        $this->press(['cancelled' => ['29995']])->assertOk()->assertJsonPath('state', 'made');
+        $cashout = CodCashout::sole();
+        $cashout->update(['cashout_amount' => 4660]);
+        $this->assertSame(1, CashoutCancelledInvoice::count());
+        $cashout->update(['cancellation_charges' => 0, 'cashout_amount' => 4690]);
+        $this->assertSame(0, CashoutCancelledInvoice::count());
+
+        // Deleted with its cashout as well.
+        CashoutCancelledInvoice::create(['company_id' => $this->company->id, 'cod_cashout_id' => $cashout->id, 'vendor_name' => 'Sample Shop', 'number' => '1', 'issued_on' => '2026-12-01', 'charge' => 5]);
+        $cashout->delete();
+        $this->assertSame(0, CashoutCancelledInvoice::count());
+    }
+
+    public function test_an_invoice_can_be_made_while_the_cancelled_ones_cannot_be_read(): void
+    {
+        $this->mood = 'no cancelled';
+        $this->getJson($this->url('ready-to-invoice/parcels?vendor=Sample%20Shop'))->assertOk()->assertJsonPath('cancelled', null)->assertJsonCount(2, 'parcels');
+        $this->press(['cancelled' => ['29990']])->assertStatus(422);
+        $this->press()->assertOk()->assertJsonPath('state', 'made');
     }
 
     public function test_only_the_picked_parcels_go_on_it(): void

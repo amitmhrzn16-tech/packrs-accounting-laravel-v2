@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsChangesToEntryLog;
+use App\Services\Dms\Invoices\CancelledCharges;
 use App\Services\Dms\Invoices\VendorHolds;
 use App\Support\CashoutInvoiceNumber;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -28,6 +29,9 @@ class CodCashout extends Model
         static::updated(function (CodCashout $cashout) {
             if ($cashout->wasChanged('status') && $cashout->status === 'cancelled') {
                 VendorHolds::drop($cashout);
+            }
+            if ($cashout->wasChanged('cancellation_charges')) {
+                CancelledCharges::changed($cashout);
             }
         });
         static::deleted(fn (CodCashout $cashout) => VendorHolds::drop($cashout));

@@ -93,6 +93,8 @@ class ReadyToInvoiceController extends Controller
             'vendor' => ['required', 'string', 'max:255'],
             'parcels' => ['required', 'array', 'min:1', 'max:500'],
             'parcels.*' => ['string', 'distinct', 'regex:/^[A-Za-z0-9]{4,20}$/'],
+            'cancelled' => ['sometimes', 'array', 'max:500'],
+            'cancelled.*' => ['string', 'distinct', 'regex:/^\d{1,20}$/'],
             'hold_amount' => ['nullable', 'numeric', 'min:0.01'],
             'hold_reason' => ['required_with:hold_amount', 'nullable', 'string', 'max:255'],
         ]);
@@ -104,7 +106,7 @@ class ReadyToInvoiceController extends Controller
             $made = $this->maker->make(
                 Company::findOrFail($companyId), CashoutInvoiceSetting::for($companyId), $data['vendor'], $data['parcels'],
                 isset($data['hold_amount']) ? ['amount' => round((float) $data['hold_amount'], 2), 'reason' => $data['hold_reason']] : null,
-                $request->user()->id,
+                $request->user()->id, $data['cancelled'] ?? [],
             );
 
             return ['invoice' => $made['invoice']?->present()] + $made;

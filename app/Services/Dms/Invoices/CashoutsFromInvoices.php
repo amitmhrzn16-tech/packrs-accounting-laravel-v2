@@ -2,6 +2,7 @@
 
 namespace App\Services\Dms\Invoices;
 
+use App\Models\CashoutCancelledInvoice;
 use App\Models\CashoutInvoiceSetting;
 use App\Models\CodCashout;
 use App\Models\Company;
@@ -305,6 +306,7 @@ class CashoutsFromInvoices
             VendorBill::where('company_id', $into->company_id)->whereIn('cod_cashout_id', $others->modelKeys())
                 ->update(['cod_cashout_id' => $into->id]);
             VendorHold::whereIn('cod_cashout_id', $others->modelKeys())->update(['cod_cashout_id' => $into->id]);
+            CashoutCancelledInvoice::whereIn('cod_cashout_id', $others->modelKeys())->update(['cod_cashout_id' => $into->id]);
             foreach ($others as $c) {
                 $c->deletionReason = "Put together with {$into->invoice_no}";
                 $c->delete();
