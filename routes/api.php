@@ -114,6 +114,7 @@ use App\Http\Middleware\AuthenticateMcpConnection;
 use App\Http\Middleware\BiometricDeviceToken;
 use App\Http\Middleware\DashboardTokenMiddleware;
 use App\Http\Middleware\MarketingApiTokenMiddleware;
+use App\Http\Middleware\MarketingFiguresMiddleware;
 use App\Http\Middleware\VerifyOnboardingSignature;
 use App\Http\Middleware\VerifySlackSignature;
 use App\Models\Currency;
@@ -216,8 +217,9 @@ Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
     ->get('/marketing/cod-cashouts', [MarketingCodCashoutController::class, 'lookup'])
     ->name('marketing.cod-cashouts');
 
-// Each vendor's parcels and COD over the last month, as totals. Same token.
-Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
+// Each vendor's parcels and COD over the last month, as totals. The same token,
+// or the secret the cash-outs go to marketing with.
+Route::middleware([MarketingFiguresMiddleware::class, 'throttle:api-read'])
     ->get('/marketing/vendor-figures', MarketingVendorFiguresController::class)
     ->name('marketing.vendor-figures');
 

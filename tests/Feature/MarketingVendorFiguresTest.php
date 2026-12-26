@@ -61,6 +61,26 @@ class MarketingVendorFiguresTest extends TestCase
         $this->assertSame(0, VendorFigures::count());
     }
 
+    public function test_the_secret_of_the_cash_outs_opens_the_couriers_figures_and_nothing_else(): void
+    {
+        config(['app.marketing_api_token' => '', 'app.marketing_api_default_company_id' => null, 'app.marketing_sync_secret' => 'shared-already']);
+        $shop = Company::create(['name' => 'Sample Shop', 'base_currency_id' => $this->company->base_currency_id, 'currency' => 'NPR', 'fiscal_year_start_month' => 4, 'created_by_id' => $this->company->created_by_id]);
+        $ask = fn (string $key, string $path = 'vendor-figures') => $this->withToken($key)->getJson("/api/marketing/{$path}");
+
+        $ask('wrong')->assertUnauthorized();
+        $ask('shared-already', "vendor-figures?company_id={$shop->id}")->assertOk();
+        $this->assertSame([$this->company->id], VendorFigures::pluck('company_id')->all());
+        $ask('shared-already', 'cod-cashouts?vendor_name=Mint%20Leaf&phone=9800000021')->assertUnauthorized();
+        $this->withToken('shared-already')->postJson('/api/marketing/vendors', [])->assertUnauthorized();
+
+        // Two couriers: it can't know whose, so it says neither.
+        DmsSyncConfig::create(['company_id' => $shop->id, 'dms_base_url' => 'https://dms.example.test', 'dms_username' => 'u', 'dms_password' => 'p', 'branch_id' => '2', 'branch_name' => 'Two', 'sync_enabled' => true]);
+        $ask('shared-already')->assertStatus(400);
+
+        config(['app.marketing_sync_secret' => '']);
+        $ask('')->assertUnauthorized();
+    }
+
     public function test_nothing_is_read_until_marketing_asks_and_then_every_vendor_comes(): void
     {
         $this->artisan('vendors:figures')->assertSuccessful();
