@@ -22,10 +22,14 @@ class NewVendorRequest extends Model
     public const DONE = 'done';
 
     protected $fillable = [
-        'company_id', 'marketing_ref', 'vendor', 'asked_by', 'approved_by', 'state', 'steps', 'next_try_at', 'finished_at',
+        'company_id', 'marketing_ref', 'vendor', 'details', 'kyc', 'asked_by', 'approved_by', 'state', 'kyc_state', 'steps',
+        'next_try_at', 'kyc_next_try_at', 'finished_at',
     ];
 
-    protected $casts = ['vendor' => 'array', 'steps' => 'array', 'next_try_at' => 'datetime', 'finished_at' => 'datetime'];
+    protected $casts = ['vendor' => 'array', 'details' => 'encrypted:array', 'kyc' => 'encrypted:array', 'steps' => 'array',
+        'next_try_at' => 'datetime', 'kyc_next_try_at' => 'datetime', 'finished_at' => 'datetime'];
+
+    protected $hidden = ['details', 'kyc'];
 
     protected $attributes = ['state' => self::APPROVED];
 
@@ -35,9 +39,9 @@ class NewVendorRequest extends Model
     }
 
     /** @return array<string, array{state: string, ref: ?string, tries: int, note: string}> */
-    public static function freshSteps(): array
+    public static function freshSteps(array $places = ['accounting', 'dms']): array
     {
-        return array_fill_keys(['accounting', 'dms'], ['state' => 'not started', 'ref' => null, 'tries' => 0, 'note' => '']);
+        return array_fill_keys($places, ['state' => 'not started', 'ref' => null, 'tries' => 0, 'note' => '']);
     }
 
     /** What marketing may know: how far it is. The reference in the books stays here. */
@@ -46,6 +50,7 @@ class NewVendorRequest extends Model
         return [
             'ref' => $this->marketing_ref,
             'state' => $this->state,
+            'kyc_state' => $this->kyc_state,
             'steps' => array_map(fn ($s) => ['state' => $s['state'], 'note' => $s['note']], $this->steps ?? self::freshSteps()),
         ];
     }
