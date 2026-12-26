@@ -311,6 +311,14 @@ Schedule::command('vendors:messages', ['--phones'])
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.live_sync'));
 
+// Each vendor's parcels and COD for the marketing site, about every six hours. Reads
+// nothing until the marketing site asks, and stops two days after it last did.
+Schedule::command('vendors:figures')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
+
 // The morning question to vendors, the second one, and each yes made a pickup
 // with a rider. Off until an admin switches it on under DMS > Pickups.
 Schedule::command('pickups:run')

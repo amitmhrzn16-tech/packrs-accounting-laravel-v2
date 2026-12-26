@@ -66,6 +66,7 @@ use App\Http\Controllers\Api\LiveLocationController;
 use App\Http\Controllers\Api\LogisticsReportController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
 use App\Http\Controllers\Api\MarketingVendorController;
+use App\Http\Controllers\Api\MarketingVendorFiguresController;
 use App\Http\Controllers\Api\McpConnectionController;
 use App\Http\Controllers\Api\McpController;
 use App\Http\Controllers\Api\MoneyCheckController;
@@ -212,6 +213,11 @@ Route::prefix('vendor-shop')->middleware('throttle:api-write')->group(function (
 Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
     ->get('/marketing/cod-cashouts', [MarketingCodCashoutController::class, 'lookup'])
     ->name('marketing.cod-cashouts');
+
+// Each vendor's parcels and COD over the last month, as totals. Same token.
+Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
+    ->get('/marketing/vendor-figures', MarketingVendorFiguresController::class)
+    ->name('marketing.vendor-figures');
 
 // Inbound: upsert marketing clients into accounting as vendors (default
 // company), deduped by normalized phone. Same MARKETING_API_TOKEN credential.
