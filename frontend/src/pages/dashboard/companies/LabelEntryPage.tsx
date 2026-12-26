@@ -4,8 +4,8 @@ import { Check, MessageSquare, RefreshCw, Square } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import {
-  DELIVERY_LABELS, STATE_LABELS, comparedLine, liveQuestion, practiceLine, wayLine,
-  type LabelClient, type LabelParcel, type LabelState, type Mode, type Practice,
+  DELIVERY_LABELS, IN_DMS_LABELS, STATE_LABELS, codLine, dmsLine, dmsSummary, liveQuestion, practiceLine, slackPlain, wayLine,
+  type InDms, type LabelClient, type LabelParcel, type LabelReport, type LabelState, type Mode, type Practice,
 } from '@/lib/labelEntry';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Pagination } from '@/components/dashboard/Pagination';
@@ -32,9 +32,9 @@ interface Payload {
   settings: Settings;
   choices: Record<'vendors' | 'branches' | 'from', Record<string, string>>;
   practice: Practice;
+  report: LabelReport | null;
   parcels: LabelParcel[];
   clients: LabelClient[];
-  suggested: Record<string, { id: string; name: string; why: string }>;
 }
 
 const STATE_STYLE: Record<LabelState, 'default' | 'secondary' | 'outline' | 'destructive'> = {
@@ -120,7 +120,7 @@ export default function LabelEntryPage() {
   }
 
   const parcels = data?.parcels ?? [];
-  const filtered = useMemo(() => parcels.filter((p) => show === 'all' || p.state === show), [parcels, show]);
+  const filtered = useMemo(() => parcels.filter((p) => show === 'all' || p.state === show || `dms:${p.in_dms}` === show), [parcels, show]);
   const rows = filtered.slice((page - 1) * perPage, page * perPage);
   const count = (s: LabelState) => parcels.filter((p) => p.state === s).length;
   const settings = data?.settings;
@@ -196,19 +196,29 @@ export default function LabelEntryPage() {
         </CardContent>
       </Card>
 
+      <LatestCheck report={data.report} />
+
       <Card>
         <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
           <CardTitle className="flex items-center gap-2 text-base"><MessageSquare className="h-4 w-4" /> Labels</CardTitle>
           <div className="w-56">
             <Combobox value={show} onChange={setShow} options={[
               { value: 'all', label: `All (${parcels.length})` },
+              ...(['missing', 'differs'] as InDms[]).map((s) => ({
+                value: `dms:${s}`, label: `${IN_DMS_LABELS[s]} (${parcels.filter((p) => p.in_dms === s).length})`,
+              })),
               ...(Object.keys(STATE_LABELS) as LabelState[]).map((s) => ({ value: s, label: `${STATE_LABELS[s]} (${count(s)})` })),
             ]} />
           </div>
         </CardHeader>
         <CardContent>
+          {parcels.length > 0 && <p className="mb-3 text-sm">{dmsSummary(parcels)}</p>}
           {filtered.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">No labels here.</p>
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              {settings.last_photo_at === null
+                ? 'No label has come in yet. They show here once the label reader on the Mac is set up and this is on Practice.'
+                : parcels.length > 0 ? 'None of these. Choose All above to see every label.' : 'No labels today.'}
+            </p>
           ) : (
             <>
               <div className="space-y-3">
@@ -227,10 +237,11 @@ export default function LabelEntryPage() {
                     </div>
                     <div className="min-w-0 space-y-1">
                       <Badge variant={STATE_STYLE[p.state]}>{STATE_LABELS[p.state]}</Badge>
-                      {p.package_number && <span className="ml-2 font-medium">{p.package_number}</span>}
-                      {p.reason && <p className="break-words">{p.reason}</p>}
+                                            {p.reason && <p className="break-words">{p.reason}</p>}
                       <p className="text-muted-foreground">{wayLine(p)}</p>
-                      {p.state === 'would' && <p className="text-muted-foreground">{comparedLine(p)}</p>}
+                      {dmsLine(p) && (
+                        <p className={p.in_dms === 'missing' || p.in_dms === 'differs' ? 'font-medium' : 'text-muted-foreground'}>{dmsLine(p)}</p>
+                      )}
                     </div>
                     <div>
                       {canEdit && p.state === 'staff' && (
@@ -256,13 +267,14 @@ export default function LabelEntryPage() {
           <CardTitle className="text-base">Clients and how their parcels go</CardTitle>
           <p className="text-sm text-muted-foreground">
             Everybody starts with two ways: Packrs inside the valley, NCM outside it. Untick one for a client that sends
-            those another way, and staff get them. A group with no labels in it can be left out of the reading.
+            those another way, and staff get them. A new group finds its DMS client by itself when its parcels are in
+            the DMS already; when it could be two, you choose. A group with no labels in it can be left out of the reading.
           </p>
         </CardHeader>
         <CardContent className="space-y-3">
           {data.clients.length === 0 && <p className="text-sm text-muted-foreground">Groups show here once a label was read in them.</p>}
           {data.clients.map((c) => {
-            const offer = !c.dms_vendor_id ? data.suggested[c.id] : undefined;
+            const offers = c.dms_vendor_id ? [] : c.offers ?? [];
             return (
               <div key={c.id} className="grid gap-3 rounded-lg border p-3 text-sm md:grid-cols-[1.2fr_1.4fr_2.4fr]">
                 <div className="min-w-0">
@@ -272,11 +284,18 @@ export default function LabelEntryPage() {
                 <fieldset disabled={!canEdit} className="space-y-1">
                   <Combobox value={c.dms_vendor_id ?? ''} placeholder="Which DMS client is it?" options={options(data.choices.vendors)}
                     emptyText="Filled by the first practice run" onChange={(v) => canEdit && changeClient(c, { dms_vendor_id: v })} />
-                  {offer && canEdit && (
-                    <Button size="sm" variant="secondary" title={offer.why} onClick={() => changeClient(c, { dms_vendor_id: offer.id })}>
-                      It is {offer.name}
-                    </Button>
+                  {c.dms_vendor_id && c.matched_by === 'app' && (
+                    <p className="text-xs text-muted-foreground">Matched by itself. {c.match_why}.</p>
                   )}
+                  {canEdit && offers.map((offer) => (
+                    <div key={offer.id} className="space-y-0.5">
+                      <Button size="sm" variant="secondary" className="h-auto whitespace-normal text-left"
+                        onClick={() => changeClient(c, { dms_vendor_id: offer.id })}>
+                        It is {offer.name}
+                      </Button>
+                      <p className="text-xs text-muted-foreground">{offer.why}</p>
+                    </div>
+                  ))}
                 </fieldset>
                 <fieldset disabled={!canEdit} className="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <label className="flex items-center gap-2">
@@ -312,5 +331,66 @@ export default function LabelEntryPage() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+function LatestCheck({ report }: { report: LabelReport | null }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Latest check against the DMS</CardTitle>
+        <p className="text-sm text-muted-foreground">
+          Made at 12, 3 and 6 PM, and with Run now. For now it only shows here: nothing goes to Slack or to a client,
+          and nothing is changed in the DMS.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-6 text-sm">
+        {!report && <p className="text-muted-foreground">No check has been made yet.</p>}
+        {report && report.open.length > 0 && (
+          <section className="space-y-3">
+            <h3 className="font-medium">To type in, from the labels</h3>
+            {report.open.map((p) => (
+              <div key={p.id} className="grid gap-3 rounded-lg border p-3 md:grid-cols-[1.2fr_2fr_1fr]">
+                <div className="min-w-0">
+                  <p className="font-medium">{p.client ?? p.group}</p>
+                  <p className="text-xs text-muted-foreground">Photo in {p.group}, {p.posted_at}</p>
+                </div>
+                <div className="min-w-0">
+                  <p>{p.customer_name || 'No name'} · {[p.phone, p.second_phone].filter(Boolean).join(', ') || 'no phone'}</p>
+                  <p className="break-words text-muted-foreground">{p.address || 'No address'}</p>
+                  {p.note && <p className="break-words text-muted-foreground">{p.note}</p>}
+                </div>
+                <div className="min-w-0">
+                  <p className="tabular-nums">{codLine(p)}</p>
+                  <p className="text-muted-foreground">{wayLine(p)}</p>
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
+        {report && report.changes.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="font-medium">Phones it would correct in the DMS</h3>
+            {report.changes.map((c) => (
+              <p key={`${c.number}${c.to}`} className="tabular-nums">{c.name} ({c.number}): {c.from} would become {c.to}</p>
+            ))}
+          </section>
+        )}
+        {report && report.texts.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="font-medium">What clients would be sent, in their own chat with Packrs</h3>
+            {report.texts.map((t) => <p key={t.text} className="break-words"><b>{t.client}:</b> {t.text}</p>)}
+          </section>
+        )}
+        {report && (
+          <section className="space-y-2">
+            <h3 className="font-medium">The Slack message, {time(report.made_at)}</h3>
+            {report.messages.map((m, i) => (
+              <pre key={i} className="whitespace-pre-wrap break-words rounded-lg bg-muted p-3 font-sans">{slackPlain(m)}</pre>
+            ))}
+          </section>
+        )}
+      </CardContent>
+    </Card>
   );
 }

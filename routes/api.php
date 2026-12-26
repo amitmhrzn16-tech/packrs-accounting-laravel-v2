@@ -68,6 +68,8 @@ use App\Http\Controllers\Api\MarketingCodCashoutController;
 use App\Http\Controllers\Api\MarketingVendorController;
 use App\Http\Controllers\Api\McpConnectionController;
 use App\Http\Controllers\Api\McpController;
+use App\Http\Controllers\Api\MoneyCheckController;
+use App\Http\Controllers\Api\MoneyFeedController;
 use App\Http\Controllers\Api\NcmBalanceLinkController;
 use App\Http\Controllers\Api\NcmCodTransferController;
 use App\Http\Controllers\Api\NcmController;
@@ -81,6 +83,7 @@ use App\Http\Controllers\Api\PaymentBalanceController;
 use App\Http\Controllers\Api\PaymentMethodController;
 use App\Http\Controllers\Api\PayrollRunController;
 use App\Http\Controllers\Api\PhoneBalanceLinkController;
+use App\Http\Controllers\Api\PickupController;
 use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RiderAttendanceController;
@@ -97,6 +100,7 @@ use App\Http\Controllers\Api\TransactionController;
 use App\Http\Controllers\Api\TwoFactorController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\UserController;
+use App\Http\Controllers\Api\VendorBillController;
 use App\Http\Controllers\Api\VendorController;
 use App\Http\Controllers\Api\VendorMessageController;
 use App\Http\Controllers\Api\VendorPaymentController;
@@ -150,6 +154,12 @@ Route::middleware([VerifySlackSignature::class, 'throttle:slack'])->group(functi
     Route::post('/slack/commands', [SlackController::class, 'command'])->name('slack.commands');
     Route::post('/slack/interactions', [SlackController::class, 'interaction'])->name('slack.interactions');
 });
+
+// ===== PAYMENT MAILS (IN) =====
+// A script in the company's own mailbox sends Fonepay's and CorporatePAY's
+// mails here. No session: its key says whose they are, and it can do nothing
+// else. They are evidence for the money check, and write no entry.
+Route::middleware('throttle:60,1')->post('/payment-mails', [MoneyFeedController::class, 'receive'])->name('payment-mails');
 
 // ===== MASTER DASHBOARD SNAPSHOT =====
 // Bearer-token-protected read-only endpoint consumed by the Master Dashboard.
@@ -216,6 +226,14 @@ Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-write'])
 Route::middleware('throttle:600,1')
     ->post('/vendor-messages/whatchimp/{secret}/{way}', [VendorMessageController::class, 'webhook'])
     ->whereIn('way', ['in', 'out']);
+
+// ===== A VENDOR'S OWN PICKUP PAGE =====
+// "Yes, morning" without signing in. The key in the address is the credential,
+// and all it opens is that vendor's name and today's answer.
+Route::middleware('throttle:30,1')->group(function () {
+    Route::get('/pickup-answer/{key}', [PickupController::class, 'show'])->where('key', '[A-Za-z0-9]{24}');
+    Route::post('/pickup-answer/{key}', [PickupController::class, 'shopAnswer'])->where('key', '[A-Za-z0-9]{24}');
+});
 
 // ===== NCM DELIVERY-STATUS WEBHOOK =====
 // NCM publishes no bulk order-list endpoint, so order state arrives by callback
@@ -312,6 +330,9 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     // Who to ring before setting off: the rider's own parcels for today.
     Route::get('/rider/call-list', [ParcelSortingController::class, 'riderCallList']);
     Route::post('/rider/call-list/{id}', [ParcelSortingController::class, 'riderCall']);
+    // Which vendors to pick up from today, and what came back.
+    Route::get('/rider/pickups', [PickupController::class, 'riderIndex']);
+    Route::put('/rider/pickups/{id}', [PickupController::class, 'riderUpdate'])->middleware('throttle:api-write');
     // The rider's own parcels by date, their month, and what a collection should come to.
     Route::get('/rider/parcels', [RiderParcelController::class, 'index']);
     Route::get('/rider/summary', [RiderParcelController::class, 'summary']);
@@ -628,6 +649,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/dms-sync/rider-settlements', [DmsRiderController::class, 'settlements'])->middleware('feature:dms_sync,view');
                 // New parcels sorted to riders by area. Stored rows only.
                 Route::get('/parcel-sorting', [ParcelSortingController::class, 'index'])->middleware('feature:dms_sync,view');
+                // Vendor pickups: today's answers and riders, and who goes where.
+                Route::get('/pickups', [PickupController::class, 'index'])->middleware('feature:dms_sync,view');
+                Route::get('/pickups/setup', [PickupController::class, 'setup'])->middleware('feature:dms_sync,view');
                 // Busy days ahead and the riders for them. Served from stored counts.
                 Route::get('/parcel-forecast', [ParcelForecastController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/parcel-forecast/daily', [ParcelForecastController::class, 'daily'])->middleware('feature:dms_sync,view');
@@ -715,6 +739,12 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::post('/parcel-sorting/run', [ParcelSortingController::class, 'run'])->middleware('feature:dms_sync,edit');
                 Route::put('/parcel-sorting/parcels/{id}', [ParcelSortingController::class, 'choose'])->middleware('feature:dms_sync,edit');
                 Route::post('/parcel-sorting/parcels/{id}/call', [ParcelSortingController::class, 'call'])->middleware('feature:dms_sync,edit');
+                Route::put('/pickups/settings', [PickupController::class, 'updateSettings'])->middleware('feature:dms_sync,edit');
+                Route::put('/pickups/vendors/{vendorId}', [PickupController::class, 'updateVendor'])->middleware('feature:dms_sync,edit');
+                Route::put('/pickups/areas/{areaId}', [PickupController::class, 'updateArea'])->middleware('feature:dms_sync,edit');
+                Route::post('/pickups/paste', [PickupController::class, 'paste'])->middleware('feature:dms_sync,edit');
+                Route::put('/pickups/answers/{vendorId}', [PickupController::class, 'answer'])->middleware('feature:dms_sync,edit');
+                Route::put('/pickups/{id}', [PickupController::class, 'update'])->middleware('feature:dms_sync,edit');
                 Route::put('/dms-sync/collection-match', [DmsRiderController::class, 'collectionMatch'])->middleware('feature:dms_sync,edit');
                 Route::put('/label-entry/settings', [LabelEntryController::class, 'updateSettings'])->middleware('feature:dms_sync,edit');
                 Route::post('/label-entry/run', [LabelEntryController::class, 'run'])->middleware('feature:dms_sync,edit');
@@ -925,6 +955,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/bank-accounts', [BankAccountController::class, 'index'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-accounts/{id}', [BankAccountController::class, 'show'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-reconciliation', [BankReconciliationController::class, 'index'])->middleware('feature:bank_recon,view');
+                    // What did not agree between the DMS, riders' entries, Fonepay and the bank. Its own list only.
+                    Route::get('/money-check', [MoneyCheckController::class, 'index'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-reconciliation/review', [BankMatchController::class, 'review'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-reconciliation/sort-preview', [BankSortController::class, 'preview'])->middleware('feature:bank_recon,view');
                     Route::get('/cod-cashouts', [CodCashoutController::class, 'index'])->middleware('feature:cod_cashout,view');
@@ -940,6 +972,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/cod-cashouts/ledger-reconciliation', [CodCashoutController::class, 'ledgerReconciliation'])->middleware('feature:cod_cashout,view');
                     // Cashouts filled from the DMS's invoices, and the invoice itself.
                     Route::get('/cashout-invoices', [CashoutInvoiceController::class, 'index'])->middleware('feature:cod_cashout,view');
+                    Route::get('/vendor-bills', [VendorBillController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/cashout-invoices/{number}/pdf', [CashoutInvoiceController::class, 'pdf'])->where('number', '[0-9]{3,8}')->middleware('feature:cod_cashout,view');
                     Route::get('/payment-balances', [PaymentBalanceController::class, 'index'])->middleware('feature:bank_recon,view');
                 });
@@ -952,6 +985,12 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::delete('/bank-reconciliation/imports/{batchId}', [BankSortController::class, 'removeImport'])->middleware('feature:bank_recon,delete');
                     Route::post('/bank-reconciliation/sort', [BankSortController::class, 'sort'])->middleware('feature:bank_recon,edit');
                     Route::delete('/bank-reconciliation/sorts/{sortId}', [BankSortController::class, 'undoSort'])->middleware('feature:bank_recon,edit');
+                    Route::put('/money-check/feeds/slack', [MoneyFeedController::class, 'slack'])->middleware('feature:bank_recon,edit');
+                    Route::post('/money-check/feeds/{kind}/script', [MoneyFeedController::class, 'script'])->middleware('feature:bank_recon,edit');
+                    Route::delete('/money-check/feeds/{kind}', [MoneyFeedController::class, 'stop'])->middleware('feature:bank_recon,edit');
+                    Route::put('/money-check/settings', [MoneyCheckController::class, 'updateSettings'])->middleware('feature:bank_recon,edit');
+                    Route::post('/money-check/run', [MoneyCheckController::class, 'run'])->middleware('feature:bank_recon,edit');
+                    Route::put('/money-check/gaps/{id}', [MoneyCheckController::class, 'explain'])->middleware('feature:bank_recon,edit');
                     Route::post('/bank-reconciliation/confirm', [BankMatchController::class, 'confirm'])->middleware('feature:bank_recon,edit');
                     Route::delete('/bank-reconciliation/confirmed/{matchId}', [BankMatchController::class, 'undo'])->middleware('feature:bank_recon,edit');
                     Route::post('/bank-reconciliation/{id}/convert', [BankReconciliationController::class, 'convert'])->middleware('feature:bank_recon,edit');
@@ -964,6 +1003,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::put('/cashout-invoices/settings', [CashoutInvoiceController::class, 'updateSettings'])->middleware('feature:cod_cashout,approve');
                     Route::post('/cashout-invoices/read', [CashoutInvoiceController::class, 'read'])->middleware('feature:cod_cashout,edit');
                     Route::post('/cashout-invoices/{id}/cashout', [CashoutInvoiceController::class, 'make'])->middleware('feature:cod_cashout,add');
+                    Route::put('/vendor-bills/settings', [VendorBillController::class, 'updateSettings'])->middleware('feature:cod_cashout,approve');
+                    Route::post('/vendor-bills', [VendorBillController::class, 'store'])->middleware('feature:cod_cashout,add');
+                    Route::post('/vendor-bills/{id}/payment', [VendorBillController::class, 'pay'])->middleware('feature:cod_cashout,edit');
+                    Route::post('/vendor-bills/{id}/cashout', [VendorBillController::class, 'takeOff'])->middleware('feature:cod_cashout,edit');
+                    Route::post('/vendor-bills/{id}/cancel', [VendorBillController::class, 'cancel'])->middleware('feature:cod_cashout,delete');
                     Route::post('/cod-cashouts/{id}/combine', [CashoutInvoiceController::class, 'combine'])->middleware('feature:cod_cashout,edit');
                     Route::post('/payment-balances', [PaymentBalanceController::class, 'store'])->middleware('feature:bank_recon,edit');
                 });

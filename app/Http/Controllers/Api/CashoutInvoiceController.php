@@ -34,6 +34,9 @@ class CashoutInvoiceController extends Controller
                 ->whereDateFrom('issued_on', max($company->today()->subDays(self::LIST_DAYS)->toDateString(), $setting->start_from?->toDateString() ?? ''))
                 ->whereNull('gone_at')->orderByDesc('issued_on')->orderByDesc('number')->get()
                 ->filter(fn (DmsInvoice $i) => $i->cashout === null)
+                // Those the vendor owes on are listed with the bills instead.
+                ->reject(fn (DmsInvoice $i) => $i->vendor_bill_id !== null
+                    || ($setting->bills_enabled && $i->owed() > 0 && ! $setting->skips($i->vendor_name)))
                 ->map(fn (DmsInvoice $i) => $i->present() + ['why' => $this->why($setting, $i)])->values()
             : [];
 
@@ -96,6 +99,9 @@ class CashoutInvoiceController extends Controller
                 $invoice = DmsInvoice::where('company_id', $company->id)->lockForUpdate()->findOrFail($id);
                 if ($first = InvoiceNumbers::paidBy($company->id, [$invoice->number])) {
                     throw new RuntimeException("Invoice {$invoice->number} already has a cashout, {$first->invoice_no}.");
+                }
+                if ($invoice->bill) {
+                    throw new RuntimeException("Invoice {$invoice->number} is on bill {$invoice->bill->bill_no}.");
                 }
                 $cashout = $filler->make($setting, $company, $invoice);
                 $invoice->fill(['made_here' => true])->save();

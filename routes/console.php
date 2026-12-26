@@ -66,6 +66,14 @@ Schedule::command('dms:track-parcels')
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
 
+// The first reading, whatever the hour: until it is done the website tells every
+// customer that they have no parcel. With no new link it reads one row and stops.
+Schedule::command('dms:track-parcels', ['--new'])
+    ->everyMinute()
+    ->withoutOverlapping(45)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
 // Which rider has which parcel, from the DMS Deliveries report, and each
 // rider's day settled against what they handed in. Today and yesterday, so a
 // late delivery or a late handover is picked up on the next hour.
@@ -232,6 +240,22 @@ Schedule::command('dms:fill-cashouts')
     ->withoutOverlapping(15)
     ->runInBackground();
 
+// The DMS, riders' entries, Fonepay and the bank side by side, at nine in the
+// evening on the company's clock. Every minute so that Check now answers soon.
+// Off for a company until somebody switches it on, and it reads stored rows
+// only: nothing is asked of the DMS or a bank, and no entry is changed.
+Schedule::command('money:check')
+    ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
+// Bank statements people drop in a Slack channel. Off for a company until an
+// admin gives it a channel and switches it on.
+Schedule::command('money:statements')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
 // Past parcels counted by day (Busy Days), read by rider (Parcel Sorting) and
 // counted by place (Delivery Areas). Each is off for a company until an admin
 // switches it on. The long reading is done at night, a few minutes at a time;
@@ -286,3 +310,10 @@ Schedule::command('vendors:messages', ['--phones'])
     ->withoutOverlapping(60)
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.live_sync'));
+
+// The morning question to vendors, the second one, and each yes made a pickup
+// with a rider. Off until an admin switches it on under DMS > Pickups.
+Schedule::command('pickups:run')
+    ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground();

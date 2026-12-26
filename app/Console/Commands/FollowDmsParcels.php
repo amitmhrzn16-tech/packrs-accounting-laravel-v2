@@ -83,6 +83,7 @@ class FollowDmsParcels extends Command
             // Digits only, so that a phone typed with dashes is still found. A slash keeps two apart.
             'customer_phone' => preg_replace('~[^\d/,]~', '', (string) $p->customerPhone) ?: null,
             'status' => mb_substr($p->statusText(), 0, 100),
+            'invoice_no' => $p->invoiceNumber(),
             'package_type' => $p->packageType,
             'amount' => $p->codAmount,
             'created_date' => $p->createdDate,

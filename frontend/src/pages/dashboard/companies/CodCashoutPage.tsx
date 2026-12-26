@@ -10,6 +10,7 @@ import { formatCurrency, formatDate } from '@/lib/utils';
 import { chargeLines, chargeTotal, invoiceNumbers, readyLines, warning, type ChargeLine, type DmsInvoice } from '@/lib/cashoutInvoices';
 import { ExtraCharges } from '@/components/cashouts/ExtraCharges';
 import { FromInvoicesCard } from '@/components/cashouts/FromInvoicesCard';
+import { VendorBillsCard } from '@/components/cashouts/VendorBillsCard';
 import { InvoiceDialog } from '@/components/cashouts/InvoiceDialog';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
@@ -781,6 +782,18 @@ export default function CodCashoutPage() {
           canSwitch={canApproveCashouts}
           canEdit={can('cod_cashout', 'edit')}
           canAdd={can('cod_cashout', 'add')}
+          onChanged={loadData}
+        />
+      )}
+
+      {!isVendorPortal && companyId && (
+        <VendorBillsCard
+          companyId={companyId}
+          canSwitch={canApproveCashouts}
+          canAdd={can('cod_cashout', 'add')}
+          canEdit={can('cod_cashout', 'edit')}
+          canDelete={can('cod_cashout', 'delete')}
+          refresh={cashouts}
           onChanged={loadData}
         />
       )}

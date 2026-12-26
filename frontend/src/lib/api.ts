@@ -123,7 +123,11 @@ api.interceptors.response.use(
     if (error.response?.status === 401) {
       const skipRedirect = (error.config as any)?._skipAuthRedirect === true;
       csrfPrimed = false;
-      if (isTokenMode) setAuthToken(null); // stale/revoked token — drop it
+      // A stale or revoked token is dropped, but not on the word of a probe that
+      // expects a refusal. On opening, the app asks /auth/me first, which refuses
+      // every rider; dropping the token there signed riders out each time the app
+      // was closed. AuthContext drops it when both probes refuse.
+      if (isTokenMode && !skipRedirect) setAuthToken(null);
       if (!skipRedirect) {
         localStorage.removeItem('user');
         const path = window.location.pathname;

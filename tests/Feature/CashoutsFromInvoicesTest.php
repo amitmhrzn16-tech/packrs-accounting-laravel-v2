@@ -12,6 +12,7 @@ use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Models\VendorBill;
 use App\Services\Accounting\CompanyProvisioningService;
 use Carbon\CarbonImmutable;
 use Database\Seeders\CurrencySeeder;
@@ -41,6 +42,9 @@ class CashoutsFromInvoicesTest extends TestCase
     private array $invoices = [];
 
     private ?int $total = null;
+
+    /** The COD report's lines. Null when it is down. */
+    private ?array $report = [];
 
     /** @var list<string> */
     private array $asked = [];
@@ -95,6 +99,11 @@ class CashoutsFromInvoicesTest extends TestCase
         }
         if (str_starts_with($path, '/dmsadmin/invoice/download/')) {
             return Http::response('%PDF-1.4 '.$path, 200, ['Content-Type' => 'application/pdf']);
+        }
+        if ($path === '/dmsadmin/reports/load-cod-report') {
+            return $this->report === null ? Http::response('down', 500) : Http::response([
+                'success' => true, 'data' => $this->report, 'totals' => [], 'totalRows' => count($this->report), 'currentPage' => 1, 'totalPages' => 1,
+            ]);
         }
         if ($path !== '/dmsadmin/invoice') {
             return Http::response('not here', 404);
@@ -434,5 +443,162 @@ class CashoutsFromInvoicesTest extends TestCase
 
         $this->actingAs($viewer)->putJson($this->url('cashout-invoices/settings'), ['enabled' => true])->assertForbidden();
         $this->assertSame(0, CashoutInvoiceSetting::count());
+    }
+
+    // ── Delivery bills: charges that no COD covers ──────────────────────────
+
+    private function reportLine(string $vendor, int $left, float $pending, float $cod = 0): array
+    {
+        return ['sn' => 1, 'vendor_name' => $vendor, 'total_packages' => 9, 'total_left_for_invoice' => $left,
+            'total_ready_to_bill_amount' => $cod, 'total_pending_delivery_charges' => $pending];
+    }
+
+    /** Two prepaid shops and one whose charges are more than its COD, some from before the cashouts were switched on. */
+    private function billsOn(): array
+    {
+        $this->invoices += [
+            '30003' => [4, '2026-12-25', 'Prepaid Shop', 0, 0, 400, 0, 'Unpaid'],
+            '29900' => [6, '2026-12-10', 'Prepaid Shop', 0, 0, 100, 500, 'Unpaid'],
+            '29901' => [1, '2026-12-10', 'Old Shop', 3000, 0, 100, 0, 'Unpaid'],
+            '30004' => [2, '2026-12-25', 'Small Shop', 100, 0, 250, 0, 'Unpaid'],
+            '29000' => [2, '2026-11-01', 'Prepaid Shop', 0, 0, 999, 0, 'Unpaid'],
+        ];
+        $this->report = [
+            $this->reportLine('Prepaid Shop', 0, 1000), $this->reportLine('Small Shop', 0, 290, 100),
+            $this->reportLine('Waiting Shop', 57, 0), $this->reportLine('Return Shop', 0, 120), $this->reportLine('Sample Shop', 5, 470, 900),
+        ];
+        $this->switchOn();
+        $this->putJson($this->url('vendor-bills/settings'), ['enabled' => true])->assertOk()->assertJsonPath('settings.enabled', true);
+        $this->artisan('dms:fill-cashouts')->assertSuccessful();
+
+        return $this->getJson($this->url('vendor-bills'))->assertOk()->json();
+    }
+
+    private function bill(array $data, string ...$numbers)
+    {
+        return $this->postJson($this->url('vendor-bills'), $data + ['invoice_ids' => DmsInvoice::whereIn('number', $numbers)->pluck('id')->all()]);
+    }
+
+    public function test_bills_are_off_until_switched_on(): void
+    {
+        $this->putJson($this->url('vendor-bills/settings'), ['enabled' => true])->assertStatus(422);
+        $this->invoices['30003'] = [4, '2026-12-25', 'Prepaid Shop', 0, 0, 400, 0, 'Unpaid'];
+        $this->switchOn();
+        $this->read();
+
+        $this->getJson($this->url('vendor-bills'))->assertOk()->assertJsonPath('settings.enabled', false)->assertJsonPath('to_bill', []);
+        $this->bill([], '30003')->assertStatus(422);
+        $this->assertNotContains('GET /dmsadmin/reports/load-cod-report', $this->asked);
+        // Where it has always been.
+        $this->getJson($this->url('cashout-invoices'))->assertJsonPath('waiting.0.why', 'nothing_to_pay');
+    }
+
+    public function test_the_list_has_what_no_cod_covers_beside_the_cod_report(): void
+    {
+        $page = $this->billsOn();
+
+        $this->assertSame(['Prepaid Shop', 'Small Shop'], array_column($page['to_bill'], 'vendor_name'));
+        [$prepaid, $small] = $page['to_bill'];
+        $this->assertEquals([1000, 10, true], [$prepaid['amount'], $prepaid['parcels'], $prepaid['zero_cod']]);
+        $this->assertSame(['29900', '30003'], array_column($prepaid['invoices'], 'number'));
+        $this->assertEquals(['waiting' => 1000, 'more' => 0], $prepaid['report']);
+        // Its COD of 100 is kept against charges of 250, and the report has 40 more than the invoice.
+        $this->assertEquals([150, false, 40], [$small['amount'], $small['zero_cod'], $small['report']['more']]);
+
+        $this->assertEquals([
+            ['vendor_name' => 'Waiting Shop', 'parcels' => 57, 'more' => 0],
+            ['vendor_name' => 'Return Shop', 'parcels' => 0, 'more' => 120],
+        ], $page['not_invoiced']);
+
+        // Looking further back for bills makes no cashout for the old days, and no bill by itself.
+        $this->assertSame(['30001', '30002'], CodCashout::orderBy('reference_no')->pluck('reference_no')->all());
+        $this->assertSame(0, VendorBill::count());
+        $this->getJson($this->url('cashout-invoices'))->assertJsonPath('waiting', []);
+    }
+
+    public function test_an_invoice_is_billed_once_and_never_beside_a_cashout(): void
+    {
+        $this->billsOn();
+        $this->bill([], '29900', '30004')->assertStatus(422);
+        $this->bill([], '30001')->assertStatus(422);
+
+        $bill = $this->bill(['extras' => [['label' => 'Returns', 'amount' => 120]]], '29900', '30003')->assertCreated()
+            ->assertJsonPath('bill_no', 'VB-2026-00001')->assertJsonPath('state', 'open')->json();
+        $this->assertEquals(1120, $bill['amount']);
+        $this->bill([], '30003')->assertStatus(422);
+        $this->byHand(['vendor_name' => 'Prepaid Shop', 'reference_no' => '30003'])->assertStatus(422);
+        $this->assertSame(['Small Shop'], array_column($this->getJson($this->url('vendor-bills'))->json('to_bill'), 'vendor_name'));
+
+        // The DMS gives a billed invoice COD later: no cashout behind the bill's back, and the bill says so.
+        $this->invoices['30003'][3] = 5000;
+        $this->read();
+        $this->assertSame(2, CodCashout::count());
+        $this->getJson($this->url('vendor-bills'))->assertJsonPath('bills.0.differs', true);
+
+        // Cancelled, its invoices are free again.
+        $this->postJson($this->url("vendor-bills/{$bill['id']}/cancel"), ['reason' => 'Wrong charge'])->assertOk()->assertJsonPath('state', 'cancelled');
+        $this->bill([], '29900')->assertCreated()->assertJsonPath('bill_no', 'VB-2026-00002');
+    }
+
+    public function test_a_payment_closes_the_bill_and_a_rejected_one_opens_it_again(): void
+    {
+        $this->billsOn();
+        $id = $this->bill([], '29900', '30003')->json('id');
+        $pay = ['date' => '2026-12-25', 'payment_method' => 'cash'];
+        $this->postJson($this->url("vendor-bills/{$id}/payment"), ['date' => '2026-12-26'] + $pay)->assertStatus(422);
+        $this->postJson($this->url("vendor-bills/{$id}/payment"), $pay)->assertOk()->assertJsonPath('state', 'paid');
+        $this->postJson($this->url("vendor-bills/{$id}/payment"), $pay)->assertStatus(422);
+
+        $entry = Transaction::sole();
+        $this->assertEquals(['income', 1000, 'pending', 'cash', 'vendor_bill'], [$entry->type, $entry->amount, $entry->status, $entry->payment_method, $entry->source]);
+        $this->assertSame('Delivery charges', $entry->category->name);
+
+        $entry->update(['status' => 'rejected']);
+        $this->getJson($this->url('vendor-bills'))->assertJsonPath('bills.0.state', 'open');
+        $entry->delete();
+        $this->postJson($this->url("vendor-bills/{$id}/payment"), $pay)->assertOk();
+    }
+
+    public function test_a_bill_can_come_off_the_vendors_next_cashout(): void
+    {
+        $this->invoices['30005'] = [3, '2026-12-25', 'Prepaid Shop', 4000, 0, 100, 0, 'Unpaid'];
+        $this->invoices['30006'] = [3, '2026-12-25', 'Prepaid Shop', 2000, 0, 100, 0, 'Unpaid'];
+        $this->billsOn();
+        $id = $this->bill([], '29900', '30003')->json('id');
+        $cashout = CodCashout::where('reference_no', '30005')->sole();
+        $other = CodCashout::where('reference_no', '30006')->sole();
+
+        $this->assertCount(2, $this->getJson($this->url('vendor-bills'))->json('bills.0.cashouts'));
+        $this->postJson($this->url("vendor-bills/{$id}/cashout"), ['cashout_id' => CodCashout::where('reference_no', '30001')->value('id')])->assertStatus(422);
+        $this->postJson($this->url("vendor-bills/{$id}/cashout"), ['cashout_id' => $cashout->id])->assertOk()->assertJsonPath('state', 'taken_off');
+
+        $this->assertEquals([2890, 1000], [$cashout->refresh()->cashout_amount, $cashout->additional_charges]);
+        $this->assertSame(0, Transaction::count());
+
+        // Two cashouts put together keep the bill settled. Its line taken out opens it.
+        $this->postJson($this->url("cod-cashouts/{$other->id}/combine"), ['cashout_ids' => [$cashout->id]])->assertOk();
+        $this->getJson($this->url('vendor-bills'))->assertJsonPath('bills.0.state', 'taken_off');
+        $this->putJson($this->url("cod-cashouts/{$other->id}"), ['extra_charges' => []])->assertOk();
+        $this->getJson($this->url('vendor-bills'))->assertJsonPath('bills.0.state', 'open');
+    }
+
+    public function test_the_cod_report_is_read_once_a_day_and_its_failure_stops_nothing(): void
+    {
+        $this->billsOn();
+        $reports = fn () => count(array_keys($this->asked, 'GET /dmsadmin/reports/load-cod-report', true));
+        $this->assertSame(1, $reports());
+        $this->travel(61)->minutes();
+        $this->artisan('dms:fill-cashouts');
+        $this->assertSame(1, $reports());
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-26 09:05', 'Asia/Kathmandu'));
+        $this->report = null;
+        $this->invoices['30010'] = [1, '2026-12-26', 'Sample Shop', 900, 0, 100, 0, 'Unpaid'];
+        $this->artisan('dms:fill-cashouts');
+        $this->assertNotNull(CashoutInvoiceSetting::sole()->bills_note);
+        $this->assertNull(CashoutInvoiceSetting::sole()->note);
+        $this->assertTrue(CodCashout::where('reference_no', '30010')->exists());
+        // Yesterday's report still stands.
+        $this->getJson($this->url('vendor-bills'))->assertJsonPath('settings.read_on', '2026-12-25')->assertJsonCount(2, 'to_bill');
     }
 }
