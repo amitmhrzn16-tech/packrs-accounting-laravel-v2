@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\CashoutInvoiceSetting;
 use App\Services\Dms\Invoices\CashoutsFromInvoices;
+use App\Services\Dms\Invoices\UsualInvoiceDays;
 use App\Services\Dms\Invoices\VendorBills;
 use Illuminate\Console\Command;
 use RuntimeException;
@@ -23,7 +24,7 @@ class FillCashoutsFromInvoices extends Command
 
     protected $description = 'Make a pending COD cashout for each new DMS invoice';
 
-    public function handle(CashoutsFromInvoices $filler, VendorBills $bills): int
+    public function handle(CashoutsFromInvoices $filler, VendorBills $bills, UsualInvoiceDays $days): int
     {
         if (! config('services.dms.live_sync')) {
             $this->warn('DMS live sync is off (DMS_LIVE_SYNC_ENABLED=false).');
@@ -34,6 +35,7 @@ class FillCashoutsFromInvoices extends Command
         foreach (CashoutInvoiceSetting::with('company')->where('enabled', true)->get() as $setting) {
             if ($this->due($setting)) {
                 $this->read($filler, $bills, $setting);
+                $this->learn($days, $setting);
             }
         }
 
@@ -71,6 +73,20 @@ class FillCashoutsFromInvoices extends Command
         } catch (\Throwable $e) {
             report($e);
             $setting->update(['note' => mb_substr($e instanceof RuntimeException ? $e->getMessage() : 'The DMS invoices could not be read.', 0, 500)]);
+            $this->error("{$setting->company_id}: {$e->getMessage()}");
+        }
+    }
+
+    /** The vendors' payment days, once a week. Its failure stops nothing else and is tried again tomorrow. */
+    private function learn(UsualInvoiceDays $days, CashoutInvoiceSetting $setting): void
+    {
+        if (! $days->due($setting)) {
+            return;
+        }
+        try {
+            $this->info("{$setting->company_id}: {$days->learn($setting)} vendors with usual days.");
+        } catch (\Throwable $e) {
+            report($e);
             $this->error("{$setting->company_id}: {$e->getMessage()}");
         }
     }

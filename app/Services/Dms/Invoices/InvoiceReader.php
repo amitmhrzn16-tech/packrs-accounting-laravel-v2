@@ -54,6 +54,48 @@ class InvoiceReader
         return $this->parse($page)['invoices'];
     }
 
+    /**
+     * A long stretch, three weeks to a page and all in one sign-in.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function inParts(DmsSyncConfig $config, string $from, string $to): array
+    {
+        $session = $this->panel->openSession($config);
+        $found = [];
+        for ($day = CarbonImmutable::parse($from), $end = CarbonImmutable::parse($to); $day->lte($end); $day = $day->addDays(21)) {
+            $page = $this->page($session, $config, [
+                'from_invoice_date' => $day->toDateString(), 'to_invoice_date' => $day->addDays(20)->min($end)->toDateString(),
+                'action' => 'search', 'limit' => self::LIMIT,
+            ]);
+            array_push($found, ...$this->parse($page)['invoices']);
+        }
+
+        return $found;
+    }
+
+    /**
+     * Some invoices by their numbers. One the DMS doesn't have is left out.
+     *
+     * @param  list<string>  $numbers
+     * @return array<string, array<string, mixed>>
+     */
+    public function find(DmsSyncConfig $config, array $numbers): array
+    {
+        $session = $this->panel->openSession($config);
+        $found = [];
+        foreach ($numbers as $number) {
+            $page = $this->page($session, $config, ['invoice_id' => $number, 'action' => 'search', 'limit' => 20]);
+            foreach ($this->parse($page)['invoices'] as $invoice) {
+                if ($invoice['number'] === $number) {
+                    $found[$number] = $invoice;
+                }
+            }
+        }
+
+        return $found;
+    }
+
     /** One invoice as the DMS prints it. The link has a part that changes, so it is looked up each time. */
     public function pdf(DmsSyncConfig $config, string $number): string
     {

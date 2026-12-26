@@ -996,6 +996,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     // Cashouts filled from the DMS's invoices, and the invoice itself.
                     Route::get('/cashout-invoices', [CashoutInvoiceController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/vendor-bills', [VendorBillController::class, 'index'])->middleware('feature:cod_cashout,view');
+                    Route::get('/cashout-invoices/lookup', [CashoutInvoiceController::class, 'lookup'])->middleware('feature:cod_cashout,view');
                     Route::get('/cashout-invoices/{number}/pdf', [CashoutInvoiceController::class, 'pdf'])->where('number', '[0-9]{3,8}')->middleware('feature:cod_cashout,view');
                     Route::get('/payment-balances', [PaymentBalanceController::class, 'index'])->middleware('feature:bank_recon,view');
                 });
