@@ -9,6 +9,7 @@ use App\Models\ImportBatch;
 use App\Models\Transaction;
 use App\Services\Banking\StatementFile;
 use App\Services\Banking\StatementLines;
+use App\Services\OnlineOrders\BankLumps;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
 use Illuminate\Http\Request;
@@ -212,6 +213,15 @@ class BankReconciliationController extends Controller
         if ($bankTransaction->is_matched) {
             return response()->json([
                 'message' => 'This bank transaction has already been matched.',
+            ], 422);
+        }
+
+        // The bank pays a shop's Fonepay in lumps. Where each payment is an entry
+        // already, the lump as an entry too would count the money twice.
+        if ($validated['type'] === 'income' && app(BankLumps::class)->matchLines($companyId, $request->user(), $bankTransaction->id) > 0) {
+            return response()->json([
+                'message' => 'Nothing was added. This money is already in Income, one entry for each online payment,'
+                    .' and the line is now matched to them. Reload the page.',
             ], 422);
         }
 
