@@ -19,6 +19,7 @@ use App\Models\VendorHold;
 use App\Models\VendorInvoiceDay;
 use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Dms\Invoices\InvoiceNumbers;
+use App\Services\Dms\VendorName;
 use Carbon\CarbonImmutable;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
@@ -199,6 +200,13 @@ class MakeDmsInvoiceTest extends TestCase
         $this->assertSame([['parcels' => 1, 'cod' => 0, 'charges' => 120], null], array_column($got, 'verified'));
         $this->assertSame(['Second Shop'], DmsReadyVendor::pluck('vendor_name')->all());
         $this->assertSame([], $this->sent, 'a reading never makes an invoice');
+    }
+
+    public function test_a_name_the_report_escapes_is_the_same_vendor(): void
+    {
+        $this->assertTrue(VendorName::same('Asha&#039;s Shop', "Asha's Shop"));
+        $this->assertTrue(VendorName::same('Asha&amp;#039;s Bags &amp;amp; Shoes', "Asha's Bags & Shoes"));
+        $this->assertFalse(VendorName::same('Bags & Shoes', 'Bags Shoes'));
     }
 
     public function test_a_missed_day_is_late_and_days_set_by_hand_win(): void
