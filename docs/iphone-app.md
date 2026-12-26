@@ -8,6 +8,8 @@ an Apple Developer account and a Mac.
 - **Version:** 1.5.2, build 7. Runs on iOS 15 and later, iPhone only.
 - **Address it talks to:** `https://accounts.packrscourier.com.np`
 
+What has been tested, on a simulated iPhone 17 Pro with iOS 26.5 and a made-up rider: signing in, the location questions, and positions reaching the server with the app open and off screen. It also builds for a real iPhone. It has not run on a real iPhone yet, so do the test below before riders get it.
+
 ## Before you start
 
 1. **A Mac with Xcode 26 or later.** Apple refuses uploads made with an older one.
