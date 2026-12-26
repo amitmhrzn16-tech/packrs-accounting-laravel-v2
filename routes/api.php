@@ -741,6 +741,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::post('/online-orders/script', [OnlineOrderController::class, 'script'])->middleware('feature:income,edit');
                 Route::post('/online-orders/accept-short', [OnlineOrderController::class, 'acceptShort'])->middleware('feature:income,edit');
                 Route::post('/online-orders/payments/{id}/right', [OnlineOrderController::class, 'right'])->middleware('feature:income,edit');
+                Route::put('/online-orders/payments/{id}/refund', [OnlineOrderController::class, 'refund'])->middleware('feature:income,edit');
+                Route::put('/online-orders/payments/{id}/paid-back', [OnlineOrderController::class, 'paidBack'])->middleware('feature:income,edit');
                 Route::put('/online-orders/invoices/{number}', [OnlineOrderController::class, 'invoicePaid'])->where('number', '[0-9]{3,20}')->middleware('feature:income,edit');
                 Route::put('/transactions/{id}', [TransactionController::class, 'update']);
                 Route::delete('/transactions/{id}', [TransactionController::class, 'destroy']);

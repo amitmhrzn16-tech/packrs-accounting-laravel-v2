@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { ChevronDown, CircleHelp, Copy, Inbox, Package, RotateCcw, Truck } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { dayOf, invoiceLine, liveQuestion, many, modeLine, paidAt, type Invoice, type Mode, type OnlineOrders, type Settings } from '@/lib/onlineOrders';
+import { dayOf, invoiceLine, liveQuestion, many, modeLine, paidAt, refundLine, refundOf, type Invoice, type Mode, type OnlineOrders, type Payment, type Settings } from '@/lib/onlineOrders';
 import { formatCurrency } from '@/lib/utils';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { StatCard } from '@/components/dashboard/StatCard';
@@ -82,6 +82,25 @@ export default function OnlineOrdersPage() {
             <StatCard title="COD due from the courier" value={formatCurrency(cod.owed.amount)} icon={<Truck />} subtitle={`${many(cod.owed.count, 'order')} delivered`} />
             <StatCard title="COD on the way" value={formatCurrency(cod.on_the_way.amount)} icon={<Package />} subtitle={`${many(cod.on_the_way.count, 'order')}, not delivered yet`} />
           </div>
+
+          {data.refunds.list.length > 0 && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">Refunds{data.refunds.open.count > 0 && ` (${data.refunds.open.count} to settle)`}</CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  The sheet speaks of a refund on these. Say how much goes back, and only the rest counts as a sale. This page pays nobody.
+                  {data.refunds.to_pay.count > 0 && ` Still to pay back: ${formatCurrency(data.refunds.to_pay.amount)}.`}
+                </p>
+              </CardHeader>
+              <CardContent className="divide-y">
+                {data.refunds.list.map((x) => (
+                  <RefundRow key={`${x.id} ${x.refund} ${x.refund_paid_on}`} payment={x} canEdit={canEdit} busy={busy}
+                    onRefund={(refund) => act(() => api.put(`${base}/payments/${x.id}/refund`, { refund }), refund ? 'Refund saved' : 'Counts as a sale')}
+                    onPaid={(on) => act(() => api.put(`${base}/payments/${x.id}/paid-back`, { on }), on ? 'Marked as paid back' : 'Back to unpaid')} />
+                ))}
+              </CardContent>
+            </Card>
+          )}
 
           <Card>
             <CardHeader className="pb-3">
@@ -273,6 +292,46 @@ function Row({ title, detail, amount, action }: { title: string; detail: string;
         <p className="break-words text-xs text-muted-foreground">{detail}</p>
       </div>
       <div className="flex shrink-0 items-center gap-2"><span className="tabular-nums">{formatCurrency(amount)}</span>{action}</div>
+    </div>
+  );
+}
+
+function RefundRow({ payment: p, canEdit, busy, onRefund, onPaid }: {
+  payment: Payment; canEdit: boolean; busy: boolean; onRefund: (refund: number) => void; onPaid: (on: string | null) => void;
+}) {
+  const [text, setText] = useState(p.refund_hint ? String(p.refund_hint) : '');
+  const [on, setOn] = useState(new Date().toLocaleDateString('en-CA'));
+  const open = p.refund === null;
+  const save = () => {
+    const refund = refundOf(text, p.amount);
+    if (typeof refund === 'string') toast.error(refund);
+    else onRefund(refund);
+  };
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 text-sm">
+      <div className="min-w-0 flex-1 basis-64">
+        <p className="break-words font-medium">{p.customer || 'No name'}</p>
+        <p className="break-words text-xs text-muted-foreground">{p.goods}</p>
+        <p className="break-words text-xs text-muted-foreground">Paid {formatCurrency(p.amount)}, {paidAt(p.paid_at)}{p.where && `. ${p.where}`}</p>
+        {!open && <p className="break-words">{refundLine(p)}</p>}
+      </div>
+      {canEdit && (open ? (
+        <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); save(); }}>
+          <Input aria-label={`Refund to ${p.customer || 'the customer'}`} inputMode="decimal" className="w-28" placeholder="Goes back" value={text} onChange={(e) => setText(e.target.value)} />
+          <Button type="submit" size="sm" variant="outline" disabled={busy}>Save</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setText(String(p.amount))}>All of it</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onRefund(0)}>No refund</Button>
+        </form>
+      ) : p.refund_paid_on ? (
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => onPaid(null)}>Undo</Button>
+      ) : (
+        <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); onPaid(on); }}>
+          <Input type="date" aria-label={`Day ${p.customer || 'the customer'} got it back`} className="w-36" value={on} onChange={(e) => setOn(e.target.value)} />
+          <Button type="submit" size="sm" variant="outline" disabled={busy || !on}>It was paid back</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onRefund(0)}>No refund</Button>
+        </form>
+      ))}
     </div>
   );
 }

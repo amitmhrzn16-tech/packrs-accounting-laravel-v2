@@ -58,3 +58,20 @@ the courier, and shown by the courier's invoice number. It is settled by the
 courier's own completed cash-out with that number, or by a person's press, and
 neither enters anything here. The income comes with the cash-out or the bank
 line, as before.
+
+## Refunds
+
+The sheet only says in words that money goes back ("refund", "paid 500 extra"),
+so such a payment is **not entered** until a person says how much on the page.
+A figure right beside the word is suggested, never used by itself.
+
+| | Entry, pending | Category |
+|---|---|---|
+| What the customer keeps buying | income | the usual one |
+| What goes back | income, reference ending in `-R` | Customer money to pay back |
+| The day it was paid back | expense, reference ending in `-P` | Paid back to customers |
+
+The two parts add up to what the bank received, so the statement's lump still
+matches. A refund found out later corrects the entry while it is pending and on
+no bank line. After that the sale stays whole and only paying back is entered.
+The page pays nobody.

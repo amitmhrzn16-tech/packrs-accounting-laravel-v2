@@ -32,6 +32,10 @@ class OnlineOrderController extends Controller
             ->when($setting->start_from, fn ($q) => $q->where('ordered_on', '>=', $setting->start_from->toDateString()));
         $sum = fn (Builder $q, string $column) => ['count' => (clone $q)->count(), 'amount' => round((float) (clone $q)->sum($column), 2)];
 
+        // The sheet speaks of a refund, and nobody has said how much.
+        $refundOpen = fn () => (clone $payments)->whereNull('refund')->whereNull('covered_by')->whereHas('order', fn ($q) => $q->where('refund_noted', true));
+        $toPay = fn () => (clone $payments)->where('refund', '>', 0)->whereNull('refund_paid_on');
+        $paidBack = fn () => (clone $payments)->where('refund', '>', 0)->whereNotNull('refund_paid_on');
         $unsure = fn () => (clone $payments)->whereNotNull('online_order_id')->where('sure', false)->where('checked', false);
         $nobody = fn () => (clone $payments)->whereNull('online_order_id');
         // A day is left for the mail to come.
@@ -39,7 +43,10 @@ class OnlineOrderController extends Controller
             ->whereNotIn('id', OnlinePayment::where('company_id', $companyId)->whereNotNull('online_order_id')->select('online_order_id'));
         $cod = fn (string $state) => (clone $orders)->where('cod', '>', 0)->where('cod_state', $state);
 
-        $entered = Transaction::whereIn('id', (clone $payments)->whereNotNull('transaction_id')->select('transaction_id'));
+        $entered = Transaction::whereIn('id', (clone $payments)->whereNotNull('transaction_id')->select('transaction_id'))
+            ->orWhereIn('id', (clone $payments)->whereNotNull('refund_transaction_id')->select('refund_transaction_id'));
+        $enteredPayments = (clone $payments)->where(fn ($q) => $q->whereIn('transaction_id', Transaction::select('id'))->orWhereIn('refund_transaction_id', Transaction::select('id')));
+        $open = fn () => (clone $payments)->whereNull('transaction_id')->whereNull('refund_transaction_id')->whereNull('covered_by');
 
         return response()->json([
             'settings' => $this->present($setting) + ($request->user()->administers($companyId) ? ['suggested' => $this->suggested($companyId)] : []),
@@ -48,8 +55,19 @@ class OnlineOrderController extends Controller
                 'likely' => $sum($unsure(), 'amount'),
                 'nobody' => $sum($nobody(), 'amount'),
                 'from_statement' => $sum((clone $payments)->whereNotNull('covered_by'), 'amount'),
-                'entered' => $sum($entered, 'amount'),
-                'to_enter' => $sum((clone $payments)->whereNull('transaction_id')->whereNull('covered_by'), 'amount'),
+                'entered' => ['count' => $enteredPayments->count(), 'amount' => $sum($entered, 'amount')['amount']],
+                'to_enter' => $sum($open(), 'amount'),
+                // Part of to_enter: it waits for a person's word on the refund.
+                'waiting' => $sum($open()->whereIn('id', $refundOpen()->select('id')), 'amount'),
+            ],
+            'refunds' => [
+                'open' => $sum($refundOpen(), 'amount'),
+                'to_pay' => $sum($toPay(), 'refund'),
+                'paid' => $sum($paidBack(), 'refund'),
+                'list' => $refundOpen()->with('order')->orderByDesc('paid_at')->limit(self::LONGEST_LIST)->get()
+                    ->concat($toPay()->with('order')->orderByDesc('paid_at')->limit(self::LONGEST_LIST)->get())
+                    ->concat($paidBack()->with('order')->orderByDesc('refund_paid_on')->limit(self::LONGEST_LIST)->get())
+                    ->map(fn ($p) => $this->payment($p)),
             ],
             'orders' => (clone $orders)->count(),
             'no_mail' => $sum($noMail(), 'online'),
@@ -143,6 +161,25 @@ class OnlineOrderController extends Controller
         return response()->json($this->payment($payment));
     }
 
+    /** PUT …/online-orders/payments/{id}/refund: how much of it goes back to the customer. 0 is none. */
+    public function refund(Request $request, string $companyId, string $id): JsonResponse
+    {
+        $payment = OnlinePayment::where('company_id', $companyId)->findOrFail($id);
+        $refund = $request->validate(['refund' => ['required', 'numeric', 'min:0', 'max:'.$payment->amount, 'decimal:0,2']],
+            ['refund.max' => 'That is more than the customer paid.'])['refund'];
+
+        return response()->json($this->payment(app(OnlineOrderBooks::class)->setRefund($payment, (float) $refund, $request->user())));
+    }
+
+    /** PUT …/online-orders/payments/{id}/paid-back: the day the customer got it back, or null to undo. Pays nobody. */
+    public function paidBack(Request $request, string $companyId, string $id): JsonResponse
+    {
+        $payment = OnlinePayment::where('company_id', $companyId)->findOrFail($id);
+        $on = $request->validate(['on' => ['present', 'nullable', 'date_format:Y-m-d', 'before_or_equal:tomorrow', 'after_or_equal:'.$payment->paid_at->toDateString()]])['on'];
+
+        return response()->json($this->payment(app(OnlineOrderBooks::class)->setPaidBack($payment, $on, $request->user())));
+    }
+
     /** PUT …/online-orders/invoices/{number}: the courier paid this invoice, or take that back. Not an entry. */
     public function invoicePaid(Request $request, string $companyId, string $number): JsonResponse
     {
@@ -185,6 +222,9 @@ class OnlineOrderController extends Controller
         return [
             'id' => $p->id, 'paid_at' => $p->paid_at->format('Y-m-d\TH:i:s'), 'amount' => $p->amount, 'remark' => $p->remark,
             'customer' => $p->order?->customer, 'goods' => $p->order?->goods, 'where' => $p->order ? "{$p->order->tab}, row {$p->order->sheet_row}" : null,
+            'refund' => $p->refund, 'refund_hint' => $p->order?->refund_hint, 'refund_paid_on' => $p->refund_paid_on?->toDateString(),
+            // Approved before the refund was known: the sale stays whole.
+            'sale_whole' => $p->refund > 0 && $p->transaction_id !== null && $p->refund_transaction_id === null,
         ];
     }
 

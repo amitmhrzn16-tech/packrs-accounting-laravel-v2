@@ -19,7 +19,7 @@ final class SheetRows
 
     /**
      * @param  list<list<mixed>>  $values  the first row is the heading
-     * @return list<array{order_key: string, sheet_row: int, ordered_on: ?string, customer: string, phone_ends: list<string>, goods: string, online: float, cod: float, status: string, cod_state: ?string, invoice_no: ?string}>
+     * @return list<array{order_key: string, sheet_row: int, ordered_on: ?string, customer: string, phone_ends: list<string>, goods: string, online: float, cod: float, status: string, cod_state: ?string, invoice_no: ?string, refund_noted: bool, refund_hint: ?float}>
      */
     public static function read(array $values, CarbonImmutable $now, string $tab): array
     {
@@ -40,6 +40,8 @@ final class SheetRows
 
             $cod = self::amount($v[5]);
             $status = trim(explode('//', $v[8])[0]);
+            $online = self::amount($v[4]);
+            $refund = self::refund(implode(' | ', [$v[1], $v[4], $v[6], $v[7], $v[8]]), $online);
             $orders[] = [
                 'order_key' => hash('sha256', "{$base}|{$seen[$base]}"),
                 'sheet_row' => $i + 1,
@@ -47,11 +49,13 @@ final class SheetRows
                 'customer' => mb_substr($v[1], 0, 255),
                 'phone_ends' => array_map(fn ($p) => substr($p, 0, 3).substr($p, -3), $phones),
                 'goods' => mb_substr(trim("{$v[6]} {$v[7]}"), 0, 500),
-                'online' => self::amount($v[4]),
+                'online' => $online,
                 'cod' => $cod,
                 'status' => mb_substr($status, 0, 100),
                 'cod_state' => $cod > 0 ? self::codState($status) : null,
                 'invoice_no' => preg_match('/\d{3,}/', $v[9], $n) ? $n[0] : null,
+                'refund_noted' => $refund !== null,
+                'refund_hint' => $refund ?: null,
             ];
         }
 
@@ -69,6 +73,22 @@ final class SheetRows
             (bool) preg_match('/^(delivered|verified|invoiced)/', $s) => 'owed',
             default => 'on_the_way',
         };
+    }
+
+    /**
+     * Whether the row speaks of a refund, and the figure written right beside
+     * the word: "paid 500 extra", "200 need to refund". Null is no refund, and
+     * 0 is one with no figure, or a figure above what was paid.
+     */
+    private static function refund(string $text, float $online): ?float
+    {
+        if (! preg_match('/refund|paid\s*\d[\d,]*\s*extra\b/i', $text)) {
+            return null;
+        }
+        $figure = preg_match('/paid\s*(\d[\d,]*)\s*extra\b/i', $text, $m) || preg_match('/(?<![\d.\/-])(\d[\d,]{2,})\s*(?:needs?\s+to\s+)?(?:be\s+)?refund/i', $text, $m)
+            ? self::amount($m[1]) : 0.0;
+
+        return $figure <= $online ? $figure : 0.0;
     }
 
     private static function amount(string $text): float
