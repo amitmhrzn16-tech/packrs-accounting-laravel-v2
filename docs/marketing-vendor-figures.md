@@ -7,3 +7,20 @@
 - `late` comes from the evening count and is null until that has two days of its own.
 - A phone is sent only when a name has one number. Two shops with one name get none, so nobody's money shows under another shop.
 - Nothing is written to the books or the DMS.
+
+## Problems raised in the WhatsApp groups
+
+WhatsApp shows groups to no server, so the label reader on the Mac looks
+through them (`packrs-labels/problems.js` beside it). It sorts the messages by
+the same words as marketing, on that Mac, and hands in group, kind, how often,
+when and parcel numbers. What anybody wrote never leaves the Mac.
+
+- `labels_to_read` asks for it with `read_problems`, about every four hours and
+  beside the 12, 3 and 6 PM checks, and only while marketing asked in the last
+  two days (`?problems=1` on the figures link). Marketing's switch "Problems in
+  WhatsApp chats" is therefore the only switch.
+- `add_group_problems` takes the lines with a checksum, so a line that was
+  copied wrong is refused.
+- A group's vendor is the DMS client chosen for it on WhatsApp Labels. Groups
+  without one are listed by name for marketing.
+- Kept 45 days (`group_problems`).
