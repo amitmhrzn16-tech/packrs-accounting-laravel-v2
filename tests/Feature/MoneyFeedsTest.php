@@ -9,6 +9,7 @@ use App\Models\CodCashout;
 use App\Models\CompanyUser;
 use App\Models\MoneyFeed;
 use App\Models\PaymentMail;
+use App\Models\PaymentMethod;
 use App\Models\StatementFile;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -419,6 +420,100 @@ class MoneyFeedsTest extends MoneyCheckCase
         $this->assertSame(1, BankAccount::count());
     }
 
+    // ── The heading in the books ────────────────────────────────────────────
+
+    private function method(string $key, string $label): PaymentMethod
+    {
+        return PaymentMethod::firstOrCreate(['company_id' => $this->company->id, 'key' => $key], ['label' => $label, 'opening_balance' => 0, 'is_active' => true]);
+    }
+
+    /** A statement that pays this many settlements, each entered under the same heading. */
+    private function paid(string $id, int $many, string $method, ?string $subject = null): array
+    {
+        $rows = [];
+        for ($i = 0; $i < $many; $i++) {
+            $number = 30000 + $i;
+            $this->settled("Shop {$number}", (string) $number, 1000 + $i)->update(['payment_method' => $method]);
+            $rows[] = ['2026-12-10', "CIPS/Shop {$number}({$number})/Shop", 1000.0 + $i, 0.0, 900000.0 - array_sum(range(1000, 1000 + $i))];
+        }
+        $file = $this->mailed($id, StatementPdf::make($rows, holder: 'PACKRS TEST PRIVATE LIMITED'), 'AccountStatement.PDF')['file'];
+
+        return ['file' => $file + ($subject ? ['subject' => $subject] : [])];
+    }
+
+    public function test_an_account_is_tied_to_the_heading_its_entries_carry_and_takes_its_name(): void
+    {
+        $laxmi = $this->method('laxmi_sunrise_bank', 'laxmi Sunrise Bank');
+        $this->method('nabil_bank', 'Nabil Bank');
+        $key = $this->key('corporatepay');
+        $balances = fn () => $this->getJson("/api/companies/{$this->company->id}/payment-methods/balances")->json('data');
+
+        // This script did not send the subject, so nothing names the bank.
+        $file = $this->paid('a:0', 25, 'laxmi_sunrise_bank');
+        [$before, $entries] = [$balances(), CodCashout::orderBy('id')->get()->toArray()];
+        $this->statements($key, $file)->assertExactJson(['status' => 'read']);
+
+        $account = BankAccount::sole();
+        $this->assertSame([$account->id, 'laxmi Sunrise Bank'], [$laxmi->fresh()->bank_account_id, $account->bank_name]);
+        $this->assertSame([$before, $entries], [$balances(), CodCashout::orderBy('id')->get()->toArray()]);
+        $this->assertSame(['laxmi Sunrise Bank', 'laxmi Sunrise Bank', []], array_values(array_intersect_key(
+            $this->getJson($this->base)->json('feeds.statements.0'), array_flip(['account', 'heading', 'choices']))));
+
+        // A person who takes it off is not overruled.
+        $laxmi->fresh()->update(['bank_account_id' => null]);
+        $this->statements($key, ['ids' => ['a:0']])->assertOk();
+        $this->assertNull($laxmi->fresh()->bank_account_id);
+    }
+
+    public function test_an_account_already_here_is_put_right_at_the_next_look(): void
+    {
+        $laxmi = $this->method('laxmi_sunrise_bank', 'laxmi Sunrise Bank');
+        $key = $this->key('corporatepay');
+        $this->statements($key, $this->paid('a:0', 25, 'laxmi_sunrise_bank'));
+        $laxmi->fresh()->update(['bank_account_id' => null]);
+        BankAccount::sole()->forceFill(['bank_name' => 'Bank', 'heading_set_at' => null])->save();
+
+        $this->statements($key, ['ids' => ['a:0']])->assertExactJson(['want' => []]);
+        $this->assertSame([BankAccount::sole()->id, 'laxmi Sunrise Bank'], [$laxmi->fresh()->bank_account_id, BankAccount::sole()->bank_name]);
+    }
+
+    public function test_where_the_heading_is_not_plain_a_person_is_asked(): void
+    {
+        $laxmi = $this->method('laxmi_sunrise_bank', 'laxmi Sunrise Bank');
+        $nabil = $this->method('nabil_bank', 'Nabil Bank');
+        $key = $this->key('corporatepay');
+
+        // The mail names one bank and the entries another.
+        $this->statements($key, $this->paid('a:0', 25, 'nabil_bank', 'Account Statement (Laxmi Sunrise Bank Limited)'))->assertOk();
+        $asked = $this->getJson($this->base)->json('feeds.statements.0');
+        $this->assertNull($asked['heading']);
+        $this->assertSame(['laxmi Sunrise Bank', 'Nabil Bank'], collect($asked['choices'])->pluck('label')->sort(SORT_FLAG_CASE | SORT_STRING)->values()->all());
+
+        // Two headings carry the name.
+        CodCashout::query()->update(['payment_method' => 'laxmi_sunrise_bank']);
+        $second = $this->method('laxmi_sunrise_two', 'Laxmi Sunrise Bank 2');
+        $this->statements($key, ['ids' => ['a:0']]);
+        $this->assertSame(0, PaymentMethod::whereNotNull('bank_account_id')->count());
+
+        // The answer, and then it is settled.
+        $this->putJson("/api/companies/{$this->company->id}/payment-methods/{$laxmi->id}", ['bank_account_id' => $asked['id']])->assertOk();
+        $this->statements($key, ['ids' => ['a:0']]);
+        $this->assertSame('laxmi Sunrise Bank', $this->getJson($this->base)->json('feeds.statements.0.heading'));
+        $this->assertNull($second->fresh()->bank_account_id ?? $nabil->fresh()->bank_account_id);
+    }
+
+    public function test_a_few_entries_do_not_decide_the_heading(): void
+    {
+        $this->method('laxmi_sunrise_bank', 'laxmi Sunrise Bank');
+        $key = $this->key('corporatepay');
+        $this->statements($key, $this->paid('a:0', 5, 'laxmi_sunrise_bank'))->assertOk();
+        $this->assertSame([0, 'Bank'], [PaymentMethod::whereNotNull('bank_account_id')->count(), BankAccount::sole()->bank_name]);
+        // The bank's own name is enough where it fits one heading.
+        BankAccount::sole()->update(['bank_name' => 'Laxmi Sunrise Bank Limited']);
+        $this->statements($key, ['ids' => ['a:0']]);
+        $this->assertSame([1, 'Laxmi Sunrise Bank Limited'], [PaymentMethod::whereNotNull('bank_account_id')->count(), BankAccount::sole()->bank_name]);
+    }
+
     // ── Slack ───────────────────────────────────────────────────────────────
 
     /** @param list<array<string, mixed>> $messages */
@@ -480,7 +575,7 @@ class MoneyFeedsTest extends MoneyCheckCase
         $this->assertSame(['Read. 3 new lines, 16 Dec to 17 Dec.', 'Read. All of it was already there, 16 Dec to 17 Dec.'], $this->answers());
         $this->assertSame(0, DB::table('transactions')->count() + DB::table('journal_entries')->count());
         $page = $this->getJson($this->base)->json('feeds');
-        $this->assertSame([['Laxmi Sunrise', '1234', '2026-12-17']], array_map('array_values', $page['statements']));
+        $this->assertSame([['Laxmi Sunrise', '1234', '2026-12-17']], array_map(fn ($s) => [$s['account'], $s['ends'], $s['to']], $page['statements']));
         $this->assertCount(2, $page['slack']['files']);
 
         // What Slack brought can be taken back like any upload.
