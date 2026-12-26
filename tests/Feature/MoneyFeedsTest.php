@@ -17,7 +17,7 @@ use Tests\Support\MoneyCheckCase;
 
 /**
  * What the money check reads from outside: Fonepay's and CorporatePAY's mails,
- * and bank statements from Slack. Each is off until an admin starts it, each
+ * and bank statements from CorporatePAY's mails or Slack. Each is off until an admin starts it, each
  * payment and line counts once, and no entry is written.
  */
 class MoneyFeedsTest extends MoneyCheckCase
@@ -234,10 +234,102 @@ class MoneyFeedsTest extends MoneyCheckCase
         $this->assertSame([1, 2], [$payout['matched'], $payout['waiting']]);
     }
 
-    // ── Slack ───────────────────────────────────────────────────────────────
+    // ── Statements by mail ──────────────────────────────────────────────────
 
     private const CSV = "Laxmi Sunrise,,,,\nAccount 0011 2233 4412 34,,,,\nDate,Description,Debit,Credit,Balance\n"
         ."2026-12-16,Opening day,0,100,1100\n2026-12-17,Internet,40,0,1060\n2026-12-17,ravi:IS-1-..1111-60-24-FPQR,0,495,1555\n";
+
+    /** @param array<string, mixed> $body */
+    private function statements(string $key, array $body)
+    {
+        return $this->postJson('/api/payment-mails/statements', $body, ['Authorization' => "Bearer {$key}"]);
+    }
+
+    private function mailed(string $id, string $contents = self::CSV, string $name = 'AccountStatement.csv'): array
+    {
+        return ['file' => ['id' => $id, 'at' => now()->subHour()->toIso8601String(), 'name' => $name, 'data' => base64_encode($contents)]];
+    }
+
+    public function test_a_mailed_statement_is_put_on_its_account_once(): void
+    {
+        $bank = $this->bank();
+        $key = $this->key('corporatepay');
+
+        $this->statements($key, ['ids' => ['18f0a:0', '18f0b:0']])->assertOk()->assertExactJson(['want' => ['18f0a:0', '18f0b:0']]);
+        $this->statements($key, $this->mailed('18f0a:0'))->assertOk()->assertExactJson(['status' => 'read']);
+        $this->statements($key, $this->mailed('18f0a:0'))->assertOk();
+        $this->statements($key, $this->mailed('18f0b:0'))->assertOk();
+        $this->statements($key, ['ids' => ['18f0a:0', '18f0b:0', '18f0c:1']])->assertExactJson(['want' => ['18f0c:1']]);
+
+        $this->assertSame(3, BankTransaction::where('bank_account_id', $bank->id)->count());
+        $this->assertSame(0, DB::table('transactions')->count() + DB::table('journal_entries')->count());
+        $feeds = $this->getJson($this->base)->json('feeds');
+        $this->assertSame([], $feeds['slack']['files']);
+        $this->assertEqualsCanonicalizing([[3, 0], [0, 3]], array_map(fn ($f) => [$f['added'], $f['already_there']], $feeds['corporatepay']['files']));
+
+        // Taken back like any upload, and the script is not asked for it again.
+        $import = collect($feeds['corporatepay']['files'])->pluck('import_id')->filter()->sole();
+        $this->deleteJson("/api/companies/{$this->company->id}/bank-reconciliation/imports/{$import}")->assertOk();
+        $this->statements($key, ['ids' => ['18f0a:0', '18f0b:0']])->assertExactJson(['want' => []]);
+        $this->assertSame(0, BankTransaction::count());
+    }
+
+    public function test_a_statement_mailed_before_its_account_is_here_waits_for_it(): void
+    {
+        $key = $this->key('corporatepay');
+        $this->statements($key, $this->mailed('a:0'))->assertExactJson(['status' => 'trying']);
+        $this->statements($key, ['ids' => ['a:0']])->assertExactJson(['want' => []]);
+        $this->assertStringContainsString('Add the bank account', $this->getJson($this->base)->json('feeds.corporatepay.files.0.note'));
+
+        // Another account does not help it, and it is not sent every fifteen minutes for nothing.
+        $this->travel(5)->minutes();
+        $bank = $this->bank();
+        $bank->update(['account_number' => '99887766554433']);
+        $this->statements($key, ['ids' => ['a:0']])->assertExactJson(['want' => ['a:0']]);
+        $this->travel(5)->minutes();
+        $this->statements($key, $this->mailed('a:0', str_replace('Account 0011 2233 4412 34', 'Account 1', self::CSV), 'AccountStatement.pdf'))->assertExactJson(['status' => 'refused']);
+        $this->assertSame(0, BankTransaction::count());
+    }
+
+    public function test_the_waiting_statement_is_read_after_the_account_is_added(): void
+    {
+        $key = $this->key('corporatepay');
+        $this->statements($key, $this->mailed('a:0'))->assertExactJson(['status' => 'trying']);
+        $this->travel(5)->minutes();
+        $this->bank();
+        $this->statements($key, ['ids' => ['a:0']])->assertExactJson(['want' => ['a:0']]);
+        $this->statements($key, $this->mailed('a:0'))->assertExactJson(['status' => 'read']);
+        $this->assertSame([1, 3], [StatementFile::count(), BankTransaction::count()]);
+    }
+
+    public function test_only_corporatepays_own_key_hands_in_a_statement(): void
+    {
+        $this->bank();
+        $this->statements('pm_nobody', $this->mailed('a:0'))->assertUnauthorized();
+        $this->statements($this->key('fonepay'), $this->mailed('a:0'))->assertUnauthorized();
+        $old = $this->key('corporatepay');
+        $key = $this->key('corporatepay');
+        $this->statements($old, $this->mailed('a:0'))->assertUnauthorized();
+        $this->statements($key, [])->assertUnprocessable();
+        $this->statements($key, ['ids' => ['<b>']])->assertUnprocessable();
+
+        $wrong = str_replace("2026-12-17,Internet,40,0,1060\n", '', self::CSV);
+        $this->statements($key, $this->mailed('b:0', $wrong))->assertExactJson(['status' => 'refused']);
+        $this->statements($key, $this->mailed('c:0', self::CSV, 'x.exe'))->assertExactJson(['status' => 'refused']);
+        $this->statements($key, ['file' => ['data' => '%%%'] + $this->mailed('d:0')['file']])->assertExactJson(['status' => 'refused']);
+        $this->statements($key, ['ids' => ['b:0', 'c:0', 'd:0']])->assertExactJson(['want' => []]);
+        $this->assertSame(0, BankTransaction::count());
+        $this->assertSame([], Storage::disk('local')->allFiles('imports'));
+    }
+
+    public function test_only_corporatepays_script_looks_for_statements(): void
+    {
+        $script = fn (string $kind) => $this->postJson("{$this->base}/feeds/{$kind}/script")->json('script');
+        $this->assertStringContainsString('const STATEMENTS = null;', $script('fonepay'));
+        $this->assertStringContainsString('subject:\"Account Statement\" has:attachment newer_than:', $script('corporatepay'));
+    }
+
+    // ── Slack ───────────────────────────────────────────────────────────────
 
     /** @param list<array<string, mixed>> $messages */
     private function slack(array $messages, array $files, array $replies = [], string $scopes = 'channels:history,files:read,chat:write'): void
