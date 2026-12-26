@@ -68,6 +68,8 @@ export interface StatementFile {
   note: string | null;
   added: number;
   already_there: number;
+  /** Lines marked by themselves, because they were certain. */
+  matched: number;
   from: string | null;
   to: string | null;
   import_id: string | null;

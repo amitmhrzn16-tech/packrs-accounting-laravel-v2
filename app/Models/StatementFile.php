@@ -21,7 +21,7 @@ class StatementFile extends Model
 
     protected $fillable = [
         'company_id', 'slack_file_id', 'name', 'uploaded_by', 'posted_at', 'status', 'attempts', 'note', 'import_batch_id',
-        'added', 'already_there', 'from_day', 'to_day',
+        'added', 'already_there', 'matched', 'from_day', 'to_day',
     ];
 
     protected $casts = ['posted_at' => 'datetime', 'from_day' => 'date:Y-m-d', 'to_day' => 'date:Y-m-d'];

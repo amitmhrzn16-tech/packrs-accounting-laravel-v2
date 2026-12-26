@@ -22,16 +22,18 @@ class StatementFile
     public const NO_HEADER = 'Could not find a header row with at least a Date column plus one of Debit / Credit / Balance / Description in the first 50 rows. Check the file structure.';
 
     /**
-     * @return array{account: ?string, header_row: ?int, lines: list<array{date: string, description: ?string, debit: float, credit: float, balance: float}>, errors: list<array<string, mixed>>, sample_rows: list<array<int, mixed>>, top: string}
-     *         account: the number a PDF prints. top: what a sheet says above its table
+     * @return array{account: ?string, about: array{holder: ?string, type: ?string, branch: ?string}, header_row: ?int, lines: list<array{date: string, description: ?string, debit: float, credit: float, balance: float}>, errors: list<array<string, mixed>>, sample_rows: list<array<int, mixed>>, top: string}
+     *         account: the number a PDF prints. about: whose it is, as the PDF says. top: what a sheet says above its table
      */
     public function read(string $path, string $type): array
     {
         $account = null;
+        $about = ['holder' => null, 'type' => null, 'branch' => null];
         $top = '';
         if (strtolower($type) === 'pdf') {
             $statement = app(CorporatePayStatement::class)->read($path);
             $account = $statement['account'];
+            $about = $statement['about'];
             $parsed = [
                 'rows' => array_map(fn (array $row, int $i) => $row + ['__row_number' => $i + 1], $statement['rows'], array_keys($statement['rows'])),
                 'header_row' => 0, 'errors' => [], 'sample_rows' => [],
@@ -60,7 +62,7 @@ class StatementFile
             ];
         }
 
-        return ['account' => $account, 'header_row' => $parsed['header_row'], 'lines' => $lines, 'errors' => $errors,
+        return ['account' => $account, 'about' => $about, 'header_row' => $parsed['header_row'], 'lines' => $lines, 'errors' => $errors,
             'sample_rows' => $parsed['sample_rows'], 'top' => $top];
     }
 

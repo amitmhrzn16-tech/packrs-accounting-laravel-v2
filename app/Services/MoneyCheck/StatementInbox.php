@@ -3,6 +3,7 @@
 namespace App\Services\MoneyCheck;
 
 use App\Models\BankAccount;
+use App\Models\Company;
 use App\Models\ImportBatch;
 use App\Models\MoneyFeed;
 use App\Services\Banking\StatementFile as Reader;
@@ -23,8 +24,11 @@ class StatementInbox
 {
     public function __construct(private readonly Reader $reader, private readonly StatementLines $lines) {}
 
-    /** @return array{import_batch_id: ?string, added: int, already_there: int, from_day: string, to_day: string} */
-    public function put(MoneyFeed $feed, string $name, string $type, string $contents): array
+    /**
+     * @param  ?string  $bank  the bank that sent it, when the way it came is good enough to add its account
+     * @return array{import_batch_id: ?string, added: int, already_there: int, from_day: string, to_day: string, account: BankAccount, new_account: bool}
+     */
+    public function put(MoneyFeed $feed, string $name, string $type, string $contents, ?string $bank = null): array
     {
         $disk = Storage::disk('local');
         $path = 'imports/slack-'.bin2hex(random_bytes(12)).".{$type}";
@@ -52,9 +56,16 @@ class StatementInbox
             if (! Reader::addsUp($read['lines'])) {
                 throw new RuntimeException('Its amounts do not add up to its own balance, so a line may be missing. The PDF from CorporatePAY is the safest.');
             }
-            $account = $this->account($feed->company_id, $read['account'], $read['top']);
 
-            $result = DB::transaction(function () use ($feed, $name, $type, $path, $read, $account, $latest, &$kept) {
+            $result = DB::transaction(function () use ($feed, $name, $type, $path, $read, $bank, $latest, &$kept) {
+                try {
+                    $account = $this->account($feed->company_id, $read['account'], $read['top']);
+                } catch (NoSuchBankAccount $e) {
+                    $account = $bank === null ? null : $this->add($feed->company, $bank, $read['account'], $read['about']);
+                    if ($account === null) {
+                        throw $e;
+                    }
+                }
                 $batch = ImportBatch::create([
                     'company_id' => $feed->company_id, 'file_name' => $name, 'file_type' => $type, 'file_url' => $path,
                     'imported_by' => $feed->enabled_by ?? $feed->company->created_by_id, 'imported_at' => now(),
@@ -66,7 +77,8 @@ class StatementInbox
                 }
 
                 return $did + ['import_batch_id' => $kept ? $batch->id : null,
-                    'from_day' => min(array_column($read['lines'], 'date')), 'to_day' => $latest];
+                    'from_day' => min(array_column($read['lines'], 'date')), 'to_day' => $latest,
+                    'account' => $account, 'new_account' => $account->wasRecentlyCreated];
             });
         } catch (\Throwable $e) {
             $kept = false;
@@ -80,6 +92,29 @@ class StatementInbox
         return $result;
     }
 
+    /**
+     * The account a PDF describes, when it is this company's own. Statements of
+     * a sister company can reach the same mailbox, so the holder's name decides.
+     */
+    private function add(Company $company, string $bank, ?string $number, array $about): ?BankAccount
+    {
+        $plain = fn (?string $name) => preg_replace('/[^a-z0-9]/', '', preg_replace('/\b(private|pvt|limited|ltd|p|the)\b/', ' ', strtolower((string) $name)));
+        $holder = $plain($about['holder']);
+        if ($number === null || $holder === '' || ! in_array($holder, [$plain($company->name), $plain($company->legal_name)], true)) {
+            return null;
+        }
+        if (BankAccount::where('account_number', $number)->exists()) {
+            throw new RuntimeException('The account ending '.substr($number, -4).' is under another company here.');
+        }
+
+        return BankAccount::create([
+            'company_id' => $company->id, 'account_name' => $about['holder'], 'account_number' => $number, 'bank_name' => $bank,
+            'branch' => $about['branch'], 'account_type' => stripos((string) $about['type'], 'saving') === false ? 'current' : 'savings',
+            // What was in it before the books began is not on a statement.
+            'opening_balance' => 0,
+        ]);
+    }
+
     /** Never guessed. A PDF prints its account, and a sheet does above its table; with one account there is no question. */
     private function account(string $companyId, ?string $number, string $top): BankAccount
     {
@@ -89,7 +124,10 @@ class StatementInbox
         }
         $digits = fn (BankAccount $a) => preg_replace('/\D/', '', (string) $a->account_number);
         if ($number !== null) {
-            $fits = $accounts->filter(fn ($a) => strlen($digits($a)) >= 4 && substr($digits($a), -4) === substr($number, -4));
+            // The whole number when the app has it. Somebody may have typed only its end.
+            $whole = $accounts->filter(fn ($a) => $digits($a) === $number);
+            $fits = $whole->isNotEmpty() ? $whole : $accounts->filter(fn ($a) => strlen($digits($a)) >= 4
+                && strlen($digits($a)) < strlen($number) && str_ends_with($number, $digits($a)));
             if ($fits->count() !== 1) {
                 throw new NoSuchBankAccount('It is for the account ending '.substr($number, -4).', and no bank account here has that number.');
             }

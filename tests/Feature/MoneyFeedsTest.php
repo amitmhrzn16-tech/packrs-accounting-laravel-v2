@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\BankAccount;
+use App\Models\BankMatch;
 use App\Models\BankTransaction;
 use App\Models\CodCashout;
 use App\Models\CompanyUser;
@@ -14,6 +16,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\Support\MoneyCheckCase;
+use Tests\Support\StatementPdf;
 
 /**
  * What the money check reads from outside: Fonepay's and CorporatePAY's mails,
@@ -327,6 +330,93 @@ class MoneyFeedsTest extends MoneyCheckCase
         $script = fn (string $kind) => $this->postJson("{$this->base}/feeds/{$kind}/script")->json('script');
         $this->assertStringContainsString('const STATEMENTS = null;', $script('fonepay'));
         $this->assertStringContainsString('subject:\"Account Statement\" has:attachment newer_than:', $script('corporatepay'));
+    }
+
+    // ── The statement's own heading ─────────────────────────────────────────
+
+    /** @return array{file: array<string, mixed>} */
+    private function pdf(string $id, string $holder = 'PACKRS TEST PRIVATE LIMITED', string $number = '00112233441234'): array
+    {
+        $rows = [
+            ['2026-12-10', 'CIPS/Good Shop(25480)/Good Shop(25480)/261210', 10008.0, 0.0, 90000.0],
+            ['2026-12-10', 'CIPS/Good Shop(25480)/Good Shop(25480)/261210', 10008.0, 0.0, 79992.0],
+            ['2026-12-11', 'CIPS/Tea Shop(25481)/Tea Shop(25481)/261211', 550.0, 0.0, 79442.0],
+        ];
+
+        return ['file' => ['subject' => 'Account Statement (Laxmi Sunrise Bank Limited)'] + $this->mailed($id, StatementPdf::make($rows, $number, holder: $holder), 'AccountStatement.PDF')['file']];
+    }
+
+    private function settled(string $vendor, string $number, float $amount): CodCashout
+    {
+        return CodCashout::create([
+            'company_id' => $this->company->id, 'vendor_name' => $vendor, 'reference_no' => $number, 'date' => '2026-12-09',
+            'collection_amount' => $amount, 'cashout_amount' => $amount, 'payment_method' => 'laxmi_sunrise_bank', 'status' => 'completed', 'created_by' => $this->owner->id,
+        ]);
+    }
+
+    public function test_a_statement_adds_the_account_in_its_heading_and_marks_only_what_is_certain(): void
+    {
+        $this->settled('Good Shop', '25480', 10000);
+        $this->settled('Tea Shop', '25481', 900);
+        $key = $this->key('corporatepay');
+        $entries = CodCashout::orderBy('id')->get()->toArray();
+
+        $this->statements($key, $this->pdf('a:0'))->assertExactJson(['status' => 'read']);
+
+        $account = BankAccount::sole();
+        $this->assertSame(['PACKRS TEST PRIVATE LIMITED', '00112233441234', 'Laxmi Sunrise Bank Limited', 'SAMAKHUSI', 'current'],
+            [$account->account_name, $account->account_number, $account->bank_name, $account->branch, $account->account_type]);
+        // The second payment of the same settlement and the wrong amount are left for a person.
+        $match = BankMatch::sole();
+        $this->assertSame([true, null, 1], [$match->automatic, $match->confirmed_by, $match->lines()->count()]);
+        $this->assertSame($entries, CodCashout::orderBy('id')->get()->toArray());
+        $this->assertSame(0, DB::table('transactions')->count() + DB::table('journal_entries')->count());
+        $file = $this->getJson($this->base)->json('feeds.corporatepay.files.0');
+        $this->assertSame([3, 1, 'The account ending 1234 was added from this statement.'], [$file['added'], $file['matched'], $file['note']]);
+
+        // One a person takes back is not made again by the next statement.
+        $this->deleteJson("/api/companies/{$this->company->id}/bank-reconciliation/confirmed/{$match->id}")->assertOk();
+        $this->statements($key, $this->pdf('b:0'))->assertExactJson(['status' => 'read']);
+        $this->assertSame([1, 0, 3], [BankAccount::count(), BankMatch::count(), BankTransaction::count()]);
+    }
+
+    public function test_taking_a_statement_back_takes_its_own_matches_too_but_not_a_persons(): void
+    {
+        $this->settled('Good Shop', '25480', 10000);
+        $tea = $this->settled('Tea Shop', '25481', 545);
+        $key = $this->key('corporatepay');
+        $this->statements($key, $this->pdf('a:0'));
+        $this->assertSame(2, BankMatch::where('automatic', true)->count());
+        $import = StatementFile::sole()->import_batch_id;
+        $undo = "/api/companies/{$this->company->id}/bank-reconciliation";
+
+        $mine = BankMatch::whereHas('entries', fn ($q) => $q->where('entry_id', $tea->id))->sole();
+        $line = $mine->lines()->sole()->id;
+        $this->deleteJson("{$undo}/confirmed/{$mine->id}")->assertOk();
+        $this->postJson("{$undo}/confirm", ['bank_account_id' => BankAccount::sole()->id, 'matches' => [['lines' => [$line], 'entries' => [['type' => 'cod_cashout', 'id' => $tea->id]]]]])->assertOk();
+        $this->deleteJson("{$undo}/imports/{$import}")->assertUnprocessable();
+        $this->assertSame([2, 3], [BankMatch::count(), BankTransaction::count()], 'A refusal changes nothing.');
+
+        $this->deleteJson("{$undo}/confirmed/".BankMatch::where('automatic', false)->sole()->id)->assertOk();
+        $this->deleteJson("{$undo}/imports/{$import}")->assertOk();
+        $this->assertSame([0, 0], [BankMatch::count(), BankTransaction::count()]);
+    }
+
+    public function test_another_holders_statement_adds_no_account(): void
+    {
+        $key = $this->key('corporatepay');
+        $this->statements($key, $this->pdf('a:0', 'SISTER SHOP PVT LTD'))->assertExactJson(['status' => 'trying']);
+        $this->assertSame([0, 0], [BankAccount::count(), BankTransaction::count()]);
+
+        // The same last four digits are not the same account.
+        $this->bank()->update(['account_number' => '99999999991234']);
+        $this->statements($key, $this->pdf('b:0', 'SISTER SHOP PVT LTD'))->assertExactJson(['status' => 'trying']);
+        // It is asked for again the next day, and read once its account is here.
+        $this->travel(25)->hours();
+        $this->statements($key, ['ids' => ['a:0', 'b:0']])->assertExactJson(['want' => ['a:0', 'b:0']]);
+        BankAccount::sole()->update(['account_number' => '1234']);
+        $this->statements($key, $this->pdf('a:0', 'SISTER SHOP PVT LTD'))->assertExactJson(['status' => 'read']);
+        $this->assertSame(1, BankAccount::count());
     }
 
     // ── Slack ───────────────────────────────────────────────────────────────
