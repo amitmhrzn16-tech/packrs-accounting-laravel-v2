@@ -4,7 +4,9 @@ namespace App\Services\Dms\Invoices;
 
 use App\Models\DmsSyncConfig;
 use App\Services\Dms\ScrapingDmsClient;
+use App\Services\Dms\StatusReport\StatusReportParser;
 use App\Services\Dms\VendorName;
+use DateTimeZone;
 use DOMDocument;
 use DOMElement;
 use DOMXPath;
@@ -25,6 +27,11 @@ class GenerateForm
     private const PATH = '/dmsadmin/invoice/generate-invoice';
 
     private const SEND = '/dmsadmin/invoice/insertInvoicePackages';
+
+    /** The panel's list of all parcels, and its number for Verified. */
+    private const PARCELS = '/dmsadmin/package';
+
+    private const VERIFIED = '9';
 
     /** More than any vendor has. A full page is said to be one. */
     private const LIMIT = 500;
@@ -91,6 +98,37 @@ class GenerateForm
         }
 
         return ['vendor' => $name, 'parcels' => $parcels, 'more' => count($rows) >= self::LIMIT];
+    }
+
+    /**
+     * The day each of a vendor's Verified parcels was created. The page above
+     * has no date on it, so they come from the DMS's own parcel list, which is
+     * slower. A parcel it leaves out simply has no date.
+     *
+     * @return array<string, string> parcel number => day
+     */
+    public function createdDates(string $vendor, string $from, string $to): array
+    {
+        $this->blank ??= $this->page([]);
+        [$id, $name] = $this->vendor($this->blank, $vendor);
+        $res = $this->session()->timeout(120)->get($this->base.self::PARCELS, [
+            // Without dates of its own the list shows only the last month.
+            'action' => 'search', 'match_with' => 'created', 'from_date' => $from, 'to_date' => $to,
+            'vendor' => $id, 'package_status' => [self::VERIFIED], 'limit' => self::LIMIT, 'page' => 1,
+        ]);
+        $rows = $res->successful() ? (new StatusReportParser(new DateTimeZone('Asia/Kathmandu')))->packages($res->body()) : null;
+        if ($rows === null) {
+            throw new RuntimeException('The DMS did not show when these parcels were created.');
+        }
+
+        $dates = [];
+        foreach ($rows as $row) {
+            if ($row->createdAt !== null && VendorName::same($row->vendor, $name)) {
+                $dates[$row->tracking] = $row->createdAt->format('Y-m-d');
+            }
+        }
+
+        return $dates;
     }
 
     /**

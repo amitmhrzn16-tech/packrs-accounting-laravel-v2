@@ -107,6 +107,14 @@ class MakeDmsInvoiceTest extends TestCase
         if ($path === '/dmsadmin/invoice/generate-invoice') {
             return Http::response($this->generatePage($q));
         }
+        if ($path === '/dmsadmin/package') {
+            $rows = '';
+            foreach ($this->parcels as $number => $p) {
+                $rows .= "<tr data-href=\"/dmsadmin/package/view/1\"><td></td><td>{$number}</td><td>{$p[0]}</td><td>2026/12/2".strlen($p[0]) % 10 .'</td><td>Verified</td></tr>';
+            }
+
+            return Http::response('<table class="table packages-list"><tr><th></th><th>Package ID</th><th>Vendor Name</th><th>Created Date</th><th>Status</th></tr>'.$rows.'</table>');
+        }
         if ($path === '/dmsadmin/invoice/insertInvoicePackages' && $r->method() === 'POST') {
             $this->sent[] = $r->data();
             if ($this->mood !== 'refuses') {
@@ -233,6 +241,17 @@ class MakeDmsInvoiceTest extends TestCase
         $this->press(['vendor' => 'Second Shop', 'parcels' => ['EE55FF66']])->assertOk()->assertJsonPath('state', 'made');
 
         $this->assertNull(collect($this->getJson($this->url('ready-to-invoice'))->json('vendors'))->firstWhere('vendor_name', 'Second Shop'));
+    }
+
+    public function test_the_day_each_parcel_was_created_comes_from_the_dms_parcel_list(): void
+    {
+        // The list has another shop's parcel on it too, as it does when its filter falls open.
+        $this->getJson($this->url('ready-to-invoice/dates?vendor=Sample%20Shop'))->assertOk()
+            ->assertExactJson(['dates' => ['AA11BB22' => '2026-12-21', 'CC33DD44' => '2026-12-21']]);
+        Http::assertSent(fn (Request $r) => str_contains(urldecode($r->url()), 'package_status[0]=9') && str_contains($r->url(), 'from_date=2026-06-27'));
+
+        $this->parcels = [];
+        $this->getJson($this->url('ready-to-invoice/dates?vendor=Sample%20Shop'))->assertOk()->assertExactJson(['dates' => []]);
     }
 
     public function test_the_parcel_dates_go_to_the_dms_own_filter(): void

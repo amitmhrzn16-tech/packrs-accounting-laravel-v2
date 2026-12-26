@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import api from '@/lib/api';
-import { estimate, holdProblem, some, type MadeInvoice, type ReadyParcel, type ReadyVendor } from '@/lib/readyInvoices';
+import { createdText, estimate, holdProblem, some, type MadeInvoice, type ReadyParcel, type ReadyVendor } from '@/lib/readyInvoices';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { HoldFields } from '@/components/cashouts/HoldFields';
 import { Button } from '@/components/ui/button';
@@ -22,6 +22,8 @@ export function MakeInvoiceDialog({ companyId, vendor, from, to, bank, canMake, 
 }) {
   const [parcels, setParcels] = useState<ReadyParcel[] | null>(null);
   const [more, setMore] = useState(false);
+  // Null while the DMS looks them up, which takes longer than the parcels themselves.
+  const [dates, setDates] = useState<Record<string, string> | null>(null);
   const [leftOut, setLeftOut] = useState<string[]>([]);
   const [holding, setHolding] = useState(false);
   const [amount, setAmount] = useState('');
@@ -43,6 +45,18 @@ export function MakeInvoiceDialog({ companyId, vendor, from, to, bank, canMake, 
     }
   }, [base, vendor.vendor_name, from, to]);
   useEffect(() => { read(); }, [read]);
+
+  const ready = parcels !== null && parcels.length > 0;
+  useEffect(() => {
+    if (!ready) return;
+    let gone = false;
+    setDates(null);
+    api.get(`${base}/dates`, { params: { vendor: vendor.vendor_name }, timeout: 150_000 })
+      .then((res) => { if (!gone) setDates(res.data.dates); })
+      // The invoice doesn't need them.
+      .catch(() => { if (!gone) setDates({}); });
+    return () => { gone = true; };
+  }, [ready, base, vendor.vendor_name]);
 
   const picked = (parcels ?? []).filter((p) => !leftOut.includes(p.number));
   const hold = holding ? amount : '';
@@ -125,8 +139,11 @@ export function MakeInvoiceDialog({ companyId, vendor, from, to, bank, canMake, 
                           <input type="checkbox" className="h-4 w-4 shrink-0" checked={!out} disabled={step !== 'pick' || !canMake}
                             onChange={() => setLeftOut((x) => (out ? x.filter((n) => n !== p.number) : [...x, p.number]))} />
                           <span className="min-w-0 flex-1">
-                            <span className="block break-words">{p.customer || p.number}</span>
-                            <span className="block break-words text-xs text-muted-foreground">{[p.number, p.address].filter(Boolean).join(', ')}</span>
+                            <span className="flex flex-wrap items-baseline gap-x-2">
+                              <span className="font-medium">{p.number}</span>
+                              <span className="text-xs text-muted-foreground">{createdText(dates, p.number)}</span>
+                            </span>
+                            <span className="block break-words text-xs text-muted-foreground">{[p.customer, p.address].filter(Boolean).join(', ')}</span>
                           </span>
                           <span className={`shrink-0 text-right tabular-nums ${out ? 'text-muted-foreground line-through' : ''}`}>
                             {formatCurrency(p.cod)}

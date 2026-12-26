@@ -1,3 +1,5 @@
+import { formatDate } from '@/lib/utils';
+
 /** Vendors' parcels waiting for a DMS invoice, and COD kept back from a vendor. */
 
 export type DueState = 'late' | 'today' | 'likely' | 'later' | 'none';
@@ -89,6 +91,12 @@ export function dueReason(due: ReadyVendor['due']): string {
   if (due.days.length) return `Usually ${days(due.days)}`;
   if (due.every) return `About every ${some(due.every, 'day')}`;
   return 'No usual day';
+}
+
+/** When a parcel was created, or that the DMS is still being asked. */
+export function createdText(dates: Record<string, string> | null, number: string): string {
+  if (!dates) return 'Finding its date';
+  return dates[number] ? `Created ${formatDate(dates[number])}` : 'Date not found';
 }
 
 const round = (v: number) => Math.round(v * 100) / 100;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compare, heldOn, warning } from '../cashoutInvoices';
-import { dueReason, estimate, holdProblem, readyChoices, readyRows, some, type DueState, type ReadyVendor } from '../readyInvoices';
+import { createdText, dueReason, estimate, holdProblem, readyChoices, readyRows, some, type DueState, type ReadyVendor } from '../readyInvoices';
 
 const parcel = (cod: number, delivery = 100, pickup = 0) => ({ number: 'AA11BB22', customer: '', address: '', cod, delivery, pickup });
 
@@ -12,6 +12,12 @@ describe('what an invoice comes to', () => {
     const s = estimate([parcel(0, 120)], 10, 0);
     expect([s.pays, s.toPay]).toEqual([false, 0]);
   });
+});
+
+it('says when a parcel was created', () => {
+  expect(createdText(null, 'A1')).toBe('Finding its date');
+  expect(createdText({ A1: '2026-12-22' }, 'A1')).toMatch(/^Created .*22/);
+  expect(createdText({}, 'A1')).toBe('Date not found');
 });
 
 describe('a hold', () => {

@@ -78,6 +78,14 @@ class ReadyToInvoiceController extends Controller
         return $this->answer(fn () => $this->maker->parcels(CashoutInvoiceSetting::for($companyId), $data['vendor'], $data['from'] ?? null, $data['to'] ?? null));
     }
 
+    /** GET …/ready-to-invoice/dates?vendor=: when its parcels were created. Asked apart, because the DMS takes longer over it. */
+    public function dates(Request $request, string $companyId): JsonResponse
+    {
+        $data = $request->validate(['vendor' => ['required', 'string', 'max:255']]);
+
+        return $this->answer(fn () => ['dates' => (object) $this->maker->dates(Company::findOrFail($companyId), CashoutInvoiceSetting::for($companyId), $data['vendor'])]);
+    }
+
     /** POST …/ready-to-invoice: one invoice, for one vendor's picked parcels. */
     public function store(Request $request, string $companyId): JsonResponse
     {

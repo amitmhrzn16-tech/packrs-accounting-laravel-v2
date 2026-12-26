@@ -139,6 +139,14 @@ class InvoiceMaker
         return $this->form->open($this->config($setting))->parcels($vendor, $from, $to);
     }
 
+    /** @return array<string, string> parcel number => the day it was created, as far back as half a year */
+    public function dates(Company $company, CashoutInvoiceSetting $setting, string $vendor): array
+    {
+        $today = $company->today()->toImmutable();
+
+        return $this->form->open($this->config($setting))->createdDates($vendor, $today->subMonths(6)->toDateString(), $today->toDateString());
+    }
+
     /**
      * @param  list<string>  $numbers  the parcels to put on it
      * @param  array{amount: float, reason: string}|null  $hold

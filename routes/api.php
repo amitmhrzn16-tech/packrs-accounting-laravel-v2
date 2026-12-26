@@ -1007,6 +1007,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     // Vendors' parcels waiting for an invoice in the DMS, and COD kept back.
                     Route::get('/ready-to-invoice', [ReadyToInvoiceController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/ready-to-invoice/parcels', [ReadyToInvoiceController::class, 'parcels'])->middleware('feature:cod_cashout,view');
+                    Route::get('/ready-to-invoice/dates', [ReadyToInvoiceController::class, 'dates'])->middleware('feature:cod_cashout,view');
                     Route::get('/vendor-holds', [VendorHoldController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/cashout-invoices/lookup', [CashoutInvoiceController::class, 'lookup'])->middleware('feature:cod_cashout,view');
                     Route::get('/cashout-invoices/{number}/pdf', [CashoutInvoiceController::class, 'pdf'])->where('number', '[0-9]{3,8}')->middleware('feature:cod_cashout,view');
