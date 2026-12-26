@@ -60,7 +60,7 @@ class InvoiceMaker
         $since = DmsInvoice::where('company_id', $setting->company_id)->whereNull('gone_at')
             ->whereDateFrom('issued_on', $setting->report_to->toDateString())->get()
             ->groupBy(fn (DmsInvoice $i) => VendorName::key($i->vendor_name));
-        $order = ['late' => 0, 'today' => 1, 'later' => 2, 'none' => 3];
+        $order = ['late' => 0, 'today' => 1, 'likely' => 2, 'later' => 3, 'none' => 4];
 
         return $this->reported($setting)
             ->map(function (DmsCodReportVendor $r) use ($next, $exact, $since, $setting) {
@@ -86,7 +86,7 @@ class InvoiceMaker
 
     /**
      * What the DMS would put on an invoice now, for every vendor whose invoice
-     * is due today or late. One vendor at a time, and not for ever.
+     * is due today, late or likely due. One vendor at a time, and not for ever.
      *
      * @return int how many were read
      */
@@ -94,7 +94,7 @@ class InvoiceMaker
     {
         $next = new NextInvoice($setting->company, $this->filler->namer($setting->company_id));
         $due = $this->reported($setting)->map(fn (DmsCodReportVendor $r) => $r->vendor_name)
-            ->filter(fn (string $name) => in_array($next->of($name)['state'], ['late', 'today'], true));
+            ->filter(fn (string $name) => in_array($next->of($name)['state'], ['late', 'today', 'likely'], true));
 
         $form = $this->form->open($this->config($setting));
         $until = now()->addSeconds(self::READ_SECONDS);

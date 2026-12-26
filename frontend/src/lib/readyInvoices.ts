@@ -1,6 +1,6 @@
 /** Vendors' parcels waiting for a DMS invoice, and COD kept back from a vendor. */
 
-export type DueState = 'late' | 'today' | 'later' | 'none';
+export type DueState = 'late' | 'today' | 'likely' | 'later' | 'none';
 
 export interface ReadyVendor {
   vendor_name: string;
@@ -67,11 +67,11 @@ export interface HoldsPayload {
 
 export type DueFilter = 'now' | 'all' | DueState;
 
-const isDue = (v: ReadyVendor, kind: DueFilter) => kind === 'all' || v.due.state === kind || (kind === 'now' && ['late', 'today'].includes(v.due.state));
+export const isDue = (v: ReadyVendor, kind: DueFilter) => kind === 'all' || v.due.state === kind || (kind === 'now' && ['late', 'today', 'likely'].includes(v.due.state));
 
 /** The menu: what is due now, everything, then each kind there is, with how many. */
 export function readyChoices(rows: ReadyVendor[]): { value: DueFilter; label: string }[] {
-  const all: [DueFilter, string][] = [['now', 'Due now'], ['late', 'Late'], ['today', 'Due today'], ['later', 'Due later'], ['none', 'No usual day'], ['all', 'All']];
+  const all: [DueFilter, string][] = [['now', 'Due now'], ['late', 'Late'], ['today', 'Due today'], ['likely', 'Likely due'], ['later', 'Due later'], ['none', 'No usual day'], ['all', 'All']];
   return all.map(([value, name]) => ({ value, name, n: rows.filter((v) => isDue(v, value)).length }))
     .filter((c) => c.n > 0 || c.value === 'all').map((c) => ({ value: c.value, label: `${c.name} (${c.n})` }));
 }

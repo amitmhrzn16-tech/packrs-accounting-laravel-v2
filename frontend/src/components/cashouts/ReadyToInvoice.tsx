@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { dueReason, readyChoices, readyRows, some, type DueFilter, type ReadyPayload, type ReadyVendor } from '@/lib/readyInvoices';
+import { dueReason, isDue, readyChoices, readyRows, some, type DueFilter, type ReadyPayload, type ReadyVendor } from '@/lib/readyInvoices';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { MakeInvoiceDialog } from '@/components/cashouts/MakeInvoiceDialog';
 import { Badge } from '@/components/ui/badge';
@@ -90,7 +90,7 @@ export function ReadyToInvoice({ companyId, canSwitch, canAdd, onChanged, onOpen
   const shownKind = choices.some((c) => c.value === kind) ? kind : 'all';
   const found = readyRows(data.vendors, shownKind, vendor, from);
   const shown = all ? found : found.slice(0, SHORT);
-  const due = data.vendors.filter((v) => v.due.state === 'late' || v.due.state === 'today');
+  const due = data.vendors.filter((v) => isDue(v, 'now'));
   const filtered = vendor !== 'all' || from !== '' || to !== '';
 
   return (
@@ -152,9 +152,10 @@ export function ReadyToInvoice({ companyId, canSwitch, canAdd, onChanged, onOpen
                   <span className="break-words font-medium">{v.vendor_name}</span>
                   {v.due.state === 'late' && <Badge variant="destructive">Late</Badge>}
                   {v.due.state === 'today' && <Badge>Today</Badge>}
+                  {v.due.state === 'likely' && <Badge variant="outline">Likely due</Badge>}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {v.due.on && `Due ${formatDate(v.due.on)}. `}{dueReason(v.due)}{v.due.last ? `, last invoiced ${formatDate(v.due.last)}` : ''}{v.left_out && ', left out of cashouts'}
+                  {v.due.on && `${v.due.every ? 'Around' : 'Due'} ${formatDate(v.due.on)}. `}{dueReason(v.due)}{v.due.last ? `, last invoiced ${formatDate(v.due.last)}` : ''}{v.left_out && ', left out of cashouts'}
                 </p>
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">

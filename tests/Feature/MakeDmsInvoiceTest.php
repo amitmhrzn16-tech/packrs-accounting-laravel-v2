@@ -190,7 +190,11 @@ class MakeDmsInvoiceTest extends TestCase
 
         $this->assertSame(['Second Shop', 'Sample Shop'], array_column($got, 'vendor_name'));
         $this->assertSame(['state' => 'today', 'on' => '2026-12-27', 'last' => '2026-12-20', 'days' => ['Sunday'], 'every' => null], $got[0]['due']);
-        $this->assertSame(['later', '2027-01-05'], [$got[1]['due']['state'], $got[1]['due']['on']]);
+        // Nine days on is a Tuesday, and invoices here are only made on Sundays.
+        $this->assertSame(['later', '2027-01-10'], [$got[1]['due']['state'], $got[1]['due']['on']]);
+        // Counted from its last invoice, and never called late: it is a guess.
+        $this->travelTo(CarbonImmutable::parse('2027-01-10 11:00', 'Asia/Kathmandu'));
+        $this->assertSame('likely', collect($this->getJson($this->url('ready-to-invoice'))->json('vendors'))->firstWhere('vendor_name', 'Sample Shop')['due']['state']);
         // Only the vendor that is due was read parcel by parcel, and none of its customers is kept.
         $this->assertSame([['parcels' => 1, 'cod' => 0, 'charges' => 120], null], array_column($got, 'verified'));
         $this->assertSame(['Second Shop'], DmsReadyVendor::pluck('vendor_name')->all());

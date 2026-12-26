@@ -56,8 +56,8 @@ Payment days set by a person on the Vendors page win over the learnt ones. **Sho
 
 Off until somebody who can approve cashouts switches it on, under Ready to invoice. The list there is the DMS's COD report, read once a day and with Read now: vendors with parcels left to invoice, those whose invoice is late or due today first.
 
-- When a vendor's invoice is due (`NextInvoice`): the first of its usual days after its last invoice. Days set by hand win. A vendor without a usual day is due when as many days have passed as usually do between two of its invoices, which is a rough guess: held against 26 November to 25 December 2026, that was within three days four times in ten. One with fewer than four invoices in six months has no due day.
-- For the vendors late or due today, the day's reading also asks the DMS for their Verified parcels and keeps the count, the COD and the charges in `dms_ready_vendors`. For the others the list shows the COD report's own figures, which count parcels not verified yet too.
+- When a vendor's invoice is due (`NextInvoice`): the first of its usual days after its last invoice. Days set by hand win. A vendor without a usual day is likely due when as many days have passed as usually do between two of its invoices. That is a rough guess, so it is never called late: held against 26 November to 25 December 2026, that was within three days four times in ten. One with fewer than four invoices in six months has no due day.
+- For the vendors late, due today or likely due, the day's reading also asks the DMS for their Verified parcels and keeps the count, the COD and the charges in `dms_ready_vendors`. For the others the list shows the COD report's own figures, which count parcels not verified yet too.
 - The parcel dates are the DMS page's own From and To: the day a parcel was created.
 - Opening a vendor asks the DMS for its Verified parcels at that moment. Names and addresses are shown and not kept.
 - A person unticks what should stay out, can hold part of the COD, and presses Generate, then confirms. It is one vendor and one invoice at a time. Nothing schedules it.

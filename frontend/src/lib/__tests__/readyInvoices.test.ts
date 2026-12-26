@@ -37,16 +37,16 @@ it('counts in words', () => expect([some(1, 'parcel'), some(3, 'parcel')]).toEqu
 describe('the vendors to invoice', () => {
   const vendor = (vendor_name: string, state: DueState, last_parcel_on: string | null = '2026-12-20'): ReadyVendor =>
     ({ vendor_name, parcels: 2, amount: 0, verified: null, last_parcel_on, left_out: false, due: { state, on: null, last: null, days: [], every: null } });
-  const rows = [vendor('A', 'late'), vendor('B', 'today', '2026-12-26'), vendor('C', 'later'), vendor('D', 'none', null)];
+  const rows = [vendor('A', 'late'), vendor('E', 'likely', '2026-12-01'), vendor('B', 'today', '2026-12-26'), vendor('C', 'later'), vendor('D', 'none', null)];
   const names = (...a: [Parameters<typeof readyRows>[1], string, string]) => readyRows(rows, ...a).map((v) => v.vendor_name).join('');
 
   it('offers what is due now first, and only kinds there are', () => {
-    expect(readyChoices(rows).map((c) => c.label)).toEqual(['Due now (2)', 'Late (1)', 'Due today (1)', 'Due later (1)', 'No usual day (1)', 'All (4)']);
-    expect(readyChoices([rows[2]]).map((c) => c.label)).toEqual(['Due later (1)', 'All (1)']);
+    expect(readyChoices(rows).map((c) => c.label)).toEqual(['Due now (3)', 'Late (1)', 'Due today (1)', 'Likely due (1)', 'Due later (1)', 'No usual day (1)', 'All (5)']);
+    expect(readyChoices([rows[3]]).map((c) => c.label)).toEqual(['Due later (1)', 'All (1)']);
   });
   it('filters by due day, by vendor and by parcel date', () => {
-    expect(names('now', 'all', '')).toBe('AB');
-    expect(names('all', 'all', '')).toBe('ABCD');
+    expect(names('now', 'all', '')).toBe('AEB');
+    expect(names('all', 'all', '')).toBe('AEBCD');
     expect(names('now', 'C', '')).toBe('C');
     // D's last parcel is not known, so it is not hidden.
     expect(names('all', 'all', '2026-12-25')).toBe('BD');
