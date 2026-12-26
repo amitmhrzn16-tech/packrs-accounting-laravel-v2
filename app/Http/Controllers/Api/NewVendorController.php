@@ -26,7 +26,7 @@ class NewVendorController extends Controller
                 ->map(fn (NewVendorRequest $r) => [
                     'id' => $r->id, 'shop' => $r->vendor['shop'] ?? '', 'owner' => trim(($r->vendor['firstName'] ?? '').' '.($r->vendor['lastName'] ?? '')),
                     'phone' => $r->vendor['phone'] ?? '', 'approved_by' => $r->approved_by, 'created_at' => $r->created_at->toIso8601String(),
-                    'state' => $r->state, 'steps' => $r->forMarketing()['steps'],
+                    'state' => $r->state, 'kyc_state' => $r->kyc_state, 'cod_days' => $r->details['cod_days'] ?? [], 'has_bank' => filled($r->details['bank']['number'] ?? null), 'steps' => $r->forMarketing()['steps'],
                 ]),
         ]);
     }
