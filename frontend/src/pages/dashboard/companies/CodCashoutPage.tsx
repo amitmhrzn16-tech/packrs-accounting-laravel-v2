@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { FileText, Plus, Trash2, Truck, AlertCircle, X, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { FileText, Plus, Trash2, Truck, AlertCircle, X, CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { pendingNetParams } from '@/lib/pendingNet';
 import { formatCurrency, formatDate } from '@/lib/utils';
-import { chargeLines, chargeTotal, figures, invoiceNumbers, readyLines, warning, type ChargeLine, type DmsInvoice, type PaymentSchedule } from '@/lib/cashoutInvoices';
+import { chargeLines, chargeTotal, dueChoices, dueKind, figures, invoiceNumbers, readyLines, warning, type ChargeLine, type DmsInvoice, type DueKind, type PaymentSchedule } from '@/lib/cashoutInvoices';
 import { ExtraCharges } from '@/components/cashouts/ExtraCharges';
 import { FromInvoicesCard } from '@/components/cashouts/FromInvoicesCard';
 import { VendorBillsCard } from '@/components/cashouts/VendorBillsCard';
@@ -266,6 +266,8 @@ export default function CodCashoutPage() {
   const [mirrorOpen, setMirrorOpen] = useState(false);
   const [calendar, setCalendar] = useState<PaymentCalendar | null>(null);
   const [calendarLoading, setCalendarLoading] = useState(false);
+  const [dueOpen, setDueOpen] = useState(false);
+  const [dueShown, setDueShown] = useState<'all' | DueKind>('all');
   const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -790,6 +792,11 @@ export default function CodCashoutPage() {
   const editing = editingId ? cashouts.find((c) => c.id === editingId) : undefined;
   const needsInvoice = Boolean(calendar?.invoice_required) && (!editing || invoiceNumbers(editing.reference_no).length > 0);
   const toPay = (calendar?.data ?? []).filter((v) => !v.expected && !v.paid_today);
+  const late = toPay.filter((v) => dueKind(v, calendar!.date) === 'late').length;
+  const choices = calendar ? dueChoices(calendar.data, calendar.date) : [];
+  // Another day may have none of the kind picked. It then shows them all.
+  const shownKind = choices.some((c) => c.value === dueShown) ? dueShown : 'all';
+  const dueRows = (calendar?.data ?? []).filter((v) => shownKind === 'all' || dueKind(v, calendar!.date) === shownKind);
 
   return (
     <div className="space-y-6">
@@ -833,16 +840,31 @@ export default function CodCashoutPage() {
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="text-base flex items-center gap-2">
-              <CalendarDays className="h-4 w-4 text-gray-400" />
-              Vendor payments due
-              {calendar?.is_today ? (
-                <Badge>Today</Badge>
-              ) : (
-                calendar && <Badge variant="secondary">{formatDate(calendar.date)}</Badge>
+            <div className="min-w-0">
+              <CardTitle className="text-base">
+                <button type="button" className="flex min-h-9 items-center gap-2 text-left" aria-expanded={dueOpen} aria-controls="payments-due" onClick={() => setDueOpen((x) => !x)}>
+                  <CalendarDays className="h-4 w-4 shrink-0 text-gray-400" />
+                  Vendor payments due
+                  {calendar?.is_today ? (
+                    <Badge>Today</Badge>
+                  ) : (
+                    calendar && <Badge variant="secondary">{formatDate(calendar.date)}</Badge>
+                  )}
+                  <ChevronDown className={`h-4 w-4 shrink-0 text-gray-400 transition-transform ${dueOpen ? 'rotate-180' : ''}`} />
+                </button>
+              </CardTitle>
+              {calendar && (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {toPay.length > 0 ? (
+                    <>
+                      {toPay.length} to pay, <span className="tabular-nums">{formatCurrency(toPay.reduce((sum, v) => sum + Number(v.scheduled_amount ?? 0), 0))}</span>
+                      {late > 0 && `, ${late} late`}
+                    </>
+                  ) : 'Nothing to pay'}
+                </p>
               )}
-            </CardTitle>
-            <div className="flex items-center gap-2">
+            </div>
+            {dueOpen && <div className="flex items-center gap-2">
               <Button size="sm" variant="outline" onClick={() => shiftCalendar(-1)} title="Previous day">
                 <ChevronLeft className="h-4 w-4" />
               </Button>
@@ -860,15 +882,10 @@ export default function CodCashoutPage() {
                   Today
                 </Button>
               )}
-            </div>
+            </div>}
           </div>
         </CardHeader>
-        <CardContent className="space-y-3">
-          {calendar?.from_invoices && toPay.length > 0 && (
-            <p className="text-sm">
-              {toPay.length} to pay, <span className="font-semibold tabular-nums">{formatCurrency(toPay.reduce((sum, v) => sum + Number(v.scheduled_amount ?? 0), 0))}</span>
-            </p>
-          )}
+        {dueOpen && <CardContent id="payments-due" className="space-y-3">
           {/* A week from the selected day, so somebody can look ahead without
               a request per day. */}
           {calendar?.week && (
@@ -895,11 +912,20 @@ export default function CodCashoutPage() {
             </div>
           )}
 
+          {calendar && choices.length > 2 && (
+            <Select value={shownKind} onValueChange={(v) => setDueShown(v as typeof dueShown)}>
+              <SelectTrigger className="sm:w-48" aria-label="Which payments to show"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {choices.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+
           {calendarLoading ? (
             <LoadingRows />
           ) : !calendar?.data?.length ? (
             <p className="text-sm text-muted-foreground">
-              No vendor payments scheduled for {calendar ? formatDate(calendar.date) : 'this day'}.
+              No vendor payments scheduled for {calendar ? formatDate(calendar.date) : 'this day'}.{' '}
               {calendar?.from_invoices
                 ? 'A payment shows here when the DMS makes its invoice.'
                 : 'Payment days are set per vendor on the Vendors / Clients page.'}
@@ -918,7 +944,7 @@ export default function CodCashoutPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {calendar.data.map((v) => (
+                  {dueRows.map((v) => (
                     <tr key={dueKey(v)} className="border-b last:border-0">
                       <td className="py-2 px-3">
                         <span className="font-medium">{v.name}</span>
@@ -936,7 +962,7 @@ export default function CodCashoutPage() {
                           </span>
                         ) : v.expected ? (
                           <span className="text-xs text-muted-foreground">Expected, no invoice yet</span>
-                        ) : v.due_on && calendar.date > v.due_on ? (
+                        ) : dueKind(v, calendar.date) === 'late' ? (
                           <Badge variant="destructive">Late</Badge>
                         ) : v.cashout_status ? (
                           <Badge variant="secondary">{v.cashout_status}</Badge>
@@ -959,7 +985,7 @@ export default function CodCashoutPage() {
               </table>
             </div>
             <ul className="divide-y sm:hidden">
-              {calendar.data.map((v) => (
+              {dueRows.map((v) => (
                 <li key={dueKey(v)} className="flex items-center justify-between gap-3 py-3">
                   <div className="min-w-0">
                     <p className="break-words text-sm font-medium">{v.name}</p>
@@ -983,7 +1009,7 @@ export default function CodCashoutPage() {
                       <>
                         {v.expected ? (
                           <span className="text-xs text-muted-foreground">No invoice yet</span>
-                        ) : v.due_on && calendar.date > v.due_on ? (
+                        ) : dueKind(v, calendar.date) === 'late' ? (
                           <Badge variant="destructive">Late</Badge>
                         ) : (
                           <Badge variant="outline">{v.cashout_status || 'Due'}</Badge>
@@ -1002,7 +1028,7 @@ export default function CodCashoutPage() {
             </>
           )}
           {calendar?.from_invoices && calendar.schedule && <PaymentDays schedule={calendar.schedule} />}
-        </CardContent>
+        </CardContent>}
       </Card>
 
       {/* Courier side only: it explains what reached the vendors' books, which

@@ -46,6 +46,8 @@ While the reading is on, a cashout typed by hand needs its DMS invoice too. The 
 - **Late** when it is still unpaid the next day. Today's list keeps showing it for 14 days.
 - **Expected** on the vendor's usual days, before there is an invoice. There is no amount and no Pay button yet.
 
+The card is folded at first, with the number, the amount and how many are late on it. Opened, a drop-down shows only the late, due, expected or paid ones.
+
 The usual days are learnt (`UsualInvoiceDays`), at the first reading and then once a week, from the DMS's invoices of the last 13 weeks. A weekday counts when the vendor had an invoice on at least 60% of such days, three times at the least, and on one of the last three. Days with hardly any invoices, like holidays, are left out of the count. Held against 26 November to 25 December 2026, four of five expected days had their invoice. A vendor without a habit gets no days and is due when its invoice is made.
 
 Payment days set by a person on the Vendors page win over the learnt ones. **Show payment days** lists every vendor with its days and the next one.

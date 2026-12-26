@@ -189,3 +189,22 @@ export interface PaymentSchedule {
 export function dayNames(days: string[]): string {
   return days.length >= 6 ? 'Every day' : days.map((d) => d.slice(0, 3)).join(', ');
 }
+
+export type DueKind = 'late' | 'due' | 'expected' | 'paid';
+
+/** Where a payment on the list for `date` stands. */
+export function dueKind(v: { expected?: boolean; paid_today?: boolean; due_on?: string }, date: string): DueKind {
+  if (v.paid_today) return 'paid';
+  if (v.expected) return 'expected';
+  return v.due_on && v.due_on < date ? 'late' : 'due';
+}
+
+/** What the drop-down offers: everything, then each kind there is, with how many. */
+export function dueChoices(rows: Parameters<typeof dueKind>[0][], date: string): { value: 'all' | DueKind; label: string }[] {
+  const count = (kind: DueKind) => rows.filter((v) => dueKind(v, date) === kind).length;
+  return [
+    { value: 'all' as const, label: `All (${rows.length})` },
+    ...([['late', 'Late'], ['due', 'Due'], ['expected', 'Expected'], ['paid', 'Paid']] as const)
+      .filter(([kind]) => count(kind) > 0).map(([value, name]) => ({ value, label: `${name} (${count(value)})` })),
+  ];
+}
