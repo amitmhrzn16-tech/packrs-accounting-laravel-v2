@@ -1,0 +1,368 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BankTransaction;
+use App\Models\CodCashout;
+use App\Models\CompanyUser;
+use App\Models\MoneyFeed;
+use App\Models\PaymentMail;
+use App\Models\StatementFile;
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Laravel\Sanctum\Sanctum;
+use Tests\Support\MoneyCheckCase;
+
+/**
+ * What the money check reads from outside: Fonepay's and CorporatePAY's mails,
+ * and bank statements from Slack. Each is off until an admin starts it, each
+ * payment and line counts once, and no entry is written.
+ */
+class MoneyFeedsTest extends MoneyCheckCase
+{
+    private int $mail = 0;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Http::preventStrayRequests();
+        Storage::fake('local');
+    }
+
+    /** The key inside a new script. */
+    private function key(string $kind): string
+    {
+        $script = $this->postJson("{$this->base}/feeds/{$kind}/script")->assertOk()->json('script');
+        $this->assertStringNotContainsString('__', $script);
+        preg_match("/KEY = '(pm_\w+)'/", $script, $m);
+
+        return $m[1];
+    }
+
+    /** @param list<array{id: string, at: string, text: string}> $mails */
+    private function send(string $key, array $mails, ?string $readTo = '2026-12-18T15:40:00Z')
+    {
+        return $this->postJson('/api/payment-mails', ['mails' => $mails, 'read_to' => $readTo], ['Authorization' => "Bearer {$key}"]);
+    }
+
+    /** On the company's clock. */
+    private function fonepay(string $at, float $amount, string $remark, string $rrn, string $number = '981****000'): array
+    {
+        return $this->mail($at, "Received Rs.{$amount} from {$number} for RRN {$rrn}, {$remark}. Download: x Watch: y Thank you.");
+    }
+
+    private function started(string $at, float $amount, string $type = 'Fund Transfer'): array
+    {
+        return $this->mail($at, "Transaction has been initiated by Maya using CORPORATEPAY. Transaction Type: {$type} Payment Channel: connectIPS (Real-Time) Transaction Amount: NRs. {$amount} For More Information, x");
+    }
+
+    private function failed(string $at, float $amount, string $remark, string $batch): array
+    {
+        return $this->mail($at, "Transaction initiated has been Failed at x. Batch Id: {$batch} Total Failed Transaction: 1 Total Failed Transaction Amount: NRs. {$amount} Remarks: {$remark} For More Information, x");
+    }
+
+    private function mail(string $at, string $text): array
+    {
+        return ['id' => 'm'.++$this->mail, 'at' => CarbonImmutable::parse($at, 'Asia/Kathmandu')->toIso8601String(), 'text' => $text];
+    }
+
+    /** A payment a day, so the mails speak for every day. */
+    private function quietMails(string $from, string $to): array
+    {
+        $mails = [];
+        for ($day = CarbonImmutable::parse($from); $day->toDateString() <= $to; $day = $day->addDay()) {
+            $mails[] = $this->fonepay($day->toDateString().' 14:00', 11, 'a customer', '9000'.$day->format('Ymd'), '970****111');
+        }
+
+        return $mails;
+    }
+
+    // ── The mails ───────────────────────────────────────────────────────────
+
+    public function test_only_a_key_in_use_is_heard_and_a_new_one_ends_the_old(): void
+    {
+        $this->assertFalse($this->getJson($this->base)->json('feeds.fonepay.on'));
+        $this->send('pm_'.str_repeat('x', 48), [])->assertUnauthorized();
+        $old = $this->key('fonepay');
+        $this->send($old, [$this->fonepay('2026-12-10 13:00', 500, 'ravi', '100000000001')])->assertOk()->assertJson(['new' => 1]);
+        $new = $this->key('fonepay');
+        $this->send($old, [])->assertUnauthorized();
+        $this->deleteJson("{$this->base}/feeds/fonepay")->assertOk()->assertJsonPath('feeds.fonepay.on', false);
+        $this->send($new, [])->assertUnauthorized();
+        $this->assertSame(1, PaymentMail::count(), 'What was read stays.');
+        $this->assertStringNotContainsString($new, json_encode(DB::table('money_feeds')->get()));
+    }
+
+    public function test_only_an_admin_starts_a_source_and_no_secret_is_shown(): void
+    {
+        $clerk = $this->user('Clerk');
+        CompanyUser::create(['company_id' => $this->company->id, 'user_id' => $clerk->id, 'role' => 'accountant']);
+        MoneyFeed::for($this->company->id, 'slack')->fill(['slack_bot_token' => 'xoxb-test-secret'])->save();
+        Sanctum::actingAs($clerk);
+
+        $this->postJson("{$this->base}/feeds/fonepay/script")->assertForbidden();
+        $this->putJson("{$this->base}/feeds/slack", ['enabled' => false])->assertForbidden();
+        $this->assertStringNotContainsString('xoxb', (string) json_encode($this->getJson($this->base)->json()));
+    }
+
+    public function test_a_payment_mailed_twice_is_one_and_a_strange_mail_is_pointed_out(): void
+    {
+        $key = $this->key('fonepay');
+        $this->send($key, [
+            $this->fonepay('2026-12-10 13:05', 500, 'ravi', '100000000001'), $this->fonepay('2026-12-10 13:00', 500, 'ravi', '100000000001'),
+            $this->mail('2026-12-10 13:10', 'Your payment arrived.'),
+        ])->assertOk()->assertExactJson(['new' => 1, 'known' => 1, 'unreadable' => 1]);
+
+        $this->assertSame('2026-12-10 07:15:00', PaymentMail::sole()->at->toDateTimeString());
+        $this->assertStringContainsString('1 of the last mails', $this->getJson($this->base)->json('feeds.fonepay.note'));
+    }
+
+    public function test_riders_fonepay_is_checked_from_the_mails_alone(): void
+    {
+        $this->switchOn();
+        $this->entry($this->ravi, '2026-12-08', 0, 2000);
+        $this->entry($this->ravi, '2026-12-09', 0, 700);
+        $lost = $this->entry($this->sita, '2026-12-10', 0, 3000);
+        $this->entry($this->sita, '2026-12-17', 0, 900);
+        $this->send($this->key('fonepay'), [
+            ...$this->quietMails('2026-11-20', '2026-12-18'),
+            $this->fonepay('2026-12-09 13:00', 2000, 'ravi', '100000000001'),
+            // His own number, and no name on this one.
+            $this->fonepay('2026-12-07 13:00', 60, 'ravi', '100000000002'),
+            $this->fonepay('2026-12-10 13:00', 700, 'hhh', '100000000003'),
+        ])->assertOk();
+        $this->entry($this->ravi, '2026-12-06', 0, 60);
+
+        $before = $this->books();
+        $page = $this->check();
+        $checks = collect($page['checks'])->keyBy('name');
+
+        $this->assertSame([['fonepay', 'not_arrived', 'Sita Rai']], array_map(fn ($g) => [$g['kind'], $g['what'], $g['subject']], $page['gaps']));
+        $this->assertSame($lost->date->toDateString(), $page['gaps'][0]['date']);
+        $this->assertSame([true, 3, 1, 'mails'], [$checks['fonepay']['can'], $checks['fonepay']['matched'], $checks['fonepay']['waiting'], $checks['fonepay']['by']]);
+        $this->assertSame('no_statement', $checks['settled']['why']);
+        $this->assertEquals($before, $this->books(), 'The check changed an entry.');
+    }
+
+    public function test_mails_that_stopped_make_nobody_late(): void
+    {
+        $this->switchOn();
+        $this->entry($this->sita, '2026-12-10', 0, 3000);
+        $this->send($this->key('fonepay'), [...$this->quietMails('2026-11-20', '2026-12-10'), ...$this->quietMails('2026-12-13', '2026-12-18')])->assertOk();
+
+        $page = $this->check();
+        $this->assertSame([], $page['gaps']);
+        $this->assertSame(1, collect($page['checks'])->firstWhere('name', 'fonepay')['waiting']);
+    }
+
+    public function test_a_payment_with_a_mail_and_a_line_is_counted_once(): void
+    {
+        $this->switchOn();
+        $bank = $this->statement('2026-11-10', '2026-12-17');
+        $this->entry($this->ravi, '2026-12-08', 0, 2000);
+        $this->entry($this->sita, '2026-12-08', 0, 2000);
+        $this->send($this->key('fonepay'), [
+            $this->fonepay('2026-12-09 13:00', 2000, 'ravi', '100000001111'),
+            $this->fonepay('2026-12-09 13:05', 2000, 'sita', '100000002222'),
+            $this->fonepay('2026-12-10 13:00', 800, 'a shop', '100000003333', '970****222'),
+            $this->fonepay('2026-12-10 14:00', 600, 'another shop', '100000004444', '970****333'),
+        ])->assertOk();
+        $this->line($bank, '2026-12-09', 'ravi:IS-1-..1111-60-24-FPQR', 0, 1995);
+        $this->line($bank, '2026-12-09', 'sita:IS-2-..22 22-60-24-FPQR', 0, 1995);
+        $this->line($bank, '2026-12-10', 'a shop:IS-3-..3333-60-24-FPQR', 0, 595);
+
+        $page = $this->check();
+        $found = collect($page['gaps'])->mapWithKeys(fn ($g) => ["{$g['kind']}:{$g['what']}" => $g]);
+        $this->assertEqualsCanonicalizing(['settled:short', 'settled:not_in_bank'], $found->keys()->all());
+        $this->assertEquals([800, 600], [$found['settled:short']['expected'], $found['settled:short']['found']]);
+        $this->assertSame('another shop', $found['settled:not_in_bank']['subject']);
+        $this->assertSame([2, 2], collect($page['checks'])->whereIn('name', ['fonepay', 'settled'])->pluck('matched')->all());
+
+        // The statement's word stands in for a mail that never came.
+        PaymentMail::where('reference', '100000001111')->delete();
+        $this->assertSame(2, collect($this->check()['checks'])->firstWhere('name', 'fonepay')['matched']);
+    }
+
+    // ── Going out ───────────────────────────────────────────────────────────
+
+    public function test_a_failed_transfer_is_never_taken_for_paid(): void
+    {
+        $this->switchOn();
+        $cashout = fn (string $vendor, string $number, float $amount) => CodCashout::create([
+            'company_id' => $this->company->id, 'vendor_name' => $vendor, 'reference_no' => $number, 'date' => '2026-12-17',
+            'total_cod_payment' => $amount, 'cashout_amount' => $amount, 'payment_method' => 'laxmi_sunrise_bank',
+            'status' => 'completed', 'created_by' => $this->owner->id,
+        ]);
+        $cashout('Good Shop', '25480', 16000);
+        $cashout('Late Shop', '25481', 700);
+        $this->send($this->key('corporatepay'), [
+            $this->started('2026-12-18 20:50', 16000),
+            $this->failed('2026-12-18 20:56', 16000, 'Good Shop(25480)', 'B-1'), $this->failed('2026-12-18 20:56', 16000, 'Good Shop(25480)', 'B-1'),
+            // This one was sent again.
+            $this->started('2026-12-18 18:00', 700), $this->failed('2026-12-18 18:02', 700, 'Late Shop(25481)', 'B-2'), $this->started('2026-12-18 18:10', 700),
+        ])->assertOk()->assertJson(['new' => 5, 'known' => 1]);
+
+        $page = $this->check();
+        $this->assertCount(1, $page['gaps']);
+        $gap = $page['gaps'][0];
+        $this->assertSame(['payout', 'failed', 'Good Shop', '25480', true], [$gap['kind'], $gap['what'], $gap['subject'], $gap['detail']['reference'], $gap['detail']['marked_paid']]);
+        // Whether the other one left, only the statement can say.
+        $payout = collect($page['checks'])->firstWhere('name', 'payout');
+        $this->assertSame([true, 1, 1], [$payout['can'], $payout['matched'], $payout['waiting']]);
+
+        $this->send(MoneyFeed::for($this->company->id, 'corporatepay')->newKey($this->owner), [$this->started('2026-12-18 21:20', 16000)])->assertOk();
+        $this->assertSame([], $this->check()['gaps'], 'Sent again.');
+    }
+
+    public function test_a_started_transfer_is_looked_for_on_the_statement_and_apart_from_what_came_in(): void
+    {
+        $this->switchOn();
+        $bank = $this->statement('2026-11-10', '2026-12-17');
+        $this->send($this->key('corporatepay'), [
+            $this->started('2026-12-08 19:00', 10000), $this->started('2026-12-09 19:00', 5000), $this->started('2026-12-09 19:05', 90000, 'Bulk Transfer'), $this->started('2026-12-16 19:00', 300),
+        ])->assertOk();
+        $this->line($bank, '2026-12-08', 'CIPS/Good Shop (25480)', 10008);
+        // The same amount coming in is no payment going out.
+        $this->line($bank, '2026-12-09', 'ravi:IS-1-..1111-60-24-FPQR', 0, 5000);
+
+        $page = $this->check();
+        $out = collect($page['gaps'])->where('kind', 'payout')->values();
+        $this->assertSame([['not_in_bank', '2026-12-09']], $out->map(fn ($g) => [$g['what'], $g['date']])->all());
+        $payout = collect($page['checks'])->firstWhere('name', 'payout');
+        $this->assertSame([1, 2], [$payout['matched'], $payout['waiting']]);
+    }
+
+    // ── Slack ───────────────────────────────────────────────────────────────
+
+    private const CSV = "Laxmi Sunrise,,,,\nAccount 0011 2233 4412 34,,,,\nDate,Description,Debit,Credit,Balance\n"
+        ."2026-12-16,Opening day,0,100,1100\n2026-12-17,Internet,40,0,1060\n2026-12-17,ravi:IS-1-..1111-60-24-FPQR,0,495,1555\n";
+
+    /** @param list<array<string, mixed>> $messages */
+    private function slack(array $messages, array $files, array $replies = [], string $scopes = 'channels:history,files:read,chat:write'): void
+    {
+        Http::swap(new \Illuminate\Http\Client\Factory);
+        Http::preventStrayRequests();
+        Http::fake([
+            'slack.com/api/auth.test*' => Http::response(['ok' => true, 'team' => 'T', 'user' => 'bot'], 200, ['x-oauth-scopes' => $scopes]),
+            'slack.com/api/conversations.history*' => Http::response(['ok' => true, 'messages' => $messages]),
+            'slack.com/api/conversations.replies*' => Http::response(['ok' => true, 'messages' => $replies]),
+            'slack.com/api/chat.postMessage' => Http::response(['ok' => true]),
+            'files.slack.com/*' => fn ($request) => Http::response($files[basename((string) parse_url($request->url(), PHP_URL_PATH))] ?? '<html>', 200,
+                ['Content-Type' => isset($files[basename((string) parse_url($request->url(), PHP_URL_PATH))]) ? 'application/octet-stream' : 'text/html']),
+        ]);
+    }
+
+    private function message(string $id, string $name, array $other = []): array
+    {
+        return $other + ['ts' => (string) (now()->subHour()->timestamp).".{$id}", 'user' => 'U1', 'files' => [[
+            'id' => "F{$id}", 'name' => $name, 'size' => 900, 'url_private_download' => "https://files.slack.com/{$name}",
+        ]]];
+    }
+
+    private function slackOn(): void
+    {
+        MoneyFeed::for($this->company->id, 'slack')->fill([
+            'enabled' => true, 'enabled_by' => $this->owner->id, 'slack_bot_token' => 'xoxb-test', 'slack_channel_id' => 'C0123456789',
+        ])->save();
+    }
+
+    private function answers(): array
+    {
+        return collect(Http::recorded())->map(fn ($pair) => $pair[0])->filter(fn ($r) => str_contains($r->url(), 'chat.postMessage'))->map(fn ($r) => $r['text'])->values()->all();
+    }
+
+    public function test_slack_is_switched_on_only_when_it_works(): void
+    {
+        $this->slack([], [], scopes: 'chat:write,channels:history');
+        $this->putJson("{$this->base}/feeds/slack", ['enabled' => true, 'slack_channel_id' => 'C0123456789'])->assertUnprocessable()->assertJsonPath('problems.0', 'Paste the Slack bot token first.');
+        $this->putJson("{$this->base}/feeds/slack", ['enabled' => true, 'slack_channel_id' => 'C0123456789', 'slack_bot_token' => 'xoxb-test'])
+            ->assertUnprocessable()->assertJsonPath('feeds.slack.on', false)->assertJsonPath('feeds.slack.has_token', true);
+        $this->slack([], []);
+        $this->putJson("{$this->base}/feeds/slack", ['enabled' => true, 'slack_channel_id' => 'C0123456789'])->assertOk()->assertJsonPath('feeds.slack.on', true);
+        $this->assertStringNotContainsString('xoxb', (string) DB::table('money_feeds')->value('slack_bot_token'));
+    }
+
+    public function test_a_statement_in_slack_is_put_on_its_account_once_and_answered(): void
+    {
+        $bank = $this->bank();
+        $this->slackOn();
+        $twice = [$this->message('1', 'statement.csv'), $this->message('2', 'the-same-again.csv'), $this->message('3', 'photo.png'), $this->message('4', 'report.pdf', ['bot_id' => 'B1'])];
+        $this->slack($twice, ['statement.csv' => self::CSV, 'the-same-again.csv' => self::CSV]);
+
+        $this->artisan('money:statements')->assertSuccessful();
+        $this->artisan('money:statements')->assertSuccessful();
+
+        $this->assertSame(3, BankTransaction::where('bank_account_id', $bank->id)->count());
+        $this->assertSame(['Read. 3 new lines, 16 Dec to 17 Dec.', 'Read. All of it was already there, 16 Dec to 17 Dec.'], $this->answers());
+        $this->assertSame(0, DB::table('transactions')->count() + DB::table('journal_entries')->count());
+        $page = $this->getJson($this->base)->json('feeds');
+        $this->assertSame([['Laxmi Sunrise', '1234', '2026-12-17']], array_map('array_values', $page['statements']));
+        $this->assertCount(2, $page['slack']['files']);
+
+        // What Slack brought can be taken back like any upload.
+        $this->deleteJson("/api/companies/{$this->company->id}/bank-reconciliation/imports/".collect($page['slack']['files'])->pluck('import_id')->filter()->first())->assertOk();
+        $this->assertSame(0, BankTransaction::count());
+        $this->artisan('money:statements')->assertSuccessful();
+        $this->assertSame(0, BankTransaction::count(), 'It came back by itself.');
+    }
+
+    public function test_one_sent_as_an_answer_to_a_reminder_is_found(): void
+    {
+        $this->bank();
+        $this->slackOn();
+        $reminder = ['ts' => '1.1', 'bot_id' => 'B1', 'reply_count' => 1];
+        $this->slack([$reminder], ['statement.csv' => self::CSV], [$reminder, $this->message('1', 'statement.csv', ['thread_ts' => '1.1'])]);
+
+        $this->artisan('money:statements')->assertSuccessful();
+        $this->assertSame(3, BankTransaction::count());
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'chat.postMessage') && $r['thread_ts'] === '1.1');
+    }
+
+    public function test_a_file_that_does_not_prove_itself_adds_nothing(): void
+    {
+        $this->bank();
+        $this->bank('Nabil')->update(['account_number' => '99887766554433']);
+        $this->slackOn();
+        $this->slack([$this->message('1', 'short.csv'), $this->message('2', 'list.csv'), $this->message('3', 'whose.csv'), $this->message('4', 'broken.xlsx')], [
+            'short.csv' => str_replace("2026-12-17,Internet,40,0,1060\n", '', self::CSV),
+            'list.csv' => "name,phone\nx,1\n",
+            'whose.csv' => str_replace('0011 2233 4412 34', '', self::CSV),
+            'broken.xlsx' => 'not a sheet',
+        ]);
+
+        $this->artisan('money:statements')->assertSuccessful();
+
+        $this->assertSame(0, BankTransaction::count());
+        $this->assertSame([StatementFile::REFUSED], StatementFile::pluck('status')->unique()->all());
+        $this->assertCount(4, $this->answers());
+        $this->assertStringContainsString('do not add up', $this->answers()[0]);
+        $this->assertStringContainsString('which bank account', $this->answers()[2]);
+        $this->assertSame([], Storage::disk('local')->allFiles('imports'));
+    }
+
+    public function test_slacks_own_trouble_is_tried_again_and_a_missing_account_waits(): void
+    {
+        $this->slackOn();
+        $message = $this->message('1', 'statement.csv');
+        $this->slack([$message], []);
+        $this->artisan('money:statements')->assertSuccessful();
+        $this->assertStringContainsString('Add the bank account', $this->getJson($this->base)->json('feeds.slack.note'));
+
+        $this->bank();
+        $this->artisan('money:statements')->assertSuccessful();
+        $this->assertSame(StatementFile::TRYING, StatementFile::sole()->status);
+        $this->assertSame([], $this->answers());
+
+        $this->slack([$message], ['statement.csv' => self::CSV]);
+        $this->artisan('money:statements')->assertSuccessful();
+        $this->assertSame([StatementFile::READ, 3], [StatementFile::sole()->status, BankTransaction::count()]);
+    }
+
+    public function test_nothing_is_asked_of_slack_while_it_is_off(): void
+    {
+        $this->artisan('money:statements')->assertSuccessful();
+        Http::assertNothingSent();
+    }
+}

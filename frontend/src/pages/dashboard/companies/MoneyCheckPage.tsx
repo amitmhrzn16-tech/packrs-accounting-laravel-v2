@@ -9,6 +9,7 @@ import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { MoneyFeeds } from '@/components/dashboard/MoneyFeeds';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { LoadingRows } from '@/components/ui/loading-rows';
@@ -168,6 +169,8 @@ export default function MoneyCheckPage() {
         </Card>
       )}
 
+      <MoneyFeeds base={base} companyId={companyId!} feeds={data.feeds} canEdit={canSwitch} onChange={(feeds) => setData((d) => (d ? { ...d, feeds } : d))} reload={load} />
+
       {data.explained.length > 0 && (
         <details className="group rounded-lg border bg-card">
           <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium sm:px-5">
@@ -206,6 +209,7 @@ function GapRow({ gap, canEdit, busy, onExplain }: { gap: Gap; canEdit: boolean;
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {gap.detail.pending && <Badge>pending</Badge>}
             {gap.detail.reference && <span>Settlement {gap.detail.reference}</span>}
+            {gap.detail.number && <span>Fonepay number {gap.detail.number}</span>}
             {gap.detail.not_linked && <span>This DMS name is not linked to a staff member. Link it on Rider COD Check.</span>}
             {canEdit && !open && (
               <button type="button" className="tap-text font-medium text-primary hover:underline" onClick={() => setOpen(true)}>Explain</button>

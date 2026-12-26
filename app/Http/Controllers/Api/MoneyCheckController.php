@@ -29,6 +29,7 @@ class MoneyCheckController extends Controller
 
         return response()->json([
             'settings' => $this->present($setting),
+            'feeds' => MoneyFeedController::present($companyId),
             'checks' => collect($setting->last_result ?? [])->map(fn (array $c, string $name) => [
                 'name' => $name,
                 'open' => (int) ($byKind[$name]->n ?? 0),
