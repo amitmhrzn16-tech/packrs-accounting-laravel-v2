@@ -2,6 +2,7 @@
 
 namespace App\Services\OnlineOrders;
 
+use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\OnlineOrder;
@@ -20,12 +21,21 @@ use Illuminate\Support\Facades\DB;
  * Live: each payment becomes one income entry, pending, with the customer and
  * the goods. An entry somebody approved, changed or deleted is never touched.
  *
+ * A payment whose order speaks of a refund waits until a person says how much
+ * goes back. That part is an entry of its own and not a sale, and paying it
+ * back is a third.
+ *
  * COD is kept here and not in the books: it becomes income when the courier
  * pays, by the cash-out or the bank line, as it does today.
  */
 class OnlineOrderBooks
 {
     public const SOURCE = 'online_order';
+
+    /** Beside the sales: what customers get back, coming in and going out. */
+    public const HELD = 'Customer money to pay back';
+
+    public const PAID_BACK = 'Paid back to customers';
 
     /** The sheet is usually filled in within the hour. Until then a payment waits for its customer. */
     private const WAIT_MINUTES = 60;
@@ -158,15 +168,16 @@ class OnlineOrderBooks
         $this->lumps->coverWhatIsEntered($setting->company_id, $payments);
 
         $entries = Transaction::whereIn('id', $payments->pluck('transaction_id')->filter())->get()->keyBy('id');
-        $typed = $this->alreadyTyped($setting->company_id, $payments->whereNull('transaction_id')->pluck('reference'));
+        $new = $payments->filter(fn (OnlinePayment $p) => ! $p->entryIds() && ! $p->covered_by);
+        $typed = $this->alreadyTyped($setting->company_id, $new->pluck('reference'));
         $waitUntil = $now->subMinutes(self::WAIT_MINUTES)->format('Y-m-d H:i:s');
         $entered = 0;
         foreach ($payments as $p) {
-            if ($p->covered_by) {
-                continue;
-            }
-            if ($p->transaction_id) {
-                $this->reword($p, $entries[$p->transaction_id] ?? null);
+            if ($p->covered_by || $p->entryIds()) {
+                if ($p->transaction_id) {
+                    $this->reword($p, $entries[$p->transaction_id] ?? null);
+                }
+                $this->enterPaidBack($setting, $p, $by);
 
                 continue;
             }
@@ -178,17 +189,128 @@ class OnlineOrderBooks
             if (! $p->online_order_id && $p->paid_at->format('Y-m-d H:i:s') > $waitUntil) {
                 continue;
             }
-            $entry = Transaction::create([
-                'company_id' => $setting->company_id, 'type' => 'income', 'amount' => $p->amount, 'category_id' => $setting->category_id,
-                'date' => $p->paid_at->toDateString(), 'payment_method' => $setting->payment_method, 'particulars' => $this->words($p),
-                'reference_no' => $p->reference, 'created_by_id' => $by->id, 'source' => self::SOURCE, 'source_id' => $p->id, 'status' => 'pending',
-            ]);
-            $p->update(['transaction_id' => $entry->id]);
+            // How much of it is a sale is a person's to say.
+            if ($p->refundOpen()) {
+                continue;
+            }
+            $this->enterSale($setting, $p, $by);
+            $this->enterHeld($setting, $p, $by);
+            $this->enterPaidBack($setting, $p, $by);
             $entered++;
         }
         $this->lumps->matchLines($setting->company_id, $by);
 
         return $entered;
+    }
+
+    /**
+     * A person says how much of a payment goes back to the customer, 0 for none.
+     *
+     * An entry made before is corrected while it is pending and on no bank line.
+     * After that the sale stays whole, and paying back is the only entry.
+     */
+    public function setRefund(OnlinePayment $payment, float $refund, User $by): OnlinePayment
+    {
+        return DB::transaction(function () use ($payment, $refund, $by) {
+            Company::whereKey($payment->company_id)->lockForUpdate()->first();
+            $p = OnlinePayment::whereKey($payment->id)->with('order')->lockForUpdate()->firstOrFail();
+            abort_if($p->refund_paid_on !== null, 422, 'It is marked as paid back. Undo that first.');
+            $setting = OnlineOrderSetting::for($p->company_id);
+            $mine = Transaction::whereIn('id', $p->entryIds())->get();
+            $free = $setting->mode === 'live' && $mine->isNotEmpty() && $mine->count() === count($p->entryIds())
+                && $mine->every(fn (Transaction $t) => $t->status === 'pending' && $t->source === self::SOURCE)
+                && abs((float) $mine->sum('amount') - $p->amount) < .01
+                && ! DB::table('bank_match_entries')->where('entry_type', 'income')->whereIn('entry_id', $p->entryIds())->exists();
+
+            abort_if($p->refund_transaction_id && ! $free, 422, 'Its entries are approved or matched to the bank, so change them in Income.');
+            $p->fill(['refund' => $refund, 'refund_by' => $by->id, 'checked' => $p->online_order_id !== null])->save();
+            if ($free) {
+                $this->resize($p->transaction_id, $p->amount - $refund, fn () => $this->enterSale($setting, $p, $by), fn () => $p->update(['transaction_id' => null]));
+                $this->resize($p->refund_transaction_id, $refund, fn () => $this->enterHeld($setting, $p, $by), fn () => $p->update(['refund_transaction_id' => null]));
+                $this->reword($p);
+            }
+
+            return $p;
+        });
+    }
+
+    /** The customer got it back on that day, or take that back. */
+    public function setPaidBack(OnlinePayment $payment, ?string $on, User $by): OnlinePayment
+    {
+        return DB::transaction(function () use ($payment, $on, $by) {
+            Company::whereKey($payment->company_id)->lockForUpdate()->first();
+            $p = OnlinePayment::whereKey($payment->id)->with('order')->lockForUpdate()->firstOrFail();
+            abort_unless($p->refund > 0, 422, 'Say first how much goes back.');
+            if ($entry = $p->refund_paid_transaction_id ? Transaction::find($p->refund_paid_transaction_id) : null) {
+                $matched = DB::table('bank_match_entries')->where('entry_type', 'expense')->where('entry_id', $entry->id)->exists();
+                abort_if($entry->status !== 'pending' || $matched, 422, 'Its entry in Expenses is approved or matched to the bank, so change it there.');
+                if ($on === null) {
+                    $entry->delete();
+                } else {
+                    $entry->update(['date' => $on]);
+                }
+            }
+            $p->update(['refund_paid_on' => $on] + ($on === null ? ['refund_paid_transaction_id' => null] : []));
+            $setting = OnlineOrderSetting::for($p->company_id);
+            if ($setting->mode === 'live') {
+                $this->enterPaidBack($setting, $p, $by);
+            }
+
+            return $p;
+        });
+    }
+
+    private function resize(?string $id, float $amount, \Closure $make, \Closure $forget): void
+    {
+        if ($id === null) {
+            $make();
+        } elseif ($amount > 0) {
+            Transaction::findOrFail($id)->update(['amount' => $amount]);
+        } else {
+            Transaction::findOrFail($id)->delete();
+            $forget();
+        }
+    }
+
+    private function enterSale(OnlineOrderSetting $setting, OnlinePayment $p, User $by): void
+    {
+        $amount = round($p->amount - ($p->refund ?? 0), 2);
+        if ($amount > 0) {
+            $p->update(['transaction_id' => $this->entry($setting, $p, $by, ['type' => 'income', 'amount' => $amount, 'category_id' => $setting->category_id,
+                'date' => $p->paid_at->toDateString(), 'particulars' => $this->words($p), 'reference_no' => $p->reference])->id]);
+        }
+    }
+
+    private function enterHeld(OnlineOrderSetting $setting, OnlinePayment $p, User $by): void
+    {
+        if ($p->refund > 0) {
+            $p->update(['refund_transaction_id' => $this->entry($setting, $p, $by, ['type' => 'income', 'amount' => $p->refund,
+                'category_id' => Category::named($p->company_id, self::HELD, 'income')->id, 'date' => $p->paid_at->toDateString(),
+                'particulars' => 'To pay back to '.$this->who($p).', not a sale', 'reference_no' => "{$p->reference}-R"])->id]);
+        }
+    }
+
+    /** Once, and only when the money itself is in the books. */
+    private function enterPaidBack(OnlineOrderSetting $setting, OnlinePayment $p, User $by): void
+    {
+        if ($p->refund > 0 && $p->refund_paid_on && ! $p->refund_paid_transaction_id
+            && ($p->covered_by || Transaction::whereIn('id', $p->entryIds())->exists())) {
+            $p->update(['refund_paid_transaction_id' => $this->entry($setting, $p, $by, ['type' => 'expense', 'amount' => $p->refund,
+                'category_id' => Category::named($p->company_id, self::PAID_BACK, 'expense')->id, 'date' => $p->refund_paid_on->toDateString(),
+                'particulars' => 'Paid back to '.$this->who($p), 'reference_no' => "{$p->reference}-P"])->id]);
+        }
+    }
+
+    /** @param array<string, mixed> $what */
+    private function entry(OnlineOrderSetting $setting, OnlinePayment $p, User $by, array $what): Transaction
+    {
+        return Transaction::create($what + ['company_id' => $p->company_id, 'payment_method' => $setting->payment_method, 'created_by_id' => $by->id,
+            'source' => self::SOURCE, 'source_id' => $p->id, 'status' => 'pending']);
+    }
+
+    private function who(OnlinePayment $p): string
+    {
+        return $p->order?->customer ?: 'a customer';
     }
 
     /** Says the customer again. Only our own words, still pending: what a person wrote over them stays. */

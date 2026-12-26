@@ -19,6 +19,7 @@ use App\Models\PaymentMethod;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
+use App\Services\OnlineOrders\SheetRows;
 use Carbon\CarbonImmutable;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
@@ -393,5 +394,170 @@ class OnlineOrdersTest extends TestCase
         $this->at('2027-01-04 09:00:00');
         $this->hand([$this->row('30 Dec', 'Asha', '9801234567', 500)], []);
         $this->assertSame('2026-12-30', OnlineOrder::sole()->ordered_on->toDateString());
+    }
+
+    // ── Refunds ─────────────────────────────────────────────────────────────
+
+    private function refunded(string $name, string $phone, float $online, string $note): array
+    {
+        $row = $this->row('8 Dec', $name, $phone, $online);
+        $row[7] = $note;
+
+        return $row;
+    }
+
+    private function refund(string $ref, float $amount): TestResponse
+    {
+        return $this->putJson("{$this->base}/online-orders/payments/".OnlinePayment::where('reference', $ref)->sole()->id.'/refund', ['refund' => $amount]);
+    }
+
+    private function paidBack(string $ref, ?string $on): TestResponse
+    {
+        return $this->putJson("{$this->base}/online-orders/payments/".OnlinePayment::where('reference', $ref)->sole()->id.'/paid-back', ['on' => $on]);
+    }
+
+    /** @return array<string, array{string, float, string}> category, amount and type by reference */
+    private function books(): array
+    {
+        return Transaction::where('company_id', $this->company->id)->with('category')->orderBy('reference_no')->get()
+            ->mapWithKeys(fn (Transaction $t) => [$t->reference_no => [$t->category->name, (float) $t->amount, $t->type]])->all();
+    }
+
+    public function test_the_sheets_words_for_a_refund(): void
+    {
+        $now = CarbonImmutable::now('Asia/Kathmandu');
+        $read = fn (string $goods, string $note = '', float $online = 3000) => SheetRows::read([self::HEAD, ['8 Dec', 'Asha', '', '9801234567', (string) $online, '0', $goods, $note, '', '']], $now, 'dec 2026')[0];
+        foreach ([
+            ['paid 2700 extra 1. blue top', '', 2700.0], ['1.850 hat', '200 NEED TO REFUND', 200.0], ['1. 600 REFUND 2. green top', '', 600.0],
+            ['2. 1650 REFUND (UPDATED)', '', 1650.0], ['bow 1650 green', 'refund', null], ['black bag', '9000 refund', null], ['top', 'refund sent qr in group', null], ['refund (sent)', '', null], ['top 1900', 'refund', null],
+        ] as [$goods, $note, $hint]) {
+            $row = $read($goods, $note);
+            $this->assertSame([true, $hint], [$row['refund_noted'], $row['refund_hint']], "{$goods} {$note}");
+        }
+        foreach (['2 extra socks', 'left amt paid', 'top 1500'] as $goods) {
+            $this->assertFalse($read($goods)['refund_noted'], $goods);
+        }
+    }
+
+    public function test_a_payment_with_a_refund_waits_and_only_the_rest_is_a_sale(): void
+    {
+        $this->live();
+        $rows = [$this->refunded('Asha', '9801234567', 3000, 'paid 2700 extra'), $this->refunded('Bina', '9841111222', 800, 'refund'),
+            $this->refunded('Chandra', '9860000111', 500, 'refund?'), $this->row('8 Dec', 'Dipa', '9811111111', 400)];
+        $mails = [$this->mail('2026-12-08 11:00', 3000, 'A1', '980****567'), $this->mail('2026-12-08 11:05', 800, 'A2', '984****222'),
+            $this->mail('2026-12-08 11:10', 500, 'A3', '986****111'), $this->mail('2026-12-08 11:15', 400, 'A4', '981****111')];
+        $this->assertSame(1, $this->hand($rows, $mails)['entered']);
+        $this->assertSame(['A4'], array_keys($this->books()));
+        $page = $this->getJson("{$this->base}/online-orders")->assertOk()->json();
+        $this->assertSame([3, 3], [$page['refunds']['open']['count'], $page['payments']['waiting']['count']]);
+        $this->assertEquals([2700, null, null], array_column(collect($page['refunds']['list'])->sortBy('customer')->values()->all(), 'refund_hint'));
+
+        $this->refund('A1', 3001)->assertStatus(422);
+        $this->refund('A1', -1)->assertStatus(422);
+        $this->paidBack('A1', '2026-12-09')->assertStatus(422);
+        $this->refund('A1', 2700)->assertOk()->assertJsonPath('refund', 2700);
+        $this->refund('A2', 800)->assertOk();
+        $this->refund('A3', 0)->assertOk();
+        // Saying it enters nothing by itself; the next reading does, once.
+        $this->assertCount(1, $this->books());
+        $this->assertSame(3, $this->hand($rows, $mails)['entered']);
+        $this->assertSame(0, $this->hand($rows, $mails)['entered']);
+        $sales = 'Sales of Goods Test';
+        $held = 'Customer money to pay back';
+        $expected = ['A1' => [$sales, 300.0, 'income'], 'A1-R' => [$held, 2700.0, 'income'], 'A2-R' => [$held, 800.0, 'income'], 'A3' => [$sales, 500.0, 'income'], 'A4' => [$sales, 400.0, 'income']];
+        $this->assertSame($expected, $this->books());
+        $this->assertSame(['pending'], Transaction::pluck('status')->unique()->all());
+        $page = $this->getJson("{$this->base}/online-orders")->json();
+        $this->assertEquals([4, 4700, 0], [$page['payments']['entered']['count'], $page['payments']['entered']['amount'], $page['payments']['to_enter']['count']]);
+        $this->assertEquals(3500, $page['refunds']['to_pay']['amount']);
+
+        // Paid back: one expense, on that day, however often it is read or pressed.
+        $this->paidBack('A1', '2026-12-09')->assertOk();
+        $this->paidBack('A1', '2026-12-10')->assertOk();
+        $this->hand($rows, $mails);
+        $this->assertSame($expected + ['A1-P' => ['Paid back to customers', 2700.0, 'expense']], collect($this->books())->sortKeys()->pipe(fn ($b) => array_merge(array_flip([...array_keys($expected), 'A1-P']), $b->all())));
+        $this->assertSame('2026-12-10', Transaction::where('reference_no', 'A1-P')->sole()->date->toDateString());
+        $this->refund('A1', 100)->assertStatus(422);
+        $this->paidBack('A1', null)->assertOk();
+        $this->assertSame($expected, $this->books());
+        $this->hand($rows, $mails);
+        $this->assertSame($expected, $this->books());
+    }
+
+    public function test_practice_keeps_the_answers_and_enters_nothing(): void
+    {
+        $this->connect();
+        $this->mode('practice')->assertOk();
+        $rows = [$this->refunded('Asha', '9801234567', 3000, 'paid 2700 extra')];
+        $mails = [$this->mail('2026-12-08 11:00', 3000, 'A1', '980****567')];
+        $this->hand($rows, $mails);
+        $this->refund('A1', 2700)->assertOk();
+        $this->paidBack('A1', '2026-12-09')->assertOk();
+        $this->assertSame(0, Transaction::count());
+        $this->mode('live')->assertOk();
+        $this->hand($rows, $mails);
+        $this->assertSame(['A1', 'A1-P', 'A1-R'], array_keys($this->books()));
+    }
+
+    public function test_a_refund_noted_after_the_entry_corrects_it_only_while_it_is_pending(): void
+    {
+        $this->live();
+        $mails = [$this->mail('2026-12-08 11:00', 3000, 'A1', '980****567'), $this->mail('2026-12-08 11:05', 800, 'A2', '984****222'), $this->mail('2026-12-08 11:10', 600, 'A3', '986****111')];
+        $this->hand([$this->row('8 Dec', 'Asha', '9801234567', 3000), $this->row('8 Dec', 'Bina', '9841111222', 800), $this->row('8 Dec', 'Chandra', '9860000111', 600)], $mails);
+        Transaction::where('reference_no', 'A2')->sole()->update(['status' => 'approved']);
+        $rows = [$this->refunded('Asha', '9801234567', 3000, 'paid 2700 extra'), $this->refunded('Bina', '9841111222', 800, 'refund'), $this->refunded('Chandra', '9860000111', 600, 'refund')];
+        $this->hand($rows, $mails);
+        $this->assertCount(3, $this->books());
+
+        $this->refund('A1', 2700)->assertOk()->assertJsonPath('sale_whole', false);
+        $this->refund('A1', 2500)->assertOk();
+        $this->refund('A2', 800)->assertOk()->assertJsonPath('sale_whole', true);
+        $this->refund('A3', 600)->assertOk();
+        $this->hand($rows, $mails);
+        $books = $this->books();
+        $this->assertSame([500.0, 2500.0, 800.0, 600.0], [$books['A1'][1], $books['A1-R'][1], $books['A2'][1], $books['A3-R'][1]]);
+        $this->assertCount(4, $books);
+        // No refund after all: whole again, once.
+        $this->refund('A1', 0)->assertOk();
+        $this->refund('A3', 0)->assertOk();
+        $this->hand($rows, $mails);
+        $books = $this->books();
+        $this->assertSame([3000.0, 800.0, 600.0], [$books['A1'][1], $books['A2'][1], $books['A3'][1]]);
+        $this->assertCount(3, $books);
+
+        $this->paidBack('A2', '2026-12-10')->assertOk();
+        $this->assertSame(['Paid back to customers', 800.0, 'expense'], $this->books()['A2-P']);
+    }
+
+    public function test_the_banks_lump_still_matches_a_payment_that_was_split(): void
+    {
+        $this->live();
+        $rows = [$this->refunded('Asha', '9801234567', 500, '200 refund'), $this->refunded('Bina', '9841111222', 700, 'refund')];
+        $this->hand($rows, [$this->mail('2026-12-07 16:00', 500, 'A1', '980****567'), $this->mail('2026-12-07 20:00', 700, 'A2', '984****222')]);
+        $line = $this->line('2026-12-08', 'Online Payment Via Fonepay', 1200);
+        $this->hand($rows, []);
+        $this->assertFalse($line->fresh()->is_matched);
+        $this->refund('A1', 200)->assertOk();
+        $this->refund('A2', 700)->assertOk();
+        $this->hand($rows, []);
+        $this->assertTrue($line->fresh()->is_matched);
+        $this->assertSame(1200.0, (float) Transaction::sum('amount'));
+        // On a bank line now, so the split stays as it is.
+        $this->refund('A1', 100)->assertStatus(422);
+        $this->hand($rows, []);
+        $this->assertSame(['A1', 'A1-R', 'A2-R'], array_keys($this->books()));
+    }
+
+    public function test_a_refund_needs_the_right_to_edit_income_and_this_company(): void
+    {
+        $this->live();
+        $this->hand([$this->refunded('Asha', '9801234567', 500, 'refund')], [$this->mail('2026-12-08 11:00', 500, 'A1', '980****567')]);
+        $clerk = $this->user('Clerk');
+        CompanyUser::create(['company_id' => $this->company->id, 'user_id' => $clerk->id, 'role' => 'viewer']);
+        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $clerk->id, 'module_key' => 'income', 'action' => 'view']);
+        Sanctum::actingAs($clerk->fresh());
+        $this->refund('A1', 100)->assertForbidden();
+        $this->paidBack('A1', '2026-12-09')->assertForbidden();
+        $this->assertNull(OnlinePayment::sole()->refund);
     }
 }

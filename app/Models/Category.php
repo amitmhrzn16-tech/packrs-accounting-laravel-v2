@@ -14,9 +14,14 @@ class Category extends Model
     /** The income category for service charges, by name in any case, made when it is missing. */
     public static function deliveryCharges(string $companyId): self
     {
-        return self::where('company_id', $companyId)->where('type', 'income')
-            ->whereRaw('LOWER(name) = ?', ['delivery charges'])->first()
-            ?? self::create(['company_id' => $companyId, 'name' => 'Delivery charges', 'type' => 'income']);
+        return self::named($companyId, 'Delivery charges', 'income');
+    }
+
+    /** The category of this name in any case, made when it is missing. */
+    public static function named(string $companyId, string $name, string $type): self
+    {
+        return self::where('company_id', $companyId)->where('type', $type)->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])->first()
+            ?? self::create(['company_id' => $companyId, 'name' => $name, 'type' => $type]);
     }
 
     public function company()

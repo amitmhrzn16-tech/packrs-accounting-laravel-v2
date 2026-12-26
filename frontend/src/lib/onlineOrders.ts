@@ -26,6 +26,12 @@ export interface Payment {
   customer: string | null;
   goods: string | null;
   where: string | null;
+  /** What goes back to the customer. Null until a person says, 0 for none. */
+  refund: number | null;
+  /** The figure the sheet writes beside the word, to suggest. */
+  refund_hint: number | null;
+  refund_paid_on: string | null;
+  sale_whole: boolean;
 }
 
 export interface Unpaid { id: string; date: string; customer: string; goods: string; amount: number; where: string }
@@ -42,7 +48,8 @@ export interface Invoice {
 
 export interface OnlineOrders {
   settings: Settings;
-  payments: Sum & { sure: Sum; likely: Sum; nobody: Sum; from_statement: Sum; entered: Sum; to_enter: Sum };
+  payments: Sum & { sure: Sum; likely: Sum; nobody: Sum; from_statement: Sum; entered: Sum; to_enter: Sum; waiting: Sum };
+  refunds: { open: Sum; to_pay: Sum; paid: Sum; list: Payment[] };
   orders: number;
   no_mail: Sum;
   cod: { owed: Sum; paid: Sum; on_the_way: Sum; returned: Sum; not_courier: Sum };
@@ -54,10 +61,12 @@ const many = (n: number, one: string) => `${n.toLocaleString('en-IN')} ${one}${n
 
 /** What going live does at the next reading, before it is pressed. */
 export function liveQuestion(p: OnlineOrders['payments'], from: string): string {
-  const next = p.to_enter.count === 0
+  const count = p.to_enter.count - p.waiting.count;
+  const next = count === 0
     ? 'New payments are entered in Income from now on, as pending.'
-    : `At the next reading, ${many(p.to_enter.count, 'payment')} since ${dayOf(from)}, ${formatCurrency(p.to_enter.amount)}, go into Income as pending. New ones follow by themselves.`;
-  return `${next} Nothing is approved. Go live?`;
+    : `At the next reading, ${many(count, 'payment')} since ${dayOf(from)}, ${formatCurrency(p.to_enter.amount - p.waiting.amount)}, go into Income as pending. New ones follow by themselves.`;
+  const wait = p.waiting.count ? ` ${many(p.waiting.count, 'payment')} with a refund ${p.waiting.count === 1 ? 'waits' : 'wait'} until you say how much goes back.` : '';
+  return `${next}${wait} Nothing is approved. Go live?`;
 }
 
 export function modeLine(s: Settings): string {
@@ -66,6 +75,21 @@ export function modeLine(s: Settings): string {
   return s.mode === 'practice'
     ? 'Practice. Orders and payments are read and matched, and nothing is entered.'
     : 'Live. Each online payment is entered in Income once, as pending.';
+}
+
+/** The amount typed for a refund, or what is wrong with it. */
+export function refundOf(text: string, paid: number): number | string {
+  const n = Number(text.replace(/,/g, '').trim());
+  if (text.trim() === '' || !Number.isFinite(n) || n <= 0) return 'Write how much goes back.';
+  return n > paid ? 'That is more than the customer paid.' : Math.round(n * 100) / 100;
+}
+
+/** What a settled refund means for the books. */
+export function refundLine(p: Payment): string {
+  const refund = p.refund ?? 0;
+  if (p.refund_paid_on) return `${formatCurrency(refund)} paid back on ${dayOf(p.refund_paid_on)}`;
+  if (p.sale_whole) return `${formatCurrency(refund)} to pay back. The sale was approved before, so it stays whole and only the payback is entered`;
+  return refund === p.amount ? `All of ${formatCurrency(refund)} to pay back, no sale` : `${formatCurrency(refund)} to pay back, ${formatCurrency(p.amount - refund)} is the sale`;
 }
 
 export function dayOf(date: string): string {

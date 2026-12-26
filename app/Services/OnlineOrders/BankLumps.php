@@ -43,7 +43,7 @@ class BankLumps
      */
     public function coverWhatIsEntered(string $companyId, Collection $payments): void
     {
-        $lumps = $this->lumps($payments)->filter(fn (Collection $l) => $l->every(fn (OnlinePayment $p) => ! $p->transaction_id && ! $p->covered_by));
+        $lumps = $this->lumps($payments)->filter(fn (Collection $l) => $l->every(fn (OnlinePayment $p) => ! $p->entryIds() && ! $p->covered_by));
         if ($lumps->isEmpty()) {
             return;
         }
@@ -83,9 +83,9 @@ class BankLumps
             ->where('paid_at', '<', CarbonImmutable::parse($lines->max('date'))->addDay()->startOfDay())
             ->get();
         // Only a lump whose every payment is an entry still in the books, and on no line yet.
-        $live = Transaction::whereIn('id', $payments->pluck('transaction_id')->filter())->where('status', '!=', 'rejected')
+        $live = Transaction::whereIn('id', $payments->flatMap(fn (OnlinePayment $p) => $p->entryIds()))->where('status', '!=', 'rejected')
             ->whereNotIn('id', $matched)->pluck('id')->flip();
-        $lumps = $this->lumps($payments)->filter(fn (Collection $l) => $l->every(fn (OnlinePayment $p) => $live->has($p->transaction_id)));
+        $lumps = $this->lumps($payments)->filter(fn (Collection $l) => $l->every(fn (OnlinePayment $p) => $p->entryIds() && $live->has($p->entryIds())));
 
         $done = 0;
         foreach ($lines as $line) {
@@ -96,7 +96,7 @@ class BankLumps
             }
             $result = $this->matches->confirm(BankAccount::findOrFail($line->bank_account_id), [[
                 'lines' => [$line->id],
-                'entries' => $lumps[$key]->map(fn (OnlinePayment $p) => ['type' => 'income', 'id' => $p->transaction_id])->values()->all(),
+                'entries' => $lumps[$key]->flatMap(fn (OnlinePayment $p) => $p->entryIds())->map(fn (string $id) => ['type' => 'income', 'id' => $id])->values()->all(),
             ]], $by);
             $lumps->forget($key);
             $done += $result['confirmed'];
