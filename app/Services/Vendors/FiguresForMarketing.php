@@ -34,10 +34,12 @@ class FiguresForMarketing
     /** Marketing asks every hour. Two days of silence means it was switched off there. */
     private const FORGET_AFTER_DAYS = 2;
 
-    /** @return array{read_at: ?string, from: ?string, to: ?string, problem: ?string, vendors: list<array<string, mixed>>} */
-    public function answer(Company $company): array
+    public function __construct(private readonly GroupProblems $groups) {}
+
+    /** @return array{read_at: ?string, from: ?string, to: ?string, problem: ?string, vendors: list<array<string, mixed>>, groups?: array<string, mixed>} */
+    public function answer(Company $company, bool $problems = false): array
     {
-        $kept = VendorFigures::updateOrCreate(['company_id' => $company->id], ['asked_at' => now()]);
+        $kept = VendorFigures::updateOrCreate(['company_id' => $company->id], ['asked_at' => now()] + ($problems ? ['problems_asked_at' => now()] : []));
 
         return [
             'read_at' => $kept->read_at?->toIso8601String(),
@@ -45,7 +47,7 @@ class FiguresForMarketing
             'to' => $kept->to_date?->toDateString(),
             'problem' => $kept->problem,
             'vendors' => $kept->lines ?? [],
-        ];
+        ] + ($problems ? ['groups' => $this->groups->answer($kept)] : []);
     }
 
     public function isDue(VendorFigures $kept): bool

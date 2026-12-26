@@ -5,13 +5,15 @@ namespace App\Mcp;
 use App\Models\Company;
 use App\Models\LabelEntrySetting;
 use App\Services\Dms\LabelEntry\LabelIntake;
+use App\Services\Vendors\GroupProblems;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 
 /**
  * All that the label reader's connector can do: ask which photos are still to
- * read, hand in what they say, and say what a client wrote about one of them.
+ * read, hand in what they say, say what a client wrote about one of them, and
+ * hand in which kinds of problem the groups raise.
  *
  * It cannot see the DMS or the books. Of the labels handed in before it gets
  * only those to look up in the chats: name, phone and time. It cannot enter a
@@ -25,7 +27,7 @@ final class LabelTools extends ScopedTools
 
     private const NOTES = 40;
 
-    public function __construct(private readonly LabelIntake $intake) {}
+    public function __construct(private readonly LabelIntake $intake, private readonly GroupProblems $problems) {}
 
     /** @return list<McpTool> */
     public function all(): array
@@ -34,15 +36,16 @@ final class LabelTools extends ScopedTools
             new McpTool(
                 name: 'labels_to_read',
                 title: 'Which photos to read',
-                description: 'Call this first. "on" is false when reading is switched off: stop there. "from" is the time, in'
+                description: 'Call this first. "on" is false when reading labels is switched off: read no photos then. "from" is the time, in'
                     .' seconds, to look for WhatsApp photos from. "read_already" holds the ids of photos since then that were'
                     .' handed in before, and "skip_groups" the groups not to read: skip those.'
-                    .' "ask_the_chats" is filled shortly before a check: labels to find in the clients\' messages, for add_chat_notes.',
+                    .' "ask_the_chats" is filled shortly before a check: labels to find in the clients\' messages, for add_chat_notes.'
+                    .' "read_problems" is filled a few times a day, also when "on" is false: from when to read the groups, for add_group_problems.',
                 inputSchema: ['type' => 'object', 'properties' => new \stdClass, 'additionalProperties' => false],
                 module: 'dms_sync',
                 action: 'view',
                 permission: null,
-                handler: fn () => $this->intake->next($this->setting(), CarbonImmutable::now()),
+                handler: fn () => $this->intake->next($s = $this->setting(), $now = CarbonImmutable::now()) + ['read_problems' => $this->problems->due($s, $now)],
             ),
             new McpTool(
                 name: 'add_labels',
@@ -109,6 +112,30 @@ final class LabelTools extends ScopedTools
                     }
 
                     return ['kept' => $this->intake->takeNotes($setting, $notes, CarbonImmutable::now())];
+                },
+                writes: true,
+            ),
+            new McpTool(
+                name: 'add_group_problems',
+                title: 'Hand in what the groups raise',
+                description: 'Only the lines that the script problems.js wrote, one call for each of its pages, copied letter by letter with'
+                    .' the "check" of that page. Give "read_to" with the last page only. No lines at all is one call with "lines" empty.',
+                inputSchema: ['type' => 'object', 'properties' => [
+                    'lines' => ['type' => 'array', 'maxItems' => GroupProblems::LINES, 'items' => ['type' => 'string']],
+                    'check' => ['type' => 'integer'],
+                    'read_to' => ['type' => ['integer', 'null'], 'description' => 'As the script gave it, with the last page. Otherwise null.'],
+                ], 'required' => ['lines', 'check', 'read_to'], 'additionalProperties' => false],
+                module: 'dms_sync',
+                action: 'edit',
+                permission: null,
+                handler: function (array $args) {
+                    $lines = array_values((array) ($args['lines'] ?? []));
+                    if (count($lines) > GroupProblems::LINES) {
+                        throw new \InvalidArgumentException('Give at most '.GroupProblems::LINES.' lines.');
+                    }
+
+                    return ['kept' => $this->problems->take(app('currentCompany'), $lines, (int) ($args['check'] ?? 0),
+                        isset($args['read_to']) ? (int) $args['read_to'] : null, CarbonImmutable::now())];
                 },
                 writes: true,
             ),

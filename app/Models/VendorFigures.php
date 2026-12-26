@@ -13,11 +13,12 @@ class VendorFigures extends Model
 
     protected $table = 'vendor_figures';
 
-    protected $fillable = ['company_id', 'asked_at', 'from_date', 'to_date', 'lines', 'read_at', 'tried_at', 'problem'];
+    protected $fillable = ['company_id', 'asked_at', 'from_date', 'to_date', 'lines', 'read_at', 'tried_at', 'problem', 'problems_asked_at', 'problems_read_at', 'problems_read_to'];
 
     protected $casts = [
         'asked_at' => 'datetime', 'from_date' => 'date:Y-m-d', 'to_date' => 'date:Y-m-d',
         'lines' => 'array', 'read_at' => 'datetime', 'tried_at' => 'datetime',
+        'problems_asked_at' => 'datetime', 'problems_read_at' => 'datetime', 'problems_read_to' => 'datetime',
     ];
 
     public function company(): BelongsTo

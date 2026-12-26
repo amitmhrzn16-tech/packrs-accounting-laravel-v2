@@ -371,7 +371,7 @@ class LabelEntryTest extends TestCase
 
         $tools = $this->withHeaders(['Authorization' => 'Bearer '.$this->token])
             ->postJson('/api/mcp', ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list'])->json('result.tools');
-        $this->assertSame(['labels_to_read', 'add_labels', 'add_chat_notes'], array_column($tools, 'name'));
+        $this->assertSame(['labels_to_read', 'add_labels', 'add_chat_notes', 'add_group_problems'], array_column($tools, 'name'));
         $this->assertSame([], $next['ask_the_chats']);
         $this->call_('dms_and_ncm')->assertJsonPath('error.code', -32602);
 
