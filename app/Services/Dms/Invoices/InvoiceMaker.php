@@ -12,6 +12,7 @@ use App\Models\DmsReadyVendor;
 use App\Models\DmsSyncConfig;
 use App\Services\Dms\VendorName;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -41,6 +42,7 @@ class InvoiceMaker
         private readonly InvoiceReader $reader,
         private readonly CashoutsFromInvoices $filler,
         private readonly VendorHolds $holds,
+        private readonly CancelledCharges $cancelled,
     ) {}
 
     /**
@@ -133,10 +135,26 @@ class InvoiceMaker
             ->where('total_left_for_invoice', '>', 0)->orderBy('vendor_name')->get();
     }
 
-    /** @return array{vendor: string, parcels: list<array<string, mixed>>, more: bool} */
+    /** @return array{vendor: string, parcels: list<array<string, mixed>>, more: bool, cancelled: ?array<string, mixed>} */
     public function parcels(CashoutInvoiceSetting $setting, string $vendor, ?string $from = null, ?string $to = null): array
     {
-        return $this->form->open($this->config($setting))->parcels($vendor, $from, $to);
+        $found = $this->form->open($this->config($setting))->parcels($vendor, $from, $to);
+        try {
+            // A vendor that is left out gets no cashout to take a charge off.
+            $open = $setting->skips($vendor) || $found['parcels'] === [] ? ['rows' => [], 'taken_on' => null] : $this->openCancelled($setting, $vendor);
+        } catch (RuntimeException|ConnectionException $e) {
+            // The invoice can be made all the same, and the page says they are missing.
+            Log::info("Cancelled invoices: {$e->getMessage()}", ['company_id' => $setting->company_id]);
+            $open = null;
+        }
+
+        return $found + ['cancelled' => $open];
+    }
+
+    /** @return array{rows: list<array<string, mixed>>, taken_on: ?string} */
+    private function openCancelled(CashoutInvoiceSetting $setting, string $vendor): array
+    {
+        return $this->cancelled->open($setting->company_id, $vendor, $this->form->unpaidCancelled($vendor));
     }
 
     /** @return array<string, string> parcel number => the day it was created, as far back as half a year */
@@ -150,20 +168,21 @@ class InvoiceMaker
     /**
      * @param  list<string>  $numbers  the parcels to put on it
      * @param  array{amount: float, reason: string}|null  $hold
+     * @param  list<string>  $cancelled  the cancelled invoices whose charge comes off the payment
      * @return array{state: string, number: ?string, invoice: ?DmsInvoice, cashout: ?CodCashout, message: ?string}
      */
-    public function make(Company $company, CashoutInvoiceSetting $setting, string $vendor, array $numbers, ?array $hold, string $userId): array
+    public function make(Company $company, CashoutInvoiceSetting $setting, string $vendor, array $numbers, ?array $hold, string $userId, array $cancelled = []): array
     {
         $config = $this->config($setting);
         try {
             // One at a time for a company: two at once could put the same parcels on two invoices.
-            return Cache::lock("dms-invoice:{$company->id}", 600)->block(2, fn () => $this->makeAlone($company, $setting, $config, $vendor, $numbers, $hold, $userId));
+            return Cache::lock("dms-invoice:{$company->id}", 600)->block(2, fn () => $this->makeAlone($company, $setting, $config, $vendor, $numbers, $hold, $userId, $cancelled));
         } catch (LockTimeoutException) {
             throw new RuntimeException('Another invoice is being made right now. Try again in a minute.');
         }
     }
 
-    private function makeAlone(Company $company, CashoutInvoiceSetting $setting, DmsSyncConfig $config, string $vendor, array $numbers, ?array $hold, string $userId): array
+    private function makeAlone(Company $company, CashoutInvoiceSetting $setting, DmsSyncConfig $config, string $vendor, array $numbers, ?array $hold, string $userId, array $cancelled): array
     {
         $unsure = DmsInvoiceRequest::where('company_id', $company->id)->whereIn('state', ['sent', 'unsure'])
             ->where('created_at', '>', now()->subMinutes(self::WAIT_MINUTES))->get()
@@ -180,6 +199,19 @@ class InvoiceMaker
         }
         $payable = round(array_sum(array_column($picked, 'cod')) - array_sum(array_column($picked, 'pickup'))
             - array_sum(array_column($picked, 'delivery')) - $setting->banking_charge, 2);
+        $charges = [];
+        if ($cancelled !== []) {
+            // Theirs too is read again, so a charge somebody took meanwhile is not taken twice.
+            $charges = array_values(array_filter($this->openCancelled($setting, $vendor)['rows'], fn (array $r) => in_array($r['number'], $cancelled, true)));
+            if (count($charges) !== count(array_unique($cancelled))) {
+                throw new RuntimeException('Some of these cancelled invoices are paid or taken off already. Open the vendor again. Nothing was made.');
+            }
+            $sum = round(array_sum(array_column($charges, 'charge')), 2);
+            if ($setting->skips($vendor) || $sum >= $payable) {
+                throw new RuntimeException('The cancelled invoices come to as much as this invoice pays. Untick some of them. Nothing was made.');
+            }
+            $payable = round($payable - $sum, 2);
+        }
         if ($hold && $hold['amount'] >= $payable) {
             throw new RuntimeException('Hold less than the '.number_format(max(0, $payable), 2).' this invoice pays. Nothing was made.');
         }
@@ -211,17 +243,24 @@ class InvoiceMaker
         }
 
         $request->update(['state' => 'made', 'number' => $row['number']]);
-        $note = null;
+        $notes = [];
         [$invoice, $cashout] = $this->store($company, $setting, $row);
+        if ($charges) {
+            try {
+                $cashout ? $this->cancelled->take($cashout, $vendor, $charges) : throw new RuntimeException('It has no cashout to take them off.');
+            } catch (RuntimeException $e) {
+                $notes[] = 'The invoice was made, but the cancelled charges were not taken off. '.$e->getMessage();
+            }
+        }
         if ($hold) {
             try {
                 $cashout ? $this->holds->hold($cashout, $hold['amount'], $hold['reason'], $userId) : throw new RuntimeException('It has no cashout to hold from.');
             } catch (RuntimeException $e) {
-                $note = 'The invoice was made, but nothing is held. '.$e->getMessage();
+                $notes[] = 'The invoice was made, but nothing is held. '.$e->getMessage();
             }
         }
 
-        return $this->result('made', $row['number'], $invoice->fresh(), $cashout?->fresh(), $note);
+        return $this->result('made', $row['number'], $invoice->fresh(), $cashout?->fresh(), implode(' ', $notes) ?: null);
     }
 
     /** The new invoice on the DMS's own list: this vendor's, from today, with as many parcels, and not there before. */

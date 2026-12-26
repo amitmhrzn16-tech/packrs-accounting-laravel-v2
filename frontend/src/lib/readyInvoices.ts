@@ -40,6 +40,19 @@ export interface ReadyParcel {
   delivery: number;
 }
 
+/** A cancelled or return invoice the DMS calls Unpaid. */
+export interface CancelledInvoice {
+  number: string;
+  issued_on: string;
+  parcels: number;
+  charge: number;
+  /** From the day of the last cashout with a cancellation charge or before, so it may be taken off already. */
+  earlier: boolean;
+}
+
+/** `null` when the DMS could not show them. */
+export type CancelledPayload = { rows: CancelledInvoice[]; taken_on: string | null } | null;
+
 export interface MadeInvoice {
   state: 'made' | 'refused' | 'unsure';
   number: string | null;
@@ -99,16 +112,25 @@ export function createdText(dates: Record<string, string> | null, number: string
   return dates[number] ? `Created ${formatDate(dates[number])}` : 'Date not found';
 }
 
+/** By the day each was created, oldest first. Those without a day come last, and one day keeps the DMS's own order. */
+export function oldestFirst(parcels: ReadyParcel[], dates: Record<string, string> | null): ReadyParcel[] {
+  const day = (p: ReadyParcel) => dates?.[p.number] || '9999';
+  return [...parcels].sort((a, b) => (day(a) < day(b) ? -1 : day(a) > day(b) ? 1 : 0));
+}
+
 const round = (v: number) => Math.round(v * 100) / 100;
 
 /** What the invoice for these parcels should come to. The DMS has the last word on it. */
-export function estimate(parcels: ReadyParcel[], bank: number, hold: number) {
+export function estimate(parcels: ReadyParcel[], bank: number, hold: number, cancelled = 0) {
   const sum = (key: 'cod' | 'pickup' | 'delivery') => round(parcels.reduce((s, p) => s + Number(p[key] || 0), 0));
   const cod = sum('cod');
   const charges = round(sum('pickup') + sum('delivery'));
   const payable = round(cod - charges - bank);
-  return { cod, charges, payable, pays: payable > 0, toPay: round(Math.max(0, payable) - hold) };
+  const left = round(payable - cancelled);
+  return { cod, charges, payable, pays: payable > 0, left, toPay: round(Math.max(0, left) - hold) };
 }
+
+export const chargeOf = (rows: CancelledInvoice[]) => round(rows.reduce((s, r) => s + Number(r.charge || 0), 0));
 
 /** What is wrong with a hold, or null. An empty amount is no hold. */
 export function holdProblem(amount: string, reason: string, most: number): string | null {
