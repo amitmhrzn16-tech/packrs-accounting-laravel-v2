@@ -12,7 +12,9 @@ use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Models\Vendor;
 use App\Models\VendorBill;
+use App\Models\VendorInvoiceDay;
 use App\Services\Accounting\CompanyProvisioningService;
 use Carbon\CarbonImmutable;
 use Database\Seeders\CurrencySeeder;
@@ -206,6 +208,8 @@ class CashoutsFromInvoicesTest extends TestCase
     public function test_it_reads_once_an_hour_and_not_at_night(): void
     {
         $this->switchOn();
+        // The payment days are learnt apart, and not counted here.
+        CashoutInvoiceSetting::query()->update(['days_learnt_at' => now()]);
         $this->artisan('dms:fill-cashouts');
         $reads = fn () => count(array_keys($this->asked, 'GET /dmsadmin/invoice', true));
         $this->assertSame(1, $reads());
@@ -244,8 +248,173 @@ class CashoutsFromInvoicesTest extends TestCase
         $two = CodCashout::where('reference_no', '30002')->sole();
         $this->putJson($this->url("cod-cashouts/{$two->id}"), ['reference_no' => '30002/30001'])->assertStatus(422);
         $this->putJson($this->url("cod-cashouts/{$two->id}"), ['reference_no' => '30002', 'description' => 'ok'])->assertOk();
+        // Another number that only holds this one is another invoice.
+        $this->invoices['13000'] = [1, '2026-11-02', 'Sample Shop', 900, 0, 100, 0, 'Unpaid'];
         $this->byHand(['reference_no' => '13000'])->assertCreated();
-        $this->byHand(['reference_no' => 'cheque 30001'])->assertCreated();
+    }
+
+    public function test_a_cashout_by_hand_needs_an_invoice_the_dms_has_made(): void
+    {
+        $old = $this->byHand(['reference_no' => 'cheque 12'])->assertCreated()->json('id');
+        $this->switchOn();
+        $this->invoices['29990'] = [2, '2026-12-20', 'Old Shop (Main)', 1500, 20, 100, 0, 'Unpaid'];
+
+        // No reading yet, so the DMS itself is asked.
+        $this->byHand(['reference_no' => '29990', 'vendor_name' => 'Old Shop'])->assertCreated();
+        foreach (['cheque 30001', 'DMS-2026-12-25-sample', '39999', '30002/39999'] as $reference) {
+            $this->byHand(['reference_no' => $reference])->assertStatus(422);
+        }
+        $this->byHand(['reference_no' => '30002/39999'])->assertJsonFragment(['message' => 'The DMS has no invoice 39999. Generate it there first, then add the cashout.']);
+
+        // One already here is left alone until its reference changes.
+        $this->putJson($this->url("cod-cashouts/{$old}"), ['reference_no' => 'cheque 12', 'description' => 'kept'])->assertOk();
+        $this->putJson($this->url("cod-cashouts/{$old}"), ['reference_no' => 'cheque 13'])->assertStatus(422);
+        $this->putJson($this->url("cod-cashouts/{$old}"), ['reference_no' => '30001'])->assertOk();
+
+        // A DMS that is down is not the same as an invoice that isn't there.
+        DmsSyncConfig::query()->update(['dms_base_url' => 'https://dms.example.test/down']);
+        $this->byHand(['reference_no' => '30002'])->assertStatus(502);
+        $this->assertSame(2, CodCashout::count());
+
+        // Another company, not filled from the DMS, types what it likes.
+        $this->company = $this->company('Other Courier');
+        $this->byHand(['reference_no' => 'cheque 99'])->assertCreated();
+    }
+
+    public function test_the_form_can_look_an_invoice_up(): void
+    {
+        $this->getJson($this->url('cashout-invoices/lookup?reference=30001'))->assertNotFound();
+        $this->switchOn();
+        $this->getJson($this->url('cashout-invoices/lookup?reference=30001/39999'))->assertOk()
+            ->assertJsonPath('invoices.0.number', '30001')->assertJsonPath('invoices.0.books_name', 'Sample Shop')
+            ->assertJsonPath('invoices.0.cod', 10000)->assertJsonPath('missing', ['39999'])->assertJsonPath('banking_charge', 10);
+        $this->getJson($this->url('cashout-invoices/lookup?reference=cheque'))->assertOk()->assertJsonPath('invoices', [])->assertJsonPath('missing', []);
+        $this->assertSame(0, DmsInvoice::count());
+    }
+
+    /** Thirteen weeks of invoices: one shop on Mondays and Thursdays, one every Sunday until November, one now and then. */
+    private function threeMonths(): void
+    {
+        $n = 20000;
+        for ($d = CarbonImmutable::parse('2026-09-27'); $d->lt('2026-12-25'); $d = $d->addDay()) {
+            $shops = match ($d->format('l')) {
+                'Saturday' => [],
+                'Sunday' => $d->lt('2026-11-15') ? ['Filler', 'Sunday Shop'] : ['Filler'],
+                'Monday' => ['Filler', 'Twice Shop'],
+                'Thursday' => ['Filler', 'Twice Shop', 'Hand Set Shop'],
+                default => ['Filler'],
+            };
+            if (in_array($d->toDateString(), ['2026-10-07', '2026-11-03', '2026-12-08'], true)) {
+                $shops[] = 'Rare Shop';
+            }
+            // A Monday nobody was invoiced on is a holiday, not a miss.
+            if ($d->toDateString() === '2026-10-19') {
+                $shops = [];
+            }
+            foreach ($shops as $shop) {
+                $this->invoices[(string) $n++] = [1, $d->toDateString(), $shop, 1000, 0, 100, 0, 'Unpaid'];
+            }
+        }
+    }
+
+    public function test_payment_days_are_learnt_from_three_months_of_invoices(): void
+    {
+        $this->threeMonths();
+        Vendor::create(['company_id' => $this->company->id, 'name' => 'Hand Set Shop', 'payment_days' => 'Friday', 'is_active' => true, 'created_by' => $this->user->id]);
+        $this->switchOn();
+        $setting = $this->read();
+        $this->assertNotNull($setting->days_learnt_at);
+
+        $days = VendorInvoiceDay::pluck('days', 'vendor_name');
+        $this->assertSame(['Monday' => [12, 12], 'Thursday' => [13, 13]], $days['Twice Shop']);
+        // A habit that ended and a shop with none have no day.
+        $this->assertFalse($days->has('Sunday Shop'));
+        $this->assertFalse($days->has('Rare Shop'));
+
+        // Friday the 25th: its two invoices are payments with an amount, the usual ones only expected.
+        $today = $this->getJson($this->url('cod-cashouts/payment-calendar'))->assertOk()->assertJsonPath('date', '2026-12-25')->assertJsonPath('invoice_required', true);
+        $this->assertSame([['Sample Shop', 9520, false], ['Second Shop', 2340, false], ['Filler', null, true], ['Hand Set Shop', null, true]],
+            array_map(fn ($r) => [$r['name'], $r['scheduled_amount'], $r['expected']], $today->json('data')));
+
+        $monday = $this->getJson($this->url('cod-cashouts/payment-calendar?date=2026-12-28'))->json('data');
+        $this->assertSame([['Filler', 'Usually invoiced on Mondays'], ['Twice Shop', 'Usually invoiced on Mondays']], array_map(fn ($r) => [$r['name'], $r['reasons'][0]], $monday));
+
+        // The days a person set win over the learnt ones.
+        $schedule = collect($today->json('schedule.vendors'))->keyBy('name');
+        $this->assertSame([['Monday', 'Thursday'], '2026-12-28', false], [$schedule['Twice Shop']['days'], $schedule['Twice Shop']['next'], $schedule['Twice Shop']['set_by_hand']]);
+        $this->assertSame([['Friday'], '2026-12-25', true], [$schedule['Hand Set Shop']['days'], $schedule['Hand Set Shop']['next'], $schedule['Hand Set Shop']['set_by_hand']]);
+
+        // A day that has passed had its invoices or it did not.
+        $this->assertSame([], $this->getJson($this->url('cod-cashouts/payment-calendar?date=2026-12-24'))->json('data'));
+    }
+
+    public function test_payment_days_are_learnt_once_a_week_and_a_failure_keeps_the_old_ones(): void
+    {
+        $this->threeMonths();
+        $this->switchOn();
+        $this->read();
+        $pages = fn () => count(array_keys($this->asked, 'GET /dmsadmin/invoice', true));
+        $before = $pages();
+        $this->read();
+        $this->assertSame($before + 1, $pages());
+
+        // Weeks later, with the DMS in trouble, the old days stay.
+        $this->travelTo(CarbonImmutable::parse('2027-01-20 11:00', 'Asia/Kathmandu'));
+        $this->total = 1;
+        $this->read();
+        $this->assertTrue(VendorInvoiceDay::where('vendor_name', 'Twice Shop')->exists());
+        $this->assertSame('2026-12-25', CashoutInvoiceSetting::sole()->days_learnt_at->toDateString());
+        $asked = $pages();
+        $this->read();
+        $this->assertSame($asked + 1, $pages());
+
+        // The next day it learns: a shop that came on Tuesdays, and one that stopped coming.
+        $this->total = null;
+        for ($d = CarbonImmutable::parse('2026-12-25'), $n = 50000; $d->lt('2027-01-21'); $d = $d->addDay()) {
+            $this->invoices[(string) $n++] = [1, $d->toDateString(), 'Filler', 1000, 0, 100, 0, 'Unpaid'];
+        }
+        foreach (['2026-12-29', '2027-01-05', '2027-01-12', '2027-01-19'] as $i => $day) {
+            $this->invoices[(string) (40000 + $i)] = [1, $day, 'Moved Shop', 1000, 0, 100, 0, 'Unpaid'];
+        }
+        $this->travelTo(CarbonImmutable::parse('2027-01-21 11:00', 'Asia/Kathmandu'));
+        $this->read();
+        $this->assertSame(['Tuesday' => [4, 4]], VendorInvoiceDay::where('vendor_name', 'Moved Shop')->sole()->days);
+        $this->assertFalse(VendorInvoiceDay::where('vendor_name', 'Twice Shop')->exists());
+    }
+
+    public function test_a_payment_is_due_the_day_its_invoice_is_made_until_it_is_paid(): void
+    {
+        $this->switchOn();
+        $this->read();
+        $on = fn (string $day) => $this->getJson($this->url("cod-cashouts/payment-calendar?date={$day}"))->assertOk()->json();
+        $one = CodCashout::where('reference_no', '30001')->sole();
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-27 11:00', 'Asia/Kathmandu'));
+        $row = $on('2026-12-27')['data'][0];
+        $this->assertSame(['Sample Shop', 'Invoice 30001, due 25 Dec', '2026-12-25', $one->id, 'pending', false],
+            [$row['name'], $row['reasons'][0], $row['due_on'], $row['cashout_id'], $row['cashout_status'], $row['paid_today']]);
+        // Not moved to any other day ahead.
+        $this->assertSame([], $on('2026-12-28')['data']);
+
+        $this->putJson($this->url("cod-cashouts/{$one->id}"), ['payment_method' => 'cash'])->assertOk();
+        $this->postJson($this->url("cod-cashouts/{$one->id}/approve"))->assertOk();
+        $this->postJson($this->url('cod-cashouts/'.CodCashout::where('reference_no', '30002')->value('id').'/reject'))->assertOk();
+        $this->assertSame([], $on('2026-12-27')['data']);
+        $this->assertSame([['Sample Shop', true]], array_map(fn ($r) => [$r['name'], $r['paid_today']], $on('2026-12-25')['data']));
+    }
+
+    public function test_two_invoices_in_one_cashout_are_due_once(): void
+    {
+        $this->invoices['30003'] = [2, '2026-12-24', 'Sample Shop', 4000, 0, 200, 0, 'Unpaid'];
+        $this->switchOn(['start_from' => '2026-12-24']);
+        $this->byHand(['reference_no' => '30003/30001', 'cashout_amount' => 13310])->assertCreated();
+        $this->read();
+
+        $data = $this->getJson($this->url('cod-cashouts/payment-calendar?date=2026-12-24'))->json();
+        $this->assertSame([], $data['data']);
+        $this->assertSame(2, $data['week'][1]['count']);
+        $row = $this->getJson($this->url('cod-cashouts/payment-calendar'))->json('data.0');
+        $this->assertSame(['Invoice 30001 and 30003', 13310], [$row['reasons'][0], $row['scheduled_amount']]);
     }
 
     public function test_one_somebody_deleted_or_rejected_stays_that_way(): void

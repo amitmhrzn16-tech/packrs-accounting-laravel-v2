@@ -29,6 +29,27 @@ A cashout is tied to its invoice by `reference_no`, the DMS's own invoice number
 - **Pay together with** puts a vendor's waiting invoices into one cashout, with one bank charge.
 - A cashout made this way has no payment method, and can't be approved until one is chosen.
 
+## Only with an invoice
+
+While the reading is on, a cashout typed by hand needs its DMS invoice too. The number is looked up in what was read, and otherwise asked of the DMS live, on the form as it is typed and again when it is saved.
+
+- The form fills in the vendor, the day, the COD and the charges from the invoice. When the invoice is for another shop it says so, but doesn't refuse: the books and the DMS spell some shops differently.
+- No such invoice, or a reference that isn't an invoice number: refused, with the reason. A DMS that doesn't answer is refused with its own message.
+- Cancelled and return invoices are numbered apart and don't count. Their charge goes under **Cancellation Charges** of the vendor's next cashout.
+- Cashouts already made stay as they are. The check comes only when somebody changes their reference.
+
+## When a vendor is due
+
+**Vendor payments due** follows the invoices (`PaymentsDue`):
+
+- **Due** the day the DMS makes the invoice, with its amount. Several invoices in one cashout are due once, with the last of them.
+- **Late** when it is still unpaid the next day. Today's list keeps showing it for 14 days.
+- **Expected** on the vendor's usual days, before there is an invoice. There is no amount and no Pay button yet.
+
+The usual days are learnt (`UsualInvoiceDays`), at the first reading and then once a week, from the DMS's invoices of the last 13 weeks. A weekday counts when the vendor had an invoice on at least 60% of such days, three times at the least, and on one of the last three. Days with hardly any invoices, like holidays, are left out of the count. Held against 26 November to 25 December 2026, four of five expected days had their invoice. A vendor without a habit gets no days and is due when its invoice is made.
+
+Payment days set by a person on the Vendors page win over the learnt ones. **Show payment days** lists every vendor with its days and the next one.
+
 ## Delivery bills: vendors with zero COD
 
 A vendor whose parcels are prepaid has an invoice with charges and no COD, so no cashout comes of it and nobody asks for the money. **Delivery bills** on the same page lists them. It has its own switch, off, and needs the invoice reading above to be on.
@@ -44,4 +65,4 @@ The COD report page (DMS Sync) has the same vendors behind **Zero COD, still to 
 
 ## Where it is
 
-`app/Services/Dms/Invoices/` reads and makes them, `CashoutInvoiceController` serves the page, `frontend/src/components/cashouts/` draws it. `VendorBills` and `VendorBillController` are the bills. Tests: `CashoutsFromInvoicesTest`, `DmsCodReportTest`, `cashoutInvoices.test.ts`, `vendorBills.test.ts`.
+`app/Services/Dms/Invoices/` reads and makes them, `CashoutInvoiceController` serves the page, `frontend/src/components/cashouts/` draws it. `InvoiceLookup` answers whether the DMS has an invoice. `VendorBills` and `VendorBillController` are the bills. Tests: `CashoutsFromInvoicesTest`, `DmsCodReportTest`, `cashoutInvoices.test.ts`, `vendorBills.test.ts`.

@@ -98,7 +98,7 @@ final class ScreenReads
                     ['date' => 'date', 'staff_id' => 'staff_id', 'status' => 'status']),
                 new ScreenView('cod_cashouts_list', 'COD cashouts one by one with every charge. status: pending, completed, cancelled.',
                     '/cod-cashouts', ['status' => 'status', 'vendor_name' => 'vendor_name', 'staff_id' => 'staff_id'] + self::DATES),
-                new ScreenView('cod_payment_calendar', 'which vendors are due their COD, for the week around a day.',
+                new ScreenView('cod_payment_calendar', 'which vendors are due their COD, for the week from a day: due by a DMS invoice, or expected on a usual day. schedule has every vendor\'s payment days.',
                     '/cod-cashouts/payment-calendar', ['date' => 'date'], paged: false),
                 new ScreenView('cod_flow', 'COD collected against COD paid out, by payment method.', '/cod-flow', self::DATES, paged: false),
                 new ScreenView('cod_in_the_books', 'how much of the COD charges has reached the books.',

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CashoutInvoiceSetting;
 use App\Models\Category;
 use App\Models\CodCashout;
+use App\Models\Company;
 use App\Models\DailyCashPayment;
 use App\Models\DmsInvoice;
 use App\Models\PaymentMethod;
@@ -13,7 +14,10 @@ use App\Models\ScheduledPayment;
 use App\Models\Transaction;
 use App\Models\Vendor;
 use App\Services\Dms\Invoices\CashoutsFromInvoices;
+use App\Services\Dms\Invoices\InvoiceLookup;
 use App\Services\Dms\Invoices\InvoiceNumbers;
+use App\Services\Dms\Invoices\PaymentsDue;
+use App\Services\Dms\VendorName;
 use App\Services\MarketingCodSync;
 use App\Services\PaymentBalanceService;
 use App\Services\SlackNotifier;
@@ -161,7 +165,11 @@ class CodCashoutController extends Controller
     /**
      * Who is due to be paid on a given day.
      *
-     * Two things schedule a vendor payment and neither knew about the other:
+     * Where cashouts come from the DMS, its invoices say it: a payment is due
+     * the day its invoice is made, and a vendor's usual invoice days say when
+     * the next one is expected (see PaymentsDue).
+     *
+     * Two more things schedule a vendor payment and neither knew about the other:
      * `vendors.payment_days` is a recurring weekly arrangement ("we pay them
      * Sundays and Wednesdays"), and `scheduled_payments` is a dated instalment
      * with its own amount. Both had to be read by hand off different screens,
@@ -182,95 +190,125 @@ class CodCashoutController extends Controller
             'date' => ['nullable', 'date_format:Y-m-d'],
         ]);
 
+        $company = Company::findOrFail($companyId);
+        // The company's own day. The server's is still yesterday's until 5:45 AM in Kathmandu.
+        $today = $company->today()->toImmutable();
         $date = isset($validated['date'])
-            ? CarbonImmutable::parse($validated['date'])->startOfDay()
-            : CarbonImmutable::now()->startOfDay();
+            ? CarbonImmutable::parse($validated['date'], $today->getTimezone())->startOfDay()
+            : $today;
 
-        // Every vendor with a weekly arrangement, read once. The lists are
-        // short and the exact match happens in PHP, so this stays portable
-        // rather than leaning on FIND_IN_SET.
-        $weekly = Vendor::where('company_id', $companyId)
-            ->where('is_active', true)
-            ->whereNotNull('payment_days')
-            ->where('payment_days', '!=', '')
-            ->get();
-
+        // Read once. The lists are short and the exact match happens in PHP,
+        // so this stays portable rather than leaning on FIND_IN_SET.
+        $vendors = Vendor::where('company_id', $companyId)->get();
         $scheduled = ScheduledPayment::where('company_id', $companyId)
             ->where('status', 'active')
             ->with('vendor:id,name,phone,payment_days')
             ->get();
+        $invoices = (new PaymentsDue($company, $vendors, app(CashoutsFromInvoices::class)))->load($date, $date->addDays(6));
 
         return response()->json([
             'date' => $date->toDateString(),
             'weekday' => $date->format('l'),
-            'is_today' => $date->isSameDay(CarbonImmutable::now()),
-            'data' => $this->dueOn($date, $weekly, $scheduled, $companyId),
+            'is_today' => $date->isSameDay($today),
+            'data' => $this->dueOn($date, $vendors, $scheduled, $invoices, $companyId),
             // Seven days from the selected one, so the strip reads as a week
             // starting where the operator is looking rather than on a Sunday
             // they have already passed.
-            'week' => collect(range(0, 6))->map(function (int $offset) use ($date, $weekly, $scheduled, $companyId) {
+            'week' => collect(range(0, 6))->map(function (int $offset) use ($date, $vendors, $scheduled, $invoices, $companyId) {
                 $day = $date->addDays($offset);
 
                 return [
                     'date' => $day->toDateString(),
                     'weekday' => $day->format('D'),
-                    'count' => count($this->dueOn($day, $weekly, $scheduled, $companyId)),
+                    'count' => count($this->dueOn($day, $vendors, $scheduled, $invoices, $companyId)),
                 ];
             })->all(),
+            'from_invoices' => $invoices->needsInvoice(),
+            'invoice_required' => InvoiceLookup::required($companyId),
+            'schedule' => $invoices->schedule(),
         ]);
     }
 
     /**
-     * @param  Collection<int, Vendor>  $weekly
+     * @param  Collection<int, Vendor>  $vendors
      * @param  Collection<int, ScheduledPayment>  $scheduled
      * @return array<int, array<string, mixed>>
      */
-    private function dueOn(CarbonImmutable $date, $weekly, $scheduled, string $companyId): array
+    private function dueOn(CarbonImmutable $date, Collection $vendors, Collection $scheduled, PaymentsDue $invoices, string $companyId): array
     {
         $weekday = $date->format('l');
+        $byName = $vendors->keyBy(fn (Vendor $v) => VendorName::key($v->name));
         $due = [];
+        $row = fn (string $name, ?Vendor $vendor, string $reason, bool $expected): array => [
+            'vendor_id' => $vendor?->id,
+            'name' => $name,
+            'phone' => $vendor?->phone,
+            'reasons' => [$reason],
+            'scheduled_amount' => null,
+            'payment_method' => null,
+            // Its day has come, or will, and its invoice has not.
+            'expected' => $expected,
+            'invoice_numbers' => [],
+            'cashout_id' => null,
+            'due_on' => $date->toDateString(),
+        ];
 
-        foreach ($weekly as $vendor) {
-            if (in_array($weekday, $vendor->payment_days_list, true)) {
-                $due[$vendor->id] = [
-                    'vendor_id' => $vendor->id,
-                    'name' => $vendor->name,
-                    'phone' => $vendor->phone,
-                    'reasons' => ['Every '.$weekday],
-                    'scheduled_amount' => null,
-                    'payment_method' => null,
-                ];
+        // Made in the DMS: a payment with an amount.
+        $ofInvoices = [];
+        foreach ($invoices->on($date) as $i) {
+            $key = VendorName::key($i['name']);
+            $ofInvoices[$key] = true;
+            $late = $i['due_on'] < $date->toDateString();
+            $reason = 'Invoice '.implode(' and ', $i['numbers']).($late ? ', due '.CarbonImmutable::parse($i['due_on'])->format('j M') : '');
+            $due[$i['due_on'].$i['numbers'][0]] = [
+                'scheduled_amount' => $i['amount'],
+                'invoice_numbers' => $i['numbers'],
+                'cashout_id' => $i['cashout']?->id,
+                'payment_method' => $i['cashout']?->payment_method,
+                'due_on' => $i['due_on'],
+                'paid_today' => $i['cashout']?->status === 'completed',
+                'cashout_status' => $i['cashout']?->status,
+                'paid_amount' => $i['cashout'] ? $i['amount'] : null,
+            ] + $row($i['name'], $byName->get($key), $reason, false);
+        }
+
+        // The usual days. An invoice of the day takes the place of its vendor's.
+        foreach ($vendors as $vendor) {
+            $key = VendorName::key($vendor->name);
+            if ($vendor->is_active && in_array($weekday, $vendor->payment_days_list, true) && ! isset($ofInvoices[$key])) {
+                $due[$key] = $row($vendor->name, $vendor, 'Every '.$weekday, $invoices->needsInvoice());
             }
+        }
+        foreach ($invoices->expectedOn($date) as $name) {
+            $key = VendorName::key($name);
+            $vendor = $byName->get($key);
+            // Days a person set are the ones that count, and a closed shop has none.
+            if (isset($ofInvoices[$key]) || ($vendor && (! $vendor->is_active || $vendor->payment_days_list !== []))) {
+                continue;
+            }
+            $due[$key] = $row($name, $vendor, 'Usually invoiced on '.$weekday.'s', true);
         }
 
         foreach ($scheduled as $payment) {
-            if (! $payment->next_run_date || ! $date->isSameDay(CarbonImmutable::parse($payment->next_run_date))) {
+            if (! $payment->next_run_date || $payment->next_run_date->toDateString() !== $date->toDateString()) {
                 continue;
             }
 
             $vendor = $payment->vendor;
-            $id = $vendor?->id ?? $payment->vendor_id;
+            $key = $vendor ? VendorName::key($vendor->name) : $payment->vendor_id;
             $reason = trim(($payment->frequency ? ucfirst($payment->frequency) : 'Scheduled')
                 .($payment->description ? " · {$payment->description}" : ''));
 
-            if (isset($due[$id])) {
+            if (isset($due[$key])) {
                 // Both arrangements land on the same day — say so once, with
                 // both reasons, rather than listing the vendor twice.
-                $due[$id]['reasons'][] = $reason;
-                $due[$id]['scheduled_amount'] = round((float) $payment->amount, 2);
-                $due[$id]['payment_method'] = $payment->payment_method;
-
-                continue;
+                $due[$key]['reasons'][] = $reason;
+            } else {
+                $due[$key] = $row($vendor?->name ?? 'Unknown vendor', $vendor, $reason, false);
             }
-
-            $due[$id] = [
-                'vendor_id' => $id,
-                'name' => $vendor?->name ?? 'Unknown vendor',
-                'phone' => $vendor?->phone,
-                'reasons' => [$reason],
-                'scheduled_amount' => round((float) $payment->amount, 2),
-                'payment_method' => $payment->payment_method,
-            ];
+            $due[$key]['expected'] = false;
+            $due[$key]['scheduled_amount'] = round((float) $payment->amount, 2);
+            $due[$key]['payment_method'] = $payment->payment_method;
         }
 
         if ($due === []) {
@@ -284,9 +322,12 @@ class CodCashoutController extends Controller
             ->whereDateUpTo('date', $date->toDateString())
             ->get(['vendor_name', 'status', 'total_cod_payment', 'cashout_amount']);
 
-        foreach ($due as $id => $row) {
+        foreach ($due as $id => $r) {
+            if ($r['invoice_numbers'] !== []) {
+                continue;
+            }
             $match = $paid->first(
-                fn (CodCashout $c) => mb_strtolower(trim((string) $c->vendor_name)) === mb_strtolower(trim((string) $row['name']))
+                fn (CodCashout $c) => mb_strtolower(trim((string) $c->vendor_name)) === mb_strtolower(trim((string) $r['name']))
             );
 
             $due[$id]['paid_today'] = $match !== null && $match->status === 'completed';
@@ -296,7 +337,8 @@ class CodCashoutController extends Controller
                 : null;
         }
 
-        return array_values($due);
+        // Payments first and the oldest on top, then what is only expected.
+        return collect($due)->sortBy([['expected', 'asc'], ['due_on', 'asc'], ['name', 'asc']])->values()->all();
     }
 
     /**
@@ -547,6 +589,7 @@ class CodCashoutController extends Controller
         $validated['status'] = $validated['status'] ?? 'pending';
         $this->itemiseExtraCharges($validated);
         $this->refuseSecondCashout($companyId, $validated['reference_no']);
+        $this->refuseWithoutInvoice($companyId, $validated['reference_no']);
 
         // Normalise the payout allocation (single method vs. split across
         // methods) and block the entry when a chosen method lacks balance.
@@ -638,6 +681,7 @@ class CodCashoutController extends Controller
         $this->itemiseExtraCharges($validated);
         if (isset($validated['reference_no']) && $validated['reference_no'] !== $codCashout->reference_no) {
             $this->refuseSecondCashout($companyId, $validated['reference_no'], $codCashout->id);
+            $this->refuseWithoutInvoice($companyId, $validated['reference_no']);
         }
 
         // Re-normalise the allocation when the payout or its split changes.
@@ -782,6 +826,32 @@ class CodCashoutController extends Controller
             abort(response()->json([
                 'message' => "Invoice {$first->reference_no} already has a cashout for {$first->vendor_name}, {$first->invoice_no}. Open that one instead.",
             ], 422));
+        }
+    }
+
+    /**
+     * While cashouts come from the DMS, one is only for an invoice the DMS has
+     * made. Cashouts already here are asked only when their reference changes.
+     */
+    private function refuseWithoutInvoice(string $companyId, string $reference): void
+    {
+        if (! InvoiceLookup::required($companyId)) {
+            return;
+        }
+        $no = fn (string $message, int $status = 422) => abort(response()->json(['message' => $message], $status));
+
+        $numbers = InvoiceNumbers::in($reference);
+        if ($numbers === []) {
+            $no('A cashout needs its DMS invoice. Put the invoice number as its reference, like 27758, or 27757/27758 for two.');
+        }
+        try {
+            $missing = array_diff($numbers, array_map('strval', array_keys(app(InvoiceLookup::class)->find($companyId, $numbers))));
+        } catch (\Throwable $e) {
+            report($e);
+            $no('The DMS did not answer, so the invoice could not be checked. Try again in a minute.', 502);
+        }
+        if ($missing !== []) {
+            $no('The DMS has no invoice '.implode(' or ', $missing).'. Generate it there first, then add the cashout.');
         }
     }
 

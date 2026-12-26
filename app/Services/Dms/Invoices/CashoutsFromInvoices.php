@@ -236,10 +236,18 @@ class CashoutsFromInvoices
     /** The name the books use for this shop, where the DMS account says it is another. */
     public function vendorName(string $companyId, string $name): string
     {
-        $account = DmsVendorAccount::where('company_id', $companyId)->get()
-            ->first(fn (DmsVendorAccount $a) => VendorName::same($a->vendor_name, $name));
+        return $this->namer($companyId)($name);
+    }
 
-        return $account?->settlementName() ?? $name;
+    /** The same for many names, with the accounts read once. @return callable(string): string */
+    public function namer(string $companyId): callable
+    {
+        $books = [];
+        foreach (DmsVendorAccount::where('company_id', $companyId)->get() as $account) {
+            $books[VendorName::key($account->vendor_name)] ??= $account->settlementName();
+        }
+
+        return fn (string $name): string => $books[VendorName::key($name)] ?? $name;
     }
 
     /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canJoin, chargeLines, compare, invoiceNumbers, isRead, payable, readyLines, warning, type CashoutFigures, type DmsInvoice } from '@/lib/cashoutInvoices';
+import { canJoin, chargeLines, compare, dayNames, figures, invoiceNumbers, otherVendor, isRead, payable, readyLines, warning, type CashoutFigures, type DmsInvoice } from '@/lib/cashoutInvoices';
 
 const invoice = (number: string, over: Partial<DmsInvoice> = {}): DmsInvoice => ({
   id: number, number, vendor_name: 'Shop', issued_on: '2026-12-25', parcels: 2, cod: 10000, pickup_charge: 0,
@@ -60,5 +60,29 @@ describe('the cashout beside its invoice', () => {
       cashout({ id: 'd', payment_method: 'cash' }), cashout({ id: 'e', status: 'completed' }), cashout({ id: 'f', reference_no: 'cheque' })];
     expect(canJoin(all[0], all).map((c) => c.id)).toEqual(['b']);
     expect(canJoin(all[3], all)).toEqual([]);
+  });
+});
+
+describe('a cashout filled in from its invoice number', () => {
+  const found = (...invoices: DmsInvoice[]) => ({ invoices: invoices.map((i) => ({ ...i, total: 0, books_name: 'Shop Nepal' })), missing: [], banking_charge: 10 });
+
+  it('adds several invoices up and is dated by the last of them', () => {
+    expect(figures(found(invoice('30004', { pickup_charge: 50 }), invoice('30001', { issued_on: '2026-12-23', cod: 2500.5 })))).toEqual({
+      vendor_name: 'Shop Nepal', date: '2026-12-25', total_cod_payment: '12500.5', inside_valley_charges: '600', outside_valley_charges: '340',
+      banking_charges: '10', extra_charges: [{ label: 'Pickup', amount: '50' }],
+    });
+  });
+
+  it('names the shop on the invoice when it is another one', () => {
+    const it = found(invoice('30001', { vendor_name: 'Shop (Head Office)' }));
+    expect(otherVendor(it, ' shop ')).toBeNull();
+    expect(otherVendor(it, 'Shop Nepal')).toBeNull();
+    expect(otherVendor(it, '')).toBeNull();
+    expect(otherVendor(it, 'Second Shop')).toBe('Shop (Head Office)');
+  });
+
+  it('writes payment days short', () => {
+    expect(dayNames(['Monday', 'Wednesday', 'Friday'])).toBe('Mon, Wed, Fri');
+    expect(dayNames(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])).toBe('Every day');
   });
 });

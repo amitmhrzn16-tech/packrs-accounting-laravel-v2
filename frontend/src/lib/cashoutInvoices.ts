@@ -141,3 +141,51 @@ export const WHY: Record<WaitingInvoice['why'], string> = {
   nothing_to_pay: 'Nothing to pay after its charges',
   next_reading: 'Comes in with the next reading',
 };
+
+/** What the DMS says about the invoice numbers typed into the form. */
+export interface Lookup {
+  invoices: (DmsInvoice & { total: number; books_name: string })[];
+  missing: string[];
+  banking_charge: number;
+}
+
+/** The form's figures as the invoices have them, the way a reading would fill them in. */
+export function figures(found: Lookup) {
+  const sum = (key: 'cod' | 'pickup_charge' | 'inside_charge' | 'outside_charge') => round(found.invoices.reduce((s, i) => s + n(i[key]), 0));
+  const pickup = sum('pickup_charge');
+  return {
+    vendor_name: found.invoices[0].books_name,
+    date: found.invoices.map((i) => i.issued_on).sort().slice(-1)[0],
+    total_cod_payment: String(sum('cod')),
+    inside_valley_charges: String(sum('inside_charge')),
+    outside_valley_charges: String(sum('outside_charge')),
+    banking_charges: String(found.banking_charge),
+    extra_charges: pickup > 0 ? [{ label: 'Pickup', amount: String(pickup) }] : [],
+  };
+}
+
+/** The shop on the invoice, when it isn't the one on the cashout. The branch in brackets is the DMS's own. */
+export function otherVendor(found: Lookup, vendor: string): string | null {
+  const key = (name: string) => name.replace(/\s*\([^()]*\)\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const other = vendor ? found.invoices.find((i) => key(i.books_name) !== key(vendor) && key(i.vendor_name) !== key(vendor)) : undefined;
+  return other ? other.vendor_name : null;
+}
+
+export interface PaymentDay {
+  name: string;
+  days: string[];
+  set_by_hand: boolean;
+  /** Invoiced on so many of so many of those weekdays. */
+  seen: [number, number] | null;
+  next: string | null;
+}
+
+export interface PaymentSchedule {
+  learnt_at: string | null;
+  vendors: PaymentDay[];
+}
+
+/** "Mon, Wed, Fri", and "Every day" for a shop invoiced from Sunday to Friday. */
+export function dayNames(days: string[]): string {
+  return days.length >= 6 ? 'Every day' : days.map((d) => d.slice(0, 3)).join(', ');
+}

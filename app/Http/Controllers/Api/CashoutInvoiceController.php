@@ -8,6 +8,7 @@ use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\DmsInvoice;
 use App\Services\Dms\Invoices\CashoutsFromInvoices;
+use App\Services\Dms\Invoices\InvoiceLookup;
 use App\Services\Dms\Invoices\InvoiceNotFound;
 use App\Services\Dms\Invoices\InvoiceNumbers;
 use App\Services\Dms\Invoices\InvoiceReader;
@@ -178,6 +179,33 @@ class CashoutInvoiceController extends Controller
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => "inline; filename=\"invoice-{$number}.pdf\"",
             'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    /**
+     * GET …/cashout-invoices/lookup?reference=27757/27758: the invoices behind
+     * a reference, so the form can fill in their figures and name what is missing.
+     */
+    public function lookup(Request $request, InvoiceLookup $lookup, CashoutsFromInvoices $filler, string $companyId): JsonResponse
+    {
+        $data = $request->validate(['reference' => ['required', 'string', 'max:100']]);
+        if (! InvoiceLookup::required($companyId)) {
+            return response()->json(['message' => 'Cashouts here are not tied to DMS invoices.'], 404);
+        }
+        $numbers = array_slice(InvoiceNumbers::in($data['reference']), 0, 10);
+
+        try {
+            $found = $lookup->find($companyId, $numbers);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json(['message' => 'The DMS did not answer. Try again in a minute.'], 502);
+        }
+
+        return response()->json([
+            'invoices' => array_map(fn (DmsInvoice $i) => $i->present() + ['books_name' => $filler->vendorName($companyId, $i->vendor_name)], array_values($found)),
+            'missing' => array_values(array_diff($numbers, array_map('strval', array_keys($found)))),
+            'banking_charge' => CashoutInvoiceSetting::for($companyId)->banking_charge,
         ]);
     }
 
