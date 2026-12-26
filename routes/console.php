@@ -249,6 +249,13 @@ Schedule::command('money:check')
     ->withoutOverlapping(15)
     ->runInBackground();
 
+// Bank statements people drop in a Slack channel. Off for a company until an
+// admin gives it a channel and switches it on.
+Schedule::command('money:statements')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
 // Past parcels counted by day (Busy Days), read by rider (Parcel Sorting) and
 // counted by place (Delivery Areas). Each is off for a company until an admin
 // switches it on. The long reading is done at night, a few minutes at a time;
@@ -301,6 +308,14 @@ foreach (['12:07', '12:37'] as $time) {
 Schedule::command('vendors:messages', ['--phones'])
     ->dailyAt('00:55')
     ->withoutOverlapping(60)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
+
+// Each vendor's parcels and COD for the marketing site, about every six hours. Reads
+// nothing until the marketing site asks, and stops two days after it last did.
+Schedule::command('vendors:figures')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(30)
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.live_sync'));
 

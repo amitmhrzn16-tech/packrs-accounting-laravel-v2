@@ -77,6 +77,35 @@ class SlackBot
         return $messages;
     }
 
+    /** @return array<int, array<string, mixed>> a message and the replies under it */
+    public function thread(string $ts): array
+    {
+        return $this->call('conversations.replies', ['channel' => $this->channel, 'ts' => $ts, 'limit' => 100], get: true)->json('messages') ?? [];
+    }
+
+    /** A file somebody put in the channel. Only from Slack itself, and no larger than asked for. */
+    public function download(string $url, int $most): string
+    {
+        $host = (string) parse_url($url, PHP_URL_HOST);
+        if (parse_url($url, PHP_URL_SCHEME) !== 'https' || ! str_ends_with($host, '.slack.com')) {
+            throw new SlackBotException('unexpected_file_url');
+        }
+        try {
+            $res = Http::withToken($this->token)->connectTimeout(10)->timeout(60)->withoutRedirecting()->get($url);
+        } catch (ConnectionException) {
+            throw new SlackBotException('no_answer');
+        }
+        // Without the permission Slack sends its sign-in page, or on to it.
+        if (! $res->successful() || str_contains(strtolower($res->header('Content-Type')), 'text/html')) {
+            throw new SlackBotException('file_not_readable');
+        }
+        if (strlen($res->body()) > $most) {
+            throw new SlackBotException('file_too_large');
+        }
+
+        return $res->body();
+    }
+
     /** Slack's three steps: ask where to put it, put it there, share it. */
     public function upload(string $filename, string $contents, string $comment): void
     {

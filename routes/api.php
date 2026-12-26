@@ -66,9 +66,11 @@ use App\Http\Controllers\Api\LiveLocationController;
 use App\Http\Controllers\Api\LogisticsReportController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
 use App\Http\Controllers\Api\MarketingVendorController;
+use App\Http\Controllers\Api\MarketingVendorFiguresController;
 use App\Http\Controllers\Api\McpConnectionController;
 use App\Http\Controllers\Api\McpController;
 use App\Http\Controllers\Api\MoneyCheckController;
+use App\Http\Controllers\Api\MoneyFeedController;
 use App\Http\Controllers\Api\NcmBalanceLinkController;
 use App\Http\Controllers\Api\NcmCodTransferController;
 use App\Http\Controllers\Api\NcmController;
@@ -154,6 +156,12 @@ Route::middleware([VerifySlackSignature::class, 'throttle:slack'])->group(functi
     Route::post('/slack/interactions', [SlackController::class, 'interaction'])->name('slack.interactions');
 });
 
+// ===== PAYMENT MAILS (IN) =====
+// A script in the company's own mailbox sends Fonepay's and CorporatePAY's
+// mails here. No session: its key says whose they are, and it can do nothing
+// else. They are evidence for the money check, and write no entry.
+Route::middleware('throttle:60,1')->post('/payment-mails', [MoneyFeedController::class, 'receive'])->name('payment-mails');
+
 // ===== MASTER DASHBOARD SNAPSHOT =====
 // Bearer-token-protected read-only endpoint consumed by the Master Dashboard.
 // Bypasses Sanctum + 2FA — auth is via a static shared secret in DASHBOARD_TOKEN
@@ -205,6 +213,11 @@ Route::prefix('vendor-shop')->middleware('throttle:api-write')->group(function (
 Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
     ->get('/marketing/cod-cashouts', [MarketingCodCashoutController::class, 'lookup'])
     ->name('marketing.cod-cashouts');
+
+// Each vendor's parcels and COD over the last month, as totals. Same token.
+Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
+    ->get('/marketing/vendor-figures', MarketingVendorFiguresController::class)
+    ->name('marketing.vendor-figures');
 
 // Inbound: upsert marketing clients into accounting as vendors (default
 // company), deduped by normalized phone. Same MARKETING_API_TOKEN credential.
@@ -978,6 +991,9 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::delete('/bank-reconciliation/imports/{batchId}', [BankSortController::class, 'removeImport'])->middleware('feature:bank_recon,delete');
                     Route::post('/bank-reconciliation/sort', [BankSortController::class, 'sort'])->middleware('feature:bank_recon,edit');
                     Route::delete('/bank-reconciliation/sorts/{sortId}', [BankSortController::class, 'undoSort'])->middleware('feature:bank_recon,edit');
+                    Route::put('/money-check/feeds/slack', [MoneyFeedController::class, 'slack'])->middleware('feature:bank_recon,edit');
+                    Route::post('/money-check/feeds/{kind}/script', [MoneyFeedController::class, 'script'])->middleware('feature:bank_recon,edit');
+                    Route::delete('/money-check/feeds/{kind}', [MoneyFeedController::class, 'stop'])->middleware('feature:bank_recon,edit');
                     Route::put('/money-check/settings', [MoneyCheckController::class, 'updateSettings'])->middleware('feature:bank_recon,edit');
                     Route::post('/money-check/run', [MoneyCheckController::class, 'run'])->middleware('feature:bank_recon,edit');
                     Route::put('/money-check/gaps/{id}', [MoneyCheckController::class, 'explain'])->middleware('feature:bank_recon,edit');

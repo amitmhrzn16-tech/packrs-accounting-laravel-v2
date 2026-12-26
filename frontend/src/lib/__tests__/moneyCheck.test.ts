@@ -29,7 +29,7 @@ describe('money check', () => {
     const all: [Gap['kind'], string][] = [
       ['handover', 'no_entry'], ['handover', 'no_delivery'], ['handover', 'short'], ['handover', 'over'],
       ['fonepay', 'not_arrived'], ['fonepay', 'swapped'], ['fonepay', 'short'], ['fonepay', 'over'], ['fonepay', 'no_entry'],
-      ['transfer', 'not_in_bank'], ['cashout', 'paid_twice'], ['cashout', 'differs'], ['cashout', 'not_paid'],
+      ['settled', 'not_in_bank'], ['settled', 'short'], ['settled', 'over'], ['payout', 'failed'], ['payout', 'not_in_bank'], ['transfer', 'not_in_bank'], ['cashout', 'paid_twice'], ['cashout', 'differs'], ['cashout', 'not_paid'],
     ];
     for (const [kind, what] of all) {
       const said = sentence(gap({ kind, what, detail: { dates: ['2026-12-14'], entry_dates: ['2026-12-14'], arrived: ['2026-12-15'] } }));
@@ -42,6 +42,12 @@ describe('money check', () => {
     expect(amount(gap({ difference: 0 }))).toBe('');
     expect(amount(gap())).toMatch(/^−/);
     expect(amount(gap({ difference: 400 }))).toMatch(/^\+/);
+  });
+
+  it('never calls a failed payment paid', () => {
+    const failed = gap({ kind: 'payout', what: 'failed', detail: { marked_paid: true } });
+    expect(sentence(failed)).toContain('failed on 14 Dec, and nothing shows that it was sent again. Its cashout is marked paid.');
+    expect(sentence(gap({ kind: 'payout', what: 'failed', detail: {} }))).not.toContain('marked paid');
   });
 
   it('groups by person, two of the same name apart, the largest first', () => {
