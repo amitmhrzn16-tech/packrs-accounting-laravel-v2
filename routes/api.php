@@ -102,6 +102,7 @@ use App\Http\Controllers\Api\SlackController;
 use App\Http\Controllers\Api\StaffAuthController;
 use App\Http\Controllers\Api\StaffController;
 use App\Http\Controllers\Api\StockController;
+use App\Http\Controllers\Api\SupportSiteController;
 use App\Http\Controllers\Api\TransactionController;
 use App\Http\Controllers\Api\TwoFactorController;
 use App\Http\Controllers\Api\UploadController;
@@ -119,6 +120,7 @@ use App\Http\Middleware\BiometricDeviceToken;
 use App\Http\Middleware\DashboardTokenMiddleware;
 use App\Http\Middleware\MarketingApiTokenMiddleware;
 use App\Http\Middleware\MarketingSiteMiddleware;
+use App\Http\Middleware\SupportSiteMiddleware;
 use App\Http\Middleware\VerifyOnboardingSignature;
 use App\Http\Middleware\VerifySlackSignature;
 use App\Models\Currency;
@@ -228,6 +230,13 @@ Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
 Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-read'])
     ->get('/marketing/vendor-figures', MarketingVendorFiguresController::class)
     ->name('marketing.vendor-figures');
+
+// The support system reads each vendor's parcels, COD and WhatsApp problems, and
+// where a parcel is, with a key an admin makes under Settings, Claude. Reads only.
+Route::middleware([SupportSiteMiddleware::class, 'throttle:api-read'])->prefix('support')->group(function () {
+    Route::get('/vendors', [SupportSiteController::class, 'vendors'])->name('support.vendors');
+    Route::get('/parcels', [SupportSiteController::class, 'parcels'])->name('support.parcels');
+});
 
 // Inbound: upsert marketing clients into accounting as vendors (default
 // company), deduped by normalized phone. Same MARKETING_API_TOKEN credential.

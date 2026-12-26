@@ -75,6 +75,9 @@ class McpConnectionController extends Controller
 
         $user = $request->user();
         $company = Company::findOrFail($companyId);
+        $forSupport = $scope === McpConnection::SUPPORT_SITE;
+        // It shows every vendor's money to another system, so an admin decides that.
+        abort_if($forSupport && ! $this->isAdmin($request, $companyId), 403, 'Only a company admin can make the support system\'s key.');
 
         ['connection' => $connection, 'token' => $token] = McpConnection::issue(
             $companyId, $user->id, trim($validated['name']), $user->id, $scope,
@@ -92,7 +95,7 @@ class McpConnectionController extends Controller
         app()->instance('currentCompany', $company);
         setPermissionsTeamId($companyId);
 
-        $tools = collect((ScopedTools::for($scope) ?? app(ToolRegistry::class))->all())->map(fn (McpTool $tool) => [
+        $tools = $forSupport ? collect() : collect((ScopedTools::for($scope) ?? app(ToolRegistry::class))->all())->map(fn (McpTool $tool) => [
             'name' => $tool->name,
             'title' => $tool->title,
             'allowed' => ($reason = $tool->deniedReason($user, $companyId)) === null,
@@ -105,7 +108,7 @@ class McpConnectionController extends Controller
             'scope' => $connection->scope,
             // The only time it is ever returned. Only a hash is stored.
             'token' => $token,
-            'url' => McpConnection::addressFor($company),
+            'url' => $forSupport ? url('/') : McpConnection::addressFor($company),
             'tools' => $tools,
             'allowed_count' => $tools->where('allowed', true)->count(),
         ], 201);
@@ -157,6 +160,10 @@ class McpConnectionController extends Controller
         }
         if ($enabled && ! $connection->is_active) {
             return response()->json(['message' => 'This connector has been revoked.'], 422);
+        }
+
+        if ($enabled && $connection->scope === McpConnection::SUPPORT_SITE) {
+            return response()->json(['message' => 'The support system only reads.'], 422);
         }
 
         if ($connection->can_write !== $enabled) {
