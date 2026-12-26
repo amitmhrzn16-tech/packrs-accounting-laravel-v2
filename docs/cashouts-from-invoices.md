@@ -46,11 +46,30 @@ While the reading is on, a cashout typed by hand needs its DMS invoice too. The 
 - **Late** when it is still unpaid the next day. Today's list keeps showing it for 14 days.
 - **Expected** on the vendor's usual days, before there is an invoice. There is no amount and no Pay button yet.
 
-The card is folded at first, with the number, the amount and how many are late on it. Opened, a drop-down shows only the late, due, expected or paid ones.
+It has a page of its own beside the cashouts, with the number, the amount and how many are late at the top. A drop-down shows only the late, due, expected or paid ones.
 
 The usual days are learnt (`UsualInvoiceDays`), at the first reading and then once a week, from the DMS's invoices of the last 13 weeks. A weekday counts when the vendor had an invoice on at least 60% of such days, three times at the least, and on one of the last three. Days with hardly any invoices, like holidays, are left out of the count. Held against 26 November to 25 December 2026, four of five expected days had their invoice. A vendor without a habit gets no days and is due when its invoice is made.
 
 Payment days set by a person on the Vendors page win over the learnt ones. **Show payment days** lists every vendor with its days and the next one.
+
+## Making a DMS invoice from here
+
+Off until somebody who can approve cashouts switches it on, under Ready to invoice. The list there is the DMS's COD report, read once a day and with Read now: vendors with parcels left to invoice, those usually invoiced today first.
+
+- Opening a vendor asks the DMS for its Verified parcels at that moment. Names and addresses are shown and not kept.
+- A person unticks what should stay out, can hold part of the COD, and presses Generate, then confirms. It is one vendor and one invoice at a time. Nothing schedules it.
+- The parcels are read once more before anything is sent. If one is not waiting any more, it stops.
+- The press is written to `dms_invoice_requests` first, and the DMS is asked once. Whether the invoice exists is read off the DMS's own invoice list, never off its answer.
+- If nobody can tell, it says so, and the same vendor can't be tried again for ten minutes.
+- The invoice's cashout is made the way a reading makes it: pending, with no payment method.
+
+## Holding part of a payment
+
+A hold keeps back part of a waiting cashout's COD, with a reason. The amount comes off that cashout's own COD, so no report takes it for a charge or for income, and the vendor's ledger still shows it as owed.
+
+- Release makes a waiting cashout for the held amount, with the reference "27758 hold" and no charges. It is paid and approved like any other.
+- Put back returns the amount to the cashout it came off, while that one is still waiting.
+- When the cashout is rejected or deleted, its hold ends. When the releasing cashout is, the money is held again.
 
 ## Delivery bills: vendors with zero COD
 
@@ -67,4 +86,4 @@ The COD report page (DMS Sync) has the same vendors behind **Zero COD, still to 
 
 ## Where it is
 
-`app/Services/Dms/Invoices/` reads and makes them, `CashoutInvoiceController` serves the page, `frontend/src/components/cashouts/` draws it. `InvoiceLookup` answers whether the DMS has an invoice. `VendorBills` and `VendorBillController` are the bills. Tests: `CashoutsFromInvoicesTest`, `DmsCodReportTest`, `cashoutInvoices.test.ts`, `vendorBills.test.ts`.
+`app/Services/Dms/Invoices/` reads and makes them, `CashoutInvoiceController` serves the page, `frontend/src/components/cashouts/` draws it. `InvoiceLookup` answers whether the DMS has an invoice. `VendorBills` and `VendorBillController` are the bills. `GenerateForm`, `InvoiceMaker` and `ReadyToInvoiceController` make a DMS invoice; `VendorHolds` and `VendorHoldController` are the holds. Tests: `CashoutsFromInvoicesTest`, `MakeDmsInvoiceTest`, `DmsCodReportTest`, `cashoutInvoices.test.ts`, `vendorBills.test.ts`, `readyInvoices.test.ts`.

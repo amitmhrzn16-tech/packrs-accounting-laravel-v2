@@ -63,11 +63,12 @@ class FillCashoutsFromInvoices extends Command
 
         try {
             // The bills' own part is once a day. Tried once, so a failure waits for tomorrow or Read now.
-            $withBills = $setting->bills_enabled && ($asked || ! $setting->bills_tried_at?->isSameDay(now()));
-            $did = $filler->run($setting, $withBills);
+            $daily = $asked || ! $setting->bills_tried_at?->isSameDay(now());
+            $did = $filler->run($setting, $daily && $setting->bills_enabled);
             $setting->update(['last_read_at' => now(), 'note' => null]);
             $this->info("{$setting->company_id}: {$did['read']} read, {$did['made']} made, {$did['updated']} updated.");
-            if ($withBills) {
+            // The COD report also says which vendors have parcels to invoice.
+            if ($daily && ($setting->bills_enabled || $setting->making_enabled)) {
                 $this->report($bills, $setting);
             }
         } catch (\Throwable $e) {

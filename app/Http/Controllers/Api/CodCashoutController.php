@@ -17,6 +17,7 @@ use App\Services\Dms\Invoices\CashoutsFromInvoices;
 use App\Services\Dms\Invoices\InvoiceLookup;
 use App\Services\Dms\Invoices\InvoiceNumbers;
 use App\Services\Dms\Invoices\PaymentsDue;
+use App\Services\Dms\Invoices\VendorHolds;
 use App\Services\Dms\VendorName;
 use App\Services\MarketingCodSync;
 use App\Services\PaymentBalanceService;
@@ -514,7 +515,7 @@ class CodCashoutController extends Controller
             ->with(['createdByUser', 'staff:id,name'])
             // Asked for by the COD Cashout page. Left out elsewhere: a
             // connector's list of a hundred is long enough already.
-            ->when($request->boolean('with_invoices'), fn ($q) => $q->with('dmsInvoices'));
+            ->when($request->boolean('with_invoices'), fn ($q) => $q->with(['dmsInvoices', 'holds']));
 
         if (! empty($validated['start_date'])) {
             $query->whereDateFrom('date', $validated['start_date']);
@@ -749,6 +750,7 @@ class CodCashoutController extends Controller
         $entry = CodCashout::where('company_id', $companyId)->findOrFail($id);
         $entry->updateQuietly(['status' => 'cancelled']);
         $entry->writeEntryLog('rejected', [], $request->input('reason'));
+        VendorHolds::drop($entry);
         app(SlackNotifier::class)->notifyForCompanyId($companyId, SlackNotifier::MODULE_COD_CASHOUT, 'COD cashout rejected', [
             'Vendor' => $entry->vendor_name,
             'Cashout amount' => number_format((float) $entry->cashout_amount, 2),

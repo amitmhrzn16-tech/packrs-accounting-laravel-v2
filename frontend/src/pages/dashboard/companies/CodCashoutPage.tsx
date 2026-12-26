@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { FileText, Plus, Trash2, Truck, AlertCircle, X, CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { FileText, Plus, Trash2, Truck, AlertCircle, X, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { pendingNetParams } from '@/lib/pendingNet';
 import { formatCurrency, formatDate } from '@/lib/utils';
-import { chargeLines, chargeTotal, dueChoices, dueKind, figures, invoiceNumbers, readyLines, warning, type ChargeLine, type DmsInvoice, type DueKind, type PaymentSchedule } from '@/lib/cashoutInvoices';
+import { chargeLines, chargeTotal, dueChoices, dueKind, figures, heldOn, invoiceNumbers, readyLines, warning, type ChargeLine, type DmsInvoice, type DueKind, type PaymentSchedule } from '@/lib/cashoutInvoices';
 import { ExtraCharges } from '@/components/cashouts/ExtraCharges';
 import { FromInvoicesCard } from '@/components/cashouts/FromInvoicesCard';
 import { VendorBillsCard } from '@/components/cashouts/VendorBillsCard';
 import { InvoiceDialog } from '@/components/cashouts/InvoiceDialog';
 import { InvoiceNumberField } from '@/components/cashouts/InvoiceNumberField';
 import { PaymentDays } from '@/components/cashouts/PaymentDays';
+import { HoldsCard } from '@/components/cashouts/HoldsCard';
+import { ReadyToInvoice } from '@/components/cashouts/ReadyToInvoice';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Combobox } from '@/components/ui/combobox';
@@ -42,6 +44,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { LoadingRows } from '@/components/ui/loading-rows';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 interface CodCashout {
   id: string;
@@ -61,6 +64,8 @@ interface CodCashout {
   extra_charges?: { label: string; amount: number }[] | null;
   /** The DMS invoices this pays, once they have been read. */
   dms_invoices?: DmsInvoice[];
+  /** COD kept back from it, held still or released since. */
+  holds?: { id: string; amount: number; reason: string }[];
   cashout_amount: number;
   /** Derived by the server: cashout_amount, or collection less charges when
       a DMS-drafted settlement has no cashout_amount yet. */
@@ -266,7 +271,7 @@ export default function CodCashoutPage() {
   const [mirrorOpen, setMirrorOpen] = useState(false);
   const [calendar, setCalendar] = useState<PaymentCalendar | null>(null);
   const [calendarLoading, setCalendarLoading] = useState(false);
-  const [dueOpen, setDueOpen] = useState(false);
+  const [view, setView] = useState('cashouts');
   const [dueShown, setDueShown] = useState<'all' | DueKind>('all');
   const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
@@ -487,6 +492,16 @@ export default function CodCashoutPage() {
       );
     } finally {
       setIsLoading(false);
+    }
+  }
+
+  /** One made a moment ago. The list on the page may not have it yet. */
+  async function openCashout(id: string) {
+    try {
+      const { data } = await api.get(`/companies/${companyId}/cod-cashouts/${id}`);
+      openEdit(data);
+    } catch {
+      setView('cashouts');
     }
   }
 
@@ -796,6 +811,8 @@ export default function CodCashoutPage() {
   const choices = calendar ? dueChoices(calendar.data, calendar.date) : [];
   // Another day may have none of the kind picked. It then shows them all.
   const shownKind = choices.some((c) => c.value === dueShown) ? dueShown : 'all';
+  // Invoices are made in the DMS that the cashouts are filled from.
+  const canInvoice = !isVendorPortal && Boolean(calendar?.from_invoices);
   const dueRows = (calendar?.data ?? []).filter((v) => shownKind === 'all' || dueKind(v, calendar!.date) === shownKind);
 
   return (
@@ -814,35 +831,32 @@ export default function CodCashoutPage() {
         )}
       </div>
 
-      {!isVendorPortal && companyId && (
-        <FromInvoicesCard
-          companyId={companyId}
-          vendors={vendors.map((v) => v.name)}
-          canSwitch={canApproveCashouts}
-          canEdit={can('cod_cashout', 'edit')}
-          canAdd={can('cod_cashout', 'add')}
-          onChanged={reload}
-        />
-      )}
+      <Tabs value={view} onValueChange={setView}>
+        <TabsList aria-label="COD cashout pages">
+          <TabsTrigger value="cashouts">Cashouts</TabsTrigger>
+          <TabsTrigger value="due">Payments due{toPay.length > 0 && calendar?.is_today ? ` (${toPay.length})` : ''}</TabsTrigger>
+          {canInvoice && <TabsTrigger value="ready">Ready to invoice</TabsTrigger>}
+        </TabsList>
 
-      {!isVendorPortal && companyId && (
-        <VendorBillsCard
-          companyId={companyId}
-          canSwitch={canApproveCashouts}
-          canAdd={can('cod_cashout', 'add')}
-          canEdit={can('cod_cashout', 'edit')}
-          canDelete={can('cod_cashout', 'delete')}
-          refresh={cashouts}
-          onChanged={reload}
-        />
-      )}
+        {canInvoice && companyId && (
+          <TabsContent value="ready">
+            <ReadyToInvoice
+              companyId={companyId}
+              canSwitch={canApproveCashouts}
+              canAdd={can('cod_cashout', 'add')}
+              onChanged={reload}
+              onOpenCashout={openCashout}
+            />
+          </TabsContent>
+        )}
 
+        <TabsContent value="due" className="space-y-6">
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <CardTitle className="text-base">
-                <button type="button" className="flex min-h-9 items-center gap-2 text-left" aria-expanded={dueOpen} aria-controls="payments-due" onClick={() => setDueOpen((x) => !x)}>
+                <span className="flex flex-wrap items-center gap-2">
                   <CalendarDays className="h-4 w-4 shrink-0 text-gray-400" />
                   Vendor payments due
                   {calendar?.is_today ? (
@@ -850,8 +864,7 @@ export default function CodCashoutPage() {
                   ) : (
                     calendar && <Badge variant="secondary">{formatDate(calendar.date)}</Badge>
                   )}
-                  <ChevronDown className={`h-4 w-4 shrink-0 text-gray-400 transition-transform ${dueOpen ? 'rotate-180' : ''}`} />
-                </button>
+                </span>
               </CardTitle>
               {calendar && (
                 <p className="mt-1 text-sm text-muted-foreground">
@@ -864,7 +877,7 @@ export default function CodCashoutPage() {
                 </p>
               )}
             </div>
-            {dueOpen && <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2">
               <Button size="sm" variant="outline" onClick={() => shiftCalendar(-1)} title="Previous day">
                 <ChevronLeft className="h-4 w-4" />
               </Button>
@@ -882,10 +895,10 @@ export default function CodCashoutPage() {
                   Today
                 </Button>
               )}
-            </div>}
+            </div>
           </div>
         </CardHeader>
-        {dueOpen && <CardContent id="payments-due" className="space-y-3">
+        <CardContent className="space-y-3">
           {/* A week from the selected day, so somebody can look ahead without
               a request per day. */}
           {calendar?.week && (
@@ -1028,8 +1041,37 @@ export default function CodCashoutPage() {
             </>
           )}
           {calendar?.from_invoices && calendar.schedule && <PaymentDays schedule={calendar.schedule} />}
-        </CardContent>}
+        </CardContent>
       </Card>
+
+      {!isVendorPortal && companyId && (
+        <HoldsCard companyId={companyId} canEdit={can('cod_cashout', 'edit')} refresh={cashouts} onChanged={reload} />
+      )}
+        </TabsContent>
+
+        <TabsContent value="cashouts" className="space-y-6">
+      {!isVendorPortal && companyId && (
+        <FromInvoicesCard
+          companyId={companyId}
+          vendors={vendors.map((v) => v.name)}
+          canSwitch={canApproveCashouts}
+          canEdit={can('cod_cashout', 'edit')}
+          canAdd={can('cod_cashout', 'add')}
+          onChanged={reload}
+        />
+      )}
+
+      {!isVendorPortal && companyId && (
+        <VendorBillsCard
+          companyId={companyId}
+          canSwitch={canApproveCashouts}
+          canAdd={can('cod_cashout', 'add')}
+          canEdit={can('cod_cashout', 'edit')}
+          canDelete={can('cod_cashout', 'delete')}
+          refresh={cashouts}
+          onChanged={reload}
+        />
+      )}
 
       {/* Courier side only: it explains what reached the vendors' books, which
           is not a question a vendor asks about their own. */}
@@ -1630,6 +1672,9 @@ export default function CodCashoutPage() {
         </CardContent>
       </Card>
 
+        </TabsContent>
+      </Tabs>
+
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
         <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -1707,6 +1752,9 @@ export default function CodCashoutPage() {
                 onChange={(e) => setForm({ ...form, total_cod_payment: e.target.value })}
                 required
               />
+              {editing && heldOn(editing) > 0 && (
+                <p className="text-xs text-muted-foreground">{formatCurrency(heldOn(editing))} is held back and already off this amount.</p>
+              )}
             </div>
 
             <div className="rounded-md border border-orange-200 bg-orange-50 p-3 space-y-3">

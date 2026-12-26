@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\LogsChangesToEntryLog;
+use App\Services\Dms\Invoices\VendorHolds;
 use App\Support\CashoutInvoiceNumber;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -23,6 +24,13 @@ class CodCashout extends Model
         static::created(function (CodCashout $cashout) {
             CashoutInvoiceNumber::assign($cashout);
         });
+        // One that settles nothing any more keeps nothing back either.
+        static::updated(function (CodCashout $cashout) {
+            if ($cashout->wasChanged('status') && $cashout->status === 'cancelled') {
+                VendorHolds::drop($cashout);
+            }
+        });
+        static::deleted(fn (CodCashout $cashout) => VendorHolds::drop($cashout));
     }
 
     protected $fillable = [
@@ -140,6 +148,12 @@ class CodCashout extends Model
     public function dmsInvoices(): HasMany
     {
         return $this->hasMany(DmsInvoice::class);
+    }
+
+    /** COD kept back from this cashout, still held or released since. */
+    public function holds(): HasMany
+    {
+        return $this->hasMany(VendorHold::class)->standing();
     }
 
     public function staff(): BelongsTo

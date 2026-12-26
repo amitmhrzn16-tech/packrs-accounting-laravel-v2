@@ -16,7 +16,7 @@ class CashoutInvoiceSetting extends Model
         'company_id', 'enabled', 'start_from', 'banking_charge', 'skip_vendors', 'enabled_by',
         'requested_at', 'last_tried_at', 'last_read_at', 'note',
         'bills_enabled', 'bills_from', 'bills_tried_at', 'report_from', 'report_to', 'bills_note',
-        'days_tried_at', 'days_learnt_at',
+        'days_tried_at', 'days_learnt_at', 'making_enabled',
     ];
 
     protected $casts = [
@@ -34,9 +34,10 @@ class CashoutInvoiceSetting extends Model
         'report_to' => 'date:Y-m-d',
         'days_tried_at' => 'datetime',
         'days_learnt_at' => 'datetime',
+        'making_enabled' => 'boolean',
     ];
 
-    protected $attributes = ['enabled' => false, 'banking_charge' => 10, 'bills_enabled' => false];
+    protected $attributes = ['enabled' => false, 'banking_charge' => 10, 'bills_enabled' => false, 'making_enabled' => false];
 
     public static function for(string $companyId): self
     {
