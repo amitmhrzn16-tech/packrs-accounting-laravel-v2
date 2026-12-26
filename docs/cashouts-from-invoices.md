@@ -17,6 +17,8 @@ For each invoice from the day it was switched on:
 | Changed in the DMS while the cashout is pending and untouched | The cashout follows |
 | Deleted in the DMS | The cashout stays, with a badge |
 
+A cashout is dated the day its invoice was made in the DMS, so a day has only that day's invoices, also when the reading comes later. While the reading is on, DMS Sync's **Draft COD cashouts** makes none: those hold what was delivered that day, which the invoices bring in again. Drafts already made are left for a person.
+
 A cashout is tied to its invoice by `reference_no`, the DMS's own invoice number. Several in one are written `27039/27037`. Cancelled and return invoices have a separate numbering that overlaps, so they are never read here.
 
 ## On the page

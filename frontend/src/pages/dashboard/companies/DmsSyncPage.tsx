@@ -892,7 +892,8 @@ export default function DmsSyncPage() {
                   <p className="text-xs text-muted-foreground">
                     Fills in what the DMS says was collected and our commission. What was actually
                     paid, and completing the settlement, stay manual — and a cashout you have
-                    already completed is never rewritten.
+                    already completed is never rewritten. None are made while COD Cashout fills
+                    itself from the DMS invoices, so the same COD never comes in twice.
                   </p>
                 </div>
                 <div className="space-y-2">

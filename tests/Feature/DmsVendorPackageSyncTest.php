@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CashoutInvoiceSetting;
 use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\Company;
@@ -713,6 +714,31 @@ class DmsVendorPackageSyncTest extends TestCase
         // What was actually paid is a human decision, so the sync leaves it be.
         $this->assertSame('0.00', $g->cashout_amount);
         $this->assertSame('pending', $g->status);
+    }
+
+    public function test_no_draft_is_made_while_cashouts_come_from_the_invoices(): void
+    {
+        $this->config->update(['sync_cod_cashouts' => true]);
+        $this->fakeVendorDms([$this->package(['codAmount' => 2000.0])]);
+        $this->sync();
+        $draft = CodCashout::where('company_id', $this->company->id)->sole();
+
+        $setting = CashoutInvoiceSetting::for($this->company->id);
+        $setting->fill(['enabled' => true, 'start_from' => '2026-08-01'])->save();
+        $this->fakeVendorDms([
+            $this->package(['codAmount' => 2500.0]),
+            $this->package(['packageNumber' => 'PKG-9', 'vendorName' => 'Another Shop', 'codAmount' => 700.0]),
+        ]);
+        $this->sync();
+
+        // The one already there is a person's to settle or reject, and is left as it was.
+        $this->assertSame([$draft->id], CodCashout::where('company_id', $this->company->id)->pluck('id')->all());
+        $this->assertSame('2000.00', $draft->fresh()->collection_amount);
+        $this->assertSame('pending', $draft->fresh()->status);
+
+        $setting->update(['enabled' => false]);
+        $this->sync();
+        $this->assertSame(2, CodCashout::where('company_id', $this->company->id)->count());
     }
 
     public function test_redrafting_updates_rather_than_duplicates(): void
