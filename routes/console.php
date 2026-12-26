@@ -47,10 +47,10 @@ Schedule::command('dms:refresh-open')
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
 
 // Every parcel of the shops ticked under DMS Sync, for their own order sheets.
-// Kathmandu's clock, and just before the 10 AM and 10 PM checks that read it.
+// Kathmandu's clock. The sheet checks at 2, 8 and 11 PM want a reading under three hours old.
 Schedule::command('dms:follow-parcels')
     ->timezone('Asia/Kathmandu')
-    ->twiceDailyAt(9, 21, 35)
+    ->cron('35 9,13,19,21 * * *')
     ->withoutOverlapping(30)
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));

@@ -256,11 +256,11 @@ class DmsParcelStatusTest extends TestCase
         $this->assertStringNotContainsString(self::PHONE, $text);
     }
 
-    public function test_it_runs_before_the_two_daily_checks(): void
+    public function test_it_runs_before_the_daily_sheet_checks(): void
     {
         $event = collect(app(Schedule::class)->events())->first(fn (Event $e) => str_contains((string) $e->command, 'dms:follow-parcels'));
 
-        $this->assertSame('35 9,21 * * *', $event->expression);
+        $this->assertSame('35 9,13,19,21 * * *', $event->expression);
         $this->assertSame('Asia/Kathmandu', (string) $event->timezone);
     }
 
