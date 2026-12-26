@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canJoin, chargeLines, compare, dayNames, figures, invoiceNumbers, otherVendor, isRead, payable, readyLines, warning, type CashoutFigures, type DmsInvoice } from '@/lib/cashoutInvoices';
+import { canJoin, chargeLines, compare, dayNames, dueChoices, dueKind, figures, invoiceNumbers, otherVendor, isRead, payable, readyLines, warning, type CashoutFigures, type DmsInvoice } from '@/lib/cashoutInvoices';
 
 const invoice = (number: string, over: Partial<DmsInvoice> = {}): DmsInvoice => ({
   id: number, number, vendor_name: 'Shop', issued_on: '2026-12-25', parcels: 2, cod: 10000, pickup_charge: 0,
@@ -84,5 +84,19 @@ describe('a cashout filled in from its invoice number', () => {
   it('writes payment days short', () => {
     expect(dayNames(['Monday', 'Wednesday', 'Friday'])).toBe('Mon, Wed, Fri');
     expect(dayNames(['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])).toBe('Every day');
+  });
+});
+
+describe('the drop-down of payments due', () => {
+  const rows = [{ due_on: '2026-12-24' }, { due_on: '2026-12-26' }, { due_on: '2026-12-24', paid_today: true }, { due_on: '2026-12-26', expected: true }];
+
+  it('tells late, due, expected and paid apart', () => {
+    expect(rows.map((r) => dueKind(r, '2026-12-26'))).toEqual(['late', 'due', 'paid', 'expected']);
+    expect(dueKind({}, '2026-12-26')).toBe('due');
+  });
+
+  it('offers only what there is', () => {
+    expect(dueChoices(rows, '2026-12-26').map((c) => c.label)).toEqual(['All (4)', 'Late (1)', 'Due (1)', 'Expected (1)', 'Paid (1)']);
+    expect(dueChoices(rows.slice(0, 1), '2026-12-26').map((c) => c.value)).toEqual(['all', 'late']);
   });
 });

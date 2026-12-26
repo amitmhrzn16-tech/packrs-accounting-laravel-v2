@@ -88,6 +88,7 @@ use App\Http\Controllers\Api\PayrollRunController;
 use App\Http\Controllers\Api\PhoneBalanceLinkController;
 use App\Http\Controllers\Api\PickupController;
 use App\Http\Controllers\Api\PinController;
+use App\Http\Controllers\Api\ReadyToInvoiceController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RiderAttendanceController;
 use App\Http\Controllers\Api\RiderParcelController;
@@ -105,6 +106,7 @@ use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\VendorBillController;
 use App\Http\Controllers\Api\VendorController;
+use App\Http\Controllers\Api\VendorHoldController;
 use App\Http\Controllers\Api\VendorMessageController;
 use App\Http\Controllers\Api\VendorPaymentController;
 use App\Http\Controllers\Api\VendorShopApiController;
@@ -1002,6 +1004,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     // Cashouts filled from the DMS's invoices, and the invoice itself.
                     Route::get('/cashout-invoices', [CashoutInvoiceController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/vendor-bills', [VendorBillController::class, 'index'])->middleware('feature:cod_cashout,view');
+                    // Vendors' parcels waiting for an invoice in the DMS, and COD kept back.
+                    Route::get('/ready-to-invoice', [ReadyToInvoiceController::class, 'index'])->middleware('feature:cod_cashout,view');
+                    Route::get('/ready-to-invoice/parcels', [ReadyToInvoiceController::class, 'parcels'])->middleware('feature:cod_cashout,view');
+                    Route::get('/ready-to-invoice/dates', [ReadyToInvoiceController::class, 'dates'])->middleware('feature:cod_cashout,view');
+                    Route::get('/vendor-holds', [VendorHoldController::class, 'index'])->middleware('feature:cod_cashout,view');
                     Route::get('/cashout-invoices/lookup', [CashoutInvoiceController::class, 'lookup'])->middleware('feature:cod_cashout,view');
                     Route::get('/cashout-invoices/{number}/pdf', [CashoutInvoiceController::class, 'pdf'])->where('number', '[0-9]{3,8}')->middleware('feature:cod_cashout,view');
                     Route::get('/payment-balances', [PaymentBalanceController::class, 'index'])->middleware('feature:bank_recon,view');
@@ -1038,6 +1045,12 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::post('/vendor-bills/{id}/payment', [VendorBillController::class, 'pay'])->middleware('feature:cod_cashout,edit');
                     Route::post('/vendor-bills/{id}/cashout', [VendorBillController::class, 'takeOff'])->middleware('feature:cod_cashout,edit');
                     Route::post('/vendor-bills/{id}/cancel', [VendorBillController::class, 'cancel'])->middleware('feature:cod_cashout,delete');
+                    // Makes a real invoice in the DMS, for one vendor and only when a person presses.
+                    Route::post('/ready-to-invoice', [ReadyToInvoiceController::class, 'store'])->middleware('feature:cod_cashout,add');
+                    Route::put('/ready-to-invoice/settings', [ReadyToInvoiceController::class, 'updateSettings'])->middleware('feature:cod_cashout,approve');
+                    Route::post('/cod-cashouts/{id}/hold', [VendorHoldController::class, 'store'])->middleware('feature:cod_cashout,edit');
+                    Route::post('/vendor-holds/{id}/release', [VendorHoldController::class, 'release'])->middleware('feature:cod_cashout,edit');
+                    Route::post('/vendor-holds/{id}/cancel', [VendorHoldController::class, 'cancel'])->middleware('feature:cod_cashout,edit');
                     Route::post('/cod-cashouts/{id}/combine', [CashoutInvoiceController::class, 'combine'])->middleware('feature:cod_cashout,edit');
                     Route::post('/payment-balances', [PaymentBalanceController::class, 'store'])->middleware('feature:bank_recon,edit');
                 });

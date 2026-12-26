@@ -9,6 +9,7 @@ use App\Models\DmsInvoice;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
 use App\Models\VendorBill;
+use App\Models\VendorHold;
 use App\Services\Dms\VendorName;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
@@ -212,14 +213,17 @@ class CashoutsFromInvoices
     private function follow(CodCashout $cashout, DmsInvoice $was, DmsInvoice $now): bool
     {
         $of = fn (DmsInvoice $i) => [$i->cod, $i->inside_charge, $i->outside_charge];
-        $has = [(float) $cashout->total_cod_payment, (float) $cashout->inside_valley_charges, (float) $cashout->outside_valley_charges];
+        // What is held was taken off this cashout's COD, not off the invoice's.
+        $held = VendorHolds::on($cashout);
+        $has = [round((float) $cashout->total_cod_payment + $held, 2), (float) $cashout->inside_valley_charges, (float) $cashout->outside_valley_charges];
 
         if ($of($was) === $of($now) || $has !== $of($was) || $cashout->status !== 'pending'
             || InvoiceNumbers::in($cashout->reference_no) !== [$now->number]) {
             return false;
         }
 
-        $payable = round($now->cod - $now->inside_charge - $now->outside_charge - (float) $cashout->commission
+        $cod = round($now->cod - $held, 2);
+        $payable = round($cod - $now->inside_charge - $now->outside_charge - (float) $cashout->commission
             - (float) $cashout->banking_charges - (float) $cashout->cancellation_charges - (float) $cashout->additional_charges, 2);
         // A split payment was agreed on the old amount, and nothing can be owed below nought.
         if ($payable <= 0 || ! empty($cashout->payment_lines)) {
@@ -227,7 +231,7 @@ class CashoutsFromInvoices
         }
 
         return $cashout->update([
-            'collection_amount' => $now->cod, 'total_cod_payment' => $now->cod,
+            'collection_amount' => $cod, 'total_cod_payment' => $cod,
             'inside_valley_charges' => $now->inside_charge, 'outside_valley_charges' => $now->outside_charge,
             'cashout_amount' => $payable,
         ]);
@@ -300,6 +304,7 @@ class CashoutsFromInvoices
                 ->update(['cod_cashout_id' => $into->id]);
             VendorBill::where('company_id', $into->company_id)->whereIn('cod_cashout_id', $others->modelKeys())
                 ->update(['cod_cashout_id' => $into->id]);
+            VendorHold::whereIn('cod_cashout_id', $others->modelKeys())->update(['cod_cashout_id' => $into->id]);
             foreach ($others as $c) {
                 $c->deletionReason = "Put together with {$into->invoice_no}";
                 $c->delete();

@@ -59,6 +59,8 @@ export interface CashoutFigures {
   additional_charges_label?: string | null;
   extra_charges?: { label: string; amount: Money }[] | null;
   dms_invoices?: DmsInvoice[];
+  /** COD kept back from it. It is already off the cashout's own COD. */
+  holds?: { id: string; amount: Money; reason: string }[];
 }
 
 const n = (v: Money) => Number(v ?? 0) || 0;
@@ -95,6 +97,8 @@ export function payable(c: CashoutFigures, extras: number, banking: number): num
     - n(c.cancellation_charges) - banking - extras);
 }
 
+export const heldOn = (c: Pick<CashoutFigures, 'holds'>) => round((c.holds ?? []).reduce((s, h) => s + n(h.amount), 0));
+
 export interface Compared {
   label: string;
   invoice: number;
@@ -107,7 +111,7 @@ export function compare(c: CashoutFigures): Compared[] {
   const all = c.dms_invoices ?? [];
   const sum = (key: 'cod' | 'inside_charge' | 'outside_charge') => round(all.reduce((s, i) => s + n(i[key]), 0));
   return ([
-    ['COD', sum('cod'), n(c.total_cod_payment)],
+    ['COD', sum('cod'), round(n(c.total_cod_payment) + heldOn(c))],
     ['Inside valley delivery', sum('inside_charge'), n(c.inside_valley_charges)],
     ['Outside valley delivery', sum('outside_charge'), n(c.outside_valley_charges)],
   ] as const).map(([label, invoice, cashout]) => ({ label, invoice, cashout, same: Math.abs(invoice - cashout) < 0.01 }));
@@ -188,4 +192,23 @@ export interface PaymentSchedule {
 /** "Mon, Wed, Fri", and "Every day" for a shop invoiced from Sunday to Friday. */
 export function dayNames(days: string[]): string {
   return days.length >= 6 ? 'Every day' : days.map((d) => d.slice(0, 3)).join(', ');
+}
+
+export type DueKind = 'late' | 'due' | 'expected' | 'paid';
+
+/** Where a payment on the list for `date` stands. */
+export function dueKind(v: { expected?: boolean; paid_today?: boolean; due_on?: string }, date: string): DueKind {
+  if (v.paid_today) return 'paid';
+  if (v.expected) return 'expected';
+  return v.due_on && v.due_on < date ? 'late' : 'due';
+}
+
+/** What the drop-down offers: everything, then each kind there is, with how many. */
+export function dueChoices(rows: Parameters<typeof dueKind>[0][], date: string): { value: 'all' | DueKind; label: string }[] {
+  const count = (kind: DueKind) => rows.filter((v) => dueKind(v, date) === kind).length;
+  return [
+    { value: 'all' as const, label: `All (${rows.length})` },
+    ...([['late', 'Late'], ['due', 'Due'], ['expected', 'Expected'], ['paid', 'Paid']] as const)
+      .filter(([kind]) => count(kind) > 0).map(([value, name]) => ({ value, label: `${name} (${count(value)})` })),
+  ];
 }

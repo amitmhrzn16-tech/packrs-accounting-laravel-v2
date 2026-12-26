@@ -39,13 +39,26 @@ final class VendorName
      */
     public static function withoutBranch(?string $name): string
     {
-        $name = trim((string) $name);
+        $name = trim(self::plain((string) $name));
 
         // Only a trailing, balanced parenthetical: the branch, not a bracket
         // that is genuinely part of the name.
         $name = (string) preg_replace('/\s*\([^()]*\)\s*$/u', '', $name);
 
         return trim((string) preg_replace('/\s+/u', ' ', $name));
+    }
+
+    /**
+     * The name with its marks as marks. The panel's COD report hands out
+     * "Shop&#039;s", now and then escaped twice, where its pages show "Shop's".
+     */
+    public static function plain(string $name): string
+    {
+        for ($i = 0; $i < 3 && str_contains($name, '&') && str_contains($name, ';'); $i++) {
+            $name = html_entity_decode($name, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+
+        return $name;
     }
 
     /** Whether two names describe the same shop. */

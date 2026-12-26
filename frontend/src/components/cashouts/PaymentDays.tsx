@@ -15,7 +15,7 @@ export function PaymentDays({ schedule }: { schedule: PaymentSchedule }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
           {schedule.learnt_at
-            ? `${schedule.vendors.length} vendors have payment days, learnt from three months of DMS invoices. Last learnt ${formatDate(schedule.learnt_at)}.`
+            ? `${schedule.vendors.length} vendors have payment days, learnt from six months of DMS invoices. Last learnt ${formatDate(schedule.learnt_at)}.`
             : 'Payment days are learnt from the DMS at the next reading.'}
         </p>
         {schedule.vendors.length > 0 && (

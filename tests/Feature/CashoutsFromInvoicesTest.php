@@ -317,7 +317,7 @@ class CashoutsFromInvoicesTest extends TestCase
         }
     }
 
-    public function test_payment_days_are_learnt_from_three_months_of_invoices(): void
+    public function test_payment_days_are_learnt_from_months_of_invoices(): void
     {
         $this->threeMonths();
         Vendor::create(['company_id' => $this->company->id, 'name' => 'Hand Set Shop', 'payment_days' => 'Friday', 'is_active' => true, 'created_by' => $this->user->id]);
@@ -328,8 +328,9 @@ class CashoutsFromInvoicesTest extends TestCase
         $days = VendorInvoiceDay::pluck('days', 'vendor_name');
         $this->assertSame(['Monday' => [12, 12], 'Thursday' => [13, 13]], $days['Twice Shop']);
         // A habit that ended and a shop with none have no day.
-        $this->assertFalse($days->has('Sunday Shop'));
-        $this->assertFalse($days->has('Rare Shop'));
+        $this->assertSame([[], []], [$days['Sunday Shop'], $days['Rare Shop']]);
+        // The first came every seventh day, and three invoices say nothing about the days between them.
+        $this->assertSame([7, null], [VendorInvoiceDay::where('vendor_name', 'Sunday Shop')->sole()->every_days, VendorInvoiceDay::where('vendor_name', 'Rare Shop')->sole()->every_days]);
 
         // Friday the 25th: its two invoices are payments with an amount, the usual ones only expected.
         $today = $this->getJson($this->url('cod-cashouts/payment-calendar'))->assertOk()->assertJsonPath('date', '2026-12-25')->assertJsonPath('invoice_required', true);
@@ -341,6 +342,7 @@ class CashoutsFromInvoicesTest extends TestCase
 
         // The days a person set win over the learnt ones.
         $schedule = collect($today->json('schedule.vendors'))->keyBy('name');
+        $this->assertSame(['Filler', 'Hand Set Shop', 'Twice Shop'], $schedule->keys()->all());
         $this->assertSame([['Monday', 'Thursday'], '2026-12-28', false], [$schedule['Twice Shop']['days'], $schedule['Twice Shop']['next'], $schedule['Twice Shop']['set_by_hand']]);
         $this->assertSame([['Friday'], '2026-12-25', true], [$schedule['Hand Set Shop']['days'], $schedule['Hand Set Shop']['next'], $schedule['Hand Set Shop']['set_by_hand']]);
 
@@ -379,7 +381,7 @@ class CashoutsFromInvoicesTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2027-01-21 11:00', 'Asia/Kathmandu'));
         $this->read();
         $this->assertSame(['Tuesday' => [4, 4]], VendorInvoiceDay::where('vendor_name', 'Moved Shop')->sole()->days);
-        $this->assertFalse(VendorInvoiceDay::where('vendor_name', 'Twice Shop')->exists());
+        $this->assertSame([], VendorInvoiceDay::where('vendor_name', 'Twice Shop')->sole()->days);
     }
 
     public function test_a_payment_is_due_the_day_its_invoice_is_made_until_it_is_paid(): void
