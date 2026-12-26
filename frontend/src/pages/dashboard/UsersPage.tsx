@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Building2, Pencil, Plus, ShieldAlert, Trash2, Users as UsersIcon, X } from 'lucide-react';
+import { Building2, KeyRound, Pencil, Plus, ShieldAlert, Trash2, Users as UsersIcon, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import api, { fetchAllPages } from '@/lib/api';
@@ -32,6 +32,7 @@ interface User {
   phone?: string | null;
   role: 'super_admin' | 'company_admin' | 'accountant' | 'viewer';
   created_at: string;
+  totp_enabled_at?: string | null;
 }
 
 interface UserCompany {
@@ -155,6 +156,23 @@ export default function UsersPage() {
       await loadUsers();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to delete user');
+    }
+  }
+
+  async function handleTwoFactorReset(u: User) {
+    if (
+      !confirm(
+        `Turn off two-step sign-in for ${u.name}?\n\nOnly do this once you are sure it is really them asking. They are signed out everywhere, and their password alone signs them in until they set it up again.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await api.post(`/users/${u.id}/two-factor/reset`);
+      toast.success(`Two-step sign-in is off for ${u.name}`);
+      await loadUsers();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to turn off two-step sign-in');
     }
   }
 
@@ -650,6 +668,17 @@ export default function UsersPage() {
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
+                        {u.totp_enabled_at && u.id !== (currentUser as any)?.id && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleTwoFactorReset(u)}
+                            title="Lost their phone: turn off two-step sign-in"
+                            aria-label={`Turn off two-step sign-in for ${u.name}`}
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                         {u.id !== (currentUser as any)?.id && (
                           <Button aria-label="Delete"
                             size="sm"
@@ -717,6 +746,17 @@ export default function UsersPage() {
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
+                    {u.totp_enabled_at && u.id !== (currentUser as any)?.id && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => handleTwoFactorReset(u)}
+                        title="Lost their phone: turn off two-step sign-in"
+                        aria-label={`Turn off two-step sign-in for ${u.name}`}
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
                     {u.id !== (currentUser as any)?.id && (
                       <Button aria-label="Delete"
                         size="sm"

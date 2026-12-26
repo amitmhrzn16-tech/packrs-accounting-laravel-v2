@@ -115,6 +115,12 @@ return Application::configure(basePath: dirname(__DIR__))
             Limit::perMinute(10)->by((string) (optional($request->user())->id ?: $request->ip()))
         );
 
+        // Per user for the same reason: turning two-factor on or off carries no
+        // email either. Room for a few mistyped codes or passwords.
+        RateLimiter::for('two-factor', fn (Request $request) =>
+            Limit::perMinute(15)->by((string) (optional($request->user())->id ?: $request->ip()))
+        );
+
         RateLimiter::for('api-read', fn (Request $request) =>
             Limit::perMinute(300)->by(optional($request->user())->id ?: $request->ip())
         );

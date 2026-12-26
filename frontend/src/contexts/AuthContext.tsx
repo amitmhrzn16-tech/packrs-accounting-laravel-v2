@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, ReactNode } from 'react
 import { useNavigate } from 'react-router-dom';
 import api, { ensureCsrf, isTokenMode, setAuthToken } from '@/lib/api';
 import { forgetTracking } from '@/lib/riderTracking';
+import { isLockedOut, mayBeRider, type SecondFactor } from '@/lib/twoFactor';
 
 // Native builds authenticate with a Bearer token instead of the SPA cookie;
 // the backend mints one only when login is sent a `device_name`.
@@ -22,7 +23,12 @@ interface AuthContextType {
   user: User | null;
   token: string | null; // always null now (cookie auth); kept for back-compat with existing callers
   loading: boolean;
-  login: (email: string, password: string, totp_code?: string) => Promise<void>;
+  /**
+   * Throws an error with `two_factor_required` when the password was right and
+   * a second factor is wanted; call again with it. Answers with how many backup
+   * codes are left when one was just used.
+   */
+  login: (email: string, password: string, secondFactor?: SecondFactor) => Promise<number | undefined>;
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => void;
   updateUser: (user: User) => void;
@@ -58,8 +64,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })();
   }, []);
 
-  const login = async (email: string, password: string, totp_code?: string) => {
+  const login = async (email: string, password: string, secondFactor?: SecondFactor) => {
     await ensureCsrf();
+    let refused: unknown;
     // Try the regular user login first; if creds don't match a User row,
     // fall back to the Staff (rider) login endpoint. The first attempt
     // skips the global 401 redirect (we expect it to fail for staff) and
@@ -67,7 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const res = await api.post(
         '/auth/login',
-        { email, password, totp_code, ...(isTokenMode ? { device_name: DEVICE_NAME } : {}) },
+        { email, password, ...secondFactor, ...(isTokenMode ? { device_name: DEVICE_NAME } : {}) },
         { _skipAuthRedirect: true } as any,
       );
       if (res.status === 202 && res.data?.two_factor_required) {
@@ -76,27 +83,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw err;
       }
       if (isTokenMode && res.data?.token) setAuthToken(res.data.token);
-      setUser(res.data);
-      localStorage.setItem('user', JSON.stringify(res.data));
-      return;
+      const { recovery_codes_left, ...signedIn } = res.data;
+      setUser(signedIn);
+      localStorage.setItem('user', JSON.stringify(signedIn));
+      return recovery_codes_left as number | undefined;
     } catch (err: any) {
       if (err?.two_factor_required) throw err;
-      const status = err?.response?.status;
-      // 429: surface the throttle message; do not fire the staff-login fall
-      // through because that would burn another token from the same bucket.
-      if (status === 429) throw err;
-      // Only fall through on auth/validation errors — surface 5xx etc.
-      if (status !== 401 && status !== 403 && status !== 422) throw err;
+      // Only fall through where the riders' list could still know them.
+      if (!mayBeRider(err?.response?.status, secondFactor)) throw err;
+      refused = err;
     }
 
-    const res = await api.post(
-      '/auth/staff/login',
-      { email, password, ...(isTokenMode ? { device_name: DEVICE_NAME } : {}) },
-      { _skipAuthRedirect: true } as any,
-    );
+    const res = await api
+      .post(
+        '/auth/staff/login',
+        { email, password, ...(isTokenMode ? { device_name: DEVICE_NAME } : {}) },
+        { _skipAuthRedirect: true } as any,
+      )
+      .catch((err) => {
+        throw isLockedOut(refused) ? refused : err;
+      });
     if (isTokenMode && res.data?.token) setAuthToken(res.data.token);
     setUser(res.data);
     localStorage.setItem('user', JSON.stringify(res.data));
+    return undefined;
   };
 
   const register = async (name: string, email: string, password: string) => {

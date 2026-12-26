@@ -3,20 +3,27 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\TwoFactorRecoveryCode;
-use BaconQrCode\Renderer\Image\SvgImageBackEnd;
-use BaconQrCode\Renderer\ImageRenderer;
-use BaconQrCode\Renderer\RendererStyle\RendererStyle;
-use BaconQrCode\Writer;
+use App\Models\User;
+use App\Services\TwoFactorService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
-use PragmaRX\Google2FA\Google2FA;
 
 class TwoFactorController extends Controller
 {
+    public function __construct(private readonly TwoFactorService $twoFactor) {}
+
+    public function show(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        return response()->json([
+            'enabled' => $user->hasTwoFactorEnabled(),
+            'enabled_at' => $user->totp_enabled_at?->toIso8601String(),
+            'recovery_codes_left' => $this->twoFactor->recoveryCodesLeft($user),
+        ]);
+    }
+
     public function enable(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -25,24 +32,7 @@ class TwoFactorController extends Controller
             return response()->json(['error' => 'Two-factor already enabled. Disable first to regenerate.'], 409);
         }
 
-        $google2fa = new Google2FA;
-        $secret = $google2fa->generateSecretKey();
-
-        $user->totp_secret = $secret;
-        $user->save();
-
-        $issuer = rawurlencode((string) config('app.name', 'Packrs Accounting'));
-        $label = rawurlencode("{$issuer}:{$user->email}");
-        $otpauth = "otpauth://totp/{$label}?secret={$secret}&issuer={$issuer}&algorithm=SHA1&digits=6&period=30";
-
-        $renderer = new ImageRenderer(new RendererStyle(300), new SvgImageBackEnd);
-        $qrCodeSvg = (new Writer($renderer))->writeString($otpauth);
-
-        return response()->json([
-            'secret' => $secret,
-            'otpauth_url' => $otpauth,
-            'qr_code_svg' => $qrCodeSvg,
-        ]);
+        return response()->json($this->twoFactor->begin($user));
     }
 
     public function confirm(Request $request): JsonResponse
@@ -53,21 +43,22 @@ class TwoFactorController extends Controller
 
         $user = $request->user();
 
+        // Already on: a code must not be a way to swap the backup codes, which
+        // asks for the password.
+        if ($user->hasTwoFactorEnabled()) {
+            return response()->json(['error' => 'Two-factor already enabled.'], 409);
+        }
+
         if (! $user->totp_secret) {
             return response()->json(['error' => 'Call /2fa/enable first.'], 400);
         }
 
-        $google2fa = new Google2FA;
-        if (! $google2fa->verifyKey($user->totp_secret, $data['code'], 1)) {
+        if (! $this->twoFactor->matches($user, $data['code'])) {
             return response()->json(['error' => 'Invalid code.'], 422);
         }
 
-        $recoveryCodes = $this->generateRecoveryCodes($user);
-
-        $user->totp_enabled_at = now();
-        $user->save();
-
-        $request->session()->put('auth.two_factor_verified', true);
+        $recoveryCodes = $this->twoFactor->turnOn($user);
+        $this->twoFactor->markVerified($request, $user);
 
         return response()->json([
             'enabled' => true,
@@ -77,22 +68,11 @@ class TwoFactorController extends Controller
 
     public function disable(Request $request): JsonResponse
     {
-        $data = $request->validate([
-            'password' => ['required', 'string'],
-        ]);
-
-        $user = $request->user();
-
-        if (! Hash::check($data['password'], $user->password_hash)) {
-            return response()->json(['error' => 'Password incorrect.'], 403);
+        if ($refusal = $this->refuseWithoutPassword($request)) {
+            return $refusal;
         }
 
-        DB::transaction(function () use ($user) {
-            $user->totp_secret = null;
-            $user->totp_enabled_at = null;
-            $user->save();
-            TwoFactorRecoveryCode::where('user_id', $user->id)->delete();
-        });
+        $this->twoFactor->turnOff($request->user());
 
         return response()->json(['disabled' => true]);
     }
@@ -105,28 +85,43 @@ class TwoFactorController extends Controller
             return response()->json(['error' => 'Two-factor not enabled.'], 400);
         }
 
+        // The codes are a way in, so an unattended screen must not hand them out.
+        if ($refusal = $this->refuseWithoutPassword($request)) {
+            return $refusal;
+        }
+
         return response()->json([
-            'recovery_codes' => $this->generateRecoveryCodes($user),
+            'recovery_codes' => $this->twoFactor->newRecoveryCodes($user),
         ]);
     }
 
-    private function generateRecoveryCodes($user): array
+    /**
+     * Turn it off for somebody who lost their phone and their backup codes.
+     * Super admins only, like the password reset on the same screen.
+     */
+    public function reset(Request $request, string $id): JsonResponse
     {
-        $codes = [];
+        if (! $request->user()->isSuperAdmin()) {
+            return response()->json(['message' => 'Only super admins can reset two-factor'], 403);
+        }
 
-        DB::transaction(function () use ($user, &$codes) {
-            TwoFactorRecoveryCode::where('user_id', $user->id)->delete();
+        if ($request->user()->id === $id) {
+            return response()->json(['message' => 'Turn off your own from your Account page'], 400);
+        }
 
-            for ($i = 0; $i < 10; $i++) {
-                $plain = Str::random(10);
-                $codes[] = $plain;
-                TwoFactorRecoveryCode::create([
-                    'user_id' => $user->id,
-                    'code_hash' => Hash::make($plain),
-                ]);
-            }
-        });
+        $this->twoFactor->resetFor(User::findOrFail($id));
 
-        return $codes;
+        return response()->json(['message' => 'Two-factor turned off']);
+    }
+
+    private function refuseWithoutPassword(Request $request): ?JsonResponse
+    {
+        $data = $request->validate([
+            'password' => ['required', 'string'],
+        ]);
+
+        return Hash::check($data['password'], $request->user()->password_hash)
+            ? null
+            : response()->json(['error' => 'Password incorrect.'], 403);
     }
 }

@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { PinSetupDialog } from '@/components/pin/PinSetupDialog';
 import PhoneBalanceLink from '@/components/dashboard/PhoneBalanceLink';
+import TwoFactorCard from '@/components/two-factor/TwoFactorCard';
 
 const roleBadgeVariant: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
   super_admin: 'destructive',
@@ -140,6 +141,8 @@ export default function AccountPage() {
         requireCurrentPin={hasPin}
         onComplete={() => setHasPin(true)}
       />
+
+      <TwoFactorCard />
 
       {role === 'super_admin' && <PhoneBalanceLink />}
 

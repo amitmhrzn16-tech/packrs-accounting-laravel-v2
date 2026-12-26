@@ -425,12 +425,13 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
 
     // Auth
     Route::post('/auth/logout', [AuthController::class, 'logout']);
-    Route::get('/auth/me', [AuthController::class, 'me']);
+    Route::get('/auth/me', [AuthController::class, 'me'])->middleware('2fa');
     Route::post('/auth/change-password', [AuthController::class, 'changePassword'])
-        ->middleware('throttle:auth');
+        ->middleware(['2fa', 'throttle:auth']);
 
     // Two-Factor Authentication
-    Route::prefix('auth/2fa')->middleware('throttle:auth')->group(function () {
+    Route::prefix('auth/2fa')->middleware(['2fa', 'throttle:two-factor'])->group(function () {
+        Route::get('/', [TwoFactorController::class, 'show']);
         Route::post('/enable', [TwoFactorController::class, 'enable']);
         Route::post('/confirm', [TwoFactorController::class, 'confirm']);
         Route::post('/disable', [TwoFactorController::class, 'disable']);
@@ -438,9 +439,11 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
     });
 
     // Sessions / device management
-    Route::get('/auth/sessions', [SessionController::class, 'index']);
-    Route::delete('/auth/sessions/others', [SessionController::class, 'revokeOthers']);
-    Route::delete('/auth/sessions/{id}', [SessionController::class, 'revoke']);
+    Route::middleware('2fa')->group(function () {
+        Route::get('/auth/sessions', [SessionController::class, 'index']);
+        Route::delete('/auth/sessions/others', [SessionController::class, 'revokeOthers']);
+        Route::delete('/auth/sessions/{id}', [SessionController::class, 'revoke']);
+    });
 
     // All other protected routes require 2FA if user has it enabled
     Route::middleware('2fa')->group(function () {
@@ -466,6 +469,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
         Route::put('/users/{id}', [UserController::class, 'update'])->middleware('throttle:api-write');
         Route::delete('/users/{id}', [UserController::class, 'destroy'])->middleware('throttle:api-write');
         Route::get('/users/{id}/companies', [UserController::class, 'userCompanies'])->middleware('throttle:api-read');
+        Route::post('/users/{id}/two-factor/reset', [TwoFactorController::class, 'reset'])->middleware('throttle:api-write');
 
         // Currencies (for company creation / settings dropdowns)
         Route::get('/currencies', function () {

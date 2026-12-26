@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
+use Spatie\Activitylog\LogOptions;
 use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable
@@ -47,6 +48,21 @@ class User extends Authenticatable
         'last_login_at' => 'datetime',
         'must_change_password' => 'boolean',
     ];
+
+    /**
+     * As every audited model, less the two that open the account. `$hidden`
+     * does not reach the log: it reads the attributes themselves, and
+     * totp_secret comes out of its cast in the clear.
+     */
+    public function getActivitylogOptions(): LogOptions
+    {
+        return LogOptions::defaults()
+            ->logFillable()
+            ->logExcept(['password_hash', 'totp_secret'])
+            ->logOnlyDirty()
+            ->dontSubmitEmptyLogs()
+            ->useLogName(class_basename($this));
+    }
 
     public function getAuthPassword(): string
     {

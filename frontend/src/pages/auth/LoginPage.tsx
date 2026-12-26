@@ -6,7 +6,9 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { backupCodesLeftWords, refusalWords, type SecondFactor } from '@/lib/twoFactor';
 import AuthLayout from './AuthLayout';
+import LoginCodeStep from './LoginCodeStep';
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -16,6 +18,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [askingForCode, setAskingForCode] = useState(false);
+  const [codeError, setCodeError] = useState('');
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -24,6 +28,11 @@ export default function LoginPage() {
       await login(email, password);
       navigate('/dashboard');
     } catch (err: any) {
+      if (err?.two_factor_required) {
+        setCodeError('');
+        setAskingForCode(true);
+        return;
+      }
       // Surface the server-provided message — 429 throttle, 422 validation,
       // 503 maintenance, etc. — instead of always saying "invalid credentials".
       const status = err?.response?.status;
@@ -53,6 +62,39 @@ export default function LoginPage() {
     } finally {
       setIsLoading(false);
     }
+  }
+
+  async function handleCode(factor: SecondFactor): Promise<boolean> {
+    setIsLoading(true);
+    setCodeError('');
+    try {
+      const left = await login(email, password, factor);
+      const words = backupCodesLeftWords(left);
+      if (words) toast.warning(words, { duration: 10000 });
+      navigate('/dashboard');
+      return true;
+    } catch (err) {
+      setCodeError(refusalWords(err, 'Could not sign in. Please try again.'));
+      return false;
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  if (askingForCode) {
+    return (
+      <AuthLayout title="Enter your code" subtitle="Open Google Authenticator on your phone and type the code for Packrs Accounting">
+        <LoginCodeStep
+          busy={isLoading}
+          error={codeError}
+          onSubmit={handleCode}
+          onBack={() => {
+            setAskingForCode(false);
+            setPassword('');
+          }}
+        />
+      </AuthLayout>
+    );
   }
 
   return (

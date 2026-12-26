@@ -1,5 +1,6 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { trackRead, type Problem } from './loads';
+import { needsSecondStep } from './twoFactor';
 
 // Two auth modes, chosen at build time:
 //  - cookie (default, web): Sanctum SPA cookie mode. Axios reads the
@@ -120,7 +121,9 @@ api.interceptors.response.use(
         }
       }
     }
-    if (error.response?.status === 401) {
+    // 423 with this flag: two-factor was turned on after this browser or phone
+    // signed in, so it has to sign in again, like a session that ran out.
+    if (error.response?.status === 401 || needsSecondStep(error.response?.status, error.response?.data)) {
       const skipRedirect = (error.config as any)?._skipAuthRedirect === true;
       csrfPrimed = false;
       if (isTokenMode) setAuthToken(null); // stale/revoked token — drop it

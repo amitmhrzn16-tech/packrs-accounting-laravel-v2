@@ -12,7 +12,7 @@ class LoginAttemptService
 
     public const LOCKOUT_MINUTES = 15;
 
-    public function recordSuccess(User $user, Request $request, bool $totpUsed = false): void
+    public function recordSuccess(User $user, Request $request, bool $totpUsed = false, ?string $reason = null): void
     {
         LoginHistory::create([
             'user_id' => $user->id,
@@ -20,6 +20,7 @@ class LoginAttemptService
             'ip_address' => $request->ip(),
             'user_agent' => substr((string) $request->userAgent(), 0, 500),
             'success' => true,
+            'reason' => $reason,
             'totp_used' => $totpUsed,
             'created_at' => now(),
         ]);

@@ -11,6 +11,7 @@ use App\Http\Requests\Auth\ResetPasswordRequest;
 use App\Models\PasswordResetToken;
 use App\Models\User;
 use App\Services\LoginAttemptService;
+use App\Services\TwoFactorService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -20,11 +21,13 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\PersonalAccessToken;
-use PragmaRX\Google2FA\Google2FA;
 
 class AuthController extends Controller
 {
-    public function __construct(private readonly LoginAttemptService $attempts) {}
+    public function __construct(
+        private readonly LoginAttemptService $attempts,
+        private readonly TwoFactorService $twoFactor,
+    ) {}
 
     public function login(LoginRequest $request): JsonResponse
     {
@@ -46,21 +49,26 @@ class AuthController extends Controller
         }
 
         $totpUsed = false;
+        $recoveryCodeUsed = false;
 
         if ($user->hasTwoFactorEnabled()) {
-            $code = (string) ($data['totp_code'] ?? '');
-            if ($code === '') {
+            if (filled($data['totp_code'] ?? null)) {
+                if (! $this->twoFactor->useCode($user, $data['totp_code'])) {
+                    $this->attempts->recordFailure($user, $request, 'bad_totp');
+                    throw ValidationException::withMessages([
+                        'totp_code' => ['That code is wrong or has run out. Type the one your app shows now.'],
+                    ]);
+                }
+            } elseif (filled($data['recovery_code'] ?? null)) {
+                if (! $this->twoFactor->useRecoveryCode($user, $data['recovery_code'])) {
+                    $this->attempts->recordFailure($user, $request, 'bad_recovery_code');
+                    throw ValidationException::withMessages([
+                        'recovery_code' => ['That backup code is wrong or already used.'],
+                    ]);
+                }
+                $recoveryCodeUsed = true;
+            } else {
                 return response()->json(['two_factor_required' => true], 202);
-            }
-
-            $google2fa = new Google2FA;
-            $valid = $google2fa->verifyKey($user->totp_secret, $code, 1);
-
-            if (! $valid) {
-                $this->attempts->recordFailure($user, $request, 'bad_totp');
-                throw ValidationException::withMessages([
-                    'totp_code' => ['Invalid authentication code.'],
-                ]);
             }
 
             $totpUsed = true;
@@ -71,13 +79,18 @@ class AuthController extends Controller
         if ($request->hasSession()) {
             $request->session()->regenerate();
             if ($totpUsed) {
-                $request->session()->put('auth.two_factor_verified', true);
+                $this->twoFactor->markVerified($request, $user);
             }
         }
 
-        $this->attempts->recordSuccess($user, $request, $totpUsed);
+        $this->attempts->recordSuccess($user, $request, $totpUsed, $recoveryCodeUsed ? 'recovery_code' : null);
 
         $payload = $this->presentUser($user);
+
+        // So the screen can say when they are running out.
+        if ($recoveryCodeUsed) {
+            $payload['recovery_codes_left'] = $this->twoFactor->recoveryCodesLeft($user);
+        }
 
         // Mobile/native clients send a `device_name` and authenticate with a
         // Bearer token instead of the session cookie (cross-origin WebView
@@ -85,7 +98,7 @@ class AuthController extends Controller
         // the cookie session created above — no token is minted for them.
         if (filled($request->input('device_name'))) {
             $deviceName = (string) $request->input('device_name');
-            $payload['token'] = $user->createToken($deviceName)->plainTextToken;
+            $payload['token'] = $user->createToken($deviceName, $this->twoFactor->tokenAbilities($user))->plainTextToken;
         }
 
         return response()->json($payload);

@@ -28,7 +28,7 @@ Modules hide their endpoints when disabled (`module:<key>` middleware → 404). 
 ## Security
 
 - **Auth:** Sanctum SPA cookie mode (no bearer tokens), CSRF, session regeneration on login, httpOnly encrypted session cookies.
-- **2FA:** TOTP (pragmarx/google2fa) — enrolment with QR code, recovery codes (10 single-use, hashed), verified-session gate middleware.
+- **2FA:** TOTP (pragmarx/google2fa) — enrolment with QR code, recovery codes (10 single-use, hashed), verified sign-in gate middleware (browser session and phone token). See `docs/two-factor.md`.
 - **RBAC:** spatie/permission in teams mode (team_id = company_id). 88 permissions catalogued. 5 default roles auto-provisioned per company: Owner / Accountant / Bookkeeper / Cashier / Viewer.
 - **Audit:** spatie/activitylog on all money-touching models; user + IP + before/after payload.
 - **Multi-tenant:** global `BelongsToCompany` scope on every tenanted model + `EnsureCompanyAccess` middleware; cross-tenant query blocked at ORM layer.
