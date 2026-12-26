@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\Category;
 use App\Models\CashoutInvoiceSetting;
+use App\Models\Category;
 use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\Currency;
