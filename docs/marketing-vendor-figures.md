@@ -1,6 +1,6 @@
 # Vendors' parcels and COD for the marketing site
 
-`GET /api/marketing/vendor-figures`, with the same key as the other marketing links. Read only.
+`GET /api/marketing/vendor-figures`, Read only. The key is `MARKETING_API_TOKEN`, or `MARKETING_SYNC_SECRET`, which the two sites share already for the cash-outs. With the second it answers for the company in `MARKETING_API_DEFAULT_COMPANY_ID`, or else the only one with the courier's own DMS connection. The other marketing links don't take it.
 
 - One line per vendor in the DMS's COD report, for the last 30 days: parcels, cancelled, on the way, late, COD paid out, on the way and delivered, and delivery charges due.
 - `vendors:figures` runs every 15 minutes and reads the DMS about every six hours, only while the marketing site asks. Two days without a question and it stops by itself. An hour passes before a failed read is tried again, and the last good figures stay.
