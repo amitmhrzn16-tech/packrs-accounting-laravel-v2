@@ -65,6 +65,7 @@ use App\Http\Controllers\Api\LiabilityController;
 use App\Http\Controllers\Api\LiveLocationController;
 use App\Http\Controllers\Api\LogisticsReportController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
+use App\Http\Controllers\Api\MarketingNewVendorController;
 use App\Http\Controllers\Api\MarketingVendorController;
 use App\Http\Controllers\Api\MarketingVendorFiguresController;
 use App\Http\Controllers\Api\McpConnectionController;
@@ -75,6 +76,7 @@ use App\Http\Controllers\Api\NcmBalanceLinkController;
 use App\Http\Controllers\Api\NcmCodTransferController;
 use App\Http\Controllers\Api\NcmController;
 use App\Http\Controllers\Api\NcmWebhookController;
+use App\Http\Controllers\Api\NewVendorController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OnboardingInboxController;
 use App\Http\Controllers\Api\OnlineOrderController;
@@ -116,7 +118,7 @@ use App\Http\Middleware\AuthenticateMcpConnection;
 use App\Http\Middleware\BiometricDeviceToken;
 use App\Http\Middleware\DashboardTokenMiddleware;
 use App\Http\Middleware\MarketingApiTokenMiddleware;
-use App\Http\Middleware\MarketingFiguresMiddleware;
+use App\Http\Middleware\MarketingSiteMiddleware;
 use App\Http\Middleware\VerifyOnboardingSignature;
 use App\Http\Middleware\VerifySlackSignature;
 use App\Models\Currency;
@@ -223,7 +225,7 @@ Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
 
 // Each vendor's parcels and COD over the last month, as totals. The same token,
 // or the secret the cash-outs go to marketing with.
-Route::middleware([MarketingFiguresMiddleware::class, 'throttle:api-read'])
+Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-read'])
     ->get('/marketing/vendor-figures', MarketingVendorFiguresController::class)
     ->name('marketing.vendor-figures');
 
@@ -232,6 +234,17 @@ Route::middleware([MarketingFiguresMiddleware::class, 'throttle:api-read'])
 Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-write'])
     ->post('/marketing/vendors', [MarketingVendorController::class, 'upsert'])
     ->name('marketing.vendors.upsert');
+
+// A vendor typed once in marketing and approved there: made here and in the DMS
+// by vendors:make-new, when a company admin has switched that on. The same token
+// or secret as the figures.
+Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-write'])->prefix('marketing/new-vendors')->group(function () {
+    Route::get('/setup', [MarketingNewVendorController::class, 'setup']);
+    Route::post('/check', [MarketingNewVendorController::class, 'check']);
+    Route::post('/', [MarketingNewVendorController::class, 'store']);
+    Route::get('/{ref}', [MarketingNewVendorController::class, 'show']);
+    Route::post('/{ref}/again', [MarketingNewVendorController::class, 'again']);
+});
 
 // ===== WHATSAPP MESSAGES FROM WHATCHIMP =====
 // What vendors write (in) and what the team answers (out). WhatChimp signs
@@ -680,6 +693,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/parcel-forecast', [ParcelForecastController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/parcel-forecast/daily', [ParcelForecastController::class, 'daily'])->middleware('feature:dms_sync,view');
                 Route::get('/parcel-forecast/hours', [ParcelForecastController::class, 'hours'])->middleware('feature:dms_sync,view');
+                Route::get('/new-vendors', [NewVendorController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/label-entry', [LabelEntryController::class, 'index'])->middleware('feature:dms_sync,view');
                 Route::get('/dms-sync/rider-assignments', [DmsRiderController::class, 'assignments'])->middleware('feature:dms_sync,view');
                 // Nepal Can Move vendor API — read-only pull + COD reconciliation.
@@ -777,6 +791,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/pickups/answers/{vendorId}', [PickupController::class, 'answer'])->middleware('feature:dms_sync,edit');
                 Route::put('/pickups/{id}', [PickupController::class, 'update'])->middleware('feature:dms_sync,edit');
                 Route::put('/dms-sync/collection-match', [DmsRiderController::class, 'collectionMatch'])->middleware('feature:dms_sync,edit');
+                Route::put('/new-vendors/settings', [NewVendorController::class, 'updateSettings'])->middleware('feature:dms_sync,edit');
                 Route::put('/label-entry/settings', [LabelEntryController::class, 'updateSettings'])->middleware('feature:dms_sync,edit');
                 Route::post('/label-entry/run', [LabelEntryController::class, 'run'])->middleware('feature:dms_sync,edit');
                 Route::put('/label-entry/clients/{id}', [LabelEntryController::class, 'updateClient'])->middleware('feature:dms_sync,edit');

@@ -40,6 +40,7 @@ import TypedTransactionsPage from '@/pages/dashboard/companies/TypedTransactions
 import IntercompanyPage from '@/pages/dashboard/companies/IntercompanyPage';
 import DeliveryAreasPage from '@/pages/dashboard/companies/DeliveryAreasPage';
 import LabelEntryPage from '@/pages/dashboard/companies/LabelEntryPage';
+import NewVendorsPage from '@/pages/dashboard/companies/NewVendorsPage';
 import MoneyCheckPage from '@/pages/dashboard/companies/MoneyCheckPage';
 import OnlineOrdersPage from '@/pages/dashboard/companies/OnlineOrdersPage';
 import ParcelForecastPage from '@/pages/dashboard/companies/ParcelForecastPage';
@@ -158,6 +159,7 @@ export default function App() {
           <Route path="companies/:companyId/dms-sync" element={<DmsSyncPage />} />
           <Route path="companies/:companyId/delivery-areas" element={<DeliveryAreasPage />} />
           <Route path="companies/:companyId/label-entry" element={<LabelEntryPage />} />
+          <Route path="companies/:companyId/new-vendors" element={<NewVendorsPage />} />
           <Route path="companies/:companyId/busy-days" element={<ParcelForecastPage />} />
           <Route path="companies/:companyId/parcel-sorting" element={<ParcelSortingPage />} />
           <Route path="companies/:companyId/pickups" element={<PickupsPage />} />
