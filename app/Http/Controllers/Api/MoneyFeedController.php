@@ -9,6 +9,7 @@ use App\Models\Company;
 use App\Models\MoneyFeed;
 use App\Models\PaymentMail;
 use App\Models\StatementFile;
+use App\Services\MoneyCheck\MailStatements;
 use App\Services\MoneyCheck\PaymentMails;
 use App\Services\MoneyCheck\SlackStatements;
 use App\Slack\SlackBot;
@@ -27,9 +28,10 @@ class MoneyFeedController extends Controller
             'search' => 'from:noreply@fonepay.com subject:PAYMENT', 'subjects' => ['payment'],
         ],
         MoneyFeed::CORPORATEPAY => [
-            'title' => "CorporatePAY's transaction mails", 'sender' => 'no-reply@nchl.com.np',
+            'title' => "CorporatePAY's transaction mails and bank statements", 'sender' => 'no-reply@nchl.com.np',
             'search' => 'from:no-reply@nchl.com.np subject:"Transaction Alert"',
             'subjects' => ['corporatepay transaction alert', 'corporatepay failed transaction alert'],
+            'statements' => 'from:no-reply@nchl.com.np subject:"Account Statement" has:attachment',
         ],
     ];
 
@@ -69,6 +71,32 @@ class MoneyFeedController extends Controller
         return response()->json($did);
     }
 
+    /**
+     * POST /payment-mails/statements, from CorporatePAY's script. It first names
+     * the statements it sees in the mailbox, and is told which ones to send.
+     */
+    public function statements(Request $request, MailStatements $statements): JsonResponse
+    {
+        $feed = MoneyFeed::withKey((string) $request->bearerToken());
+        if ($feed === null || $feed->kind !== MoneyFeed::CORPORATEPAY) {
+            return response()->json(['message' => 'This key is not in use.'], 401);
+        }
+        $sent = $request->validate([
+            'ids' => ['required_without:file', 'array', 'max:200'],
+            'ids.*' => ['string', 'max:30', 'regex:/^[\w:-]+$/'],
+            'file' => ['required_without:ids', 'array'],
+            'file.id' => ['required_with:file', 'string', 'max:30', 'regex:/^[\w:-]+$/'],
+            'file.at' => ['required_with:file', 'date', 'before:+1 hour'],
+            'file.name' => ['required_with:file', 'string', 'max:255'],
+            'file.data' => ['required_with:file', 'string', 'max:14000000'],
+        ]);
+        $feed->update(['heard_at' => now()]);
+
+        return response()->json(isset($sent['file'])
+            ? ['status' => $statements->take($feed, $sent['file'])->status]
+            : ['want' => $statements->wanted($feed, $sent['ids'])]);
+    }
+
     /** POST …/money-check/feeds/{kind}/script: the script with a new key in it. Shown once; an older one stops working. */
     public function script(Request $request, string $companyId, string $kind): JsonResponse
     {
@@ -81,6 +109,7 @@ class MoneyFeedController extends Controller
                 '__TITLE__' => $about['title'], '__ADDRESS__' => url('/api/payment-mails'), '__KEY__' => $key,
                 '__SENDER__' => $about['sender'], '__SEARCH__' => $about['search'],
                 '__SUBJECTS__' => json_encode($about['subjects']),
+                '__STATEMENTS__' => json_encode(isset($about['statements']) ? $about['statements'].' newer_than:'.self::FIRST_DAYS.'d' : null, JSON_UNESCAPED_SLASHES),
                 '__FIRST_DAY__' => $company->today()->subDays(self::FIRST_DAYS)->toDateString(),
             ]),
             'feeds' => self::present($companyId),
@@ -175,15 +204,12 @@ class MoneyFeedController extends Controller
                 'last_payment_at' => $iso((clone $said)->orderByDesc('at')->first()?->at), 'payments' => $said->count(), 'note' => $feed?->note,
             ];
         }
+        $out[MoneyFeed::CORPORATEPAY]['files'] = self::files($companyId, true);
         $slack = $feeds[MoneyFeed::SLACK] ?? null;
         $out[MoneyFeed::SLACK] = [
             'on' => (bool) $slack?->enabled, 'has_token' => ($slack ?? new MoneyFeed(['company_id' => $companyId]))->token() !== null,
             'channel_id' => $slack?->slack_channel_id, 'heard_at' => $iso($slack?->heard_at), 'note' => $slack?->note,
-            'files' => StatementFile::where('company_id', $companyId)->orderByDesc('posted_at')->limit(8)->get()->map(fn (StatementFile $f) => [
-                'id' => $f->id, 'name' => $f->name, 'posted_at' => $iso($f->posted_at), 'status' => $f->status, 'note' => $f->note,
-                'added' => $f->added, 'already_there' => $f->already_there, 'from' => $f->from_day?->toDateString(), 'to' => $f->to_day?->toDateString(),
-                'import_id' => $f->import_batch_id,
-            ]),
+            'files' => self::files($companyId, false),
         ];
 
         // Up to which day each account's statement is here, however it came.
@@ -194,5 +220,18 @@ class MoneyFeedController extends Controller
         ]);
 
         return $out;
+    }
+
+    /** @return list<array<string, mixed>> the newest statement files, from the mailbox or from Slack */
+    private static function files(string $companyId, bool $mailed): array
+    {
+        $iso = fn ($time) => $time?->toIso8601String();
+
+        return StatementFile::where('company_id', $companyId)->where('slack_file_id', $mailed ? 'like' : 'not like', StatementFile::MAILED.'%')
+            ->orderByDesc('posted_at')->limit(8)->get()->map(fn (StatementFile $f) => [
+                'id' => $f->id, 'name' => $f->name, 'posted_at' => $iso($f->posted_at), 'status' => $f->status, 'note' => $f->note,
+                'added' => $f->added, 'already_there' => $f->already_there, 'from' => $f->from_day?->toDateString(), 'to' => $f->to_day?->toDateString(),
+                'import_id' => $f->import_batch_id,
+            ])->all();
     }
 }
