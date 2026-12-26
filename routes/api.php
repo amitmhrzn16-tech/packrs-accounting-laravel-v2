@@ -110,12 +110,15 @@ use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\VendorBillController;
 use App\Http\Controllers\Api\VendorController;
 use App\Http\Controllers\Api\VendorHoldController;
+use App\Http\Controllers\Api\VendorKeyController;
 use App\Http\Controllers\Api\VendorMessageController;
 use App\Http\Controllers\Api\VendorPaymentController;
 use App\Http\Controllers\Api\VendorShopApiController;
 use App\Http\Controllers\Api\VendorShopDataController;
+use App\Http\Controllers\Api\VendorToolController;
 use App\Http\Controllers\Api\WarehouseController;
 use App\Http\Middleware\AuthenticateMcpConnection;
+use App\Http\Middleware\AuthenticateVendorKey;
 use App\Http\Middleware\BiometricDeviceToken;
 use App\Http\Middleware\DashboardTokenMiddleware;
 use App\Http\Middleware\MarketingApiTokenMiddleware;
@@ -214,6 +217,16 @@ Route::prefix('vendor-shop')->middleware('throttle:6,1')->group(function () {
 // one write path a shop has.
 Route::prefix('vendor-shop')->middleware('throttle:api-write')->group(function () {
     Route::post('/orders', [VendorShopApiController::class, 'receiveOrders']);
+});
+
+// ===== A VENDOR'S OWN KEY =====
+// Made by an admin under Settings > Vendor companies, and tied to one vendor.
+// It opens the tools ticked for it and nothing else: there is no user behind
+// it, so no screen and no module can open.
+Route::prefix('vendor')->middleware(['throttle:mcp', AuthenticateVendorKey::class])->group(function () {
+    Route::get('/me', [VendorToolController::class, 'me'])->name('vendor-key.me');
+    Route::post('/claude', [VendorToolController::class, 'claude'])->name('vendor-key.claude');
+    Route::match(['get', 'post'], '/tools/{tool}', [VendorToolController::class, 'run'])->where('tool', '[a-z_]+')->name('vendor-key.tool');
 });
 
 // ===== MARKETING SITE — COD CASHOUT LOOKUP =====
@@ -599,6 +612,16 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
             Route::post('/mcp-connections/{id}/writing', [McpConnectionController::class, 'writing'])
                 ->withoutMiddleware('role.cap')
                 ->middleware('throttle:api-write');
+
+            // Vendor companies and their keys. Admins only, checked in the controller.
+            Route::prefix('/vendor-keys')->group(function () {
+                Route::get('/', [VendorKeyController::class, 'index'])->middleware('throttle:api-read');
+                Route::get('/{id}/uses', [VendorKeyController::class, 'uses'])->middleware('throttle:api-read');
+                Route::post('/', [VendorKeyController::class, 'store'])->middleware('throttle:api-write');
+                Route::put('/{id}', [VendorKeyController::class, 'update'])->middleware('throttle:api-write');
+                Route::post('/{id}/replace', [VendorKeyController::class, 'replace'])->middleware('throttle:api-write');
+                Route::post('/{id}/end', [VendorKeyController::class, 'end'])->middleware('throttle:api-write');
+            });
 
             // === Accounting / General Ledger ===
             Route::middleware('throttle:api-read')->group(function () {

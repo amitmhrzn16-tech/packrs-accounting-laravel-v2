@@ -32,6 +32,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import ClaudeConnectorCard from '@/components/dashboard/ClaudeConnectorCard';
+import VendorKeysCard from '@/components/dashboard/VendorKeysCard';
 import DmsStatusReportCard from '@/components/dashboard/DmsStatusReportCard';
 import SlackLinkCard from '@/components/dashboard/SlackLinkCard';
 import VendorMessagesCard from '@/components/dashboard/VendorMessagesCard';
@@ -515,8 +516,15 @@ export default function SettingsPage() {
           {isSuperAdmin && <TabsTrigger value="integrations">Integrations</TabsTrigger>}
           {isAdmin && <TabsTrigger value="modules">Modules</TabsTrigger>}
           {isSuperAdmin && <TabsTrigger value="permissions">Permissions</TabsTrigger>}
+          {isAdmin && <TabsTrigger value="vendor-keys">Vendor companies</TabsTrigger>}
           <TabsTrigger value="claude">Claude</TabsTrigger>
         </TabsList>
+
+        {isAdmin && (
+          <TabsContent value="vendor-keys">
+            {companyId && <VendorKeysCard companyId={companyId} />}
+          </TabsContent>
+        )}
 
         {/* Open to anyone with access to the company. A connector carries the
             access of whoever issues it and not one permission more, so there

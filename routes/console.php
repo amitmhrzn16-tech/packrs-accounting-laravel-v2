@@ -332,3 +332,9 @@ Schedule::command('pickups:run')
     ->everyMinute()
     ->withoutOverlapping(15)
     ->runInBackground();
+
+// What each vendor key was used for, kept for three months.
+Schedule::call(fn () => \App\Models\VendorKeyUse::where('created_at', '<', now()->subDays(\App\Models\VendorKeyUse::KEEP_DAYS))->delete())
+    ->name('vendor-keys:forget-old-uses')
+    ->dailyAt('19:30')
+    ->withoutOverlapping();

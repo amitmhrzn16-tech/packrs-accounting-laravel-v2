@@ -9,6 +9,7 @@ use App\Models\ExchangeOrder;
 use App\Models\IntegrationConnection;
 use App\Models\Vendor;
 use App\Models\VendorShopOrder;
+use App\Services\Vendors\Keys\VendorScope;
 use App\Services\Vendors\VendorShopStatement;
 use App\Services\Vendors\VendorShopWebhookNotifier;
 use Carbon\CarbonImmutable;
@@ -375,8 +376,9 @@ class VendorShopApiController extends Controller
 
         // One query for every parcel these orders could match, rather than one
         // per order — a month of trading is thousands of rows.
-        $packages = DmsPackage::withoutGlobalScopes()
-            ->where('company_id', $connection->company_id)
+        // Only this vendor's own: the numbers came from the shop, and one of
+        // another vendor's must not bring back that parcel's status and COD.
+        $packages = (new VendorScope($vendor))->parcels()
             ->where(fn ($q) => $q
                 ->whereIn('package_number', $orders->pluck('package_number')->filter()->all() ?: ['-'])
                 ->orWhereIn('order_ref', $orders->pluck('order_serial_no')->all() ?: ['-']))
