@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, XCircle, Coins, Bike, Eye, Pencil } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
+import type { DailyCashLink } from '@/lib/dailyCashLink';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -57,6 +58,8 @@ function DmsMismatch({ row }: { row: Collection }) {
 
 interface Props {
   companyId?: string;
+  /** Only this rider's submissions of these days. */
+  only?: DailyCashLink | null;
   onChanged?: () => void | Promise<void>;
 }
 
@@ -112,7 +115,7 @@ function reconcile(f: EditForm) {
   };
 }
 
-export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
+export function RiderCollectionsBanner({ companyId, only, onChanged }: Props) {
   const { can, loading: featuresLoading } = useCompanyFeatures(companyId);
   // Same rule as everywhere else: approval is a question about this company.
   const { canApproveHere } = useCompanyFeatures(companyId);
@@ -136,14 +139,17 @@ export function RiderCollectionsBanner({ companyId, onChanged }: Props) {
     if (!canView) return;
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId, featuresLoading, canView]);
+  }, [companyId, featuresLoading, canView, only?.staff_id, only?.from, only?.to]);
 
   async function load() {
     if (!companyId) return;
     try {
       setLoading(true);
       const res = await api.get(`/companies/${companyId}/daily-collections`, {
-        params: { status: 'pending', per_page: 100 },
+        params: {
+          status: 'pending', per_page: 100,
+          ...(only && { start_date: only.from, end_date: only.to, ...(only.staff_id !== 'all' && { staff_id: only.staff_id }) }),
+        },
       });
       setRows(res.data?.data ?? []);
     } catch {

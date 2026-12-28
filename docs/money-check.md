@@ -48,6 +48,10 @@ most differences. **Where is the error?** on a line opens its explanation
   another line on the list for the same money. Where they show nothing, it says so.
 - **It can be one of these**: usual reasons, never said as a fact.
 - **Look here first**, with a link when the person may open that page.
+  Daily Cash opens on that rider and day (`frontend/src/lib/dailyCashLink.ts`).
+  For a payment with no entry it opens on the days the entry can be on: four
+  before the payment to the day after. Submissions waiting for approval are
+  narrowed the same way. A line on top says what is shown, with Show all beside it.
 
 Lines found before this was added get their facts at the next check.
 
