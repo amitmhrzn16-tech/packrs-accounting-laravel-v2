@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Phone } from 'lucide-react';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
@@ -52,7 +53,11 @@ function ParcelRow({ p, showDate }: { p: RiderParcel; showDate?: boolean }) {
 /** The parcels the DMS has under this rider's name, one day at a time. */
 export default function RiderParcelsPage() {
   const today = isoDay(new Date());
-  const [date, setDate] = useState(today);
+  const [asked] = useSearchParams();
+  const [date, setDate] = useState(() => {
+    const day = asked.get('date') ?? '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) && day <= today ? day : today;
+  });
   const [day, setDay] = useState<Day | null>(null);
   const [failed, setFailed] = useState(false);
 

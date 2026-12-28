@@ -6,17 +6,18 @@
   date. A parcel sits on the day the DMS last changed its status. Today also
   lists what is still out from earlier days. Prepaid parcels are read with one
   extra search per active rider in the hourly sync.
-- **My month** on the dashboard: days counted and pay so far (the salary
-  screen's own sum), SSF and net pay once the office has entered the salary,
-  advances left to repay, COD collected and handed in. The app never works SSF
-  out; it shows the deduction line labelled SSF.
+- **Days to hand in** on the dashboard: see below.
+- **My month** on the dashboard: the COD totals (see below), days counted and pay
+  so far (the salary screen's own sum), SSF and net pay once the office has
+  entered the salary, advances left to repay. The app never works SSF out; it
+  shows the deduction line labelled SSF.
 
 Every `/api/rider/*` read is for the signed-in rider. No request takes a staff
 id.
 
 ## A collection has to match
 
-Off until an admin ticks **Riders' collections have to match the DMS** on Rider
+Off for a company until an admin ticks **Riders' collections have to match the DMS** on Rider
 COD Check. It then applies to collections from that day on.
 
 - Picking the date fills in total parcels, parcel amount, delivered, returned
@@ -34,6 +35,47 @@ COD Check. It then applies to collections from that day on.
 
 The phone app from before this has no box for a reason: its Notes are taken as
 the reason.
+
+## Days to hand in
+
+`App\Services\Dms\RiderHandIn` lists the days up to yesterday, 60 back at most,
+for which the DMS shows cash and nothing was handed in. **Fill in** opens the
+collection form for that day with the parcels from the DMS; the rider adds cash,
+Fonepay and any mistake. A submission that does not add up needs the mistake
+written and an admin, also while the match below is off.
+
+A day is one of:
+
+- **Missed**: older than yesterday. Only these are in the missed amount.
+- **Due today**: yesterday, since riders hand in on the day after.
+- **Not read yet**: the DMS was not read after that day ended (on the company's
+  clock), so its amount may be too low. It is not counted and cannot be sent
+  until it is read: by the rider up to seven days back, by the office on Rider
+  COD Check after that.
+
+A day is not missed when its money came in another way. Two days handed in
+together, an entry dated a day off and cash typed in by the office are matched
+as Money Check matches them (`RiderHandovers`), and an entry of the same date
+always answers for that date. Where an entry close by is over by half the day's
+money or more, the rider is told before sending it again. The server refuses a
+missed day that is already handed in.
+
+Nothing before the first day read for riders is judged. Reading older days on
+Rider COD Check moves that day back.
+
+### The COD totals
+
+For the month picked, all for the signed-in rider:
+
+- **COD transferred**: cash and Fonepay in submissions, approved or waiting, and
+  COD the office typed in for the rider. Rejected ones are left out. The same rule
+  as Rider COD Check.
+- **DMS collection**: COD of the parcels the DMS shows delivered. Online Pay and
+  prepaid parcels bring no cash and are not in it.
+- **Parcels delivered**: every delivered parcel, prepaid ones too.
+- **Rejected submissions**: what was rejected, also when it was sent again.
+- **Missed submissions**: the DMS amount of the missed days. A rejected day that
+  was not sent again is in this one too, so the two are not added together.
 
 ## Vouchers
 

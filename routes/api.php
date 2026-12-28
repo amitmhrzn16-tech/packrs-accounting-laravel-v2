@@ -381,6 +381,7 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     // The rider's own parcels by date, their month, and what a collection should come to.
     Route::get('/rider/parcels', [RiderParcelController::class, 'index']);
     Route::get('/rider/summary', [RiderParcelController::class, 'summary']);
+    Route::get('/rider/missed-days', [RiderParcelController::class, 'missedDays']);
     Route::get('/rider/collection-figures', [RiderParcelController::class, 'collection']);
     Route::post('/rider/dms-check', [RiderParcelController::class, 'checkAgain'])->middleware('throttle:api-write');
     Route::get('/rider/complaints', [ComplaintController::class, 'riderIndex']);
