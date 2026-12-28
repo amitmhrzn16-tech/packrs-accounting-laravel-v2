@@ -10,6 +10,7 @@ use App\Models\ContraEntry;
 use App\Models\DailyCashPayment;
 use App\Models\MoneyCheckGap;
 use App\Models\MoneyCheckSetting;
+use App\Services\Dms\RiderCodGroup;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\Support\MoneyCheckCase;
@@ -155,6 +156,61 @@ class MoneyCheckTest extends MoneyCheckCase
 
         $this->assertSame('Unknown Person', $gap['subject']);
         $this->assertTrue($gap['detail']['not_linked']);
+    }
+
+    // ── What the records show about a rider's difference ────────────────────
+
+    public function test_it_names_the_parcel_for_exactly_what_is_missing(): void
+    {
+        $this->switchOn();
+        $this->delivered($this->ravi, '2026-12-14', 4600);
+        $lost = $this->delivered($this->ravi, '2026-12-14', 400);
+        // The same sum on another day, and with another rider, is not it.
+        $this->delivered($this->ravi, '2026-12-11', 400);
+        $this->entry($this->ravi, '2026-12-11', 400);
+        $this->delivered($this->sita, '2026-12-14', 400);
+        $this->entry($this->sita, '2026-12-14', 400);
+        $this->entry($this->ravi, '2026-12-14', 4600);
+
+        $gap = $this->check()['gaps'][0];
+
+        $this->assertSame(['short', 2, [$lost->package_number]], [$gap['what'], $gap['detail']['parcels'], $gap['detail']['same_parcels']]);
+        $this->assertArrayNotHasKey('no_cash', $gap['detail']);
+    }
+
+    public function test_it_tells_of_a_rejected_entry_and_a_second_one(): void
+    {
+        $this->switchOn();
+        $this->delivered($this->ravi, '2026-12-14', 1500);
+        $this->entry($this->ravi, '2026-12-14', 1500, 0, ['status' => 'rejected']);
+        $this->delivered($this->sita, '2026-12-13', 800);
+        $this->entry($this->sita, '2026-12-13', 800);
+        $this->entry($this->sita, '2026-12-14', 800);
+        // The DMS has to be read for the day after too, or a missing delivery says nothing.
+        $this->delivered($this->ravi, '2026-12-15', 700);
+        $this->entry($this->ravi, '2026-12-15', 700);
+
+        $gaps = collect($this->check()['gaps'])->keyBy('subject');
+
+        $this->assertEquals([['date' => '2026-12-14', 'amount' => 1500]], $gaps['Ravi Lama']['detail']['rejected']);
+        $this->assertArrayNotHasKey('same_parcels', $gaps['Ravi Lama']['detail'], 'A whole day missing is no one parcel.');
+        $this->assertSame(['no_delivery', ['2026-12-13']], [$gaps['Sita Rai']['what'], $gaps['Sita Rai']['detail']['twice']]);
+    }
+
+    public function test_it_names_a_parcel_the_dms_says_brought_no_cash(): void
+    {
+        $this->switchOn();
+        $this->delivered($this->ravi, '2026-12-14', 5000);
+        $online = $this->delivered($this->ravi, '2026-12-14', 400, ['status' => 'Online Pay', 'is_delivered' => false, 'cod_group' => RiderCodGroup::ONLINE_PAY]);
+        $this->delivered($this->ravi, '2026-12-14', 900, ['status' => 'Cancelled', 'is_delivered' => false, 'cod_group' => RiderCodGroup::CANCELLED]);
+        $this->entry($this->ravi, '2026-12-14', 5400);
+
+        $before = $this->books();
+        $gap = $this->check()['gaps'][0];
+
+        $this->assertSame('over', $gap['what']);
+        $this->assertSame(['group' => 'Online Pay', 'numbers' => [$online->package_number]], $gap['detail']['no_cash']);
+        $this->assertEquals($before, $this->books(), 'The check changed an entry.');
     }
 
     // ── From one night to the next ──────────────────────────────────────────

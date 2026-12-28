@@ -34,6 +34,23 @@ Every night looks back 30 days, or to the oldest open difference, 120 at most.
 - Days a statement does not cover are never called unpaid.
 - Days the DMS was not read for riders are left out.
 
+## Where the error is
+
+The panel on top names the two places each check compares and says which has the
+most differences. **Where is the error?** on a line opens its explanation
+(`frontend/src/lib/moneyCheckWhere.ts`):
+
+- **The two places** and what each says, and what is wrong between them. This is known.
+- **What the records show** about the reason. For a rider `RiderClues` looks for a
+  parcel for exactly what is missing, a parcel for exactly what is extra that the
+  DMS marks cancelled or paid online, an entry the office rejected, and a second
+  entry for the same money. The page adds two digits that changed places, and
+  another line on the list for the same money. Where they show nothing, it says so.
+- **It can be one of these**: usual reasons, never said as a fact.
+- **Look here first**, with a link when the person may open that page.
+
+Lines found before this was added get their facts at the next check.
+
 ## The list
 
 - One seen again keeps the night it was first seen. One that agrees now goes away.

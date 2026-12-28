@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { ChevronDown, RefreshCw } from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
+import { ArrowRight, ChevronDown, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { amount, bySubject, checkLine, CHECKS, sentence, shortDate, type CheckName, type Gap, type MoneyCheck } from '@/lib/moneyCheck';
+import { PLACES, where, whereMost, type PageLink } from '@/lib/moneyCheckWhere';
 import { cn, formatCurrency } from '@/lib/utils';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Badge } from '@/components/ui/badge';
@@ -109,7 +110,14 @@ export default function MoneyCheckPage() {
 
       {data.checks.length > 0 && (
         <Card>
-          <CardContent className="divide-y p-0">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Where the money does not match</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              {whereMost(data.checks) ?? 'Every place that could be checked agrees.'}
+              {data.checks.some((c) => !c.can) && ` ${data.checks.filter((c) => !c.can).length} of ${data.checks.length} places can't be checked yet.`}
+            </p>
+          </CardHeader>
+          <CardContent className="divide-y border-t p-0 sm:p-0">
             {data.checks.map((c) => (
               <button
                 key={c.name}
@@ -120,7 +128,10 @@ export default function MoneyCheckPage() {
                 className={cn('flex w-full items-start justify-between gap-4 px-4 py-3 text-left sm:px-5', c.open > 0 && 'hover:bg-muted/50', only === c.name && 'bg-muted')}
               >
                 <span className="min-w-0">
-                  <span className="block text-sm font-medium">{CHECKS[c.name].title}</span>
+                  <span className="flex flex-wrap items-center gap-x-2 text-sm">
+                    <span className="font-medium">{CHECKS[c.name].title}</span>
+                    <Place name={c.name} />
+                  </span>
                   <span className="block text-sm text-muted-foreground">{CHECKS[c.name].what}</span>
                   <span className="block text-xs text-muted-foreground">{checkLine(c)}</span>
                 </span>
@@ -158,7 +169,8 @@ export default function MoneyCheckPage() {
                       {g.gaps.length > 1 && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{g.gaps.length} lines, {formatCurrency(Math.abs(g.net))} {g.net < 0 ? 'missing' : 'extra'} in all</span>}
                     </div>
                     {g.gaps.map((gap) => (
-                      <GapRow key={gap.id} gap={gap} canEdit={canEdit} busy={busy}
+                      <GapRow key={gap.id} gap={gap} all={data.gaps} canEdit={canEdit} busy={busy}
+                        pageFor={(p) => (can(p.feature, 'view') ? `/dashboard/companies/${companyId}/${p.to}` : null)}
                         onExplain={(why) => act(() => api.put(`${base}/gaps/${gap.id}`, { explanation: why }), 'Moved to Explained')} />
                     ))}
                   </section>
@@ -196,8 +208,58 @@ export default function MoneyCheckPage() {
   );
 }
 
-function GapRow({ gap, canEdit, busy, onExplain }: { gap: Gap; canEdit: boolean; busy: boolean; onExplain: (why: string) => void }) {
+/** The two places a check compares. */
+function Place({ name }: { name: CheckName }) {
+  return (
+    <span className="inline-flex items-center gap-x-1 whitespace-nowrap text-xs text-muted-foreground">
+      {PLACES[name][0]} <ArrowRight className="h-3 w-3" aria-label="to" /> {PLACES[name][1]}
+    </span>
+  );
+}
+
+/** Where one difference is, what the records show about it, and where to look first. */
+function WhereIsIt({ gap, all, pageFor }: { gap: Gap; all: Gap[]; pageFor: (p: PageLink) => string | null }) {
+  const w = where(gap, all);
+  const page = pageFor(w.page);
+
+  return (
+    <div className="mt-2 space-y-3 border-l-2 border-primary pl-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
+        {w.ends.map((end, i) => (
+          <div key={end.name} className={cn('min-w-0', i === 1 && 'order-3')}>
+            <p className="text-xs text-muted-foreground">{end.name}</p>
+            <p className="break-words font-medium tabular-nums">{end.says}</p>
+          </div>
+        ))}
+        <ArrowRight className="order-2 h-4 w-4 text-red-600" aria-label="The error is between these two" />
+      </div>
+      <dl className="space-y-2">
+        <div><dt className="text-xs text-muted-foreground">What is wrong</dt><dd>{w.wrong}</dd></div>
+        <div>
+          <dt className="text-xs text-muted-foreground">What the records show</dt>
+          {w.shows.length > 0 ? w.shows.map((s) => <dd key={s}>{s}</dd>) : <dd>They do not show the reason. Somebody has to check.</dd>}
+        </div>
+        {w.causes.length > 0 && (
+          <div>
+            <dt className="text-xs text-muted-foreground">It can be one of these</dt>
+            <dd><ul className="list-disc space-y-0.5 pl-4">{w.causes.map((c) => <li key={c}>{c}</li>)}</ul></dd>
+          </div>
+        )}
+        <div>
+          <dt className="text-xs text-muted-foreground">Look here first</dt>
+          <dd>{w.first}</dd>
+          {page && <dd><Link to={page} className="tap-text font-medium text-primary hover:underline">Open {w.page.label}</Link></dd>}
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+function GapRow({ gap, all, canEdit, busy, pageFor, onExplain }: {
+  gap: Gap; all: Gap[]; canEdit: boolean; busy: boolean; pageFor: (p: PageLink) => string | null; onExplain: (why: string) => void;
+}) {
   const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(false);
   const [why, setWhy] = useState('');
 
   return (
@@ -207,10 +269,14 @@ function GapRow({ gap, canEdit, busy, onExplain }: { gap: Gap; canEdit: boolean;
           <p>{sentence(gap)}</p>
           {gap.detail.note && <p className="break-words text-muted-foreground">Note: {gap.detail.note}</p>}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <Place name={gap.kind} />
             {gap.detail.pending && <Badge>pending</Badge>}
             {gap.detail.reference && <span>Settlement {gap.detail.reference}</span>}
             {gap.detail.number && <span>Fonepay number {gap.detail.number}</span>}
             {gap.detail.not_linked && <span>This DMS name is not linked to a staff member. Link it on Rider COD Check.</span>}
+            <button type="button" aria-expanded={shown} className="tap-text font-medium text-primary hover:underline" onClick={() => setShown(!shown)}>
+              {shown ? 'Hide' : 'Where is the error?'}
+            </button>
             {canEdit && !open && (
               <button type="button" className="tap-text font-medium text-primary hover:underline" onClick={() => setOpen(true)}>Explain</button>
             )}
@@ -218,6 +284,7 @@ function GapRow({ gap, canEdit, busy, onExplain }: { gap: Gap; canEdit: boolean;
         </div>
         <span className={cn('shrink-0 font-medium tabular-nums', gap.difference < 0 || gap.what === 'paid_twice' ? 'text-red-600' : 'text-foreground')}>{amount(gap)}</span>
       </div>
+      {shown && <WhereIsIt gap={gap} all={all} pageFor={pageFor} />}
       {open && (
         <form className="mt-2 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (why.trim()) onExplain(why.trim()); }}>
           <Input autoFocus aria-label="Why this is all right" placeholder="Why is this all right?" maxLength={500} value={why} onChange={(e) => setWhy(e.target.value)} className="min-w-0 flex-1 basis-56" />

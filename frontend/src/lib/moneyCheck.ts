@@ -28,6 +28,13 @@ export interface Gap {
     number?: string;
     /** The cashout of a failed payment is marked paid. */
     marked_paid?: boolean;
+    /** What the records show beside a rider's amounts: how many parcels, those for exactly the difference, */
+    parcels?: number;
+    same_parcels?: string[];
+    /** those for it that brought no cash, entries the office rejected, and days of another entry for the same money. */
+    no_cash?: { group: string; numbers: string[] };
+    rejected?: { date: string; amount: number }[];
+    twice?: string[];
   };
   first_seen_at: string;
   explanation?: string;

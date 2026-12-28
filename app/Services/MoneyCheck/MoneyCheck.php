@@ -119,11 +119,12 @@ class MoneyCheck
 
         [$delivered, $names] = $this->delivered($read);
         $entries = $this->handedIn($read->first());
+        [$rejected, $noCash] = [$this->rejected($read->first()), $this->withoutCash($read)];
         $gaps = [];
         $matched = $waiting = 0;
 
         foreach (array_unique([...array_keys($delivered), ...$entries->keys()->all()]) as $person) {
-            $theirs = $entries->get($person, collect());
+            $theirs = $all = $entries->get($person, collect());
             $rows = $delivered[$person] ?? collect();
 
             // Parcels the rider handed in by name settle themselves. Where the
@@ -144,12 +145,12 @@ class MoneyCheck
 
                     continue;
                 }
-                $all = [...$f['dates'], ...$f['entry_dates']];
+                $on = [...$f['dates'], ...$f['entry_dates']];
                 if ($f['what'] === 'no_delivery' && ! $this->allRead($read, $f['entry_dates'][0])) {
                     continue;
                 }
                 // Its delivery may still show in the DMS on the day after.
-                if (max($all) > $this->until || ($f['what'] === 'no_delivery' && CarbonImmutable::parse(max($all))->addDay()->toDateString() > $this->until)) {
+                if (max($on) > $this->until || ($f['what'] === 'no_delivery' && CarbonImmutable::parse(max($on))->addDay()->toDateString() > $this->until)) {
                     $waiting++;
 
                     continue;
@@ -176,7 +177,10 @@ class MoneyCheck
                         'note' => mb_substr($notes->pluck('note')->filter()->unique()->implode('; '), 0, 300),
                         'pending' => $notes->contains('status', 'pending') ?: null,
                         'not_linked' => ($rows->first()['staff_id'] ?? $theirs->first()['staff_id'] ?? null) === null ?: null,
-                    ]),
+                    ] + RiderClues::for(
+                        $f, $rows->whereIn('date', $f['dates'])->values()->all(), $all->all(),
+                        $rejected->get($person, collect())->all(), $noCash[$person] ?? [],
+                    )),
                 ];
             }
         }
@@ -194,7 +198,7 @@ class MoneyCheck
             ->where(fn ($q) => $q->whereNull('cod_group')->orWhere('cod_group', RiderCodGroup::CASH))
             ->where('is_delivered', true)->where('cod_amount', '>', 0)
             ->whereDateFrom('assigned_date', $read->first())
-            ->get(['rider_name', 'rider_key', 'assigned_date', 'delivery_date', 'cod_amount', 'daily_collection_id'])
+            ->get(['rider_name', 'rider_key', 'assigned_date', 'delivery_date', 'cod_amount', 'daily_collection_id', 'package_number'])
             ->filter(fn ($p) => $p->delivery_date?->toDateString() === $p->assigned_date->toDateString())
             ->map(function ($p) use ($matcher, $staff, &$who, &$names) {
                 $id = $who[$p->rider_key] ??= $matcher->staffIdFor($p->rider_name) ?? '';
@@ -203,7 +207,7 @@ class MoneyCheck
 
                 return [
                     'person' => $person, 'staff_id' => $id !== '' ? $id : null, 'date' => $p->assigned_date->toDateString(),
-                    'amount' => (float) $p->cod_amount, 'entry' => $p->daily_collection_id,
+                    'amount' => (float) $p->cod_amount, 'entry' => $p->daily_collection_id, 'number' => (string) $p->package_number,
                 ];
             });
 
@@ -232,6 +236,32 @@ class MoneyCheck
             'id' => $c->id, 'staff_id' => $c->staff_id, 'name' => $c->staff->name, 'date' => $c->date->toDateString(),
             'amount' => (float) $c->amount, 'note' => $c->description, 'status' => $c->status,
         ]))->toBase()->groupBy('staff_id');
+    }
+
+    /** Riders' entries the office rejected. They count as nothing, and may be why an entry is missing. */
+    private function rejected(string $first): Collection
+    {
+        return DailyCollection::where('company_id', $this->company->id)->where('status', 'rejected')
+            ->whereDateFrom('date', CarbonImmutable::parse($first)->subDays(2)->toDateString())->orderBy('date')->get()->toBase()
+            ->map(fn (DailyCollection $c) => ['staff_id' => $c->staff_id, 'date' => $c->date->toDateString(), 'amount' => $c->totalIn()])
+            ->groupBy('staff_id');
+    }
+
+    /** Parcels a rider had that the DMS says brought no cash. @return array<string, list<array{date: string, amount: float, number: string, group: string}>> by person */
+    private function withoutCash(Collection $read): array
+    {
+        $matcher = RiderStaffMatcher::forCompany((string) $this->company->id);
+        $who = [];
+
+        return DmsRiderAssignment::where('company_id', $this->company->id)
+            ->whereIn('cod_group', RiderCodGroup::DAY_GROUPS)->where('cod_amount', '>', 0)
+            ->whereDateFrom('assigned_date', $read->first())
+            ->get(['rider_name', 'rider_key', 'assigned_date', 'cod_amount', 'cod_group', 'package_number'])->toBase()
+            ->groupBy(fn ($p) => $who[$p->rider_key] ??= $matcher->staffIdFor($p->rider_name) ?? 'name:'.$p->rider_key)
+            ->map(fn (Collection $theirs) => $theirs->map(fn ($p) => [
+                'date' => $p->assigned_date->toDateString(), 'amount' => (float) $p->cod_amount,
+                'number' => (string) $p->package_number, 'group' => RiderCodGroup::LABELS[$p->cod_group],
+            ])->values()->all())->all();
     }
 
     /** The DMS was read for the entry's date and the two after, so a missing delivery is really missing. */

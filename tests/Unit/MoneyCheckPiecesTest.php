@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Services\MoneyCheck\FonepayArrivals;
+use App\Services\MoneyCheck\RiderClues;
 use App\Services\MoneyCheck\RiderHandovers;
 use PHPUnit\Framework\TestCase;
 
@@ -100,6 +101,34 @@ class MoneyCheckPiecesTest extends TestCase
             $used = array_merge(...array_column($found, 'entries'));
             $this->assertSame(count($entries), count(array_unique($used)));
         }
+    }
+
+    /** @param array<string, mixed> $over */
+    private function clues(float $difference, array $over = []): array
+    {
+        $gap = ['what' => 'differs', 'dates' => ['2026-12-14'], 'entry_dates' => ['2026-12-14'], 'entries' => ['e0'], 'expected' => 5000.0, 'found' => 5000.0 + $difference, 'difference' => $difference];
+        $given = $over + ['parcels' => [], 'entries' => [], 'rejected' => [], 'noCash' => []];
+
+        return array_filter(RiderClues::for($gap, $given['parcels'], $given['entries'], $given['rejected'], $given['noCash']));
+    }
+
+    public function test_a_clue_is_only_given_when_it_points_somewhere(): void
+    {
+        $parcel = fn (string $number, string $group = 'Online Pay') => ['date' => '2026-12-14', 'amount' => 400.0, 'number' => $number, 'group' => $group];
+        $this->assertSame(['parcels' => 3, 'same_parcels' => ['A', 'B', 'C']], $this->clues(-400, ['parcels' => array_map($parcel, ['A', 'B', 'C'])]));
+        $this->assertSame(['parcels' => 4], $this->clues(-400, ['parcels' => array_map($parcel, ['A', 'B', 'C', 'D'])]));
+        $this->assertSame(['no_cash' => ['group' => 'Online Pay', 'numbers' => ['A']]], $this->clues(400, ['noCash' => [$parcel('A')]]));
+        $this->assertSame([], $this->clues(400, ['noCash' => [$parcel('A'), $parcel('B', 'Cancelled')]]));
+        $this->assertSame([], $this->clues(400, ['noCash' => [['date' => '2026-12-12'] + $parcel('A')]]));
+
+        // Its own entry is not a second one, nor is one a week away.
+        $entry = fn (string $id, string $date) => ['id' => $id, 'date' => $date, 'amount' => 400.0];
+        $this->assertSame([], $this->clues(400, ['entries' => [$entry('e0', '2026-12-14'), $entry('e1', '2026-12-21')]]));
+        $this->assertSame(['twice' => ['2026-12-13']], $this->clues(400, ['entries' => [$entry('e1', '2026-12-13')]]));
+
+        $this->assertSame(['rejected' => [['date' => '2026-12-14', 'amount' => 5000.0]]], $this->clues(-400, ['rejected' => [
+            ['date' => '2026-12-14', 'amount' => 5000.0], ['date' => '2026-12-13', 'amount' => 5000.0],
+        ]]));
     }
 
     // ── Fonepay ─────────────────────────────────────────────────────────────
