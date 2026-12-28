@@ -82,7 +82,6 @@ class IncomeStatementService
             ->join('accounts as a', 'a.id', '=', 'jl.account_id')
             ->where('je.company_id', $company->id)
             ->where('je.is_posted', true)
-            ->where('je.is_reversed', false)
             ->whereIn('a.type', ['income', 'expense'])
             ->whereDateFrom('je.entry_date', $from->toDateString())
             ->whereDateUpTo('je.entry_date', $to->toDateString())

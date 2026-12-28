@@ -100,7 +100,7 @@ class DmsCodReportService
 
         DB::transaction(function () use ($result, $config, $fromDate, $toDate, $now, &$stored, &$kept) {
             foreach ($result['rows'] as $line) {
-                $name = trim((string) $line['vendor_name']);
+                $name = trim(VendorName::plain((string) $line['vendor_name']));
                 // Case and spacing only. The loose key used for matching a typed
                 // name also folds repeated letters and digits, which would make
                 // "Shop 1" and "Shop 11" one vendor here.

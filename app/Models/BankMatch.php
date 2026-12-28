@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-/** One confirmed match: the statement lines on one side, the entries on the other. */
+/** One match, confirmed by a person or marked by itself when it was certain: the statement lines on one side, the entries on the other. */
 class BankMatch extends Model
 {
     use HasUuids, LogsChangesToEntryLog;
@@ -17,13 +17,14 @@ class BankMatch extends Model
 
     protected $fillable = [
         'company_id', 'bank_account_id', 'kind', 'label',
-        'bank_total', 'entry_total', 'difference', 'note', 'confirmed_by',
+        'bank_total', 'entry_total', 'difference', 'note', 'confirmed_by', 'automatic',
     ];
 
     protected $casts = [
         'bank_total' => 'decimal:2',
         'entry_total' => 'decimal:2',
         'difference' => 'decimal:2',
+        'automatic' => 'boolean',
     ];
 
     public function lines(): HasMany

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Plus,
   Building2,
@@ -31,6 +31,9 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { CompanyCard } from '@/components/dashboard/CompanyCard';
+import { FiscalYearSelect } from '@/components/dashboard/FiscalYearSelect';
+import { useFiscalYear } from '@/hooks/use-fiscal-year';
+import { fiscalYearFor } from '@/lib/fiscalYear';
 import api, { fetchAllPages } from '@/lib/api';
 import { toast } from 'sonner';
 import { formatCurrency } from '@/lib/utils';
@@ -71,6 +74,9 @@ interface CodSummary {
 }
 
 export default function CompanySwitcher() {
+  const { fiscalYear, isCurrent, setFiscalYear } = useFiscalYear();
+  // Only the newest read's answers may be shown when the year changes twice.
+  const asked = useRef(0);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [enriched, setEnriched] = useState<CompanyStats[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<
@@ -105,6 +111,9 @@ export default function CompanySwitcher() {
 
   useEffect(() => {
     fetchAll();
+  }, [fiscalYear.year]);
+
+  useEffect(() => {
     loadFormOptions();
   }, []);
 
@@ -130,9 +139,12 @@ export default function CompanySwitcher() {
   }
 
   async function fetchAll() {
+    const mine = ++asked.current;
+    const range = { start_date: fiscalYear.start, end_date: fiscalYear.end };
     try {
       setLoading(true);
       const list = await fetchAllPages<Company>('/companies');
+      if (mine !== asked.current) return;
       setCompanies(list);
 
       const stats: CompanyStats[] = [];
@@ -143,13 +155,8 @@ export default function CompanySwitcher() {
         list.map(async (c) => {
           try {
             const [statsRes, reportRes, codRes] = await Promise.allSettled([
-              api.get(`/companies/${c.id}/stats`),
-              api.get(`/companies/${c.id}/reports`, {
-                params: {
-                  start_date: `${new Date().getFullYear()}-01-01`,
-                  end_date: new Date().toISOString().split('T')[0],
-                },
-              }),
+              api.get(`/companies/${c.id}/stats`, { params: { fiscal_year: fiscalYear.year } }),
+              api.get(`/companies/${c.id}/reports`, { params: range }),
               // COD Cashout is a toggleable module: requesting it for a company
               // that has it off is a guaranteed 404 the browser logs whether or
               // not we catch it. Skip rather than fire-and-swallow. Companies
@@ -157,7 +164,7 @@ export default function CompanySwitcher() {
               // "try it", matching the previous behaviour.
               c.enabled_modules && !c.enabled_modules.includes('cod_cashout')
                 ? Promise.resolve(null)
-                : api.get(`/companies/${c.id}/cod-cashouts`).catch(() => null),
+                : api.get(`/companies/${c.id}/cod-cashouts`, { params: range }).catch(() => null),
             ]);
 
             if (statsRes.status === 'fulfilled') {
@@ -212,13 +219,14 @@ export default function CompanySwitcher() {
         })
       );
 
+      if (mine !== asked.current) return;
       setEnriched(stats);
       setPaymentMethods(methodMap);
       setCodSummaries(codList);
     } catch {
-      toast.error('Failed to load companies');
+      if (mine === asked.current) toast.error('Failed to load companies');
     } finally {
-      setLoading(false);
+      if (mine === asked.current) setLoading(false);
     }
   }
 
@@ -303,11 +311,17 @@ export default function CompanySwitcher() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="mr-auto">
           <h1 className="text-2xl font-bold">Master Dashboard</h1>
-          <p className="text-sm text-muted-foreground">Overview of all companies</p>
+          <p className="text-sm text-muted-foreground">All companies, FY {fiscalYear.label}</p>
         </div>
+        <FiscalYearSelect
+          required
+          startDate={fiscalYear.start}
+          endDate={fiscalYear.end}
+          onSelect={(start) => setFiscalYear(fiscalYearFor(new Date(`${start}T00:00:00Z`)))}
+        />
         <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
           <DialogTrigger asChild>
             <Button>
@@ -477,6 +491,7 @@ export default function CompanySwitcher() {
               totalExpense={Number(c.total_expense ?? 0)}
               netBalance={Number(c.net_balance ?? 0)}
               transactionCount={Number(c.transaction_count ?? 0)}
+              search={isCurrent ? '' : `?fy=${fiscalYear.year}`}
             />
           ))}
         </div>

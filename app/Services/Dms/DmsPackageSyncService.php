@@ -2,6 +2,7 @@
 
 namespace App\Services\Dms;
 
+use App\Models\CashoutInvoiceSetting;
 use App\Models\CodCashout;
 use App\Models\DmsPackage;
 use App\Models\DmsSyncConfig;
@@ -109,8 +110,11 @@ class DmsPackageSyncService
         }
 
         // Drafting cashouts only makes sense for the side that actually holds
-        // the cash and pays it onward.
-        $drafted = ($config->sync_cod_cashouts && ! $config->isVendorSide())
+        // the cash and pays it onward. And not beside COD Cashout's own reading of
+        // the DMS invoices: a draft holds what was delivered that day, which its
+        // invoice brings in again, so the vendor would be down for it twice.
+        $drafted = ($config->sync_cod_cashouts && ! $config->isVendorSide()
+            && ! CashoutInvoiceSetting::where('company_id', $config->company_id)->where('enabled', true)->exists())
             ? $this->draftCashouts($config, $date, $ledger)
             : 0;
 

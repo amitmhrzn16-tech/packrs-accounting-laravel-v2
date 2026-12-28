@@ -11,6 +11,8 @@ interface CompanyCardProps {
   totalExpense: number;
   netBalance: number;
   transactionCount: number;
+  /** The rest of the address, e.g. `?fy=2082`, so the company opens on the same year. */
+  search?: string;
 }
 
 /** Two letters to know a company by: "Hill Top Shoes" is HT. */
@@ -27,10 +29,11 @@ export function CompanyCard({
   totalExpense,
   netBalance,
   transactionCount,
+  search = '',
 }: CompanyCardProps) {
   return (
     <Link
-      to={`/dashboard/companies/${id}`}
+      to={`/dashboard/companies/${id}${search}`}
       className="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
     >
       <Card className="h-full cursor-pointer transition-colors hover:border-primary/50">

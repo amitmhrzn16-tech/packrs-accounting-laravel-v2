@@ -16,13 +16,19 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  */
 class OnboardingSetUp
 {
-    /** @return array{server: string, pages: string, key: string}|null null where no onboarding system runs beside this app */
+    /** @return array{server: string, pages: string, was?: list<string>, key: string}|null null where no onboarding system runs beside this app */
     public function beside(): ?array
     {
         $file = (string) config('services.onboarding.set_up_file');
         $found = is_readable($file) ? json_decode((string) file_get_contents($file), true) : null;
 
         return is_array($found) && isset($found['server'], $found['pages'], $found['key']) && strlen((string) $found['key']) >= 32 ? $found : null;
+    }
+
+    /** Every address its pages have had. A connection made under an old one is still to the same system. */
+    public function addresses(array $beside): array
+    {
+        return array_values(array_unique([$beside['pages'], ...array_filter((array) ($beside['was'] ?? []), 'is_string')]));
     }
 
     /**

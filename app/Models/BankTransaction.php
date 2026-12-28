@@ -24,6 +24,7 @@ class BankTransaction extends Model
         'match_confidence',
         'bank_match_id',
         'bank_sort_id',
+        'by_hand',
     ];
 
     protected $casts = [
@@ -32,6 +33,7 @@ class BankTransaction extends Model
         'credit' => 'decimal:2',
         'balance' => 'decimal:2',
         'is_matched' => 'boolean',
+        'by_hand' => 'boolean',
         'match_confidence' => 'decimal:2',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',

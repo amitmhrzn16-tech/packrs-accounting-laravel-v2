@@ -152,11 +152,11 @@ class HrOnboardingTest extends TestCase
     }
 
     /** @return array{0: string, 1: string} the file's key, and the pages' address in it */
-    private function beside(): array
+    private function beside(array $with = []): array
     {
         $key = str_repeat('s', 64);
         $file = tempnam(sys_get_temp_dir(), 'set-up');
-        file_put_contents($file, json_encode(['server' => 'https://books.example.test/onboarding-server', 'pages' => 'https://jobs.example.test', 'key' => $key]));
+        file_put_contents($file, json_encode($with + ['server' => 'https://books.example.test/onboarding-server', 'pages' => 'https://jobs.example.test', 'key' => $key]));
         config(['services.onboarding.set_up_file' => $file]);
         $this->beforeApplicationDestroyed(fn () => @unlink($file));
 
@@ -196,6 +196,21 @@ class HrOnboardingTest extends TestCase
         Http::assertSent(fn ($r) => $r->url() === 'https://books.example.test/onboarding-server/api/hr-link/summary'
             && $r->header('X-Packrs-Signature')[0] === OnboardingSystem::signature($link->key, $r->header('X-Packrs-Time')[0], 'GET', 'api/hr-link/summary', ''));
         Http::assertNotSent(fn ($r) => str_starts_with($r->url(), $pages));
+    }
+
+    public function test_the_connection_follows_the_pages_to_a_new_address(): void
+    {
+        $this->connect();
+        $this->beside(['pages' => 'https://own.example.test', 'was' => ['https://jobs.example.test']]);
+        Http::fake(['https://books.example.test/onboarding-server/api/hr-link/links' => Http::response(['hiring' => [], 'joining' => []])]);
+
+        $this->actingAs($this->admin)->getJson("{$this->base}/hr/onboarding/links")->assertOk();
+
+        $this->assertSame('https://own.example.test', HrOnboardingLink::sole()->site_url);
+
+        // Still one system for one company, under either name.
+        HrOnboardingLink::sole()->forceFill(['company_id' => $this->newCompany('Other Couriers')->id, 'site_url' => 'https://jobs.example.test'])->save();
+        $this->postJson("{$this->base}/hr/onboarding/set-up", ['email' => 'boss@example.test', 'password' => 'chosen-by-them', 'pin' => '4821'])->assertStatus(422);
     }
 
     public function test_a_refusal_on_the_way_is_not_taken_for_an_unknown_connection(): void

@@ -16,6 +16,7 @@ import android.os.Looper;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
 import com.google.android.gms.location.FusedLocationProviderClient;
@@ -60,6 +61,11 @@ import np.com.packrscourier.accounting.MainActivity;
  * than losing them. The shift ends — and the service stops — when the server
  * says the rider has checked out, when the token is refused, when the rider
  * signs out, or at the end of the local day the shift started on.
+ *
+ * The answer to a location post also brings what the rider should know now (a
+ * new pickup, a rejected submission), which is shown as an ordinary phone
+ * notification. That way an alert arrives within about a minute with the app
+ * closed, and needs no push service. Off shift nothing is asked for.
  */
 public class RiderTrackingService extends Service {
 
@@ -68,6 +74,7 @@ public class RiderTrackingService extends Service {
 
     private static final String CHANNEL_ID = "rider_tracking";
     private static final int NOTIFICATION_ID = 4107;
+    private static final String ALERT_CHANNEL_ID = "rider_alerts";
 
     /** How often to ask for a fix. Also the heartbeat: a rider standing still still shows as live. */
     private static final long INTERVAL_MS = 30_000L;
@@ -260,11 +267,17 @@ public class RiderTrackingService extends Service {
             JSONArray pings = new JSONArray();
             for (JSONObject p : batch) pings.put(p);
 
+            // Alerts shown since the last post. The server stops sending them once told.
+            List<String> shown = store.shownAlerts();
             int status;
             String body;
             HttpURLConnection conn = null;
             try {
                 JSONObject payload = new JSONObject().put("pings", pings);
+                if (canAlert()) {
+                    payload.put("alerts", true);
+                    if (!shown.isEmpty()) payload.put("alerts_shown", new JSONArray(shown));
+                }
                 conn = (HttpURLConnection) new URL(apiUrl.replaceAll("/+$", "") + "/rider/attendance/location").openConnection();
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(TIMEOUT_MS);
@@ -287,6 +300,8 @@ public class RiderTrackingService extends Service {
 
             if (status >= 200 && status < 300) {
                 store.drop(batch.size());
+                store.forgetShown(shown);
+                showAlerts(body);
                 if (checkedOut(body)) {
                     // Checked out on another device, or from the app before the
                     // service heard: the shift is over.
@@ -308,6 +323,52 @@ public class RiderTrackingService extends Service {
                 return; // Server busy or down: try again later.
             }
         }
+    }
+
+    /** Asked each time: the rider can turn notifications on or off mid-shift. */
+    private boolean canAlert() {
+        return NotificationManagerCompat.from(this).areNotificationsEnabled();
+    }
+
+    /** Show what the server says the rider should know, each alert once. */
+    private void showAlerts(@Nullable String body) {
+        if (body == null) return;
+        try {
+            JSONArray alerts = new JSONObject(body).optJSONArray("alerts");
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (alerts == null || nm == null) return;
+            for (int i = 0; i < alerts.length(); i++) {
+                JSONObject a = alerts.getJSONObject(i);
+                String id = a.getString("id");
+                // Kept before it is shown: a crash in between loses one buzz, not a buzz a minute.
+                if (!store.markShown(id)) continue;
+                nm.notify(id, 0, buildAlert(nm, id, a.optString("title"), a.optString("body")));
+            }
+        } catch (Exception ignored) {
+            // An alert must never get in the way of the location it came with.
+        }
+    }
+
+    private Notification buildAlert(NotificationManager nm, String id, String title, String text) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel ch = new NotificationChannel(
+                ALERT_CHANNEL_ID, "Pickups and submissions", NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("New pickups, rejected submissions and days to hand in.");
+            nm.createNotificationChannel(ch);
+        }
+        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent tap = PendingIntent.getActivity(this, id.hashCode(), open,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return new NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+            .setSmallIcon(np.com.packrscourier.accounting.R.drawable.ic_stat_location)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setContentIntent(tap)
+            .build();
     }
 
     private static boolean checkedOut(String body) {

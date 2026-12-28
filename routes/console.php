@@ -47,10 +47,10 @@ Schedule::command('dms:refresh-open')
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
 
 // Every parcel of the shops ticked under DMS Sync, for their own order sheets.
-// Kathmandu's clock, and just before the 10 AM and 10 PM checks that read it.
+// Kathmandu's clock. The sheet checks at 2, 8 and 11 PM want a reading under three hours old.
 Schedule::command('dms:follow-parcels')
     ->timezone('Asia/Kathmandu')
-    ->twiceDailyAt(9, 21, 35)
+    ->cron('35 9,13,19,21 * * *')
     ->withoutOverlapping(30)
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
@@ -62,6 +62,14 @@ Schedule::command('dms:track-parcels')
     ->timezone('Asia/Kathmandu')
     ->hourlyAt(45)
     ->between('7:00', '23:00')
+    ->withoutOverlapping(45)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
+// The first reading, whatever the hour: until it is done the website tells every
+// customer that they have no parcel. With no new link it reads one row and stops.
+Schedule::command('dms:track-parcels', ['--new'])
+    ->everyMinute()
     ->withoutOverlapping(45)
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
@@ -224,11 +232,34 @@ Schedule::command('dms:enter-labels')
     ->withoutOverlapping(60)
     ->runInBackground();
 
+// Vendors an admin approved in marketing, made here and in the DMS. Off for a
+// company until an admin switches it on, and never twice at once.
+Schedule::command('vendors:make-new')
+    ->everyMinute()
+    ->withoutOverlapping(30)
+    ->runInBackground();
+
 // A pending COD cashout for each new DMS invoice. Every minute so that Read now
 // answers soon; otherwise it reads once an hour in the day. Off for a company
 // until an admin switches it on. Never two at once: one invoice, one cashout.
 Schedule::command('dms:fill-cashouts')
     ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
+// The DMS, riders' entries, Fonepay and the bank side by side, at nine in the
+// evening on the company's clock. Every minute so that Check now answers soon.
+// Off for a company until somebody switches it on, and it reads stored rows
+// only: nothing is asked of the DMS or a bank, and no entry is changed.
+Schedule::command('money:check')
+    ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
+// Bank statements people drop in a Slack channel. Off for a company until an
+// admin gives it a channel and switches it on.
+Schedule::command('money:statements')
+    ->everyFiveMinutes()
     ->withoutOverlapping(15)
     ->runInBackground();
 
@@ -286,3 +317,34 @@ Schedule::command('vendors:messages', ['--phones'])
     ->withoutOverlapping(60)
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.live_sync'));
+
+// Each vendor's parcels and COD for the marketing site, about every six hours. Reads
+// nothing until the marketing site asks, and stops two days after it last did.
+Schedule::command('vendors:figures')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
+
+// The morning question to vendors, the second one, and each yes made a pickup
+// with a rider. Off until an admin switches it on under DMS > Pickups.
+Schedule::command('pickups:run')
+    ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground();
+
+// Pickups the office has checked, into the DMS's own pickup list. Off until an
+// admin switches it on, and it asks the DMS nothing while there is none.
+Schedule::command('pickups:dms')
+    ->everyTenMinutes()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
+
+// Days a rider still has to hand in, once a morning. Late enough that the
+// office has yesterday's money in, and that riders are on the road with the app on.
+Schedule::command('riders:remind-missed')
+    ->timezone('Asia/Kathmandu')
+    ->dailyAt('10:00')
+    ->withoutOverlapping(30)
+    ->runInBackground();

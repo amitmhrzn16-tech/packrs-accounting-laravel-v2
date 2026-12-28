@@ -6,6 +6,8 @@ interface FiscalYearSelectProps {
   endDate: string;
   onSelect: (start: string, end: string) => void;
   disabled?: boolean;
+  /** Always one year, never none: leaves out the empty "Fiscal year…" choice. */
+  required?: boolean;
 }
 
 /**
@@ -20,7 +22,7 @@ interface FiscalYearSelectProps {
  * page already understands, not a second way of expressing one — and the two
  * date inputs keep working for anything that isn't a whole fiscal year.
  */
-export function FiscalYearSelect({ startDate, endDate, onSelect, disabled }: FiscalYearSelectProps) {
+export function FiscalYearSelect({ startDate, endDate, onSelect, disabled, required }: FiscalYearSelectProps) {
   const years = nepaliFiscalYears();
 
   // Reflects a range typed by hand that happens to be a fiscal year, so the
@@ -42,7 +44,7 @@ export function FiscalYearSelect({ startDate, endDate, onSelect, disabled }: Fis
         onSelect(fy.start, fy.end);
       }}
     >
-      <option value="">Fiscal year…</option>
+      {!required && <option value="">Fiscal year…</option>}
       {years.map((y) => (
         <option key={y.year} value={y.year}>
           FY {y.label}

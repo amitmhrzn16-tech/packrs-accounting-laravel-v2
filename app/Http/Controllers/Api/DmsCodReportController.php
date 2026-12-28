@@ -35,6 +35,7 @@ class DmsCodReportController extends Controller
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
             'vendor' => ['nullable', 'string', 'max:100'],
             'search' => ['nullable', 'string', 'max:100'],
+            'zero_cod' => ['nullable', 'boolean'],
             'per_page' => ['nullable', 'integer', 'between:1,500'],
         ]);
 
@@ -86,6 +87,8 @@ class DmsCodReportController extends Controller
             'per_page' => $rows->perPage(),
             'total' => $rows->total(),
             'totals' => $totals,
+            // Counted whichever way the list is filtered, for the button that filters it.
+            'zero_cod' => $this->scoped($companyId, ['zero_cod' => true] + $validated)->count(),
             'held' => DmsCodReportVendor::where('company_id', $companyId)->count(),
             'ranges' => $ranges,
             'last_error' => $config->cod_report_last_error ?? null,
@@ -189,6 +192,7 @@ class DmsCodReportController extends Controller
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
             'vendor' => ['nullable', 'string', 'max:100'],
             'search' => ['nullable', 'string', 'max:100'],
+            'zero_cod' => ['nullable', 'boolean'],
         ]);
 
         $rows = $this->scoped($companyId, $validated)
@@ -234,6 +238,7 @@ class DmsCodReportController extends Controller
         return DmsCodReportVendor::where('company_id', $companyId)
             ->when(! empty($filters['from']), fn ($q) => $q->whereDateOn('from_date', $filters['from']))
             ->when(! empty($filters['to']), fn ($q) => $q->whereDateOn('to_date', $filters['to']))
+            ->when(! empty($filters['zero_cod']), fn ($q) => $q->zeroCodToBill())
             ->when(
                 ! empty($filters['vendor']) || ! empty($filters['search']),
                 fn ($q) => $q->where('vendor_name', 'like', '%'.($filters['vendor'] ?? $filters['search']).'%'),

@@ -59,6 +59,8 @@ export interface CashoutFigures {
   additional_charges_label?: string | null;
   extra_charges?: { label: string; amount: Money }[] | null;
   dms_invoices?: DmsInvoice[];
+  /** COD kept back from it. It is already off the cashout's own COD. */
+  holds?: { id: string; amount: Money; reason: string }[];
 }
 
 const n = (v: Money) => Number(v ?? 0) || 0;
@@ -95,6 +97,8 @@ export function payable(c: CashoutFigures, extras: number, banking: number): num
     - n(c.cancellation_charges) - banking - extras);
 }
 
+export const heldOn = (c: Pick<CashoutFigures, 'holds'>) => round((c.holds ?? []).reduce((s, h) => s + n(h.amount), 0));
+
 export interface Compared {
   label: string;
   invoice: number;
@@ -107,7 +111,7 @@ export function compare(c: CashoutFigures): Compared[] {
   const all = c.dms_invoices ?? [];
   const sum = (key: 'cod' | 'inside_charge' | 'outside_charge') => round(all.reduce((s, i) => s + n(i[key]), 0));
   return ([
-    ['COD', sum('cod'), n(c.total_cod_payment)],
+    ['COD', sum('cod'), round(n(c.total_cod_payment) + heldOn(c))],
     ['Inside valley delivery', sum('inside_charge'), n(c.inside_valley_charges)],
     ['Outside valley delivery', sum('outside_charge'), n(c.outside_valley_charges)],
   ] as const).map(([label, invoice, cashout]) => ({ label, invoice, cashout, same: Math.abs(invoice - cashout) < 0.01 }));
@@ -141,3 +145,70 @@ export const WHY: Record<WaitingInvoice['why'], string> = {
   nothing_to_pay: 'Nothing to pay after its charges',
   next_reading: 'Comes in with the next reading',
 };
+
+/** What the DMS says about the invoice numbers typed into the form. */
+export interface Lookup {
+  invoices: (DmsInvoice & { total: number; books_name: string })[];
+  missing: string[];
+  banking_charge: number;
+}
+
+/** The form's figures as the invoices have them, the way a reading would fill them in. */
+export function figures(found: Lookup) {
+  const sum = (key: 'cod' | 'pickup_charge' | 'inside_charge' | 'outside_charge') => round(found.invoices.reduce((s, i) => s + n(i[key]), 0));
+  const pickup = sum('pickup_charge');
+  return {
+    vendor_name: found.invoices[0].books_name,
+    date: found.invoices.map((i) => i.issued_on).sort().slice(-1)[0],
+    total_cod_payment: String(sum('cod')),
+    inside_valley_charges: String(sum('inside_charge')),
+    outside_valley_charges: String(sum('outside_charge')),
+    banking_charges: String(found.banking_charge),
+    extra_charges: pickup > 0 ? [{ label: 'Pickup', amount: String(pickup) }] : [],
+  };
+}
+
+/** The shop on the invoice, when it isn't the one on the cashout. The branch in brackets is the DMS's own. */
+export function otherVendor(found: Lookup, vendor: string): string | null {
+  const key = (name: string) => name.replace(/\s*\([^()]*\)\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const other = vendor ? found.invoices.find((i) => key(i.books_name) !== key(vendor) && key(i.vendor_name) !== key(vendor)) : undefined;
+  return other ? other.vendor_name : null;
+}
+
+export interface PaymentDay {
+  name: string;
+  days: string[];
+  set_by_hand: boolean;
+  /** Invoiced on so many of so many of those weekdays. */
+  seen: [number, number] | null;
+  next: string | null;
+}
+
+export interface PaymentSchedule {
+  learnt_at: string | null;
+  vendors: PaymentDay[];
+}
+
+/** "Mon, Wed, Fri", and "Every day" for a shop invoiced from Sunday to Friday. */
+export function dayNames(days: string[]): string {
+  return days.length >= 6 ? 'Every day' : days.map((d) => d.slice(0, 3)).join(', ');
+}
+
+export type DueKind = 'late' | 'due' | 'expected' | 'paid';
+
+/** Where a payment on the list for `date` stands. */
+export function dueKind(v: { expected?: boolean; paid_today?: boolean; due_on?: string }, date: string): DueKind {
+  if (v.paid_today) return 'paid';
+  if (v.expected) return 'expected';
+  return v.due_on && v.due_on < date ? 'late' : 'due';
+}
+
+/** What the drop-down offers: everything, then each kind there is, with how many. */
+export function dueChoices(rows: Parameters<typeof dueKind>[0][], date: string): { value: 'all' | DueKind; label: string }[] {
+  const count = (kind: DueKind) => rows.filter((v) => dueKind(v, date) === kind).length;
+  return [
+    { value: 'all' as const, label: `All (${rows.length})` },
+    ...([['late', 'Late'], ['due', 'Due'], ['expected', 'Expected'], ['paid', 'Paid']] as const)
+      .filter(([kind]) => count(kind) > 0).map(([value, name]) => ({ value, label: `${name} (${count(value)})` })),
+  ];
+}

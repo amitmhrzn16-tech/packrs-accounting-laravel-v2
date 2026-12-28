@@ -23,6 +23,7 @@ class BankAccount extends Model
 
     protected $casts = [
         'opening_balance' => 'decimal:2',
+        'heading_set_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];

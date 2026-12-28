@@ -7,9 +7,13 @@ use App\Models\Account;
 use App\Models\Company;
 use App\Models\Currency;
 use App\Models\User;
+use App\Services\Accounting\CashFlowService;
 use App\Services\Accounting\CompanyProvisioningService;
+use App\Services\Accounting\DashboardFigures;
 use App\Services\Accounting\FiscalPeriodService;
+use App\Services\Accounting\IncomeStatementService;
 use App\Services\Accounting\JournalLineDraft;
+use App\Services\Accounting\LedgerReportService;
 use App\Services\Accounting\PostingService;
 use App\Services\Accounting\TrialBalanceService;
 use Carbon\CarbonImmutable;
@@ -246,6 +250,59 @@ class GeneralLedgerTest extends TestCase
 
         $cashRow = collect($tb['lines'])->firstWhere('account_id', $this->cash->id);
         $this->assertEquals('400.0000', $cashRow['balance']); // 1000 debit - 600 credit
+    }
+
+    /**
+     * A sale of 1,000 stands. A sale of 500 on 1 June is reversed on 2 July.
+     * June shows both, July shows the 500 going out, and together only the
+     * 1,000 is left.
+     */
+    public function test_a_reversed_entry_and_its_reversal_cancel_out_in_every_report(): void
+    {
+        $service = app(PostingService::class);
+        $sale = fn (string $amount) => $service->post(
+            company: $this->company,
+            entryDate: CarbonImmutable::create(2026, 6, 1),
+            currencyId: $this->company->base_currency_id,
+            exchangeRate: '1',
+            lines: [
+                new JournalLineDraft(accountId: $this->cash->id, debit: $amount),
+                new JournalLineDraft(accountId: $this->salesRevenue->id, credit: $amount),
+            ],
+            createdBy: $this->user,
+        );
+        $sale('1000');
+        $service->reverse($sale('500'), CarbonImmutable::create(2026, 7, 2), by: $this->user);
+
+        $june = [CarbonImmutable::create(2026, 6, 1), CarbonImmutable::create(2026, 6, 30)];
+        $july = [CarbonImmutable::create(2026, 7, 1), CarbonImmutable::create(2026, 7, 31)];
+        $both = [$june[0], $july[1]];
+
+        foreach ([[$june, 1500], [$july, -500], [$both, 1000]] as [[$from, $to], $expected]) {
+            $trial = app(TrialBalanceService::class)->generate($this->company, $from, $to);
+            $this->assertTrue($trial['totals']['balanced']);
+            $this->assertEqualsWithDelta(
+                $expected,
+                (float) collect($trial['lines'])->firstWhere('account_id', $this->cash->id)['balance'],
+                0.001,
+            );
+
+            $this->assertEqualsWithDelta(
+                $expected,
+                (float) (string) app(IncomeStatementService::class)->netProfit($this->company, $from, $to),
+                0.001,
+            );
+
+            $flow = app(CashFlowService::class)->generate($this->company, $from, $to);
+            $this->assertEqualsWithDelta($expected, (float) $flow['net_change'], 0.001);
+
+            $figures = app(DashboardFigures::class)->profitAndLoss($this->company->id, $from, $to);
+            $this->assertEqualsWithDelta($expected, (float) $figures['net'], 0.001);
+        }
+
+        $ledger = app(LedgerReportService::class)->forAccount($this->company, $this->cash, ...$july);
+        $this->assertEqualsWithDelta(1500, (float) $ledger['opening_balance'], 0.001);
+        $this->assertEqualsWithDelta(1000, (float) $ledger['closing_balance'], 0.001);
     }
 
     public function test_draft_entry_does_not_enforce_period_lock(): void

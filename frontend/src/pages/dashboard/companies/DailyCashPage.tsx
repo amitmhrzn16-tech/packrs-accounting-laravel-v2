@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { Plus, Trash2, Coins, AlertTriangle } from 'lucide-react';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
 import AttachmentsInput, { uploadPendingAttachments } from '@/components/AttachmentsInput';
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
+import { linkDays, readDailyCash, type DailyCashLink } from '@/lib/dailyCashLink';
 import { pendingNetParams } from '@/lib/pendingNet';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Pagination } from '@/components/dashboard/Pagination';
@@ -97,8 +98,20 @@ function daysAgo(n: number): string {
   return d.toISOString().split('T')[0];
 }
 
+/** What the page opens on: the rider and days of a Money Check line, or the usual window. */
+const opening = (link: DailyCashLink | null) => ({
+  date: '',
+  start_date: link?.from ?? daysAgo(DEFAULT_WINDOW_DAYS),
+  end_date: link?.to ?? '',
+  staff_id: link?.staff_id ?? 'all',
+  status: 'all',
+  /** Still showing what the link asked for. */
+  linked: link !== null,
+});
+
 export default function DailyCashPage() {
   const { companyId } = useParams<{ companyId: string }>();
+  const [address, setAddress] = useSearchParams();
   const { methods: paymentMethods } = usePaymentMethods(companyId);
   const methodLabels = useMemo(
     () => Object.fromEntries(paymentMethods.map((m) => [m.key, m.label])),
@@ -118,13 +131,7 @@ export default function DailyCashPage() {
    * because a single day would hide yesterday's unapproved cash, which is the
    * thing this screen exists to catch.
    */
-  const [filters, setFilters] = useState({
-    date: '',
-    start_date: daysAgo(DEFAULT_WINDOW_DAYS),
-    end_date: '',
-    staff_id: 'all',
-    status: 'all',
-  });
+  const [filters, setFilters] = useState(() => opening(readDailyCash(address)));
   const [rangeMode, setRangeMode] = useState(true);
   // Category is filtered client-side (entries can carry per-line categories, so
   // there's no single server column to filter on) — kept out of `filters` so it
@@ -132,6 +139,16 @@ export default function DailyCashPage() {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(20);
+
+  // A new address while the page is open: Show all, or Daily Cash in the menu.
+  const opened = useRef(address.toString());
+  useEffect(() => {
+    if (opened.current === address.toString()) return;
+    opened.current = address.toString();
+    setRangeMode(true);
+    setCategoryFilter('all');
+    setFilters(opening(readDailyCash(address)));
+  }, [address]);
 
   useEffect(() => {
     loadData();
@@ -197,6 +214,15 @@ export default function DailyCashPage() {
     return totals;
   }, [visibleEntries]);
 
+  // The line on top says what is shown for as long as the rider and days are the link's.
+  const link = useMemo<DailyCashLink | null>(
+    () => (filters.linked ? { staff_id: filters.staff_id, from: filters.start_date, to: filters.end_date } : null),
+    [filters.linked, filters.staff_id, filters.start_date, filters.end_date],
+  );
+  const linkedName = filters.staff_id === 'all'
+    ? 'all staff'
+    : staffList.find((s) => String(s.id) === filters.staff_id)?.name ?? entries[0]?.staff_name ?? 'this rider';
+
   function methodLabel(key: string): string {
     // Prefer the live label configured in Settings → Payment Methods; fall
     // back to a title-cased key for legacy/unknown values.
@@ -226,7 +252,10 @@ export default function DailyCashPage() {
         // makes the window safe. Narrowing the view must never hide money
         // somebody still has to approve, and cash sitting unapproved from three
         // months ago is precisely what a date filter would bury.
-        filters.status === 'all'
+        //
+        // A Money Check line asks about one rider's days, says so on top and has
+        // Show all beside it, so nothing is added to it.
+        filters.status === 'all' && !filters.linked
           ? fetchAllPages<any>(`/companies/${companyId}/daily-cash`, pendingParams)
               .catch(() => [] as any[])
           : Promise.resolve([] as any[]),
@@ -381,7 +410,18 @@ export default function DailyCashPage() {
         </Button>
       </div>
 
-      <RiderCollectionsBanner companyId={companyId} onChanged={loadData} />
+      {link && (
+        <Card>
+          <CardContent className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 sm:py-3">
+            <p role="status" className="min-w-0 break-words text-sm">
+              From Money Check: only <span className="font-medium capitalize">{linkedName}</span>, {linkDays(link)}.
+            </p>
+            <Button size="sm" variant="outline" onClick={() => setAddress({}, { replace: true })}>Show all</Button>
+          </CardContent>
+        </Card>
+      )}
+
+      <RiderCollectionsBanner companyId={companyId} only={link} onChanged={loadData} />
 
       <Card>
         <CardContent className="pt-6">
@@ -410,7 +450,7 @@ export default function DailyCashPage() {
                 <Input
                   type="date"
                   value={filters.date}
-                  onChange={(e) => setFilters({ ...filters, date: e.target.value })}
+                  onChange={(e) => setFilters({ ...filters, date: e.target.value, linked: false })}
                 />
               </div>
             ) : (
@@ -420,7 +460,7 @@ export default function DailyCashPage() {
                   <Input
                     type="date"
                     value={filters.start_date}
-                    onChange={(e) => setFilters({ ...filters, start_date: e.target.value })}
+                    onChange={(e) => setFilters({ ...filters, start_date: e.target.value, linked: false })}
                   />
                 </div>
                 <div className="space-y-2">
@@ -428,14 +468,14 @@ export default function DailyCashPage() {
                   <Input
                     type="date"
                     value={filters.end_date}
-                    onChange={(e) => setFilters({ ...filters, end_date: e.target.value })}
+                    onChange={(e) => setFilters({ ...filters, end_date: e.target.value, linked: false })}
                   />
                 </div>
               </>
             )}
             <div className="space-y-2">
               <Label>Staff</Label>
-              <Select value={filters.staff_id} onValueChange={(v) => setFilters({ ...filters, staff_id: v })}>
+              <Select value={filters.staff_id} onValueChange={(v) => setFilters({ ...filters, staff_id: v, linked: false })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All staff</SelectItem>
@@ -485,7 +525,9 @@ export default function DailyCashPage() {
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
             </div>
           ) : visibleEntries.length === 0 ? (
-            <EmptyState title="No entries for these filters">Try a wider date range, or another staff member.</EmptyState>
+            <EmptyState title="No entries for these filters">
+              {link ? 'An entry that still needs approval is above. If there is none, try a wider date range.' : 'Try a wider date range, or another staff member.'}
+            </EmptyState>
           ) : (
             <>
             <div className="overflow-x-auto hidden sm:block">

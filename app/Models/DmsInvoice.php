@@ -13,7 +13,7 @@ class DmsInvoice extends Model
 
     protected $fillable = [
         'company_id', 'number', 'vendor_name', 'issued_on', 'parcels', 'cod', 'pickup_charge',
-        'inside_charge', 'outside_charge', 'paid_in_dms', 'cod_cashout_id', 'made_here', 'gone_at', 'read_at',
+        'inside_charge', 'outside_charge', 'paid_in_dms', 'cod_cashout_id', 'made_here', 'vendor_bill_id', 'gone_at', 'read_at',
     ];
 
     protected $casts = [
@@ -34,10 +34,26 @@ class DmsInvoice extends Model
         return $this->belongsTo(CodCashout::class, 'cod_cashout_id');
     }
 
+    public function bill(): BelongsTo
+    {
+        return $this->belongsTo(VendorBill::class, 'vendor_bill_id');
+    }
+
     /** What the DMS's own invoice ends on: the COD less its three charges. */
     public function total(): float
     {
         return round($this->cod - $this->pickup_charge - $this->inside_charge - $this->outside_charge, 2);
+    }
+
+    /** What the vendor owes when its charges are more than its COD. */
+    public function owed(): float
+    {
+        return max(0, -$this->total());
+    }
+
+    public function charges(): float
+    {
+        return round($this->pickup_charge + $this->inside_charge + $this->outside_charge, 2);
     }
 
     /** @return array<string, mixed> */

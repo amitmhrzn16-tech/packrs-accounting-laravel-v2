@@ -39,7 +39,7 @@ class AuthenticateMcpConnection
             ->where('token_hash', McpConnection::hash($token))
             ->first();
 
-        if (! $connection || ! $connection->is_active) {
+        if (! $connection || ! $connection->is_active || $connection->scope === McpConnection::SUPPORT_SITE) {
             return $this->unauthorized('This connector token is not valid, or has been revoked.');
         }
 

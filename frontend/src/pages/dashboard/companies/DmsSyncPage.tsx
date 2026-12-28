@@ -892,7 +892,8 @@ export default function DmsSyncPage() {
                   <p className="text-xs text-muted-foreground">
                     Fills in what the DMS says was collected and our commission. What was actually
                     paid, and completing the settlement, stay manual — and a cashout you have
-                    already completed is never rewritten.
+                    already completed is never rewritten. None are made while COD Cashout fills
+                    itself from the DMS invoices, so the same COD never comes in twice.
                   </p>
                 </div>
                 <div className="space-y-2">
@@ -1125,8 +1126,8 @@ export default function DmsSyncPage() {
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm text-muted-foreground">
-            At 9:35 AM and 9:35 PM the status of every parcel of these shops is read, prepaid and returned ones too, so an
-            order sheet can be kept up to date. It never touches the books.
+            At 9:35 AM and at 1:35, 7:35 and 9:35 PM the status of every parcel of these shops is read, prepaid and
+            returned ones too, so an order sheet can be kept up to date. It never touches the books.
           </p>
           <ul className="space-y-2">
             {testVendors

@@ -5,12 +5,12 @@ const hue = (title: string, value = 'Rs 5.00') => /emerald|red|amber|primary|mut
 
 describe('the mark beside a figure', () => {
   it('tells money in from money out', () => {
-    for (const t of ['Total Income', 'COD Collected', 'Released COD', 'Total Received']) expect(hue(t), t).toBe('emerald');
+    for (const t of ['Total Income', 'COD Collected', 'Released COD', 'Total Received', 'COD transferred']) expect(hue(t), t).toBe('emerald');
     for (const t of ['Total Expenses', 'Total COD Cashout', 'Cashed Out', 'Monthly Payroll', 'Salaries Paid']) expect(hue(t), t).toBe('red');
   });
 
   it('puts what waits before what was paid', () => {
-    for (const t of ['Pending Cashout', 'Awaiting approval', 'Unpaid Staff', 'Advances Outstanding', 'COD Payment Due', 'Unmatched']) expect(hue(t), t).toBe('amber');
+    for (const t of ['Pending Cashout', 'Awaiting approval', 'Unpaid Staff', 'Advances Outstanding', 'COD Payment Due', 'Unmatched', 'Missed submissions']) expect(hue(t), t).toBe('amber');
   });
 
   it('leaves the rest in the brand colour', () => {

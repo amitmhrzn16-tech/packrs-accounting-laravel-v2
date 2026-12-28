@@ -38,7 +38,7 @@ class BankMatchService
     /** How far back to look for the first payment when one turns up twice. */
     private const LOOK_BACK = 45;
 
-    private const NOT_A_BANK = '/cash|fonepay|e-?sewa|khalti|ime|wallet|qr/i';
+    public const NOT_A_BANK = '/cash|fonepay|e-?sewa|khalti|ime|wallet|qr/i';
 
     public function __construct(private readonly StatementMatcher $matcher) {}
 
@@ -52,21 +52,23 @@ class BankMatchService
             ->whereDateFrom('date', $from->subDays(self::LOOK_BACK)->toDateString())
             ->whereDateUpTo('date', $to->toDateString())
             ->orderBy('date')->orderBy('created_at')
-            ->get(['id', 'date', 'description', 'debit', 'credit', 'is_matched'])
+            ->get(['id', 'date', 'description', 'debit', 'credit', 'balance', 'is_matched'])
             ->map(fn (BankTransaction $line) => [
                 'id' => $line->id,
                 'date' => $line->date->toDateString(),
                 'description' => (string) $line->description,
                 'debit' => (float) $line->debit,
                 'credit' => (float) $line->credit,
+                'balance' => (float) $line->balance,
                 'matched' => $line->is_matched,
             ])->keyBy('id');
+        $own = ['matched' => 1, 'balance' => 1];
 
         $asked = $all->filter(fn (array $line) => $line['date'] >= $from->toDateString());
         $methods = $this->methods($account);
         $entries = $this->entriesAround($account, $methods, $from, $to);
         $found = $this->matcher->match(
-            $all->where('matched', false)->map(fn ($line) => array_diff_key($line, ['matched' => 1]))->values()->all(),
+            $all->where('matched', false)->map(fn ($line) => array_diff_key($line, $own))->values()->all(),
             $entries,
             $this->alreadyPaid(array_column($entries['cashouts'], 'id')),
         );
@@ -74,7 +76,7 @@ class BankMatchService
         $groups = collect($found['groups'])->filter(fn (array $g) => array_filter($g['lines'], fn ($id) => $asked->has($id)) !== []);
         $earlier = $this->lines($account, $groups->pluck('earlier')->flatten()->unique()->diff($all->keys()));
         $named = $this->describe($account, $groups->pluck('entries')->flatten(1), $methods, $namePay);
-        $line = fn (string $id) => array_diff_key($all[$id] ?? $earlier[$id], ['matched' => 1]);
+        $line = fn (string $id) => array_diff_key($all[$id] ?? $earlier[$id], $own);
         $isKnown = fn (string $id) => isset($all[$id]) || isset($earlier[$id]);
 
         $groups = $groups->map(fn (array $g) => [
@@ -87,7 +89,7 @@ class BankMatchService
             'earlier' => array_map($line, array_values(array_filter($g['earlier'], $isKnown))),
         ])->values();
 
-        $covered = $this->covered($asked->pluck('date')->unique()->values());
+        $covered = StatementDays::covered($asked->values());
         $unpaid = $this->unpaid($entries['cashouts'], $found['unpaid'], $covered);
 
         return [
@@ -101,6 +103,7 @@ class BankMatchService
             'groups' => $groups->all(),
             'unmatched' => array_values(array_map($line, array_filter($found['unmatched'], fn ($id) => $asked->has($id)))),
             'cashouts_without_payment' => $unpaid,
+            'transfers_without_line' => $this->transfersWithoutLine($entries['deposits'], $found['groups'], $from, $covered),
         ];
     }
 
@@ -113,31 +116,6 @@ class BankMatchService
         ])->all();
     }
 
-    /**
-     * The stretches of days the uploaded statement speaks for.
-     *
-     * A courier's account moves every working day, so more than three quiet
-     * days in a row means that the statement for them has not been uploaded. A
-     * cash-out in such a hole is not missing a payment; nobody can tell yet.
-     *
-     * @param  Collection<int, string>  $days
-     * @return list<array{from: string, to: string}>
-     */
-    private function covered(Collection $days): array
-    {
-        $stretches = [];
-        foreach ($days->sort() as $day) {
-            $last = array_key_last($stretches);
-            if ($last !== null && CarbonImmutable::parse($stretches[$last]['to'])->diffInDays($day) <= 4) {
-                $stretches[$last]['to'] = $day;
-            } else {
-                $stretches[] = ['from' => $day, 'to' => $day];
-            }
-        }
-
-        return $stretches;
-    }
-
     /** Settlements the books call paid from this account, on days the statement covers, with no such payment on it. */
     private function unpaid(array $cashouts, array $ids, array $covered): array
     {
@@ -145,21 +123,37 @@ class BankMatchService
 
         return collect($cashouts)
             ->filter(fn (array $c) => isset($ids[$c['id']]) && $c['status'] === 'completed')
-            ->filter(function (array $c) use ($covered) {
-                // Paid the day it was settled or the day after, as a rule.
-                $next = CarbonImmutable::parse($c['date'])->addDay()->toDateString();
-                foreach ($covered as $stretch) {
-                    if ($c['date'] >= $stretch['from'] && $next <= $stretch['to']) {
-                        return true;
-                    }
-                }
-
-                return false;
-            })
+            // Paid the day it was settled or the day after, as a rule.
+            ->filter(fn (array $c) => self::isCovered($covered, $c['date'], CarbonImmutable::parse($c['date'])->addDay()->toDateString()))
             ->map(fn (array $c) => [
                 'type' => 'cod_cashout', 'id' => $c['id'], 'date' => $c['date'], 'title' => $c['vendor'],
                 'reference' => $c['reference'], 'amount' => $c['amount'],
             ])->values()->all();
+    }
+
+    /** Money entered as moved into this account, on days the statement covers, that the statement does not show. */
+    private function transfersWithoutLine(array $deposits, array $groups, CarbonImmutable $from, array $covered): array
+    {
+        $onIt = collect($groups)->pluck('entries')->flatten(1)->where('type', 'contra')->pluck('id')->flip();
+
+        return collect($deposits)
+            ->filter(fn (array $d) => $d['date'] >= $from->toDateString() && ! $onIt->has($d['id'])
+                && self::isCovered($covered, $d['date'], CarbonImmutable::parse($d['date'])->addDays(3)->toDateString()))
+            ->map(fn (array $d) => [
+                'type' => 'contra', 'id' => $d['id'], 'date' => $d['date'], 'reference' => $d['reference'], 'amount' => $d['amount'], 'cash' => $d['cash'],
+            ])->values()->all();
+    }
+
+    /** @param list<array{from: string, to: string}> $covered */
+    public static function isCovered(array $covered, string $first, string $last): bool
+    {
+        foreach ($covered as $stretch) {
+            if ($first >= $stretch['from'] && $last <= $stretch['to']) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, array<string, mixed>> */
@@ -349,9 +343,10 @@ class BankMatchService
      * it wants a note saying why: that is a decision, not a match.
      *
      * @param  list<array{lines: list<string>, entries?: list<array{type: string, id: string}>, note?: ?string}>  $matches
+     * @param  ?User  $by  nobody when the app marks what is certain
      * @return array{confirmed: int, refused: list<array{index: int, message: string}>}
      */
-    public function confirm(BankAccount $account, array $matches, User $by): array
+    public function confirm(BankAccount $account, array $matches, ?User $by): array
     {
         $confirmed = 0;
         $refused = [];
@@ -374,7 +369,7 @@ class BankMatchService
         return ['confirmed' => $confirmed, 'refused' => $refused];
     }
 
-    private function confirmOne(BankAccount $account, array $match, User $by, \Closure $isBank): void
+    private function confirmOne(BankAccount $account, array $match, ?User $by, \Closure $isBank): void
     {
         $ids = array_values(array_unique($match['lines']));
         $lines = BankTransaction::where('company_id', $account->company_id)->where('bank_account_id', $account->id)
@@ -466,12 +461,12 @@ class BankMatchService
         }
     }
 
-    private function record(BankAccount $account, Collection $lines, string $kind, string $label, float $bank, float $total, string $note, User $by, Collection $entries): void
+    private function record(BankAccount $account, Collection $lines, string $kind, string $label, float $bank, float $total, string $note, ?User $by, Collection $entries): void
     {
         $match = BankMatch::create([
             'company_id' => $account->company_id, 'bank_account_id' => $account->id, 'kind' => $kind,
             'label' => mb_substr($label, 0, 255), 'bank_total' => $bank, 'entry_total' => $total,
-            'difference' => round($bank - $total, 2), 'note' => $note === '' ? null : mb_substr($note, 0, 500), 'confirmed_by' => $by->id,
+            'difference' => round($bank - $total, 2), 'note' => $note === '' ? null : mb_substr($note, 0, 500), 'confirmed_by' => $by?->id, 'automatic' => $by === null,
         ]);
         $match->entries()->createMany($entries->map(fn ($e) => ['entry_type' => $e['type'], 'entry_id' => $e['id']])->all());
 
@@ -484,13 +479,40 @@ class BankMatchService
         ]);
     }
 
-    /** Takes a confirmed match back. The lines are open again and the entries are as they were. */
+    /**
+     * Marks what is certain on lines that came by themselves.
+     *
+     * Only what the settlement number, a day's NCM total or the like settles
+     * beyond a guess, and it passes the same checks as one a person confirms.
+     * All else stays a suggestion, and so does a line whose automatic match
+     * somebody took back.
+     *
+     * @return int lines marked
+     */
+    public function markCertain(BankAccount $account, CarbonImmutable $from, CarbonImmutable $to): int
+    {
+        $byHand = BankTransaction::where('bank_account_id', $account->id)->where('by_hand', true)->pluck('id')->flip();
+        $certain = collect($this->review($account, $from, $to)['groups'])
+            ->filter(fn (array $g) => in_array($g['state'], ['certain', 'returned'], true)
+                && ! collect($g['lines'])->contains(fn (array $l) => $byHand->has($l['id'])))
+            ->map(fn (array $g) => [
+                'lines' => array_column($g['lines'], 'id'),
+                'entries' => array_map(fn (array $e) => ['type' => $e['type'], 'id' => $e['id']], $g['entries']),
+            ])->values()->all();
+        $open = fn () => BankTransaction::where('bank_account_id', $account->id)->where('is_matched', false)->count();
+        $before = $open();
+        $this->confirm($account, $certain, null);
+
+        return $before - $open();
+    }
+
+    /** Takes a match back. The lines are open again and the entries are as they were. */
     public function undo(BankMatch $match): void
     {
         DB::transaction(function () use ($match) {
             BankTransaction::where('bank_match_id', $match->id)->update([
                 'is_matched' => false, 'bank_match_id' => null, 'matched_txn_id' => null, 'match_confidence' => 0,
-            ]);
+            ] + ($match->automatic ? ['by_hand' => true] : []));
             $match->delete();
         });
     }

@@ -12,6 +12,7 @@ use App\Models\SalaryPayment;
 use App\Models\Staff;
 use App\Services\Dms\RiderCodGroup;
 use App\Services\Dms\RiderDay;
+use App\Services\Dms\RiderHandIn;
 use App\Services\Hr\AttendancePay;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -62,6 +63,7 @@ class RiderParcelController extends Controller
         return response()->json([
             'date' => $date,
             'must_match' => $from !== null && $date >= $from,
+            'read_whole' => (new RiderHandIn($staff))->readWhole($date),
             'linked' => $day->isLinked(),
             'read_at' => $day->readAt(),
             'checking' => $check !== null && $check->finished_at === null,
@@ -70,11 +72,26 @@ class RiderParcelController extends Controller
         ] + collect($day->collection($also))->except('parcels')->all());
     }
 
+    /** GET /api/rider/missed-days : the days I still have to hand in, with what the DMS shows for each. */
+    public function missedDays(): JsonResponse
+    {
+        $staff = $this->staff();
+        $mine = new RiderHandIn($staff);
+        $days = $mine->days();
+
+        return response()->json([
+            'days' => $days,
+            'missed' => round((float) collect($days)->where('status', RiderHandIn::MISSED)->sum('amount'), 2),
+            'counted_from' => $mine->countedFrom(),
+            'linked' => (new RiderDay($staff, $staff->company->today()->toDateString()))->isLinked(),
+        ]);
+    }
+
     /** POST /api/rider/dms-check: read my day from the DMS again, within a minute or two. */
     public function checkAgain(Request $request): JsonResponse
     {
         [$staff, $date, $today] = $this->asked($request);
-        abort_if($date > $today || $date < CarbonImmutable::parse($today)->subDays(7)->toDateString(), 422, 'Only the last seven days can be read again.');
+        abort_if($date > $today || $date < CarbonImmutable::parse($today)->subDays(RiderHandIn::CAN_READ)->toDateString(), 422, 'Only the last seven days can be read again.');
 
         $check = RiderDmsCheck::firstOrNew(['staff_id' => $staff->id, 'date' => $date], ['company_id' => $staff->company_id]);
         if (! $check->exists || ($check->finished_at !== null && $check->finished_at->lt(now()->subMinutes(self::CHECK_EVERY_MINUTES)))) {
@@ -143,6 +160,8 @@ class RiderParcelController extends Controller
                 'handed_in' => round($handed->sum(fn ($c) => $c->totalIn()), 2),
                 'waiting_for_approval' => round($handed->where('status', 'pending')->sum(fn ($c) => $c->totalIn()), 2),
             ],
+            // Beside `cod`, which the app already on riders' phones reads.
+            'totals' => (new RiderHandIn($staff))->totals($from, $to),
         ]);
     }
 

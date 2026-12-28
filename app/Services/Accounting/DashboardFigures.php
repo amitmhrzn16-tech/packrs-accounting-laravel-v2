@@ -45,6 +45,20 @@ class DashboardFigures
         )->exists();
     }
 
+    /** The latest day with a posted entry in a range, or null when there is none. */
+    public function postedTo(string $companyId, CarbonImmutable $from, CarbonImmutable $to): ?string
+    {
+        $last = DB::table('journal_entries')
+            ->where('company_id', $companyId)
+            ->where('is_posted', true)
+            ->whereNull('deleted_at')
+            ->whereDateFrom('entry_date', $from->toDateString())
+            ->whereDateUpTo('entry_date', $to->toDateString())
+            ->max('entry_date');
+
+        return $last === null ? null : substr((string) $last, 0, 10);
+    }
+
     /**
      * Revenue, expenses and the resulting profit for a date range.
      *
@@ -258,10 +272,11 @@ class DashboardFigures
     }
 
     /**
-     * Posted, unreversed lines for a company in a date range.
+     * Posted lines for a company in a date range.
      *
-     * Draft and reversed entries are excluded deliberately — a dashboard that
-     * counts unposted drafts reports money that hasn't happened.
+     * Drafts are excluded deliberately — a dashboard that counts them reports
+     * money that hasn't happened. A reversed entry stays in, because the entry
+     * that reverses it is here too and the two cancel out.
      */
     private function lineQuery(string $companyId, CarbonImmutable $from, CarbonImmutable $to)
     {
@@ -269,7 +284,6 @@ class DashboardFigures
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_lines.journal_entry_id')
             ->where('journal_entries.company_id', $companyId)
             ->where('journal_entries.is_posted', true)
-            ->where('journal_entries.is_reversed', false)
             ->whereNull('journal_entries.deleted_at')
             // whereDate for the same reason as the transactions queries: a
             // range compared as raw strings loses the last day when the column

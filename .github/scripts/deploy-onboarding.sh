@@ -2,22 +2,33 @@
 #
 # Runs on the production host in a step of its own, after a deploy has finished.
 #
-# Sets up the onboarding system (packrs-onboarding-funnel) beside this app: its
-# own folder, its own database, its own settings. This app's database and .env
-# are not read or changed. All it adds here is public/onboarding-server, a small
-# folder that hands requests to it. After the first run it updates itself from
-# its own repo, by cron.
+# Brings the onboarding system (packrs-onboarding-funnel) up to date. The site
+# people use, OWN below, is an application of its own on this server and not a
+# git checkout. So a checkout is kept beside this app, and its deploy/server.sh
+# puts each new version on that site, after a backup. By cron too, so it does
+# not need this step to stay up to date. This app's database and .env are not
+# read or changed.
 #
 # The step may fail without failing the deploy: this app is already up by then.
 
 set -eu
 
 REPO="git@github.com:amitmhrzn16-tech/packrs-onboarding-funnel.git"
-PAGES="https://frontend-peach-alpha-40.vercel.app"
-MINE="https://accounts.packrscourier.com.np" # vercel.json there names it too
-HERE="$(cd "$DEPLOY_PATH" && pwd)"
-DOOR="$HERE/public/onboarding-server"
+OWN="https://onboarding.packrscourier.com.np"
+FIRST="https://frontend-peach-alpha-40.vercel.app" # where its pages were before; forwards to OWN
+HERE="$(cd "$DEPLOY_PATH" && pwd -P)"
 [ -f "$HERE/artisan" ] || { echo "Onboarding: DEPLOY_PATH is not the accounting app."; exit 1; }
+FILE="$HERE/storage/app/private/onboarding-set-up.json"
+
+# The site is known by its code and its own address.
+SITE=""
+for d in "$HERE"/../../*/public_html "$HERE"/../../*/public_html/*; do
+  [ -f "$d/artisan" ] && [ -f "$d/app/Models/Lead.php" ] || continue
+  grep -q '^APP_URL=.*//onboarding\.packrscourier\.com\.np' "$d/.env" 2>/dev/null || continue
+  SITE="$(cd "$d" && pwd -P)"
+done
+[ -n "$SITE" ] || { echo "Onboarding: its site was not found on this server. Nothing was changed."; exit 1; }
+KEEP="$(cd "$SITE/../private_html" && pwd -P)/onboarding-backups"
 
 # Outside anything the web server shows. Kept once chosen.
 APP=""
@@ -55,41 +66,34 @@ else
   git -C "$APP" pull -q --ff-only origin main
 fi
 
-ONBOARDING_URL="$PAGES" ADMIN_EMAIL="${ONBOARDING_ADMIN_EMAIL:-}" ADMIN_PASSWORD="${ONBOARDING_ADMIN_PASSWORD:-}" \
-  sh "$APP/deploy/server.sh"
-
-# The door. SCRIPT_NAME is set by hand because it is what tells Laravel to leave
-# /onboarding-server out of the path, wherever this server's web root is.
-mkdir -p "$DOOR"
-cat > "$DOOR/index.php" <<PHP
-<?php
-\$_SERVER['SCRIPT_NAME'] = \$_SERVER['PHP_SELF'] = '/onboarding-server/index.php';
-\$_SERVER['SCRIPT_FILENAME'] = __FILE__;
-require '$APP/public/index.php';
-PHP
-cp "$APP/public/.htaccess" "$DOOR/.htaccess"
-ln -sfn "$APP/storage/app/public" "$DOOR/storage"
+[ ! -f "$APP/.env" ] || grep -q '^PUBLISH_TO=' "$APP/.env" || printf 'PUBLISH_TO="%s"\nPUBLISH_BACKUPS="%s"\n' "$SITE" "$KEEP" >> "$APP/.env"
+# What it says can name folders, and these logs are public.
+if ! ONBOARDING_URL="$OWN" sh "$APP/deploy/server.sh" > "$APP/storage/logs/deploy.log" 2>&1; then
+  echo "Onboarding: the update stopped, and its site keeps the version it had. The reason is on the server."
+  exit 1
+fi
 
 # Answers only if the folder, the web server's rights and the database all work.
 # The sign-in is made up: 401 or 422 means it looked, 500 means it could not save.
 ask() { curl -s -o /tmp/onboarding.$$ -w '%{http_code}' --max-time 20 -H 'Accept: application/json' "$@" || true; }
-FORM="$(ask "$MINE/onboarding-server/api/form-schema")"
+FORM="$(ask "$OWN/api/form-schema")"
 head -c 1 /tmp/onboarding.$$ 2>/dev/null | grep -q '[[{]' || FORM="$FORM, not from onboarding"
-SIGN="$(ask -X POST -d 'email=nobody@example.com&password=check' "$MINE/onboarding-server/api/auth/login")"
+SIGN="$(ask -X POST -d 'email=nobody@example.com&password=check' "$OWN/api/auth/login")"
 rm -f /tmp/onboarding.$$
 case "$FORM/$SIGN" in
-  200/401|200/422) echo "Onboarding answers at $MINE/onboarding-server" ;;
-  *)
-    rm -rf "$DOOR"
-    echo "Onboarding does not answer properly (form: $FORM, sign-in: $SIGN), so its address was taken away again."
-    exit 1 ;;
+  200/401|200/422) echo "Onboarding answers at $OWN" ;;
+  *) echo "Onboarding does not answer properly (form: $FORM, sign-in: $SIGN)."; exit 1 ;;
 esac
+
+# The way in from before, through this app's own address. Nothing uses it now.
+DOOR="$HERE/public/onboarding-server"
+rm -f "$DOOR/index.php" "$DOOR/.htaccess" "$DOOR/storage"
+[ ! -d "$DOOR" ] || rmdir "$DOOR"
 
 # What HR > Onboarding here signs a set-up with (App\Services\Hr\OnboardingSetUp).
 # For the web server's group and nobody else. Never print it: these logs are read.
-KEY="$(sed -n 's/^SETUP_KEY=//p' "$APP/.env")"
-FILE="$HERE/storage/app/private/onboarding-set-up.json"
-if [ -n "$KEY" ] && (umask 077; printf '{"server":"%s","pages":"%s","key":"%s"}' "$MINE/onboarding-server" "$PAGES" "$KEY" > "$FILE.new") \
+KEY="$(sed -n 's/^SETUP_KEY=//p' "$SITE/.env")"
+if [ -n "$KEY" ] && (umask 077; printf '{"server":"%s","pages":"%s","was":["%s"],"key":"%s"}' "$OWN" "$OWN" "$FIRST" "$KEY" > "$FILE.new") \
   && chgrp www-data "$FILE.new" && chmod 640 "$FILE.new"; then
   mv -f "$FILE.new" "$FILE"
   echo "Onboarding can be set up from HR, Onboarding."

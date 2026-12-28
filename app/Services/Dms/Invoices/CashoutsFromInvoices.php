@@ -2,12 +2,15 @@
 
 namespace App\Services\Dms\Invoices;
 
+use App\Models\CashoutCancelledInvoice;
 use App\Models\CashoutInvoiceSetting;
 use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\DmsInvoice;
 use App\Models\DmsSyncConfig;
 use App\Models\DmsVendorAccount;
+use App\Models\VendorBill;
+use App\Models\VendorHold;
 use App\Services\Dms\VendorName;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
@@ -37,7 +40,7 @@ class CashoutsFromInvoices
     public function __construct(private readonly InvoiceReader $reader) {}
 
     /** @return array{read: int, made: int, updated: int} */
-    public function run(CashoutInvoiceSetting $setting): array
+    public function run(CashoutInvoiceSetting $setting, bool $withBills = false): array
     {
         $company = $setting->company;
         $config = self::courierConfig($company->id)
@@ -49,10 +52,15 @@ class CashoutsFromInvoices
             $company->today()->subDays(self::DAYS_BACK)->toDateString(),
         );
 
-        // Read first and write after, so a slow panel holds no transaction open.
-        $read = $this->reader->between($config, $from, $today);
+        // Bills look further back than cashouts do, so once a day the reading does too.
+        $readFrom = $withBills && $setting->bills_from
+            ? min($from, max($setting->bills_from->toDateString(), $company->today()->subDays(VendorBills::DAYS_BACK)->toDateString()))
+            : $from;
 
-        return DB::transaction(fn () => $this->apply($setting, $company, $read, $from, $today));
+        // Read first and write after, so a slow panel holds no transaction open.
+        $read = $this->reader->between($config, $readFrom, $today);
+
+        return DB::transaction(fn () => $this->apply($setting, $company, $read, $readFrom, $today, $from));
     }
 
     /** The company's own DMS connection, when it is the courier and not one of its shops. */
@@ -67,7 +75,7 @@ class CashoutsFromInvoices
      * @param  list<array<string, mixed>>  $read
      * @return array{read: int, made: int, updated: int}
      */
-    private function apply(CashoutInvoiceSetting $setting, Company $company, array $read, string $from, string $today): array
+    private function apply(CashoutInvoiceSetting $setting, Company $company, array $read, string $from, string $today, string $cashoutsFrom): array
     {
         // Somebody may have switched it off, or approved a cashout, while the DMS was read.
         if (! CashoutInvoiceSetting::whereKey($setting->id)->lockForUpdate()->value('enabled')) {
@@ -96,7 +104,7 @@ class CashoutsFromInvoices
                 if ($invoice->cod_cashout_id !== $cashout->id) {
                     $invoice->fill(['cod_cashout_id' => $cashout->id, 'made_here' => false]);
                 }
-            } elseif ($invoice->cod_cashout_id === null && $this->wants($setting, $invoice)) {
+            } elseif ($invoice->cod_cashout_id === null && $row['issued_on'] >= $cashoutsFrom && $this->wants($setting, $invoice)) {
                 $cashout = $this->make($setting, $company, $invoice);
                 $invoice->made_here = true;
                 $made++;
@@ -137,7 +145,7 @@ class CashoutsFromInvoices
 
     private function wants(CashoutInvoiceSetting $setting, DmsInvoice $invoice): bool
     {
-        return $this->payable($setting, $invoice) > 0 && ! $setting->skips($invoice->vendor_name);
+        return $invoice->vendor_bill_id === null && $this->payable($setting, $invoice) > 0 && ! $setting->skips($invoice->vendor_name);
     }
 
     private function payable(CashoutInvoiceSetting $setting, DmsInvoice $invoice): float
@@ -206,14 +214,17 @@ class CashoutsFromInvoices
     private function follow(CodCashout $cashout, DmsInvoice $was, DmsInvoice $now): bool
     {
         $of = fn (DmsInvoice $i) => [$i->cod, $i->inside_charge, $i->outside_charge];
-        $has = [(float) $cashout->total_cod_payment, (float) $cashout->inside_valley_charges, (float) $cashout->outside_valley_charges];
+        // What is held was taken off this cashout's COD, not off the invoice's.
+        $held = VendorHolds::on($cashout);
+        $has = [round((float) $cashout->total_cod_payment + $held, 2), (float) $cashout->inside_valley_charges, (float) $cashout->outside_valley_charges];
 
         if ($of($was) === $of($now) || $has !== $of($was) || $cashout->status !== 'pending'
             || InvoiceNumbers::in($cashout->reference_no) !== [$now->number]) {
             return false;
         }
 
-        $payable = round($now->cod - $now->inside_charge - $now->outside_charge - (float) $cashout->commission
+        $cod = round($now->cod - $held, 2);
+        $payable = round($cod - $now->inside_charge - $now->outside_charge - (float) $cashout->commission
             - (float) $cashout->banking_charges - (float) $cashout->cancellation_charges - (float) $cashout->additional_charges, 2);
         // A split payment was agreed on the old amount, and nothing can be owed below nought.
         if ($payable <= 0 || ! empty($cashout->payment_lines)) {
@@ -221,19 +232,27 @@ class CashoutsFromInvoices
         }
 
         return $cashout->update([
-            'collection_amount' => $now->cod, 'total_cod_payment' => $now->cod,
+            'collection_amount' => $cod, 'total_cod_payment' => $cod,
             'inside_valley_charges' => $now->inside_charge, 'outside_valley_charges' => $now->outside_charge,
             'cashout_amount' => $payable,
         ]);
     }
 
     /** The name the books use for this shop, where the DMS account says it is another. */
-    private function vendorName(string $companyId, string $name): string
+    public function vendorName(string $companyId, string $name): string
     {
-        $account = DmsVendorAccount::where('company_id', $companyId)->get()
-            ->first(fn (DmsVendorAccount $a) => VendorName::same($a->vendor_name, $name));
+        return $this->namer($companyId)($name);
+    }
 
-        return $account?->settlementName() ?? $name;
+    /** The same for many names, with the accounts read once. @return callable(string): string */
+    public function namer(string $companyId): callable
+    {
+        $books = [];
+        foreach (DmsVendorAccount::where('company_id', $companyId)->get() as $account) {
+            $books[VendorName::key($account->vendor_name)] ??= $account->settlementName();
+        }
+
+        return fn (string $name): string => $books[VendorName::key($name)] ?? $name;
     }
 
     /**
@@ -284,6 +303,10 @@ class CashoutsFromInvoices
         return DB::transaction(function () use ($into, $others, $values) {
             DmsInvoice::where('company_id', $into->company_id)->whereIn('cod_cashout_id', $others->modelKeys())
                 ->update(['cod_cashout_id' => $into->id]);
+            VendorBill::where('company_id', $into->company_id)->whereIn('cod_cashout_id', $others->modelKeys())
+                ->update(['cod_cashout_id' => $into->id]);
+            VendorHold::whereIn('cod_cashout_id', $others->modelKeys())->update(['cod_cashout_id' => $into->id]);
+            CashoutCancelledInvoice::whereIn('cod_cashout_id', $others->modelKeys())->update(['cod_cashout_id' => $into->id]);
             foreach ($others as $c) {
                 $c->deletionReason = "Put together with {$into->invoice_no}";
                 $c->delete();

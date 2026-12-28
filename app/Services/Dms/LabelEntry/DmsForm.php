@@ -46,6 +46,8 @@ class DmsForm
 
     private const PAUSE_MS = 400;
 
+    private const PAGE_SIZE = 100;
+
     private ?PendingRequest $session = null;
 
     private string $base = '';
@@ -82,14 +84,42 @@ class DmsForm
     /** @return StatusReportPackage[] one client's parcels made between two days */
     public function parcelsOf(string $vendorId, DateTimeImmutable $from, DateTimeImmutable $to): array
     {
-        $parser = new StatusReportParser($from->getTimezone());
+        return $this->search(['vendor' => $vendorId], $from, $to, 10);
+    }
+
+    /** @return StatusReportPackage[] everybody's parcels made between two days */
+    public function parcels(DateTimeImmutable $from, DateTimeImmutable $to): array
+    {
+        $most = 60;
+        $found = $this->search([], $from, $to, $most);
+        // Half a list would call the rest missing.
+        if (count($found) >= $most * self::PAGE_SIZE) {
+            throw new RuntimeException('The DMS has more parcels in these days than this can read.');
+        }
+        if ($found !== [] && array_filter($found, fn ($p) => $p->vendor !== '') === []) {
+            throw new RuntimeException('The DMS list no longer says whose parcels they are, so the page may have changed.');
+        }
+
+        return $found;
+    }
+
+    /** @return StatusReportPackage[] every parcel with this phone, made on any day */
+    public function withPhone(string $phone): array
+    {
+        return $this->search(['customer_phone' => $phone], null, null, 1);
+    }
+
+    /** @return StatusReportPackage[] */
+    private function search(array $also, ?DateTimeImmutable $from, ?DateTimeImmutable $to, int $pages): array
+    {
+        $parser = new StatusReportParser($from?->getTimezone() ?: new \DateTimeZone('Asia/Kathmandu'));
         $found = [];
 
-        for ($page = 1; $page <= 10; $page++) {
+        for ($page = 1; $page <= $pages; $page++) {
             $res = $this->ask(fn (PendingRequest $s) => $s->get($this->base.self::PATH, [
-                'action' => 'search', 'vendor' => $vendorId,
-                'from_date' => $from->format('Y-m-d'), 'to_date' => $to->format('Y-m-d'),
-                'limit' => 100, 'page' => $page,
+                'action' => 'search', ...$also,
+                ...($from !== null && $to !== null ? ['from_date' => $from->format('Y-m-d'), 'to_date' => $to->format('Y-m-d')] : []),
+                'limit' => self::PAGE_SIZE, 'page' => $page,
             ]));
             $rows = $parser->packages($res->body())
                 ?? throw new RuntimeException('The DMS answered without its packages table, so the page may have changed.');
@@ -99,7 +129,7 @@ class DmsForm
                 $found[$row->tracking] = $row;
             }
             // Past the end the panel shows the last page again.
-            if (count($rows) < 100 || count($found) === $before) {
+            if (count($rows) < self::PAGE_SIZE || count($found) === $before) {
                 break;
             }
         }

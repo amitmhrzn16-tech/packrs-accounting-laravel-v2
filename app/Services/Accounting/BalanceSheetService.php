@@ -111,7 +111,6 @@ class BalanceSheetService
             ->leftJoin('journal_entries as je', function ($join) use ($asOf) {
                 $join->on('je.id', '=', 'jl.journal_entry_id')
                     ->where('je.is_posted', true)
-                    ->where('je.is_reversed', false)
                     ->whereDateUpTo('je.entry_date', $asOf->toDateString());
             })
             ->where('a.company_id', $company->id)

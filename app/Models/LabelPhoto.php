@@ -10,7 +10,7 @@ class LabelPhoto extends Model
 {
     use HasUuids;
 
-    protected $fillable = ['company_id', 'label_client_id', 'photo_key', 'file_hash', 'posted_at', 'labels'];
+    protected $fillable = ['company_id', 'label_client_id', 'photo_key', 'file_hash', 'posted_at', 'labels', 'sent'];
 
-    protected $casts = ['posted_at' => 'datetime', 'labels' => 'integer'];
+    protected $casts = ['posted_at' => 'datetime', 'labels' => 'integer', 'sent' => 'array'];
 }

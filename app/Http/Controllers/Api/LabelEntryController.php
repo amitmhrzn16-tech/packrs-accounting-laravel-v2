@@ -4,16 +4,14 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Company;
-use App\Models\DmsPackage;
 use App\Models\LabelClient;
 use App\Models\LabelEntrySetting;
 use App\Models\LabelParcel;
+use App\Models\LabelReport;
 use App\Services\Dms\LabelEntry\LabelEntryRunner;
 use App\Services\Dms\LabelEntry\Verdict;
-use App\Services\Dms\VendorName;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 
 /**
@@ -55,11 +53,32 @@ class LabelEntryController extends Controller
                 'from' => (object) $setting->list('from'),
             ],
             'practice' => $this->practice($companyId),
+            'report' => $this->report($company),
             'parcels' => $parcels->map(fn (LabelParcel $p) => $this->row($p, $company))->values(),
             'clients' => $clients->map(fn (LabelClient $c) => $this->client($c)
                 + ['labels' => $c->parcels_count, 'photos' => $c->photos_count])->values(),
-            'suggested' => (object) $this->suggest($companyId, $setting, $clients),
         ]);
+    }
+
+    /** The latest check, as it would go to Slack, and the labels to type in. */
+    private function report(Company $company): ?array
+    {
+        $report = LabelReport::where('company_id', $company->id)->latest('made_at')->first();
+        if ($report === null) {
+            return null;
+        }
+        $open = LabelParcel::with(['client', 'photo:id,labels'])->where('company_id', $company->id)
+            ->whereKey($report->open)->orderBy('posted_at')->orderBy('bag')->get();
+
+        return [
+            'made_at' => $report->made_at,
+            'messages' => $report->messages,
+            'changes' => array_merge([], ...array_column($report->clients, 'changes')),
+            'texts' => array_merge([], ...array_map(fn (array $c) => array_map(
+                fn (string $text) => ['client' => $c['name'], 'text' => $text], $c['texts']), $report->clients)),
+            'open' => $open->map(fn (LabelParcel $p) => ['amount' => $p->expected(), 'from_chat' => isset($p->chat['cod']),
+                'note' => $p->reading()->note] + $this->row($p, $company))->values(),
+        ];
     }
 
     /** PUT …/label-entry/settings */
@@ -112,6 +131,7 @@ class LabelEntryController extends Controller
         ]);
         if (array_key_exists('dms_vendor_id', $data)) {
             $data['dms_vendor_name'] = $vendors[$data['dms_vendor_id']] ?? null;
+            $data += ['matched_by' => LabelClient::BY_PERSON, 'match_why' => null];
         }
         $client->update($data + ['changed_by' => $request->user()->id]);
         LabelEntryRunner::askAgain($client);
@@ -147,41 +167,6 @@ class LabelEntryController extends Controller
         ];
     }
 
-    /**
-     * For a group with no client chosen: the one whose parcels went to the same
-     * phones. Only offered. A person presses it.
-     *
-     * @param  Collection<int, LabelClient>  $clients
-     * @return array<string, array{id: string, name: string, why: string}>
-     */
-    private function suggest(string $companyId, LabelEntrySetting $setting, Collection $clients): array
-    {
-        $unknown = $clients->whereNull('dms_vendor_id')->where('parcels_count', '>', 0)->keyBy('id');
-        $ids = array_flip(array_map(VendorName::withoutBranch(...), $setting->list('vendors')));
-        if ($unknown->isEmpty() || $ids === []) {
-            return [];
-        }
-        $phones = LabelParcel::whereIn('label_client_id', $unknown->keys())->whereNotNull('phone')
-            ->where('posted_at', '>=', now()->subDays(self::DAYS))->get(['label_client_id', 'phone']);
-        $sentTo = DmsPackage::where('company_id', $companyId)->whereIn('customer_phone', $phones->pluck('phone')->unique()->take(2000))
-            ->where('created_date', '>=', now()->subDays(self::DAYS)->toDateString())
-            ->get(['customer_phone', 'vendor_name'])->groupBy('customer_phone');
-
-        $offer = [];
-        foreach ($phones->groupBy('label_client_id') as $clientId => $own) {
-            $votes = $own->pluck('phone')->unique()
-                ->flatMap(fn ($phone) => ($sentTo[$phone] ?? collect())->map(fn ($p) => VendorName::withoutBranch((string) $p->vendor_name))->unique())
-                ->countBy()->sortDesc();
-            $name = $votes->keys()->first();
-            // Two parcels at least, and most of them: a customer can buy from two shops.
-            if ($name !== null && isset($ids[$name]) && $votes[$name] >= 2 && $votes[$name] * 2 > $votes->sum()) {
-                $offer[$clientId] = ['id' => (string) $ids[$name], 'name' => $name, 'why' => "{$votes[$name]} of its parcels are this client's in the DMS"];
-            }
-        }
-
-        return $offer;
-    }
-
     private function row(LabelParcel $p, Company $company): array
     {
         return [
@@ -194,13 +179,14 @@ class LabelEntryController extends Controller
             'side' => $p->side, 'town' => $p->town,
             'delivery' => array_search($p->delivery_type, Verdict::DELIVERY, true) ?: null,
             'package_number' => $p->package_number, 'compared' => $p->compared,
+            'in_dms' => $p->inDms(),
         ];
     }
 
     private function client(LabelClient $c): array
     {
         return $c->only(['id', 'chat_name', 'dms_vendor_id', 'dms_vendor_name', 'inside_by_packrs', 'outside_by_ncm',
-            'outside_delivery', 'charge', 'by_hand']);
+            'outside_delivery', 'charge', 'by_hand', 'matched_by', 'match_why', 'offers']);
     }
 
     private function settings(LabelEntrySetting $s): array

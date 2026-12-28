@@ -3,13 +3,16 @@
 namespace App\Providers;
 
 use App\Models\CodCashout;
+use App\Models\DailyCollection;
 use App\Models\DmsPackage;
 use App\Models\ExchangeOrder;
+use App\Models\Pickup;
 use App\Models\Vendor;
 use App\Observers\CodCashoutLedgerObserver;
 use App\Observers\DmsPackageWebhookObserver;
 use App\Observers\ExchangeOrderPortalObserver;
 use App\Observers\IntegrationObserver;
+use App\Observers\RiderAlertObserver;
 use App\Observers\VendorObserver;
 use App\Services\Dms\DmsClient;
 use App\Services\Dms\DmsVendorClient;
@@ -101,6 +104,11 @@ class AppServiceProvider extends ServiceProvider
         // A parcel moving is news the vendor's shop cannot get any other way —
         // its own ledger is stale from handover until it next polls us.
         DmsPackage::observe(DmsPackageWebhookObserver::class);
+
+        // A rider hears about a new pickup or a rejected submission without
+        // opening the page it is on.
+        Pickup::observe(RiderAlertObserver::class);
+        DailyCollection::observe(RiderAlertObserver::class);
 
         // Every model a connection can carry gets the same observer. Driven off
         // IntegrationModules so adding a module doesn't mean remembering to

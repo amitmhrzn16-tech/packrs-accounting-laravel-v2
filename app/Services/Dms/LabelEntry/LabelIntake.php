@@ -6,6 +6,7 @@ use App\Models\LabelClient;
 use App\Models\LabelEntrySetting;
 use App\Models\LabelParcel;
 use App\Models\LabelPhoto;
+use App\Models\LabelReport;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -24,6 +25,11 @@ final class LabelIntake
     /** The first time, and after a long stop: not last week's labels. */
     private const AT_MOST_HOURS = 14;
 
+    /** Chats are read shortly before a check, for the labels that don't agree with the DMS. */
+    private const CHATS_BEFORE_MINUTES = 45;
+
+    private const CHATS = 40;
+
     /** Where to look from, and what in that time has been read already. */
     public function next(LabelEntrySetting $setting, CarbonImmutable $now): array
     {
@@ -40,6 +46,7 @@ final class LabelIntake
             // Entered by hand anyway, so reading them would be for nothing.
             'skip_groups' => LabelClient::where('company_id', $setting->company_id)
                 ->where('by_hand', true)->orderBy('chat_key')->pluck('chat_key')->all(),
+            'ask_the_chats' => $this->chats($setting, $now),
         ];
     }
 
@@ -81,6 +88,7 @@ final class LabelIntake
                 $photo = LabelPhoto::create([
                     'company_id' => $company, 'label_client_id' => $client->id, 'photo_key' => $key,
                     'file_hash' => $hash, 'posted_at' => $at, 'labels' => count($labels),
+                    'sent' => $this->sent($given['sent'] ?? null),
                 ]);
 
                 foreach ($labels as $i => $label) {
@@ -106,5 +114,66 @@ final class LabelIntake
         }
 
         return $done;
+    }
+
+    /** @return list<array<string, mixed>> labels to find in the chats, once before each check */
+    private function chats(LabelEntrySetting $setting, CarbonImmutable $now): array
+    {
+        if ($setting->mode === LabelEntrySetting::OFF
+            || ! LabelReport::near($now->setTimezone($setting->company->timezoneName()), self::CHATS_BEFORE_MINUTES)) {
+            return [];
+        }
+
+        return LabelParcel::with(['client', 'photo'])->where('company_id', $setting->company_id)
+            ->where('posted_at', '>=', $now->subHours(36))->where('state', '!=', LabelParcel::REPEAT)
+            ->orderByDesc('posted_at')->get()
+            ->filter(fn (LabelParcel $r) => in_array($r->inDms(), ['missing', 'differs'], true)
+                && ($r->chat === null || CarbonImmutable::parse($r->chat['at'])->lt($now->subMinutes(self::CHATS_BEFORE_MINUTES + 15))))
+            ->take(self::CHATS)->map(fn (LabelParcel $r) => [
+                'label' => $r->id, 'group' => $r->client->chat_key, 'photo' => $r->photo?->photo_key,
+                'posted_at' => $r->posted_at->getTimestamp(), 'name' => $r->customer_name, 'phones' => $r->phones(),
+            ])->values()->all();
+    }
+
+    /**
+     * What the clients wrote about labels handed in before. Facts only: the
+     * words themselves are not taken.
+     *
+     * @param  list<array<string, mixed>>  $notes
+     */
+    public function takeNotes(LabelEntrySetting $setting, array $notes, CarbonImmutable $now): int
+    {
+        $kept = 0;
+        foreach ($notes as $note) {
+            $row = LabelParcel::where('company_id', $setting->company_id)->whereKey((string) ($note['label'] ?? ''))->first();
+            if ($row === null) {
+                throw new InvalidArgumentException('Give the "label" as labels_to_read gave it.');
+            }
+            $cod = $note['cod'] ?? null;
+            $phone = preg_replace('/\D+/', '', (string) ($note['phone'] ?? ''));
+            $row->update(['chat' => [
+                'cod' => is_numeric($cod) && $cod >= 0 && $cod <= 500_000 ? (int) round((float) $cod) : null,
+                'phone' => preg_match('/^9[678]\d{8}$/', (string) $phone) ? $phone : null,
+                'new' => ($note['new_parcel'] ?? false) === true,
+                'at' => $now->toIso8601String(),
+            ]]);
+            $kept++;
+        }
+
+        return $kept;
+    }
+
+    /** @return array<string, bool>|null yes and no only, whatever was handed in */
+    private function sent(mixed $given): ?array
+    {
+        if (! is_array($given)) {
+            return null;
+        }
+        $sent = [];
+        foreach (['by_staff', 'reply', 'seen_before', 'words_near'] as $what) {
+            $sent[$what] = ($given[$what] ?? false) === true;
+        }
+
+        return $sent;
     }
 }

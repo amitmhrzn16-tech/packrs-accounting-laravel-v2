@@ -318,12 +318,14 @@ class BankLineSorter
         });
     }
 
-    /** Takes back lines that were added together, while none of them has been used. */
+    /** Takes back lines that were added together, while no person has used one. What the app matched by itself goes too. */
     public function removeImport(ImportBatch $batch): int
     {
         return DB::transaction(function () use ($batch) {
             $lines = BankTransaction::where('company_id', $batch->company_id)->where('import_batch_id', $batch->id)->lockForUpdate()->get();
-            $used = $lines->where('is_matched', true)->count();
+            $own = BankMatch::whereIn('id', $lines->pluck('bank_match_id')->filter()->unique())->where('automatic', true)->get();
+            $own->each(fn (BankMatch $match) => $this->matches->undo($match));
+            $used = $lines->where('is_matched', true)->whereNotIn('bank_match_id', $own->pluck('id'))->count();
             if ($used > 0) {
                 throw new InvalidArgumentException("{$used} of these lines are already sorted or matched. Take that back first.");
             }

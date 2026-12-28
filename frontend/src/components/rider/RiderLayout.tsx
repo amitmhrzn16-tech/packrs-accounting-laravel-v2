@@ -14,17 +14,23 @@ import {
   ReceiptText,
   Phone,
   Package,
+  Store,
+  Megaphone,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PageOutlet } from '@/components/PageOutlet';
+import { AlertBell, AlertList } from '@/components/rider/RiderAlerts';
+import { WhatsNew } from '@/components/rider/WhatsNew';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import api from '@/lib/api';
 import { startTracking, stopTracking } from '@/lib/riderTracking';
+import { useRiderAlerts } from '@/hooks/use-rider-alerts';
 import { toast } from 'sonner';
 
 const NAV = [
   { to: '/r', end: true, label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/r/pickups', label: 'My Pickups', icon: Store },
   { to: '/r/parcels', label: 'My Parcels', icon: Package },
   { to: '/r/call-list', label: 'Call List', icon: Phone },
   { to: '/r/collections', label: 'Daily Collection', icon: Coins },
@@ -83,6 +89,16 @@ export default function RiderLayout() {
   const attendance = useMonthlyAttendance();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [newsAsked, setNewsAsked] = useState(false);
+  const [newsDone, setNewsDone] = useState(false);
+  // Alerts wait until What's new is closed: under an open dialog they can't be tapped.
+  const { alerts, unread, read } = useRiderAlerts(user?.is_staff_account ? user.id : undefined, !newsDone || newsAsked);
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  // Read on closing, not on opening, so the new ones stand out while the list is open.
+  const closeAlerts = () => {
+    setAlertsOpen(false);
+    if (unread > 0) void read();
+  };
 
   // Auto-close the drawer on route change so tapping a nav item doesn't
   // leave the overlay sitting on top of the new page.
@@ -146,6 +162,9 @@ export default function RiderLayout() {
             <div className="text-sm font-semibold">Rider Portal</div>
             <div className="text-xs text-muted-foreground truncate">{user.name}</div>
           </div>
+        </div>
+        <div className="hidden lg:block">
+          <AlertBell unread={unread} onClick={() => setAlertsOpen(true)} />
         </div>
         <button
           type="button"
@@ -212,7 +231,18 @@ export default function RiderLayout() {
           </div>
         </div>
       )}
-      <div className="border-t p-3">
+      <div className="space-y-2 border-t p-3">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="w-full justify-start"
+          onClick={() => {
+            setSidebarOpen(false);
+            setNewsAsked(true);
+          }}
+        >
+          <Megaphone className="mr-2 h-4 w-4" /> What&rsquo;s new
+        </Button>
         <Button
           variant="outline"
           size="sm"
@@ -227,6 +257,8 @@ export default function RiderLayout() {
 
   return (
     <div className="flex min-h-[100svh] bg-canvas">
+      <WhatsNew riderId={user.id} asked={newsAsked} onClose={() => { setNewsDone(true); setNewsAsked(false); }} />
+      <AlertList open={alertsOpen} alerts={alerts} onClose={closeAlerts} />
       {/* Mobile drawer + backdrop */}
       <div
         className={cn(
@@ -263,10 +295,11 @@ export default function RiderLayout() {
           >
             <Menu className="h-5 w-5" />
           </button>
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <Bike className="h-4 w-4 shrink-0 text-primary" />
             <div className="text-sm font-semibold truncate">Rider Portal</div>
           </div>
+          <AlertBell unread={unread} onClick={() => setAlertsOpen(true)} />
         </header>
         <div className="flex-1 overflow-x-auto p-4 sm:p-6">
           <PageOutlet />

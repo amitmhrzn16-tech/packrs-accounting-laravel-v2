@@ -3,10 +3,12 @@ import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
 import {
-  canJoin, chargeLines, chargeTotal, compare, invoiceNumbers, isRead, payable, readyLines,
+  canJoin, chargeLines, chargeTotal, compare, heldOn, invoiceNumbers, isRead, payable, readyLines,
   type CashoutFigures, type ChargeLine,
 } from '@/lib/cashoutInvoices';
+import { holdProblem } from '@/lib/readyInvoices';
 import { ExtraCharges } from '@/components/cashouts/ExtraCharges';
+import { HoldFields } from '@/components/cashouts/HoldFields';
 import { InvoicePdf } from '@/components/cashouts/InvoicePdf';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -27,6 +29,7 @@ export function InvoiceDialog({ companyId, cashout, all, canEdit, onClose, onCha
   const [lines, setLines] = useState<ChargeLine[]>(chargeLines(cashout));
   const [banking, setBanking] = useState(String(Number(cashout.banking_charges ?? 0)));
   const [joined, setJoined] = useState<string[]>([]);
+  const [hold, setHold] = useState<{ amount: string; reason: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const waiting = (cashout.status ?? 'pending') === 'pending';
@@ -58,6 +61,12 @@ export function InvoiceDialog({ companyId, cashout, all, canEdit, onClose, onCha
     send(() => api.put(`/companies/${companyId}/cod-cashouts/${cashout.id}`, {
       extra_charges, banking_charges: Number(banking) || 0, cashout_amount: net,
     }), 'Charges saved');
+  }
+
+  function keepBack() {
+    const wrong = hold!.amount.trim() === '' ? 'Write how much to hold' : holdProblem(hold!.amount, hold!.reason, net);
+    if (wrong) return toast.error(wrong);
+    send(() => api.post(`/companies/${companyId}/cod-cashouts/${cashout.id}/hold`, { amount: Number(hold!.amount), reason: hold!.reason.trim() }), 'Held. The rest can be paid');
   }
 
   return (
@@ -100,11 +109,27 @@ export function InvoiceDialog({ companyId, cashout, all, canEdit, onClose, onCha
               {!open && <Row label="Bank charge" value={formatCurrency(Number(banking))} />}
               {Number(cashout.commission ?? 0) > 0 && <Row label="Commission" value={formatCurrency(Number(cashout.commission))} />}
               {Number(cashout.cancellation_charges ?? 0) > 0 && <Row label="Cancellation" value={formatCurrency(Number(cashout.cancellation_charges))} />}
+              {heldOn(cashout) > 0 && <Row label={`Held back: ${cashout.holds!.map((h) => h.reason).join(', ')}`} value={`- ${formatCurrency(heldOn(cashout))}`} />}
               <div className="flex items-baseline justify-between gap-3">
                 <span className="text-sm">To pay the vendor</span>
                 <span className="text-lg font-semibold tabular-nums">{formatCurrency(net)}</span>
               </div>
             </div>
+
+            {open && (hold ? (
+              <div className="space-y-3 border-t pt-4">
+                <p className="text-sm font-medium">Hold part of this payment</p>
+                <HoldFields amount={hold.amount} reason={hold.reason} disabled={busy}
+                  onAmount={(amount) => setHold({ ...hold, amount })} onReason={(reason) => setHold({ ...hold, reason })} />
+                <p className="text-xs text-muted-foreground">{changed ? 'Save the charges first.' : 'It stays owed to the vendor, and waits under Payments due until you release it.'}</p>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setHold(null)}>Back</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={busy || changed} onClick={keepBack}>Hold it</Button>
+                </div>
+              </div>
+            ) : (
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setHold({ amount: '', reason: '' })}>Hold part of this payment</Button>
+            ))}
 
             {others.length > 0 && (
               <div className="space-y-2 border-t pt-4">

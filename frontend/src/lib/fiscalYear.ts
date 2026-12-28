@@ -72,3 +72,26 @@ export function nepaliFiscalYears(count = 5, from: Date = new Date()): NepaliFis
 
   return Array.from({ length: count }, (_, i) => nepaliFiscalYear(current - i));
 }
+
+/**
+ * The salary months of a fiscal year, as the `YYYY-MM` they are stored under.
+ *
+ * The year opens in the middle of July. That July's salary is paid after it
+ * opens, so it belongs to this year, and the next July's to the next one.
+ */
+export function salaryMonths(fy: NepaliFiscalYear): { start: string; end: string } {
+  const [y, m] = fy.end.split('-').map(Number);
+  const end = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+  return { start: fy.start.slice(0, 7), end };
+}
+
+/**
+ * The fiscal year a page's address asks for (`?fy=2082`), or the current one.
+ *
+ * Anything that is not one of the years on offer reads as the current year, so
+ * an old or mistyped link never opens a page of zeros.
+ */
+export function fiscalYearFromParam(value: string | null, from: Date = new Date()): NepaliFiscalYear {
+  const asked = Number(value);
+  return nepaliFiscalYears(5, from).find((y) => y.year === asked) ?? nepaliFiscalYear(fiscalYearFor(from));
+}

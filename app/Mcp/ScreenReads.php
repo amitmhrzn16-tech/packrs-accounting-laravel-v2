@@ -77,6 +77,10 @@ final class ScreenReads
                     .' only counted. The last 31 days of the statement unless dates are given. Confirmed in the app.',
                     '/bank-reconciliation/review', ['bank_account_id' => 'bank_account_id'] + self::DATES,
                     paged: false, maskNumbers: true, prepare: fn (array $query) => $query + ['exceptions_only' => 1]),
+                new ScreenView('money_check', 'the nightly check of the DMS, riders\' entries, Fonepay and the bank against each other: what does'
+                    .' not agree, by rider or vendor, and what it cannot tell yet. enabled says whether it is on, last_run_at when it'
+                    .' last looked. feeds says up to which day each statement is here, and what Fonepay\'s and CorporatePAY\'s mails and the'
+                    .' Slack channel last gave. A difference is a question, not a charge.', '/money-check', drop: ['explained'], paged: false),
                 new ScreenView('contra_entries', 'transfers between cash, wallets and banks.', '/contra-entries', self::DATES),
                 new ScreenView('cash_counts', 'daily cash reconciliations: counted against expected.', '/cash-reconciliations', self::DATES),
                 new ScreenView('intercompany', 'entries between the group\'s companies.', '/intercompany', drop: ['company']),
@@ -94,7 +98,7 @@ final class ScreenReads
                     ['date' => 'date', 'staff_id' => 'staff_id', 'status' => 'status']),
                 new ScreenView('cod_cashouts_list', 'COD cashouts one by one with every charge. status: pending, completed, cancelled.',
                     '/cod-cashouts', ['status' => 'status', 'vendor_name' => 'vendor_name', 'staff_id' => 'staff_id'] + self::DATES),
-                new ScreenView('cod_payment_calendar', 'which vendors are due their COD, for the week around a day.',
+                new ScreenView('cod_payment_calendar', 'which vendors are due their COD, for the week from a day: due by a DMS invoice, or expected on a usual day. schedule has every vendor\'s payment days.',
                     '/cod-cashouts/payment-calendar', ['date' => 'date'], paged: false),
                 new ScreenView('cod_flow', 'COD collected against COD paid out, by payment method.', '/cod-flow', self::DATES, paged: false),
                 new ScreenView('cod_in_the_books', 'how much of the COD charges has reached the books.',
@@ -155,7 +159,7 @@ final class ScreenReads
                 new ScreenView('parcels', 'parcels from the DMS, by delivery date.', '/dms-sync/packages',
                     self::FROM_TO + ['vendor_name' => 'vendor', 'rider' => 'rider', 'status' => 'status', 'search' => 'search']),
                 new ScreenView('parcel_status', 'every parcel of the shops followed under DMS Sync, by the day it was made: prepaid ones, returns,'
-                    .' Verified and Invoiced too. read_at says when. search takes several phones, names or parcel numbers with commas'
+                    .' Verified and Invoiced too, with the DMS invoice in invoice_no. read_at says when. search takes several phones, names or parcel numbers with commas'
                     .' between them, and each row says which it matched.',
                     '/dms-sync/parcel-status', self::FROM_TO + ['vendor_name' => 'vendor', 'status' => 'status', 'search' => 'search']),
                 new ScreenView('dms_vendors', 'vendors in the DMS with parcels, COD and balance.', '/dms-sync/vendors', self::FROM_TO, paged: false),

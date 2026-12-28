@@ -17,7 +17,8 @@ use RuntimeException;
  * and for an invoice's own PDF, and never touches Paid, Generate or Delete.
  *
  * Cancelled and return invoices have a page of their own, numbered from the
- * same range, so one number there belongs to another vendor. They are not read.
+ * same range, so one number there belongs to another vendor. `CANCELLED`
+ * is that page's table, for `GenerateForm`, and the two are never mixed.
  */
 class InvoiceReader
 {
@@ -26,8 +27,9 @@ class InvoiceReader
     /** Far more than a fortnight of invoices. A full page means some are missing. */
     private const LIMIT = 5000;
 
-    private const COLUMNS = [
-        'proforma invoice id' => 'number',
+    private const COLUMNS = ['proforma invoice id' => 'number'] + self::REST;
+
+    private const REST = [
         'total package' => 'parcels',
         'date of issue' => 'issued_on',
         'vendor name' => 'vendor_name',
@@ -37,6 +39,9 @@ class InvoiceReader
         'courier charge' => 'outside_charge',
         'proforma invoice status' => 'paid_in_dms',
     ];
+
+    /** The same table on the page for cancelled and return invoices, where the number has another heading. */
+    public const CANCELLED = ['p. id' => 'number'] + self::REST;
 
     public function __construct(private readonly ScrapingDmsClient $panel) {}
 
@@ -52,6 +57,48 @@ class InvoiceReader
         ]);
 
         return $this->parse($page)['invoices'];
+    }
+
+    /**
+     * A long stretch, three weeks to a page and all in one sign-in.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function inParts(DmsSyncConfig $config, string $from, string $to): array
+    {
+        $session = $this->panel->openSession($config);
+        $found = [];
+        for ($day = CarbonImmutable::parse($from), $end = CarbonImmutable::parse($to); $day->lte($end); $day = $day->addDays(21)) {
+            $page = $this->page($session, $config, [
+                'from_invoice_date' => $day->toDateString(), 'to_invoice_date' => $day->addDays(20)->min($end)->toDateString(),
+                'action' => 'search', 'limit' => self::LIMIT,
+            ]);
+            array_push($found, ...$this->parse($page)['invoices']);
+        }
+
+        return $found;
+    }
+
+    /**
+     * Some invoices by their numbers. One the DMS doesn't have is left out.
+     *
+     * @param  list<string>  $numbers
+     * @return array<string, array<string, mixed>>
+     */
+    public function find(DmsSyncConfig $config, array $numbers): array
+    {
+        $session = $this->panel->openSession($config);
+        $found = [];
+        foreach ($numbers as $number) {
+            $page = $this->page($session, $config, ['invoice_id' => $number, 'action' => 'search', 'limit' => 20]);
+            foreach ($this->parse($page)['invoices'] as $invoice) {
+                if ($invoice['number'] === $number) {
+                    $found[$number] = $invoice;
+                }
+            }
+        }
+
+        return $found;
     }
 
     /** One invoice as the DMS prints it. The link has a part that changes, so it is looked up each time. */
@@ -103,9 +150,10 @@ class InvoiceReader
      * against the panel's own total line. An invoice read wrongly would become
      * a wrong payment, so anything that does not add up stops the reading.
      *
+     * @param  array<string, string>  $columns
      * @return array{invoices: list<array<string, mixed>>, links: array<string, string>}
      */
-    public function parse(string $html): array
+    public function parse(string $html, array $columns = self::COLUMNS): array
     {
         $before = libxml_use_internal_errors(true);
         $doc = new DOMDocument;
@@ -114,13 +162,14 @@ class InvoiceReader
         libxml_use_internal_errors($before);
         $xpath = new DOMXPath($doc);
 
-        [$table, $cols] = $this->table($xpath);
+        [$table, $cols] = $this->table($xpath, $columns);
         $invoices = $links = [];
         $total = null;
 
-        foreach ($xpath->query('.//tr[td]', $table) as $tr) {
+        // The panel writes its total line with heading cells, not ordinary ones.
+        foreach ($xpath->query('.//tr[td or th]', $table) as $tr) {
             $cells = [];
-            foreach ($xpath->query('./td', $tr) as $td) {
+            foreach ($xpath->query('./td | ./th', $tr) as $td) {
                 $cells[] = $this->text($td->textContent);
             }
 
@@ -131,7 +180,7 @@ class InvoiceReader
             }
 
             $get = fn (string $field): string => $cells[$cols[$field]] ?? '';
-            if (count($cells) < count(self::COLUMNS) || ! ctype_digit($get('number'))) {
+            if (count($cells) < count($columns) || ! ctype_digit($get('number'))) {
                 continue;
             }
 
@@ -169,18 +218,21 @@ class InvoiceReader
         return ['invoices' => $invoices, 'links' => $links];
     }
 
-    /** @return array{DOMElement, array<string, int>} */
-    private function table(DOMXPath $xpath): array
+    /**
+     * @param  array<string, string>  $columns
+     * @return array{DOMElement, array<string, int>}
+     */
+    private function table(DOMXPath $xpath, array $columns): array
     {
         foreach ($xpath->query('//table') as $table) {
             $cols = [];
             foreach ($xpath->query('(.//tr[th])[1]/th', $table) as $i => $th) {
-                $field = self::COLUMNS[strtolower($this->text($th->textContent))] ?? null;
+                $field = $columns[strtolower($this->text($th->textContent))] ?? null;
                 if ($field !== null) {
                     $cols[$field] = $i;
                 }
             }
-            if ($table instanceof DOMElement && count($cols) === count(self::COLUMNS)) {
+            if ($table instanceof DOMElement && count($cols) === count($columns)) {
                 return [$table, $cols];
             }
         }

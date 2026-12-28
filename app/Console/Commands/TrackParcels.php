@@ -10,7 +10,7 @@ use Illuminate\Console\Command;
 /** Reads the parcels the website may be asked about. Does nothing for a company without a link. */
 class TrackParcels extends Command
 {
-    protected $signature = 'dms:track-parcels';
+    protected $signature = 'dms:track-parcels {--new : Only links that have never been read}';
 
     protected $description = 'Read the parcels changed in the DMS, for tracking by mobile number on the website';
 
@@ -23,7 +23,10 @@ class TrackParcels extends Command
         }
 
         $failed = false;
-        foreach (ParcelTrackingLink::with('company')->where('enabled', true)->get() as $link) {
+        $links = ParcelTrackingLink::with('company')->where('enabled', true)
+            // One that failed waits for the next hour, or the DMS would be asked every minute.
+            ->when($this->option('new'), fn ($q) => $q->whereNull('read_at')->whereNull('problem'))->get();
+        foreach ($links as $link) {
             try {
                 $read = $reader->work($link, CarbonImmutable::instance($link->company->now()));
                 $this->info("{$link->company_id}: {$read} parcel(s).");

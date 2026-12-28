@@ -12,7 +12,7 @@ import { LoadingRows } from '@/components/ui/loading-rows';
 interface Connection {
   id: string;
   name: string;
-  /** 'hr_agent' and 'label_reader' are the small ones, for one job each. */
+  /** 'hr_agent', 'label_reader' and 'support_site' are the small ones, for one job each. */
   scope?: string | null;
   is_active: boolean;
   can_write: boolean;
@@ -186,6 +186,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
                 <option value="">Everything I can see</option>
                 <option value="hr_agent">HR agent: onboarding links and staff totals</option>
                 <option value="label_reader">Label reader: hands in WhatsApp labels</option>
+                {seesEveryone && <option value="support_site">Support system: vendors&rsquo; parcels, COD and problems</option>}
               </select>
             </div>
             <Button onClick={issue} disabled={issuing}>
@@ -224,6 +225,13 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
               </div>
             </div>
 
+            {issued.scope === 'support_site' ? (
+              <p>
+                In the support system, open <strong>Automation</strong>, paste this token under{' '}
+                <strong>Accounting</strong> and press <strong>Save and test</strong>. It reads each vendor&rsquo;s
+                parcels, COD and WhatsApp problems, and nothing else.
+              </p>
+            ) : (<>
             <div className="space-y-2">
               <Label>In Claude Code, run this</Label>
               <div className="flex gap-2">
@@ -266,6 +274,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
                 </p>
               )}
             </div>
+            </>)}
 
             <Button variant="outline" size="sm" onClick={() => setIssued(null)}>
               I have copied it
@@ -292,7 +301,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="truncate font-medium">{c.name}</span>
-                      {c.scope && <Badge variant="outline" className="whitespace-nowrap">{c.scope === 'label_reader' ? 'Label reader only' : 'HR agent only'}</Badge>}
+                      {c.scope && <Badge variant="outline" className="whitespace-nowrap">{c.scope === 'label_reader' ? 'Label reader only' : c.scope === 'support_site' ? 'Support system only' : 'HR agent only'}</Badge>}
                       {!c.is_active && <Badge variant="secondary">revoked</Badge>}
                       {c.is_active && (
                         <Badge variant={c.can_write ? 'default' : 'secondary'} className="whitespace-nowrap">
@@ -307,7 +316,7 @@ export default function ClaudeConnectorCard({ companyId }: { companyId: string }
                       {c.last_used_at ? `Last used ${c.last_used_at}` : 'Never used'}
                     </p>
                   </div>
-                  {c.is_active && (c.can_write || canAllowWriting) && (
+                  {c.is_active && c.scope !== 'support_site' && (c.can_write || canAllowWriting) && (
                     <Button
                       variant="outline"
                       size="sm"

@@ -55,7 +55,7 @@ interface BankTransaction {
   credit: number;
   balance: number;
   is_matched: boolean;
-  bank_match?: { id: string; label: string; note?: string | null } | null;
+  bank_match?: { id: string; label: string; note?: string | null; automatic?: boolean } | null;
 }
 
 interface Category {
@@ -631,7 +631,7 @@ export default function BankReconciliationPage() {
                             {t.is_matched ? (
                               t.bank_match ? (
                                 <div className="flex items-center justify-end gap-2">
-                                  <span className="text-xs text-muted-foreground" title={t.bank_match.note ?? undefined}>{t.bank_match.label}</span>
+                                  <span className="text-xs text-muted-foreground" title={t.bank_match.note ?? undefined}>{t.bank_match.label}{t.bank_match.automatic ? ' (by itself)' : ''}</span>
                                   {canConvert && (
                                     <Button type="button" size="sm" variant="ghost" className="h-10 sm:h-8 px-2" onClick={() => handleUndo(t)}>Undo</Button>
                                   )}
@@ -713,7 +713,7 @@ export default function BankReconciliationPage() {
                       </div>
                       {t.bank_match && (
                         <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
-                          <span className="min-w-0 break-words">{t.bank_match.label}</span>
+                          <span className="min-w-0 break-words">{t.bank_match.label}{t.bank_match.automatic ? ' (by itself)' : ''}</span>
                           {canConvert && (
                             <Button type="button" size="sm" variant="ghost" className="h-10 sm:h-8 px-2" onClick={() => handleUndo(t)}>Undo</Button>
                           )}

@@ -8,6 +8,7 @@ use App\Models\CodCashout;
 use App\Models\Company;
 use App\Models\DmsInvoice;
 use App\Services\Dms\Invoices\CashoutsFromInvoices;
+use App\Services\Dms\Invoices\InvoiceLookup;
 use App\Services\Dms\Invoices\InvoiceNotFound;
 use App\Services\Dms\Invoices\InvoiceNumbers;
 use App\Services\Dms\Invoices\InvoiceReader;
@@ -34,6 +35,9 @@ class CashoutInvoiceController extends Controller
                 ->whereDateFrom('issued_on', max($company->today()->subDays(self::LIST_DAYS)->toDateString(), $setting->start_from?->toDateString() ?? ''))
                 ->whereNull('gone_at')->orderByDesc('issued_on')->orderByDesc('number')->get()
                 ->filter(fn (DmsInvoice $i) => $i->cashout === null)
+                // Those the vendor owes on are listed with the bills instead.
+                ->reject(fn (DmsInvoice $i) => $i->vendor_bill_id !== null
+                    || ($setting->bills_enabled && $i->owed() > 0 && ! $setting->skips($i->vendor_name)))
                 ->map(fn (DmsInvoice $i) => $i->present() + ['why' => $this->why($setting, $i)])->values()
             : [];
 
@@ -96,6 +100,9 @@ class CashoutInvoiceController extends Controller
                 $invoice = DmsInvoice::where('company_id', $company->id)->lockForUpdate()->findOrFail($id);
                 if ($first = InvoiceNumbers::paidBy($company->id, [$invoice->number])) {
                     throw new RuntimeException("Invoice {$invoice->number} already has a cashout, {$first->invoice_no}.");
+                }
+                if ($invoice->bill) {
+                    throw new RuntimeException("Invoice {$invoice->number} is on bill {$invoice->bill->bill_no}.");
                 }
                 $cashout = $filler->make($setting, $company, $invoice);
                 $invoice->fill(['made_here' => true])->save();
@@ -172,6 +179,33 @@ class CashoutInvoiceController extends Controller
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => "inline; filename=\"invoice-{$number}.pdf\"",
             'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    /**
+     * GET …/cashout-invoices/lookup?reference=27757/27758: the invoices behind
+     * a reference, so the form can fill in their figures and name what is missing.
+     */
+    public function lookup(Request $request, InvoiceLookup $lookup, CashoutsFromInvoices $filler, string $companyId): JsonResponse
+    {
+        $data = $request->validate(['reference' => ['required', 'string', 'max:100']]);
+        if (! InvoiceLookup::required($companyId)) {
+            return response()->json(['message' => 'Cashouts here are not tied to DMS invoices.'], 404);
+        }
+        $numbers = array_slice(InvoiceNumbers::in($data['reference']), 0, 10);
+
+        try {
+            $found = $lookup->find($companyId, $numbers);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json(['message' => 'The DMS did not answer. Try again in a minute.'], 502);
+        }
+
+        return response()->json([
+            'invoices' => array_map(fn (DmsInvoice $i) => $i->present() + ['books_name' => $filler->vendorName($companyId, $i->vendor_name)], array_values($found)),
+            'missing' => array_values(array_diff($numbers, array_map('strval', array_keys($found)))),
+            'banking_charge' => CashoutInvoiceSetting::for($companyId)->banking_charge,
         ]);
     }
 

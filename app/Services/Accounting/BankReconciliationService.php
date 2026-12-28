@@ -56,7 +56,6 @@ class BankReconciliationService
             ->join('journal_entries as je', 'je.id', '=', 'jl.journal_entry_id')
             ->where('je.company_id', $company->id)
             ->where('je.is_posted', true)
-            ->where('je.is_reversed', false)
             ->where('jl.account_id', $accountId)
             ->whereDateUpTo('je.entry_date', $asOf->toDateString())
             ->selectRaw('COALESCE(SUM(jl.debit_base), 0) as d, COALESCE(SUM(jl.credit_base), 0) as c')

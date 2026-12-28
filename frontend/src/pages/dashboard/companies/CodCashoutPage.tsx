@@ -7,10 +7,15 @@ import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { pendingNetParams } from '@/lib/pendingNet';
 import { formatCurrency, formatDate } from '@/lib/utils';
-import { chargeLines, chargeTotal, invoiceNumbers, readyLines, warning, type ChargeLine, type DmsInvoice } from '@/lib/cashoutInvoices';
+import { chargeLines, chargeTotal, dueChoices, dueKind, figures, heldOn, invoiceNumbers, readyLines, warning, type ChargeLine, type DmsInvoice, type DueKind, type PaymentSchedule } from '@/lib/cashoutInvoices';
 import { ExtraCharges } from '@/components/cashouts/ExtraCharges';
 import { FromInvoicesCard } from '@/components/cashouts/FromInvoicesCard';
+import { VendorBillsCard } from '@/components/cashouts/VendorBillsCard';
 import { InvoiceDialog } from '@/components/cashouts/InvoiceDialog';
+import { InvoiceNumberField } from '@/components/cashouts/InvoiceNumberField';
+import { PaymentDays } from '@/components/cashouts/PaymentDays';
+import { HoldsCard } from '@/components/cashouts/HoldsCard';
+import { ReadyToInvoice } from '@/components/cashouts/ReadyToInvoice';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { PaymentMethodSelect } from '@/components/PaymentMethodSelect';
 import { Combobox } from '@/components/ui/combobox';
@@ -39,6 +44,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { LoadingRows } from '@/components/ui/loading-rows';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 interface CodCashout {
   id: string;
@@ -58,6 +64,8 @@ interface CodCashout {
   extra_charges?: { label: string; amount: number }[] | null;
   /** The DMS invoices this pays, once they have been read. */
   dms_invoices?: DmsInvoice[];
+  /** COD kept back from it, held still or released since. */
+  holds?: { id: string; amount: number; reason: string }[];
   cashout_amount: number;
   /** Derived by the server: cashout_amount, or collection less charges when
       a DMS-drafted settlement has no cashout_amount yet. */
@@ -101,16 +109,22 @@ interface StaffOption {
 }
 
 interface DueVendor {
-  vendor_id: string;
+  /** Null for a shop the DMS invoices that has no vendor record here. */
+  vendor_id: string | null;
   name: string;
   phone?: string | null;
-  /** Why they're due today — a weekly arrangement, an instalment, or both. */
+  /** Why they're due today: an invoice, a weekly arrangement, an instalment. */
   reasons: string[];
   scheduled_amount?: number | null;
   payment_method?: string | null;
   paid_today?: boolean;
   cashout_status?: string | null;
   paid_amount?: number | null;
+  /** Its usual day, with no DMS invoice yet, so there is no amount to pay. */
+  expected?: boolean;
+  invoice_numbers?: string[];
+  cashout_id?: string | null;
+  due_on?: string;
 }
 
 interface MirrorRow {
@@ -135,7 +149,13 @@ interface PaymentCalendar {
   is_today: boolean;
   data: DueVendor[];
   week: { date: string; weekday: string; count: number }[];
+  /** Whether the due days come from the DMS's invoices, and a cashout needs one. */
+  from_invoices?: boolean;
+  invoice_required?: boolean;
+  schedule?: PaymentSchedule;
 }
+
+const dueKey = (v: DueVendor) => `${v.name}:${v.invoice_numbers?.join('/') ?? ''}`;
 
 /**
  * No local "today" here on purpose.
@@ -251,6 +271,8 @@ export default function CodCashoutPage() {
   const [mirrorOpen, setMirrorOpen] = useState(false);
   const [calendar, setCalendar] = useState<PaymentCalendar | null>(null);
   const [calendarLoading, setCalendarLoading] = useState(false);
+  const [view, setView] = useState('cashouts');
+  const [dueShown, setDueShown] = useState<'all' | DueKind>('all');
   const [vendors, setVendors] = useState<VendorOption[]>([]);
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -473,6 +495,22 @@ export default function CodCashoutPage() {
     }
   }
 
+  /** One made a moment ago. The list on the page may not have it yet. */
+  async function openCashout(id: string) {
+    try {
+      const { data } = await api.get(`/companies/${companyId}/cod-cashouts/${id}`);
+      openEdit(data);
+    } catch {
+      setView('cashouts');
+    }
+  }
+
+  /** The entries, and who is still due after them. */
+  async function reload() {
+    loadCalendar(calendarDate);
+    await loadData();
+  }
+
   const pageRows = useMemo(
     () => cashouts.slice((page - 1) * perPage, page * perPage),
     [cashouts, page, perPage],
@@ -496,11 +534,18 @@ export default function CodCashoutPage() {
    * used.
    */
   function openCreateFor(v: DueVendor) {
+    // Its cashout is already here, waiting for a payment method.
+    const made = v.cashout_id && cashouts.find((c) => c.id === v.cashout_id);
+    if (made) {
+      openEdit(made);
+      return;
+    }
     setEditingId(null);
     setForm({
       ...emptyForm,
       date: calendarDate || calendar?.date || '',
       vendor_name: v.name,
+      reference_no: v.invoice_numbers?.join('/') ?? '',
       ...(v.payment_method ? { payment_method: v.payment_method } : {}),
     });
     setSplitMode(false);
@@ -675,7 +720,7 @@ export default function CodCashoutPage() {
       }
       setPendingFiles([]);
       setModalOpen(false);
-      await loadData();
+      await reload();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to save');
     } finally {
@@ -687,7 +732,7 @@ export default function CodCashoutPage() {
     try {
       await api.delete(`/companies/${companyId}/cod-cashouts/${id}`, { data: { reason } });
       toast.success('Deleted');
-      await loadData();
+      await reload();
     } catch {
       toast.error('Failed to delete');
     }
@@ -758,6 +803,18 @@ export default function CodCashoutPage() {
         }
       : { approveUrl: undefined, rejectUrl: undefined };
 
+  // A cashout made before this, with a bank reference on it, keeps its old field.
+  const editing = editingId ? cashouts.find((c) => c.id === editingId) : undefined;
+  const needsInvoice = Boolean(calendar?.invoice_required) && (!editing || invoiceNumbers(editing.reference_no).length > 0);
+  const toPay = (calendar?.data ?? []).filter((v) => !v.expected && !v.paid_today);
+  const late = toPay.filter((v) => dueKind(v, calendar!.date) === 'late').length;
+  const choices = calendar ? dueChoices(calendar.data, calendar.date) : [];
+  // Another day may have none of the kind picked. It then shows them all.
+  const shownKind = choices.some((c) => c.value === dueShown) ? dueShown : 'all';
+  // Invoices are made in the DMS that the cashouts are filled from.
+  const canInvoice = !isVendorPortal && Boolean(calendar?.from_invoices);
+  const dueRows = (calendar?.data ?? []).filter((v) => shownKind === 'all' || dueKind(v, calendar!.date) === shownKind);
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
@@ -774,29 +831,52 @@ export default function CodCashoutPage() {
         )}
       </div>
 
-      {!isVendorPortal && companyId && (
-        <FromInvoicesCard
-          companyId={companyId}
-          vendors={vendors.map((v) => v.name)}
-          canSwitch={canApproveCashouts}
-          canEdit={can('cod_cashout', 'edit')}
-          canAdd={can('cod_cashout', 'add')}
-          onChanged={loadData}
-        />
-      )}
+      <Tabs value={view} onValueChange={setView}>
+        <TabsList aria-label="COD cashout pages">
+          <TabsTrigger value="cashouts">Cashouts</TabsTrigger>
+          <TabsTrigger value="due">Payments due{toPay.length > 0 && calendar?.is_today ? ` (${toPay.length})` : ''}</TabsTrigger>
+          {canInvoice && <TabsTrigger value="ready">Ready to invoice</TabsTrigger>}
+        </TabsList>
 
+        {canInvoice && companyId && (
+          <TabsContent value="ready">
+            <ReadyToInvoice
+              companyId={companyId}
+              canSwitch={canApproveCashouts}
+              canAdd={can('cod_cashout', 'add')}
+              onChanged={reload}
+              onOpenCashout={openCashout}
+            />
+          </TabsContent>
+        )}
+
+        <TabsContent value="due" className="space-y-6">
       <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="text-base flex items-center gap-2">
-              <CalendarDays className="h-4 w-4 text-gray-400" />
-              Vendor payments due
-              {calendar?.is_today ? (
-                <Badge>Today</Badge>
-              ) : (
-                calendar && <Badge variant="secondary">{formatDate(calendar.date)}</Badge>
+            <div className="min-w-0">
+              <CardTitle className="text-base">
+                <span className="flex flex-wrap items-center gap-2">
+                  <CalendarDays className="h-4 w-4 shrink-0 text-gray-400" />
+                  Vendor payments due
+                  {calendar?.is_today ? (
+                    <Badge>Today</Badge>
+                  ) : (
+                    calendar && <Badge variant="secondary">{formatDate(calendar.date)}</Badge>
+                  )}
+                </span>
+              </CardTitle>
+              {calendar && (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {toPay.length > 0 ? (
+                    <>
+                      {toPay.length} to pay, <span className="tabular-nums">{formatCurrency(toPay.reduce((sum, v) => sum + Number(v.scheduled_amount ?? 0), 0))}</span>
+                      {late > 0 && `, ${late} late`}
+                    </>
+                  ) : 'Nothing to pay'}
+                </p>
               )}
-            </CardTitle>
+            </div>
             <div className="flex items-center gap-2">
               <Button size="sm" variant="outline" onClick={() => shiftCalendar(-1)} title="Previous day">
                 <ChevronLeft className="h-4 w-4" />
@@ -845,12 +925,23 @@ export default function CodCashoutPage() {
             </div>
           )}
 
+          {calendar && choices.length > 2 && (
+            <Select value={shownKind} onValueChange={(v) => setDueShown(v as typeof dueShown)}>
+              <SelectTrigger className="sm:w-48" aria-label="Which payments to show"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {choices.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+
           {calendarLoading ? (
             <LoadingRows />
           ) : !calendar?.data?.length ? (
             <p className="text-sm text-muted-foreground">
-              No vendor payments scheduled for {calendar ? formatDate(calendar.date) : 'this day'}.
-              Payment days are set per vendor on the Vendors / Clients page.
+              No vendor payments scheduled for {calendar ? formatDate(calendar.date) : 'this day'}.{' '}
+              {calendar?.from_invoices
+                ? 'A payment shows here when the DMS makes its invoice.'
+                : 'Payment days are set per vendor on the Vendors / Clients page.'}
             </p>
           ) : (
             <>
@@ -866,8 +957,8 @@ export default function CodCashoutPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {calendar.data.map((v) => (
-                    <tr key={v.vendor_id} className="border-b last:border-0">
+                  {dueRows.map((v) => (
+                    <tr key={dueKey(v)} className="border-b last:border-0">
                       <td className="py-2 px-3">
                         <span className="font-medium">{v.name}</span>
                         {v.phone && <span className="block text-xs text-muted-foreground">{v.phone}</span>}
@@ -882,6 +973,10 @@ export default function CodCashoutPage() {
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             Paid {v.paid_amount ? formatCurrency(v.paid_amount) : ''}
                           </span>
+                        ) : v.expected ? (
+                          <span className="text-xs text-muted-foreground">Expected, no invoice yet</span>
+                        ) : dueKind(v, calendar.date) === 'late' ? (
+                          <Badge variant="destructive">Late</Badge>
                         ) : v.cashout_status ? (
                           <Badge variant="secondary">{v.cashout_status}</Badge>
                         ) : (
@@ -891,7 +986,7 @@ export default function CodCashoutPage() {
                       <td className="py-2 px-3 text-right">
                         {/* Same reason the New Cashout button is gone here: it
                             opens the create form, which a vendor has no use for. */}
-                        {!v.paid_today && !isVendorPortal && (
+                        {!v.paid_today && !v.expected && !isVendorPortal && (
                           <Button size="sm" variant="outline" onClick={() => openCreateFor(v)}>
                             Pay
                           </Button>
@@ -903,8 +998,8 @@ export default function CodCashoutPage() {
               </table>
             </div>
             <ul className="divide-y sm:hidden">
-              {calendar.data.map((v) => (
-                <li key={v.vendor_id} className="flex items-center justify-between gap-3 py-3">
+              {dueRows.map((v) => (
+                <li key={dueKey(v)} className="flex items-center justify-between gap-3 py-3">
                   <div className="min-w-0">
                     <p className="break-words text-sm font-medium">{v.name}</p>
                     <p className="text-xs text-muted-foreground">
@@ -925,8 +1020,14 @@ export default function CodCashoutPage() {
                       </>
                     ) : (
                       <>
-                        <Badge variant="outline">{v.cashout_status || 'Due'}</Badge>
-                        {!isVendorPortal && (
+                        {v.expected ? (
+                          <span className="text-xs text-muted-foreground">No invoice yet</span>
+                        ) : dueKind(v, calendar.date) === 'late' ? (
+                          <Badge variant="destructive">Late</Badge>
+                        ) : (
+                          <Badge variant="outline">{v.cashout_status || 'Due'}</Badge>
+                        )}
+                        {!v.expected && !isVendorPortal && (
                           <Button size="sm" variant="outline" onClick={() => openCreateFor(v)}>
                             Pay
                           </Button>
@@ -939,8 +1040,38 @@ export default function CodCashoutPage() {
             </ul>
             </>
           )}
+          {calendar?.from_invoices && calendar.schedule && <PaymentDays schedule={calendar.schedule} />}
         </CardContent>
       </Card>
+
+      {!isVendorPortal && companyId && (
+        <HoldsCard companyId={companyId} canEdit={can('cod_cashout', 'edit')} refresh={cashouts} onChanged={reload} />
+      )}
+        </TabsContent>
+
+        <TabsContent value="cashouts" className="space-y-6">
+      {!isVendorPortal && companyId && (
+        <FromInvoicesCard
+          companyId={companyId}
+          vendors={vendors.map((v) => v.name)}
+          canSwitch={canApproveCashouts}
+          canEdit={can('cod_cashout', 'edit')}
+          canAdd={can('cod_cashout', 'add')}
+          onChanged={reload}
+        />
+      )}
+
+      {!isVendorPortal && companyId && (
+        <VendorBillsCard
+          companyId={companyId}
+          canSwitch={canApproveCashouts}
+          canAdd={can('cod_cashout', 'add')}
+          canEdit={can('cod_cashout', 'edit')}
+          canDelete={can('cod_cashout', 'delete')}
+          refresh={cashouts}
+          onChanged={reload}
+        />
+      )}
 
       {/* Courier side only: it explains what reached the vendors' books, which
           is not a question a vendor asks about their own. */}
@@ -1352,7 +1483,7 @@ export default function CodCashoutPage() {
                               module="cod_cashouts"
                               status={c.status}
                               {...approvalUrls(c.id)}
-                              onChanged={loadData}
+                              onChanged={reload}
                               onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                               details={[
                                 { label: 'Vendor', value: c.vendor_name },
@@ -1461,7 +1592,7 @@ export default function CodCashoutPage() {
                         module="cod_cashouts"
                         status={c.status}
                         {...approvalUrls(c.id)}
-                        onChanged={loadData}
+                        onChanged={reload}
                         onEdit={isVendorPortal ? undefined : () => openEdit(c)}
                         details={[
                           { label: 'Vendor', value: c.vendor_name },
@@ -1541,12 +1672,26 @@ export default function CodCashoutPage() {
         </CardContent>
       </Card>
 
+        </TabsContent>
+      </Tabs>
+
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
         <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editingId ? 'Edit Cashout' : 'Record COD Cashout'}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-4">
+            {needsInvoice && companyId && (
+              <InvoiceNumberField
+                companyId={companyId}
+                value={form.reference_no}
+                vendor={form.vendor_name}
+                autoFill={!editingId && !form.total_cod_payment}
+                has={[num(form.total_cod_payment), num(form.inside_valley_charges), num(form.outside_valley_charges)]}
+                onChange={(reference_no) => setForm((f) => ({ ...f, reference_no }))}
+                onFill={(found) => setForm((f) => ({ ...f, ...figures(found), vendor_name: f.vendor_name || figures(found).vendor_name }))}
+              />
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label>Vendor / Client</Label>
@@ -1554,7 +1699,11 @@ export default function CodCashoutPage() {
                   value={form.vendor_name}
                   onChange={(v) => setForm({ ...form, vendor_name: v })}
                   placeholder="Search vendor / client…"
-                  options={vendors.map((v) => ({ value: v.name, label: v.name }))}
+                  // The DMS may name a shop that has no vendor record here yet.
+                  options={[
+                    ...(form.vendor_name && !vendors.some((v) => v.name === form.vendor_name) ? [{ value: form.vendor_name, label: form.vendor_name }] : []),
+                    ...vendors.map((v) => ({ value: v.name, label: v.name })),
+                  ]}
                 />
                 {vendors.length === 0 && (
                   <p className="text-xs text-muted-foreground">
@@ -1603,6 +1752,9 @@ export default function CodCashoutPage() {
                 onChange={(e) => setForm({ ...form, total_cod_payment: e.target.value })}
                 required
               />
+              {editing && heldOn(editing) > 0 && (
+                <p className="text-xs text-muted-foreground">{formatCurrency(heldOn(editing))} is held back and already off this amount.</p>
+              )}
             </div>
 
             <div className="rounded-md border border-orange-200 bg-orange-50 p-3 space-y-3">
@@ -1750,17 +1902,19 @@ export default function CodCashoutPage() {
               )}
             </div>
 
-            <div className="space-y-2">
-              <Label>
-                Reference No. <span className="text-red-500">*</span>
-              </Label>
-              <Input
-                value={form.reference_no}
-                onChange={(e) => setForm({ ...form, reference_no: e.target.value })}
-                placeholder="Bank ref, cheque no."
-                required
-              />
-            </div>
+            {!needsInvoice && (
+              <div className="space-y-2">
+                <Label>
+                  Reference No. <span className="text-red-500">*</span>
+                </Label>
+                <Input
+                  value={form.reference_no}
+                  onChange={(e) => setForm({ ...form, reference_no: e.target.value })}
+                  placeholder="Bank ref, cheque no."
+                  required
+                />
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label>Description</Label>
@@ -1798,7 +1952,7 @@ export default function CodCashoutPage() {
           all={cashouts}
           canEdit={can('cod_cashout', 'edit')}
           onClose={() => setInvoiceOf(null)}
-          onChanged={loadData}
+          onChanged={reload}
           onPay={() => {
             openEdit(invoiceOf);
             setInvoiceOf(null);
