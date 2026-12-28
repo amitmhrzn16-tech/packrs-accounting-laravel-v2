@@ -1,0 +1,70 @@
+PASS 1280 opens with Asha's two shops
+PASS 1280 Picked up waits for a number
+PASS 1280 rider saves 4 inside, 2 outside
+PASS 1280 office sees it, with a Check button
+PASS 1280 nothing for the DMS before the check
+PASS 1280 rider corrects it to 5
+PASS 1280 a minus number is refused
+PASS 1280 could not pick up, with a note
+PASS 1280 no Check on one that was not picked up
+PASS 1280 office checks it
+PASS 1280 office row says ready for the DMS
+PASS 1280 it locks for the rider
+PASS 1280 DMS shows shop, rider and counts
+PASS 1280 Asha away: only open pickups move
+PASS 1280 the backup Bina has it, Asha has none
+PASS 1280 a finished pickup stays with who did it
+PASS 1280 vendor says yes on their link, office picks the rider
+PASS 1280 office answers for a vendor
+PASS 1280 riders and backups tab
+PASS 1280 settings tab: write to the DMS list
+PASS 1280 Rider fits the width
+PASS 1280 Office fits the width
+PASS 1280 DMS fits the width
+PASS 390 opens with Asha's two shops
+PASS 390 Picked up waits for a number
+PASS 390 rider saves 4 inside, 2 outside
+PASS 390 office sees it, with a Check button
+PASS 390 nothing for the DMS before the check
+PASS 390 rider corrects it to 5
+PASS 390 a minus number is refused
+PASS 390 could not pick up, with a note
+PASS 390 no Check on one that was not picked up
+PASS 390 office checks it
+PASS 390 office row says ready for the DMS
+PASS 390 it locks for the rider
+PASS 390 DMS shows shop, rider and counts
+PASS 390 Asha away: only open pickups move
+PASS 390 the backup Bina has it, Asha has none
+PASS 390 a finished pickup stays with who did it
+PASS 390 vendor says yes on their link, office picks the rider
+PASS 390 office answers for a vendor
+PASS 390 riders and backups tab
+PASS 390 settings tab: write to the DMS list
+PASS 390 Rider fits the width
+PASS 390 Office fits the width
+PASS 390 DMS fits the width
+PASS 768 opens with Asha's two shops
+PASS 768 Picked up waits for a number
+PASS 768 rider saves 4 inside, 2 outside
+PASS 768 office sees it, with a Check button
+PASS 768 nothing for the DMS before the check
+PASS 768 rider corrects it to 5
+PASS 768 a minus number is refused
+PASS 768 could not pick up, with a note
+PASS 768 no Check on one that was not picked up
+PASS 768 office checks it
+PASS 768 office row says ready for the DMS
+PASS 768 it locks for the rider
+PASS 768 DMS shows shop, rider and counts
+PASS 768 Asha away: only open pickups move
+PASS 768 the backup Bina has it, Asha has none
+PASS 768 a finished pickup stays with who did it
+PASS 768 vendor says yes on their link, office picks the rider
+PASS 768 office answers for a vendor
+PASS 768 riders and backups tab
+PASS 768 settings tab: write to the DMS list
+PASS 768 Rider fits the width
+PASS 768 Office fits the width
+PASS 768 DMS fits the width
+ERROR 1280: Failed to load resource: the server responded with a status of 404 (File not found)
