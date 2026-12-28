@@ -202,9 +202,12 @@ function handle(method: 'GET' | 'PUT' | 'POST', path: string, body: Body = {}): 
     }
     return { set, problems };
   }
-  const riderRules = (x: { rider_id: string | null; backup_id: string | null }) => must(!body.backup_id || body.backup_id !== (body.rider_id ?? null) , 'The backup id field and rider id must be different.') ?? x;
-  if ((m = rest.match(/^pickups\/vendors\/(.+)$/))) { const v = find(db.vendors, m[1]); riderRules(v); return vendorRow(Object.assign(v, body)); }
-  if ((m = rest.match(/^pickups\/areas\/(.+)$/))) { const a = find(db.areas, m[1]); riderRules(a); Object.assign(a, body); return { id: a.id, rider_id: a.rider_id, backup_id: a.backup_id }; }
+  if ((m = rest.match(/^pickups\/(vendors|areas)\/(.+)$/))) {
+    const x = m[1] === 'vendors' ? find(db.vendors, m[2]) : find(db.areas, m[2]);
+    must(!body.backup_id || body.backup_id !== body.rider_id, 'The backup and the rider must be different.');
+    Object.assign(x, body);
+    return m[1] === 'vendors' ? vendorRow(x as Vendor) : { id: x.id, rider_id: x.rider_id, backup_id: x.backup_id };
+  }
   if ((m = rest.match(/^pickups\/answers\/(.+)$/))) { answer(m[1], body as any, 'office'); changed('office'); return day(); }
   if ((m = rest.match(/^pickups\/(.+)$/))) {
     const p = find(db.pickups, m[1]);
@@ -238,6 +241,6 @@ function seed() {
   answer('tea', { answer: 'no' }, 'whatsapp', 'aaja chaina');
   Object.assign(db.asks.find((a) => a.vendor_id === 'plants')!, { status: 'unclear', answer: 'ok dai', answered_by: 'whatsapp', answered_at: now() });
 }
-export function reset() { db = fresh(); seed(); changed('outside'); }
+export function reset() { const { flags } = db; db = { ...fresh(), flags }; seed(); changed('outside'); }
 export function restore(old: Db) { db = old; }
 seed();

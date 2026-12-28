@@ -1,7 +1,7 @@
 # Temporary, on this branch only: builds the made-up pickup test page and tries it.
 name: Pickup tryout
-on: { push: { branches: [ "check/pickup-tryout" ] } }
-permissions: { contents: read }
+on: { push: { branches: [ "check/pickup-tryout" ], paths-ignore: [ "frontend/tryout/out/**" ] } }
+permissions: { contents: write }
 jobs:
   page:
     runs-on: ubuntu-latest
@@ -15,5 +15,7 @@ jobs:
     - run: npm i --no-save playwright-core@1.49.1
     - run: (cd tryout/dist && python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 &) ; sleep 2; cd tryout && node check.mjs
     - if: always()
-      uses: actions/upload-artifact@v4
-      with: { name: tryout, path: "frontend/tryout/dist\nfrontend/tryout/shots" }
+      run: |
+        mkdir -p tryout/out && rm -rf tryout/out/* && cp -r tryout/dist tryout/shots tryout/out/
+        git config user.name github-actions && git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+        git add -f tryout/out && git commit -qm "Built test page and its pictures" && git push -q
