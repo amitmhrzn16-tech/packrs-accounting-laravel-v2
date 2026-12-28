@@ -5,6 +5,7 @@
  * known. Why it differs often is not. So what the records show stands apart
  * from what it can be, and where they show nothing this says so.
  */
+import { dailyCashAddress } from './dailyCashLink';
 import { days, shortDate, type Check, type CheckName, type Gap } from './moneyCheck';
 import { formatCurrency } from './utils';
 
@@ -101,6 +102,8 @@ export function where(g: Gap, all: Gap[] = []): Where {
     ['short', 'over', 'differs'].includes(g.what) && digitsSwapped(g.expected, g.found) ? 'The two amounts have the same digits, with two of them the other way round. It looks like a typing mistake.' : null,
     other(g, all),
   ].filter((x): x is string => x !== null);
+  // Daily Cash opens on this rider and day.
+  const daily: PageLink = { ...PAGES.daily, to: dailyCashAddress(g) };
   const say = (w: Omit<Where, 'shows'> & { shows?: string[] }): Where => ({ ...w, shows: [...(w.shows ?? []), ...shows] });
 
   switch (`${g.kind}:${g.what}`) {
@@ -137,7 +140,7 @@ export function where(g: Gap, all: Gap[] = []): Where {
         wrong: `The rider entered ${rs(g.expected)} as Fonepay. No payment for it came, from the day before to four days after.`,
         causes: ['The rider did not send the payment yet.', 'It was cash, but was typed in the Fonepay box.', 'It was paid to another QR or account.', 'It was paid for a different amount, without the name of the rider.'],
         first: 'Ask the rider for the payment screenshot. Check the date, the amount and the name on the QR.',
-        page: PAGES.daily,
+        page: daily,
       });
     case 'fonepay:swapped':
       return say({
@@ -146,7 +149,7 @@ export function where(g: Gap, all: Gap[] = []): Where {
         shows: ['A Fonepay payment for the cash amount came, with the name of this rider.'],
         causes: ['Cash and Fonepay were typed in the wrong boxes.'],
         first: `Open the entry of ${shortDate(g.date)} and check the two boxes.`,
-        page: PAGES.daily,
+        page: daily,
       });
     case 'fonepay:short':
     case 'fonepay:over':
@@ -155,7 +158,7 @@ export function where(g: Gap, all: Gap[] = []): Where {
         wrong: `The payment that came is ${rs(g.difference)} ${less ? 'less' : 'more'} than the entry. The bank fee is already counted.`,
         causes: ['The amount was typed wrong in the entry.', less ? 'The rider sent less, or sent the rest under another name.' : 'The rider also paid for another day.'],
         first: `Compare the entry of ${shortDate(g.date)} with the payment screenshot.`,
-        page: PAGES.daily,
+        page: daily,
       });
     case 'fonepay:no_entry':
       return say({
@@ -163,7 +166,7 @@ export function where(g: Gap, all: Gap[] = []): Where {
         wrong: `A payment of ${rs(g.found)} came with the name of this rider. No entry has it.`,
         causes: ['The rider did not enter it as Fonepay.', 'The entry has a different date or amount.', 'The payment was for something else.'],
         first: `Ask the rider what the payment on ${days(arrived)} was for.`,
-        page: PAGES.daily,
+        page: daily,
       });
     case 'settled:not_in_bank':
       return say({
