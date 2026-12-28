@@ -93,6 +93,7 @@ use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\ReadyToInvoiceController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\RiderAttendanceController;
+use App\Http\Controllers\Api\RiderAlertController;
 use App\Http\Controllers\Api\RiderParcelController;
 use App\Http\Controllers\Api\RiderSelfController;
 use App\Http\Controllers\Api\SalaryPaymentController;
@@ -382,6 +383,10 @@ Route::middleware(['auth.staff.token', 'auth:staff'])->group(function () {
     Route::get('/rider/parcels', [RiderParcelController::class, 'index']);
     Route::get('/rider/summary', [RiderParcelController::class, 'summary']);
     Route::get('/rider/missed-days', [RiderParcelController::class, 'missedDays']);
+
+    // What the rider should know now. Phone notifications go out with the location posts below.
+    Route::get('/rider/alerts', [RiderAlertController::class, 'index']);
+    Route::post('/rider/alerts/read', [RiderAlertController::class, 'read']);
     Route::get('/rider/collection-figures', [RiderParcelController::class, 'collection']);
     Route::post('/rider/dms-check', [RiderParcelController::class, 'checkAgain'])->middleware('throttle:api-write');
     Route::get('/rider/complaints', [ComplaintController::class, 'riderIndex']);

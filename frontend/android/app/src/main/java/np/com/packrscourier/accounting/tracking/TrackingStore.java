@@ -13,7 +13,10 @@ import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * What the tracking service needs to outlive the app: whether a shift is on,
@@ -31,6 +34,7 @@ final class TrackingStore {
     private static final String KEY_API_URL = "api_url";
     private static final String KEY_TOKEN = "token";
     private static final String KEY_DAY = "day";
+    private static final String KEY_ALERTS_SHOWN = "alerts_shown";
     private static final String QUEUE_FILE = "rider_pings.jsonl";
 
     /** A rider offline all day at one fix every 30 s is under 3,000; past this the oldest go. */
@@ -82,6 +86,27 @@ final class TrackingStore {
     /** The local date the shift was started on (yyyy-MM-dd). */
     String getDay() {
         return prefs.getString(KEY_DAY, null);
+    }
+
+    /** Alerts this phone has shown and the server has not been told of yet. */
+    synchronized List<String> shownAlerts() {
+        return new ArrayList<>(prefs.getStringSet(KEY_ALERTS_SHOWN, Collections.emptySet()));
+    }
+
+    /** False when it was shown already. */
+    synchronized boolean markShown(String id) {
+        Set<String> ids = new HashSet<>(prefs.getStringSet(KEY_ALERTS_SHOWN, Collections.emptySet()));
+        if (!ids.add(id)) return false;
+        prefs.edit().putStringSet(KEY_ALERTS_SHOWN, ids).apply();
+        return true;
+    }
+
+    /** The server knows about these now. */
+    synchronized void forgetShown(List<String> told) {
+        if (told.isEmpty()) return;
+        Set<String> ids = new HashSet<>(prefs.getStringSet(KEY_ALERTS_SHOWN, Collections.emptySet()));
+        ids.removeAll(told);
+        prefs.edit().putStringSet(KEY_ALERTS_SHOWN, ids).apply();
     }
 
     synchronized void append(JSONObject fix) {

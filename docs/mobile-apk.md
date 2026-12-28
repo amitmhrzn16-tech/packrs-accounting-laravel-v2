@@ -133,5 +133,6 @@ editing `scripts/gen-icon-assets.mjs`). The script rasterizes the artwork with
 
 - The JS bundle is ~1.5 MB (one chunk); consider route-level code splitting if
   startup feels slow on low-end devices.
-- Push notifications aren't wired up (no `google-services.json`); add Firebase
-  if/when needed.
+- Alerts reach the phone with the location posts, during a shift only (see
+  `docs/rider-parcels-and-match.md`). Alerts off shift would need Firebase: push
+  isn't wired up (no `google-services.json`).
