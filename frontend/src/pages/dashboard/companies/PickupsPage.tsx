@@ -4,7 +4,7 @@ import { CheckCheck, Copy, MessageCircleQuestion, PackageCheck, UserX } from 'lu
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import {
-  ASK_TEXT, PICKUP_TEXT, asksInOrder, dayFigures, rounds, slotText, type Ask, type Pickup, type Slot,
+  ASK_TEXT, PICKUP_TEXT, asksInOrder, dayFigures, dmsText, rounds, slotText, type Ask, type Pickup, type Slot,
 } from '@/lib/pickups';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Pagination } from '@/components/dashboard/Pagination';
@@ -33,6 +33,8 @@ interface Settings {
   slack_enabled: boolean;
   slack_channel_id: string | null;
   last_note: string | null;
+  dms_mode: 'off' | 'practice' | 'live';
+  dms_note: string | null;
   messages_mode: 'practice' | 'test' | 'live' | null;
 }
 
@@ -172,6 +174,7 @@ function DayView({ url, day, setDay, canEdit }: { url: string; day: Day; setDay:
                         : <span>{p.rider ?? 'No rider'}</span>}
                       <p className="break-words text-muted-foreground">
                         {p.status === 'picked' ? `${p.inside ?? 0} inside, ${p.outside ?? 0} outside the valley` : p.note || p.rider_why}
+                        {dmsText(p) && <span className={`block text-xs ${p.dms_state === 'person' ? 'text-destructive' : ''}`}>{dmsText(p)}</span>}
                       </p>
                       <div className="flex items-center gap-2">
                         <Badge variant={p.status === 'missed' ? 'destructive' : p.status === 'picked' ? 'success' : 'outline'}>{PICKUP_TEXT[p.status]}</Badge>
@@ -382,7 +385,7 @@ function SettingsView({ url, settings, onSaved }: { url: string; settings: Setti
   const set = (change: Partial<Settings>) => setDraft({ ...draft, ...change });
 
   async function save(change: Partial<Settings> = {}) {
-    const { last_note, messages_mode, ...all } = { ...draft, ...change };
+    const { last_note, messages_mode, dms_note, ...all } = { ...draft, ...change };
     try {
       setSaving(true);
       const { data } = await api.put(`${url}/settings`, all);
@@ -444,6 +447,16 @@ function SettingsView({ url, settings, onSaved }: { url: string; settings: Setti
             <Input id="pickup-channel" placeholder="C04GKNVFP2R" value={draft.slack_channel_id ?? ''} onChange={(e) => set({ slack_channel_id: e.target.value || null })} />
           </div>
         )}
+        <div className="max-w-md space-y-1">
+          <Label>Vendor Pickup in the DMS</Label>
+          <Combobox value={draft.dms_mode} onChange={(v) => set({ dms_mode: v as Settings['dms_mode'] })} options={[
+            { value: 'off', label: 'Off' },
+            { value: 'practice', label: 'Practice: look everything up, write nothing' },
+            { value: 'live', label: 'Write each checked pickup into the DMS' },
+          ]} />
+          <p className="text-sm text-muted-foreground">Check a pickup on the same day: the DMS takes only today&apos;s, and shows no way to correct one.</p>
+          {settings.dms_note && <p className="text-sm text-destructive">{settings.dms_note}</p>}
+        </div>
         <Button disabled={saving} onClick={() => save()}>Save</Button>
       </CardContent>
     </Card>
