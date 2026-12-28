@@ -54,6 +54,23 @@ Riders and backups can be pasted from a sheet: vendor, rider, backup, area.
 parcels inside and outside the valley, and the office checks it. The phone app
 shows the page after its next release.
 
+## Vendor Pickup in the DMS
+
+The DMS has its own list (Vendor Pickup > Today's Pickup), typed by hand after
+each pickup: vendor, morning or afternoon, rider, parcels inside and outside.
+`pickups:dms` writes it there instead, every ten minutes, for each pickup the
+rider has filled in and the office has checked. Off until an admin chooses
+Practice (looks everything up, writes nothing) or live under Settings.
+
+- The DMS takes today's pickups only, takes the same one twice, and its list
+  shows no way to correct one. So only checked pickups go, on the same day, and
+  the DMS's list is read for that shop and day before and after each one.
+- One typed there by hand is left alone. Other figures there, a shop or rider it
+  can't tell, or a sending without an answer go to a person, with the reason
+  beside the pickup.
+- "Verified by" in the DMS shows the account that DMS Sync signs in with, which
+  needs access to the Vendor Pickup pages.
+
 ## Template to submit in WhatChimp
 
 `packrs_pickup_ask`, category Utility, language English (`en`). Marketing would

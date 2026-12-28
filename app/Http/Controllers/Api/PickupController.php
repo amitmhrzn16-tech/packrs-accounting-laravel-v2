@@ -83,6 +83,7 @@ class PickupController extends Controller
             'saturdays' => ['sometimes', 'boolean'],
             'ask_at' => $time, 'again_at' => $time, 'list_at' => $time, 'close_at' => $time,
             'slack_enabled' => ['sometimes', 'boolean'],
+            'dms_mode' => ['sometimes', Rule::in([PickupSetting::DMS_OFF, PickupSetting::DMS_PRACTICE, PickupSetting::DMS_LIVE])],
             'slack_channel_id' => ['sometimes', 'nullable', 'string', 'regex:/^[CG][A-Z0-9]{7,30}$/'],
         ], ['slack_channel_id.regex' => 'That is not a channel id. It looks like C04GKNVFP2R.']);
 
@@ -101,6 +102,7 @@ class PickupController extends Controller
             $ready = $setting->send_by === PickupSetting::SMS ? filled($s?->aakash_token) : ($s?->hasWhatChimp() ?? false);
             abort_unless($ready, 422, 'Save the '.($setting->send_by === PickupSetting::SMS ? 'Aakash' : 'WhatChimp').' key under Integrations first.');
         }
+        $setting->isDirty('dms_mode') && $setting->dms_note = null;
         $setting->save();
 
         return response()->json($this->settings($setting->refresh()));
@@ -167,6 +169,7 @@ class PickupController extends Controller
             abort_if($data['verified'] && $p->status !== Pickup::PICKED, 422, 'Only a pickup that was done can be checked.');
             $p->fill(['verified_by' => $data['verified'] ? $user->id : null, 'verified_at' => $data['verified'] ? now() : null]);
         }
+        $p->changedForDms();
         $p->save();
 
         return response()->json($this->row($p->load(['vendor:id,vendor_name', 'rider:id,name', 'verifier:id,name'])));
@@ -302,6 +305,7 @@ class PickupController extends Controller
             'rider_id' => $p->rider_id, 'rider' => $p->rider?->name, 'rider_why' => $p->rider_why, 'by_hand' => $p->chosen_by !== null,
             'expected' => $p->expected, 'inside' => $p->inside, 'outside' => $p->outside, 'note' => $p->note,
             'picked_at' => $p->picked_at?->toIso8601String(), 'verified_by' => $p->verifier?->name,
+            'dms_state' => $p->dms_state, 'dms_note' => $p->dms_note,
         ];
     }
 
@@ -317,7 +321,7 @@ class PickupController extends Controller
     {
         return $s->only([
             'enabled', 'send_by', 'ask_again', 'confirm_on', 'saturdays', 'ask_at', 'again_at', 'list_at', 'close_at',
-            'slack_enabled', 'slack_channel_id', 'last_note',
+            'slack_enabled', 'slack_channel_id', 'last_note', 'dms_mode', 'dms_note',
         ]) + ['messages_mode' => VendorMessageSettings::where('company_id', $s->company_id)->value('mode')];
     }
 

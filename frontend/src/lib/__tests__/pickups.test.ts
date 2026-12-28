@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { asksInOrder, dayFigures, rounds, slotText, type Ask, type Pickup } from '../pickups';
+import { asksInOrder, dayFigures, dmsText, rounds, slotText, type Ask, type Pickup } from '../pickups';
 
 const pickup = (over: Partial<Pickup>): Pickup => ({
   id: '1', vendor_id: 'v', vendor: 'Sample shoes', slot: 'morning', status: 'scheduled', rider_id: 'a', rider: 'Asha',
-  rider_why: null, by_hand: false, expected: null, inside: null, outside: null, note: null, picked_at: null, verified_by: null, ...over,
+  rider_why: null, by_hand: false, expected: null, inside: null, outside: null, note: null, picked_at: null, verified_by: null, dms_state: null, dms_note: null, ...over,
 });
 const ask = (over: Partial<Ask>): Ask => ({
   id: '1', vendor_id: 'v', vendor: 'Sample shoes', status: 'waiting', slots: [], answer: null, answered_by: null,
@@ -34,6 +34,13 @@ describe('the day', () => {
   it('shows the answers a person has to read first', () => {
     expect(asksInOrder([ask({ status: 'no' }), ask({ status: 'waiting' }), ask({ status: 'unclear' })]).map((a) => a.status))
       .toEqual(['unclear', 'waiting', 'no']);
+  });
+
+  it('says where a checked pickup stands in the DMS', () => {
+    expect(dmsText(pickup({}))).toBeNull();
+    expect(dmsText(pickup({ dms_state: 'done' }))).toBe('In the DMS');
+    expect(dmsText(pickup({ dms_state: 'person', dms_note: 'The DMS says 9 inside and 2 outside.' })))
+      .toBe('Not settled in the DMS. The DMS says 9 inside and 2 outside.');
   });
 
   it('names the part of the day', () => {

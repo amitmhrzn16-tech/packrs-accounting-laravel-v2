@@ -2,6 +2,7 @@
 
 export type Slot = 'morning' | 'afternoon';
 export type AskStatus = 'waiting' | 'yes' | 'no' | 'unclear' | 'silent';
+export type DmsState = 'would' | 'sending' | 'done' | 'person';
 export type PickupStatus = 'scheduled' | 'picked' | 'missed' | 'cancelled';
 
 export interface Ask {
@@ -34,6 +35,8 @@ export interface Pickup {
   note: string | null;
   picked_at: string | null;
   verified_by: string | null;
+  dms_state: DmsState | null;
+  dms_note: string | null;
 }
 
 export const ASK_TEXT: Record<AskStatus, string> = {
@@ -50,6 +53,17 @@ export const PICKUP_TEXT: Record<PickupStatus, string> = {
   missed: 'Not picked up',
   cancelled: 'Cancelled',
 };
+
+/** Where a checked pickup stands in the DMS. Nothing to say before the office has checked it. */
+export function dmsText(p: Pickup): string | null {
+  switch (p.dms_state) {
+    case 'done': return 'In the DMS';
+    case 'would': return 'Practice: ready for the DMS';
+    case 'sending': return 'Going to the DMS';
+    case 'person': return `Not settled in the DMS. ${p.dms_note ?? ''}`.trim();
+    default: return null;
+  }
+}
 
 /** Who has to act first: a person to read it, then nobody heard from, then settled ones. */
 const ORDER: AskStatus[] = ['unclear', 'waiting', 'silent', 'yes', 'no'];

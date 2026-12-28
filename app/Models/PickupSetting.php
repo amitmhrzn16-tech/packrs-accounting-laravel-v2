@@ -18,10 +18,18 @@ class PickupSetting extends Model
 
     public const SMS = 'sms';
 
+    public const DMS_OFF = 'off';
+
+    /** Looks everything up in the DMS and sends nothing. */
+    public const DMS_PRACTICE = 'practice';
+
+    public const DMS_LIVE = 'live';
+
     protected $fillable = [
         'company_id', 'enabled', 'send_by', 'ask_again', 'confirm_on', 'saturdays',
         'ask_at', 'again_at', 'list_at', 'close_at',
         'slack_enabled', 'slack_channel_id', 'list_posted_on', 'last_posted_on', 'last_note',
+        'dms_mode', 'dms_note',
     ];
 
     protected $casts = [
@@ -37,6 +45,7 @@ class PickupSetting extends Model
     protected $attributes = [
         'enabled' => false, 'send_by' => self::LINK, 'ask_again' => true, 'confirm_on' => false, 'saturdays' => false,
         'ask_at' => '08:00', 'again_at' => '09:30', 'list_at' => '10:00', 'close_at' => '12:00', 'slack_enabled' => false,
+        'dms_mode' => self::DMS_OFF,
     ];
 
     public static function for(string $companyId): self

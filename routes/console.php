@@ -332,3 +332,11 @@ Schedule::command('pickups:run')
     ->everyMinute()
     ->withoutOverlapping(15)
     ->runInBackground();
+
+// Pickups the office has checked, into the DMS's own pickup list. Off until an
+// admin switches it on, and it asks the DMS nothing while there is none.
+Schedule::command('pickups:dms')
+    ->everyTenMinutes()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
