@@ -10,6 +10,7 @@ use App\Models\PaymentMethod;
 use App\Models\Staff;
 use App\Models\Transaction;
 use App\Services\Dms\RiderDay;
+use App\Services\Dms\RiderHandIn;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -59,24 +60,37 @@ class DailyCollectionController extends Controller
             'parcels' => ['sometimes', 'array', 'max:200'],
             'parcels.*' => ['string', 'max:64'],
             'mismatch_reason' => ['nullable', 'string', 'max:500'],
+            // Sent from the list of missed days: the DMS fills in the parcels.
+            'missed_day' => ['sometimes', 'boolean'],
         ]);
+        $missed = (bool) ($data['missed_day'] ?? false);
         $also = $data['parcels'] ?? [];
         // The app already on riders' phones has no box for a reason. What
         // they write in its notes is the reason.
         $reason = trim((string) ($data['mismatch_reason'] ?? ($request->has('parcels') ? '' : $data['notes'] ?? '')));
-        unset($data['parcels'], $data['mismatch_reason']);
+        unset($data['parcels'], $data['mismatch_reason'], $data['missed_day']);
 
         $from = RiderDay::matchFrom((string) $staff->company_id);
-        if ($from === null || $data['date'] < $from) {
+        $checked = $from !== null && $data['date'] >= $from;
+        if (! $checked && ! $missed) {
             return response()->json($this->submit($staff, $data), 201);
         }
 
-        return DB::transaction(function () use ($staff, $data, $also, $reason) {
+        return DB::transaction(function () use ($staff, $data, $also, $reason, $missed, $checked) {
             // One submission at a time for a rider, or two sent together
             // would both hand in the same parcels.
             Staff::whereKey($staff->id)->lockForUpdate()->first();
 
-            $dms = (new RiderDay($staff, $data['date']))->collection($also);
+            if ($missed) {
+                $day = (new RiderHandIn($staff))->day($data['date']);
+                // Pressed twice, or handed in from another phone meanwhile.
+                abort_if($day === null, 422, 'This day is handed in already. Open your submissions to see it.');
+                abort_if($day['status'] === RiderHandIn::UNREAD, 422, 'The DMS has not been read for the whole of this day yet, so its amount may be too low. Have it read again first.');
+            }
+
+            // Before the check began no parcel is marked as handed in, so one
+            // from another day could be money the office already has.
+            $dms = (new RiderDay($staff, $data['date']))->collection($checked ? $also : []);
             $paid = round((float) ($data['cash_in'] ?? 0) + (float) ($data['fonepay_in'] ?? 0), 2);
             $matches = abs($paid - $dms['cod_amount']) < 0.01;
 

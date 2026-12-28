@@ -7,6 +7,8 @@ export interface Figures {
   date: string;
   /** The check is on for this date: a different amount needs a reason and an admin. */
   must_match: boolean;
+  /** The DMS was read for this day after it ended, so nothing is missing from it. */
+  read_whole?: boolean;
   linked: boolean;
   read_at: string | null;
   checking: boolean;

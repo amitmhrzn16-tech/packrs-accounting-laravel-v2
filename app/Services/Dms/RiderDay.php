@@ -138,7 +138,7 @@ final class RiderDay
     }
 
     /** What the rider holds in cash or Fonepay for a parcel. */
-    private static function cash(DmsRiderAssignment $p): float
+    public static function cash(DmsRiderAssignment $p): float
     {
         return in_array($p->cod_group, [null, RiderCodGroup::CASH], true) ? (float) $p->cod_amount : 0.0;
     }

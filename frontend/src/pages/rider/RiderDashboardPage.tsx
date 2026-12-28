@@ -7,6 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { MissedDays } from '@/components/rider/MissedDays';
 import { MonthSummary } from '@/components/rider/MonthSummary';
 import { StatCard } from '@/components/dashboard/StatCard';
 
@@ -115,9 +116,6 @@ export default function RiderDashboardPage() {
   const pendingCollections = collections.filter((c) => c.status === 'pending').length;
   const approvedCollections = collections.filter((c) => c.status === 'approved').length;
   const rejectedCollections = collections.filter((c) => c.status === 'rejected').length;
-  const lifetimeIn = collections
-    .filter((c) => c.status === 'approved')
-    .reduce((s, c) => s + Number(c.cash_in ?? 0) + Number(c.fonepay_in ?? 0), 0);
 
   const advancesOutstanding = advances.reduce((s, a) => s + Number(a.remaining ?? 0), 0);
   const advancesGivenTotal = advances.reduce((s, a) => s + Number(a.amount ?? 0), 0);
@@ -153,14 +151,15 @@ export default function RiderDashboardPage() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard title="Pending submissions" value={String(pendingCollections)} icon={<Clock className="h-4 w-4 text-amber-500" />} />
-        <StatCard title="Approved" value={String(approvedCollections)} icon={<CheckCircle2 className="h-4 w-4 text-emerald-500" />} />
-        <StatCard title="Rejected" value={String(rejectedCollections)} icon={<XCircle className="h-4 w-4 text-red-500" />} />
-        <StatCard title="Total handed in" value={formatCurrency(lifetimeIn)} icon={<Coins className="h-4 w-4 text-blue-500" />} />
-      </div>
+      <MissedDays />
 
       <MonthSummary />
+
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+        <StatCard title="Pending submissions" value={String(pendingCollections)} subtitle="Of your last 10" icon={<Clock className="h-4 w-4 text-amber-500" />} />
+        <StatCard title="Approved" value={String(approvedCollections)} subtitle="Of your last 10" icon={<CheckCircle2 className="h-4 w-4 text-emerald-500" />} />
+        <StatCard title="Rejected" value={String(rejectedCollections)} subtitle="Of your last 10" icon={<XCircle className="h-4 w-4 text-red-500" />} />
+      </div>
 
       <Card>
         <CardHeader>

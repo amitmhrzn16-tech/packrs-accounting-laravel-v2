@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Coins } from 'lucide-react';
 import { toast } from 'sonner';
 import { isoDay } from '@/lib/riderParcels';
@@ -59,6 +60,11 @@ function statusBadge(status: string) {
 }
 
 export default function RiderCollectionsPage() {
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  /** A day picked from the dashboard's list. The DMS fills it in and it is sent as that day. */
+  const asked = params.get('day') ?? '';
+  const missedDay = /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : null;
   const [rows, setRows] = useState<Collection[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -74,6 +80,10 @@ export default function RiderCollectionsPage() {
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    if (missedDay) start(missedDay);
+  }, [missedDay]);
 
   // The DMS knows the day's parcels, so the rider only enters the money.
   useEffect(() => {
@@ -101,7 +111,17 @@ export default function RiderCollectionsPage() {
   }
 
   function openNew() {
-    setForm({ ...emptyForm, date: today() });
+    start(today());
+  }
+
+  function close() {
+    setOpen(false);
+    // So that the same day can be opened again, and a reload does not reopen it.
+    if (missedDay) setParams({}, { replace: true });
+  }
+
+  function start(date: string) {
+    setForm({ ...emptyForm, date });
     setPendingFiles([]);
     setAlso([]);
     setReason('');
@@ -110,8 +130,12 @@ export default function RiderCollectionsPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (missedDay && !figures) {
+      toast.error('Wait until your parcels are loaded.');
+      return;
+    }
     if (mustMatch && !dmsMatches && !reason.trim()) {
-      toast.error('Correct the amount, or write why it is different.');
+      toast.error(missedDay ? 'Correct the amount, or write what the mistake was.' : 'Correct the amount, or write why it is different.');
       return;
     }
     if (!mustMatch && totalParcels > 0 && !parcelsMatch) {
@@ -139,6 +163,7 @@ export default function RiderCollectionsPage() {
         return_amount: parseFloat(form.return_amount) || 0,
         notes: form.notes || null,
         parcels: also,
+        missed_day: missedDay ? true : undefined,
         mismatch_reason: mustMatch && !dmsMatches ? reason.trim() : null,
       };
       const res = await api.post('/rider/daily-collections', payload);
@@ -153,6 +178,11 @@ export default function RiderCollectionsPage() {
       toast.success(
         res.data?.mismatch_reason ? 'Sent. An admin has to approve it.' : 'Submitted for approval',
       );
+      if (missedDay) {
+        // Back to the list, where the next day waits.
+        navigate('/r');
+        return;
+      }
       setOpen(false);
       setPage(1);
       await load();
@@ -177,7 +207,7 @@ export default function RiderCollectionsPage() {
   const returnCount = Number(form.return_count) || 0;
 
   const liveTotal = cashIn + fonepayIn;
-  const mustMatch = figures?.must_match ?? false;
+  const mustMatch = missedDay !== null || (figures?.must_match ?? false);
   const dmsMatches = figures !== null && Math.abs(liveTotal - figures.cod_amount) < 0.01;
   const accountedAmount = cashIn + fonepayIn + returnAmount;
   const accountedParcels = deliveryCount + returnCount;
@@ -293,25 +323,27 @@ export default function RiderCollectionsPage() {
         </CardContent>
       </Card>
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
         <DialogContent className="flex max-h-[90svh] max-w-lg flex-col gap-0 p-0">
           <DialogHeader className="border-b px-6 py-4">
-            <DialogTitle>New Daily Collection</DialogTitle>
+            <DialogTitle>{missedDay ? `Hand in ${formatDate(missedDay)}` : 'New Daily Collection'}</DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="flex flex-1 min-h-0 flex-col">
             <div className="flex-1 overflow-y-auto space-y-4 px-6 py-4">
-            <div className="space-y-2">
-              <Label>Date</Label>
-              <Input
-                type="date"
-                value={form.date}
-                onChange={(e) => {
-                  setAlso([]);
-                  setForm({ ...form, date: e.target.value });
-                }}
-                required
-              />
-            </div>
+            {!missedDay && (
+              <div className="space-y-2">
+                <Label>Date</Label>
+                <Input
+                  type="date"
+                  value={form.date}
+                  onChange={(e) => {
+                    setAlso([]);
+                    setForm({ ...form, date: e.target.value });
+                  }}
+                  required
+                />
+              </div>
+            )}
             <CollectionFigures
               figures={figures}
               failed={failed}
@@ -321,52 +353,57 @@ export default function RiderCollectionsPage() {
               onCheckAgain={checkAgain}
               reason={reason}
               onReason={setReason}
+              missedDay={missedDay !== null}
             />
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2">
-                <Label>Total Parcels</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  value={form.total_parcels}
-                  readOnly={mustMatch}
-                  onChange={(e) => setForm({ ...form, total_parcels: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Parcel Amount</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={form.parcel_amount}
-                  readOnly={mustMatch}
-                  onChange={(e) => setForm({ ...form, parcel_amount: e.target.value })}
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2">
-                <Label>Delivered</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  value={form.delivery_count}
-                  readOnly={mustMatch}
-                  onChange={(e) => setForm({ ...form, delivery_count: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Returned</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  value={form.return_count}
-                  readOnly={mustMatch}
-                  onChange={(e) => setForm({ ...form, return_count: e.target.value })}
-                />
-              </div>
-            </div>
+            {!missedDay && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label>Total Parcels</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      value={form.total_parcels}
+                      readOnly={mustMatch}
+                      onChange={(e) => setForm({ ...form, total_parcels: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Parcel Amount</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={form.parcel_amount}
+                      readOnly={mustMatch}
+                      onChange={(e) => setForm({ ...form, parcel_amount: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label>Delivered</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      value={form.delivery_count}
+                      readOnly={mustMatch}
+                      onChange={(e) => setForm({ ...form, delivery_count: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Returned</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      value={form.return_count}
+                      readOnly={mustMatch}
+                      onChange={(e) => setForm({ ...form, return_count: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label>Cash In</Label>
@@ -388,72 +425,96 @@ export default function RiderCollectionsPage() {
                   onChange={(e) => setForm({ ...form, fonepay_in: e.target.value })}
                 />
               </div>
-              <div className="space-y-2 col-span-2">
-                <Label>Returned Amount</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={form.return_amount}
-                  readOnly={mustMatch}
-                  onChange={(e) => setForm({ ...form, return_amount: e.target.value })}
-                />
-                <p className="text-xs text-muted-foreground">
-                  COD value of parcels that came back undelivered.
-                </p>
-              </div>
+              {!missedDay && (
+                <div className="space-y-2 col-span-2">
+                  <Label>Returned Amount</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={form.return_amount}
+                    readOnly={mustMatch}
+                    onChange={(e) => setForm({ ...form, return_amount: e.target.value })}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    COD value of parcels that came back undelivered.
+                  </p>
+                </div>
+              )}
             </div>
+            {missedDay && (
+              <div className="space-y-2">
+                <Label htmlFor="mistake">Mistake or shortage</Label>
+                <Textarea
+                  id="mistake"
+                  rows={2}
+                  maxLength={500}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Only if the amount is not the same as the DMS"
+                />
+                {figures && liveTotal > 0 && !dmsMatches && (
+                  <p className="text-xs font-medium text-red-700">
+                    {formatCurrency(Math.abs(liveTotal - figures.cod_amount))}{' '}
+                    {liveTotal < figures.cod_amount ? 'less' : 'more'} than the DMS. Write what happened. An admin has to
+                    approve it.
+                  </p>
+                )}
+              </div>
+            )}
             <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">Cash + Fonepay handed in</span>
                 <span className="font-semibold">{formatCurrency(liveTotal)}</span>
               </div>
-              <div className="border-t pt-2 space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">
-                    Total parcels: delivered + returned
-                  </span>
-                  <span
-                    className={`font-semibold ${
-                      totalParcels === 0 && accountedParcels === 0
-                        ? 'text-muted-foreground'
-                        : parcelsMatch
-                          ? 'text-emerald-600'
-                          : 'text-red-600'
-                    }`}
-                  >
-                    {accountedParcels} / {totalParcels}
-                    {!parcelsMatch && totalParcels > 0 && (
-                      <span className="ml-1">
-                        ({parcelDelta > 0 ? '+' : ''}
-                        {parcelDelta} unaccounted)
-                      </span>
-                    )}
-                  </span>
+              {!missedDay && (
+                <div className="border-t pt-2 space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-muted-foreground">
+                      Total parcels: delivered + returned
+                    </span>
+                    <span
+                      className={`font-semibold ${
+                        totalParcels === 0 && accountedParcels === 0
+                          ? 'text-muted-foreground'
+                          : parcelsMatch
+                            ? 'text-emerald-600'
+                            : 'text-red-600'
+                      }`}
+                    >
+                      {accountedParcels} / {totalParcels}
+                      {!parcelsMatch && totalParcels > 0 && (
+                        <span className="ml-1">
+                          ({parcelDelta > 0 ? '+' : ''}
+                          {parcelDelta} unaccounted)
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-muted-foreground">
+                      Parcel amount: cash + fonepay + returned
+                    </span>
+                    <span
+                      className={`font-semibold ${
+                        parcelAmount === 0 && accountedAmount === 0
+                          ? 'text-muted-foreground'
+                          : amountMatches
+                            ? 'text-emerald-600'
+                            : 'text-red-600'
+                      }`}
+                    >
+                      {formatCurrency(accountedAmount)} / {formatCurrency(parcelAmount)}
+                      {!amountMatches && parcelAmount > 0 && (
+                        <span className="ml-1">
+                          ({amountDelta > 0 ? '+' : ''}
+                          {formatCurrency(amountDelta)} unaccounted)
+                        </span>
+                      )}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">
-                    Parcel amount: cash + fonepay + returned
-                  </span>
-                  <span
-                    className={`font-semibold ${
-                      parcelAmount === 0 && accountedAmount === 0
-                        ? 'text-muted-foreground'
-                        : amountMatches
-                          ? 'text-emerald-600'
-                          : 'text-red-600'
-                    }`}
-                  >
-                    {formatCurrency(accountedAmount)} / {formatCurrency(parcelAmount)}
-                    {!amountMatches && parcelAmount > 0 && (
-                      <span className="ml-1">
-                        ({amountDelta > 0 ? '+' : ''}
-                        {formatCurrency(amountDelta)} unaccounted)
-                      </span>
-                    )}
-                  </span>
-                </div>
-              </div>
+              )}
             </div>
             <div className="space-y-2">
               <Label>Notes</Label>
@@ -475,10 +536,10 @@ export default function RiderCollectionsPage() {
             </div>
             </div>
             <div className="mt-auto flex shrink-0 items-center justify-end gap-2 border-t bg-background px-6 py-3 shadow-[0_-4px_8px_-4px_rgb(0_0_0_/_0.08)]">
-              <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={saving}>
+              <Button type="button" variant="outline" onClick={close} disabled={saving}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving}>
+              <Button type="submit" disabled={saving || (missedDay !== null && figures?.read_whole !== true)}>
                 {saving ? 'Submitting...' : 'Submit for Approval'}
               </Button>
             </div>
