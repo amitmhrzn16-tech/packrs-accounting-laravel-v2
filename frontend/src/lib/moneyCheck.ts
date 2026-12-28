@@ -9,6 +9,8 @@ export interface Gap {
   what: string;
   subject: string;
   staff_id: string | null;
+  /** What the person is on Staff & Riders. */
+  position?: string | null;
   date: string;
   expected: number;
   found: number;
@@ -189,28 +191,69 @@ export function amount(g: Gap): string {
   return `${g.difference > 0 ? '+' : '−'}${formatCurrency(Math.abs(g.difference))}`;
 }
 
+/** Who a line is about. A line about no person has a place of its own, so that none is hidden. */
+export type Who = 'rider' | 'staff' | 'vendor' | 'other';
+
+export const WHO: Record<Who, string> = { rider: 'Riders', staff: 'Other staff', vendor: 'Vendors', other: 'Bank and transfers' };
+
+const SECTIONS = Object.keys(WHO) as Who[];
+
+export function who(g: Gap): Who {
+  if (g.staff_id && g.position) return /rider/i.test(g.position) ? 'rider' : 'staff';
+  if (g.kind === 'handover' || g.kind === 'fonepay') return 'rider';
+  if (g.staff_id) return 'staff';
+  return g.kind === 'cashout' || (g.kind === 'payout' && g.what === 'failed') ? 'vendor' : 'other';
+}
+
+/** One person, vendor or payment. Two people of the same name stay apart. */
+const keyOf = (g: Gap) => g.staff_id ?? `${who(g)}:${g.subject}`;
+
+export interface Filter {
+  /** A group's key, or a whole section as "all:rider". */
+  person: string;
+  place: CheckName | null;
+  way: '' | 'missing' | 'extra';
+}
+
+export const NO_FILTER: Filter = { person: '', place: null, way: '' };
+
+export function filtered(gaps: Gap[], f: Filter): Gap[] {
+  return gaps.filter((g) => (!f.person || f.person === keyOf(g) || f.person === `all:${who(g)}`)
+    && (!f.place || g.kind === f.place)
+    && (!f.way || (f.way === 'missing' ? g.difference < 0 : g.difference > 0)));
+}
+
 export interface Group {
   key: string;
+  who: Who;
   subject: string;
+  /** The number of its first line. The numbers run on from one group to the next. */
+  first: number;
   /** Short and over together, as they stand. */
   net: number;
   gaps: Gap[];
 }
 
-/** One group for each rider or vendor, the largest amount first, each oldest first. */
-export function bySubject(gaps: Gap[]): Group[] {
+/** One group for each person or vendor: riders, other staff, vendors, then the rest. By name in each, oldest line first. */
+export function inOrder(gaps: Gap[]): Group[] {
   const groups = new Map<string, Group>();
   for (const g of gaps) {
-    const key = g.staff_id ?? g.subject;
-    const group = groups.get(key) ?? { key, subject: g.subject, net: 0, gaps: [] };
+    const key = keyOf(g);
+    const group = groups.get(key) ?? { key, who: who(g), subject: g.subject, first: 0, net: 0, gaps: [] };
     group.gaps.push(g);
     group.net += g.difference;
     groups.set(key, group);
   }
-  const size = (g: Group) => g.gaps.reduce((sum, x) => sum + Math.abs(x.difference), 0);
+  const places = Object.keys(CHECKS);
+  let n = 1;
   return [...groups.values()]
-    .map((g) => ({ ...g, gaps: [...g.gaps].sort((a, b) => a.date.localeCompare(b.date)) }))
-    .sort((a, b) => size(b) - size(a) || a.subject.localeCompare(b.subject));
+    .sort((a, b) => SECTIONS.indexOf(a.who) - SECTIONS.indexOf(b.who)
+      || a.subject.localeCompare(b.subject, 'en', { sensitivity: 'base', numeric: true }) || a.key.localeCompare(b.key))
+    .map((g) => {
+      const first = n;
+      n += g.gaps.length;
+      return { ...g, first, gaps: [...g.gaps].sort((a, b) => a.date.localeCompare(b.date) || places.indexOf(a.kind) - places.indexOf(b.kind)) };
+    });
 }
 
 /** What a check could say last time, in one line. */

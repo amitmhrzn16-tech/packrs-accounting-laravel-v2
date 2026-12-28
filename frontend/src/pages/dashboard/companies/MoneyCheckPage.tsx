@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowRight, ChevronDown, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
-import { amount, bySubject, checkLine, CHECKS, sentence, shortDate, type CheckName, type Gap, type MoneyCheck } from '@/lib/moneyCheck';
+import { amount, checkLine, CHECKS, filtered, inOrder, NO_FILTER, sentence, shortDate, WHO, type CheckName, type Filter, type Gap, type Group, type MoneyCheck, type Who } from '@/lib/moneyCheck';
 import { PLACES, where, whereMost, type PageLink } from '@/lib/moneyCheckWhere';
 import { cn, formatCurrency } from '@/lib/utils';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
@@ -29,7 +29,9 @@ export default function MoneyCheckPage() {
   const canEdit = can('bank_recon', 'edit');
   const canSwitch = canEdit && (isSuperAdmin || companyRole === 'company_admin');
   const [data, setData] = useState<MoneyCheck | null>(null);
-  const [only, setOnly] = useState<CheckName | null>(null);
+  const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  const only = filter.place;
+  const setOnly = (place: CheckName | null) => setFilter((f) => ({ ...f, place }));
   const [busy, setBusy] = useState(false);
   const base = `/companies/${companyId}/money-check`;
 
@@ -70,7 +72,10 @@ export default function MoneyCheckPage() {
     }
   }
 
-  const groups = useMemo(() => bySubject((data?.gaps ?? []).filter((g) => !only || g.kind === only)), [data, only]);
+  const people = useMemo(() => inOrder(data?.gaps ?? []), [data]);
+  const groups = useMemo(() => inOrder(filtered(data?.gaps ?? [], filter)), [data, filter]);
+  const shown = groups.reduce((n, g) => n + g.gaps.length, 0);
+  const isFiltered = filter.person !== '' || filter.place !== null || filter.way !== '';
 
   if (!data) return <LoadingRows />;
   const s = data.settings;
@@ -153,23 +158,52 @@ export default function MoneyCheckPage() {
           <CardHeader className="pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="text-base">{only ? CHECKS[only].title : 'What to look at'}</CardTitle>
-              {only && <Button size="sm" variant="ghost" onClick={() => setOnly(null)}>Show all</Button>}
+              {isFiltered && <Button size="sm" variant="ghost" onClick={() => setFilter(NO_FILTER)}>Clear filters</Button>}
             </div>
             {data.oldest && <p className="text-sm text-muted-foreground">The oldest is from {shortDate(data.oldest)}. Each line is a question to ask, not a fault.</p>}
+            {data.gaps.length > 0 && (
+              <>
+                <div className="grid gap-3 pt-2 sm:grid-cols-3">
+                  <Pick label="Rider, staff or vendor" value={filter.person} onChange={(person) => setFilter((f) => ({ ...f, person }))}>
+                    <option value="">Everyone</option>
+                    {(Object.keys(WHO) as Who[]).map((w) => ({ w, some: people.filter((g) => g.who === w) })).filter(({ some }) => some.length > 0).map(({ w, some }) => (
+                      <optgroup key={w} label={WHO[w]}>
+                        <option value={`all:${w}`}>All: {WHO[w]}</option>
+                        {some.map((g) => <option key={g.key} value={g.key}>{g.subject} ({g.gaps.length})</option>)}
+                      </optgroup>
+                    ))}
+                  </Pick>
+                  <Pick label="Place" value={filter.place ?? ''} onChange={(place) => setOnly((place || null) as CheckName | null)}>
+                    <option value="">Every place</option>
+                    {(Object.keys(CHECKS) as CheckName[]).map((k) => <option key={k} value={k}>{CHECKS[k].title}</option>)}
+                  </Pick>
+                  <Pick label="Missing or extra" value={filter.way} onChange={(way) => setFilter((f) => ({ ...f, way: way as Filter['way'] }))}>
+                    <option value="">Both</option>
+                    <option value="missing">Money missing</option>
+                    <option value="extra">Money extra</option>
+                  </Pick>
+                </div>
+                <p role="status" className="text-xs text-muted-foreground">
+                  {shown} of {data.gaps.length} lines, by name.
+                  {data.open > data.gaps.length && ` The list holds the oldest ${data.gaps.length} of ${data.open}. The rest come as these are put right.`}
+                </p>
+              </>
+            )}
           </CardHeader>
           <CardContent>
             {groups.length === 0 ? (
-              <p className="py-4 text-sm text-muted-foreground">Everything that could be checked agrees.</p>
+              <p className="py-4 text-sm text-muted-foreground">{isFiltered && data.gaps.length > 0 ? 'Nothing fits these filters.' : 'Everything that could be checked agrees.'}</p>
             ) : (
               <div className="divide-y">
-                {groups.map((g) => (
+                {groups.map((g, i) => (
                   <section key={g.key} className="py-3 first:pt-0">
+                    <SectionName group={g} before={groups[i - 1]} />
                     <div className="flex items-baseline justify-between gap-3">
                       <h2 className="min-w-0 break-words text-sm font-semibold capitalize">{g.subject}</h2>
                       {g.gaps.length > 1 && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{g.gaps.length} lines, {formatCurrency(Math.abs(g.net))} {g.net < 0 ? 'missing' : 'extra'} in all</span>}
                     </div>
-                    {g.gaps.map((gap) => (
-                      <GapRow key={gap.id} gap={gap} all={data.gaps} canEdit={canEdit} busy={busy}
+                    {g.gaps.map((gap, n) => (
+                      <GapRow key={gap.id} number={g.first + n} gap={gap} all={data.gaps} canEdit={canEdit} busy={busy}
                         pageFor={(p) => (can(p.feature, 'view') ? `/dashboard/companies/${companyId}/${p.to}` : null)}
                         onExplain={(why) => act(() => api.put(`${base}/gaps/${gap.id}`, { explanation: why }), 'Moved to Explained')} />
                     ))}
@@ -206,6 +240,23 @@ export default function MoneyCheckPage() {
       )}
     </div>
   );
+}
+
+/** One filter. The phone's own list opens, which suits a long list of names. */
+function Pick({ label, value, onChange, children }: { label: string; value: string; onChange: (value: string) => void; children: ReactNode }) {
+  return (
+    <label className="block min-w-0 text-xs text-muted-foreground">
+      {label}
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="mt-1 h-11 w-full rounded-md border border-input bg-card px-3 text-base text-foreground sm:h-9 sm:text-sm">
+        {children}
+      </select>
+    </label>
+  );
+}
+
+/** Riders, other staff, vendors and the rest, named once where each begins. */
+function SectionName({ group, before }: { group: Group; before?: Group }) {
+  return before?.who === group.who ? null : <p className="pb-2 text-sm font-semibold text-muted-foreground">{WHO[group.who]}</p>;
 }
 
 /** The two places a check compares. */
@@ -255,8 +306,8 @@ function WhereIsIt({ gap, all, pageFor }: { gap: Gap; all: Gap[]; pageFor: (p: P
   );
 }
 
-function GapRow({ gap, all, canEdit, busy, pageFor, onExplain }: {
-  gap: Gap; all: Gap[]; canEdit: boolean; busy: boolean; pageFor: (p: PageLink) => string | null; onExplain: (why: string) => void;
+function GapRow({ number, gap, all, canEdit, busy, pageFor, onExplain }: {
+  number: number; gap: Gap; all: Gap[]; canEdit: boolean; busy: boolean; pageFor: (p: PageLink) => string | null; onExplain: (why: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(false);
@@ -266,7 +317,7 @@ function GapRow({ gap, all, canEdit, busy, pageFor, onExplain }: {
     <div className="py-2 text-sm">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
-          <p>{sentence(gap)}</p>
+          <p><span className="font-medium tabular-nums">{number}.</span> {sentence(gap)}</p>
           {gap.detail.note && <p className="break-words text-muted-foreground">Note: {gap.detail.note}</p>}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <Place name={gap.kind} />

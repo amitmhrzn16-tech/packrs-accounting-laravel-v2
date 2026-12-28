@@ -52,6 +52,11 @@ class MoneyCheckGap extends Model
         return $this->belongsTo(User::class, 'explained_by');
     }
 
+    public function staff(): BelongsTo
+    {
+        return $this->belongsTo(Staff::class);
+    }
+
     public function scopeOpen(Builder $query): Builder
     {
         return $query->whereNull('cleared_at');

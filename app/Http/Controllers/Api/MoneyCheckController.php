@@ -38,9 +38,9 @@ class MoneyCheckController extends Controller
             ] + $c)->values(),
             'open' => (int) $byKind->sum('n'),
             'oldest' => $byKind->isEmpty() ? null : substr((string) $byKind->min('oldest'), 0, 10),
-            'gaps' => (clone $open)->orderBy('date')->orderBy('subject')->limit(self::LONGEST_LIST)->get()->map(fn ($g) => $this->gap($g)),
+            'gaps' => (clone $open)->with('staff:id,position')->orderBy('date')->orderBy('subject')->limit(self::LONGEST_LIST)->get()->map(fn ($g) => $this->gap($g)),
             'explained' => MoneyCheckGap::where('company_id', $companyId)->open()->whereNotNull('explained_at')
-                ->with('explainer:id,name')->orderByDesc('explained_at')->limit(100)->get()->map(fn ($g) => $this->gap($g)),
+                ->with(['explainer:id,name', 'staff:id,position'])->orderByDesc('explained_at')->limit(100)->get()->map(fn ($g) => $this->gap($g)),
         ]);
     }
 
@@ -90,7 +90,7 @@ class MoneyCheckController extends Controller
     private function gap(MoneyCheckGap $g): array
     {
         return [
-            'id' => $g->id, 'kind' => $g->kind, 'what' => $g->what, 'subject' => $g->subject, 'staff_id' => $g->staff_id,
+            'id' => $g->id, 'kind' => $g->kind, 'what' => $g->what, 'subject' => $g->subject, 'staff_id' => $g->staff_id, 'position' => $g->staff?->position,
             'date' => $g->date->toDateString(), 'expected' => $g->expected, 'found' => $g->found, 'difference' => $g->difference,
             'detail' => (object) ($g->detail ?? []), 'first_seen_at' => $g->first_seen_at->toIso8601String(),
         ] + ($g->explained_at === null ? [] : [

@@ -103,6 +103,7 @@ class MoneyCheckTest extends MoneyCheckCase
         $this->assertSame('2026-12-14', $page['oldest']);
         $this->assertSame(['short', 'no_entry'], array_column($page['gaps'], 'what'));
         $this->assertSame(['Sita Rai', 'Sita Rai'], array_column($page['gaps'], 'subject'));
+        $this->assertSame(['Rider', 'Rider'], array_column($page['gaps'], 'position'));
         $this->assertSame('one shop paid 400 less', $page['gaps'][0]['detail']['note']);
         $this->assertTrue($page['gaps'][0]['detail']['pending']);
         $riders = collect($page['checks'])->firstWhere('name', 'handover');

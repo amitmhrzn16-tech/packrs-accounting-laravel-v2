@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amount, bySubject, checkLine, days, sentence, type Check, type Gap } from '../moneyCheck';
+import { amount, checkLine, days, filtered, inOrder, NO_FILTER, sentence, WHO, type Check, type Filter, type Gap, type Who } from '../moneyCheck';
 
 const gap = (over: Partial<Gap> = {}): Gap => ({
   id: 'g1', kind: 'handover', what: 'short', subject: 'Ravi Lama', staff_id: 's1', date: '2026-12-14',
@@ -50,15 +50,42 @@ describe('money check', () => {
     expect(sentence(gap({ kind: 'payout', what: 'failed', detail: {} }))).not.toContain('marked paid');
   });
 
-  it('groups by person, two of the same name apart, the largest first', () => {
-    const groups = bySubject([
-      gap({ id: 'a' }),
-      gap({ id: 'b', staff_id: 's2', difference: -9000 }),
-      gap({ id: 'c', date: '2026-12-12', difference: 100 }),
+  it('puts riders first, then staff, vendors and the rest, by name and with numbers that run on', () => {
+    const groups = inOrder([
+      gap({ id: 't', kind: 'transfer', what: 'not_in_bank', subject: 'A deposit', staff_id: null, difference: -61000 }),
+      gap({ id: 'v', kind: 'cashout', what: 'not_paid', subject: 'Best Shop', staff_id: null }),
+      gap({ id: 'o', kind: 'settled', what: 'not_in_bank', subject: 'Anil Shah', staff_id: 's9', position: 'Accountant' }),
+      gap({ id: 'a', subject: 'ravi Lama', position: 'Rider', difference: 100 }),
+      gap({ id: 'b', subject: 'Mina Gurung', staff_id: 's2', position: 'Senior rider', date: '2026-12-16' }),
+      gap({ id: 'c', subject: 'ravi Lama', position: 'Rider', date: '2026-12-12' }),
     ]);
-    expect(groups.map((g) => g.key)).toEqual(['s2', 's1']);
+    expect(groups.map((g) => [g.who, g.subject, g.first])).toEqual([
+      ['rider', 'Mina Gurung', 1], ['rider', 'ravi Lama', 2], ['staff', 'Anil Shah', 4], ['vendor', 'Best Shop', 5], ['other', 'A deposit', 6],
+    ]);
     expect(groups[1].gaps.map((g) => g.id)).toEqual(['c', 'a']);
     expect(groups[1].net).toBe(-300);
+  });
+
+  it('keeps two riders of the same name apart, and a DMS name nobody linked with the riders', () => {
+    const groups = inOrder([gap({ id: 'a' }), gap({ id: 'b', staff_id: 's2' }), gap({ id: 'c', staff_id: null, subject: 'Unknown' })]);
+    expect(groups.map((g) => [g.who, g.gaps.length])).toEqual([['rider', 1], ['rider', 1], ['rider', 1]]);
+  });
+
+  it('gives every kind of line a place, so none is hidden', () => {
+    const all = (['handover', 'fonepay', 'settled', 'transfer', 'cashout', 'payout'] as const).flatMap((kind) => ['failed', 'short'].map((what) => gap({ id: kind + what, kind, what, staff_id: null })));
+    expect(inOrder(all).reduce((n, g) => n + g.gaps.length, 0)).toBe(all.length);
+    expect(filtered(all, NO_FILTER)).toHaveLength(all.length);
+    const bySection = (Object.keys(WHO) as Who[]).reduce((n, w) => n + filtered(all, { ...NO_FILTER, person: `all:${w}` }).length, 0);
+    expect(bySection).toBe(all.length);
+  });
+
+  it('filters by person, place and missing or extra, together', () => {
+    const all = [gap({ id: 'a' }), gap({ id: 'b', kind: 'fonepay', difference: 50 }), gap({ id: 'c', staff_id: 's2' }), gap({ id: 'd', kind: 'fonepay', what: 'swapped', difference: 0 })];
+    const ids = (f: Partial<Filter>) => filtered(all, { ...NO_FILTER, ...f }).map((g) => g.id);
+    expect(ids({ person: 's1' })).toEqual(['a', 'b', 'd']);
+    expect(ids({ person: 's1', place: 'fonepay' })).toEqual(['b', 'd']);
+    expect(ids({ way: 'missing' })).toEqual(['a', 'c']);
+    expect(ids({ person: 's1', place: 'fonepay', way: 'extra' })).toEqual(['b']);
   });
 
   it('says what a check could not tell, and never a zero in its place', () => {

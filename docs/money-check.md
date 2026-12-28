@@ -53,6 +53,11 @@ Lines found before this was added get their facts at the next check.
 
 ## The list
 
+Lines are numbered and go by name: riders, other staff, vendors, then bank and
+transfers, which are about no person. Each person's oldest line is first. The
+filters are the person, vendor or whole section, the place, and money missing or
+extra. They only hide lines on the page: the totals on top count everything.
+
 - One seen again keeps the night it was first seen. One that agrees now goes away.
 - **Explain** writes a reason and moves the line under Explained. It comes back
   if its amounts change. The entry itself is not touched.
