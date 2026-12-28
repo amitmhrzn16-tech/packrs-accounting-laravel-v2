@@ -83,3 +83,31 @@ A ready-made particular (Settings > Expense Voucher Particulars) can have an
 amount **per parcel**. It then comes to that times the parcels the DMS shows
 delivered on the voucher's date. More than that, or more than the rider usually
 claims in a day, needs a reason and an admin.
+
+## Telling riders about a change
+
+Riders get a popup once, when they open the portal, with what changed. "What's
+new" in the menu opens it again. The entries are in
+`frontend/src/lib/riderNews.ts`: add one at the top with a new id, and set `dms`
+when it is only for companies whose deliveries come from the DMS. What a rider
+has closed is kept on that phone or computer. The phone app has its own copy of
+the screens, so an entry reaches it with the next app release.
+
+## Alerts
+
+`App\Services\Riders\RiderAlerts` tells a rider of:
+
+| Alert | When |
+|---|---|
+| New pickup | a pickup of today gets this rider |
+| Pickup no longer yours | it moved or was called off, and the rider had seen it |
+| Submission rejected | the office rejects it, with the reason |
+| Days to hand in | 10:00 each morning, once a day, while a day is missed or due |
+
+They show in three places: a pop-up and the bell in the rider portal (looked for
+every minute while it is on screen), and, from phone app 1.5.3, a phone
+notification with the app closed. The phone app asks for them in the answer to
+its location posts, so they need no push service. That works only while the
+rider's shift is on: before the app is opened in the morning and after check-out
+the phone hears nothing, and the alert waits in the portal. Reaching a phone off
+shift would need Firebase.

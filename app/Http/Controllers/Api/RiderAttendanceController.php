@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Attendance;
 use App\Models\RiderLocationPing;
 use App\Services\Hr\OfficeAttendanceRules;
+use App\Services\Riders\RiderAlerts;
 use App\Support\GeoDistance;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -81,6 +82,10 @@ class RiderAttendanceController extends Controller
             'pings.*.lng' => ['required_with:pings', 'numeric', 'between:-180,180'],
             'pings.*.accuracy' => ['nullable', 'numeric', 'min:0'],
             'pings.*.recorded_at' => ['nullable', 'date'],
+            // The phone app from 1.5.3 on: it can show alerts, and these it has shown.
+            'alerts' => ['nullable', 'boolean'],
+            'alerts_shown' => ['nullable', 'array', 'max:50'],
+            'alerts_shown.*' => ['uuid'],
         ]);
 
         $att = $this->ensureTodayAttendance($staff);
@@ -103,7 +108,11 @@ class RiderAttendanceController extends Controller
         $accepted = $this->applyPings($staff, $att, $points);
         $att->save();
 
-        return response()->json($this->summary($att) + ['accepted' => $accepted]);
+        $alerts = ($data['alerts'] ?? false)
+            ? ['alerts' => app(RiderAlerts::class)->forPhone($staff, $data['alerts_shown'] ?? [])]
+            : [];
+
+        return response()->json($this->summary($att) + ['accepted' => $accepted] + $alerts);
     }
 
     /** Today's tracking state — drives the rider portal's passive status line. */

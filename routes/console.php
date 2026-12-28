@@ -340,3 +340,11 @@ Schedule::command('pickups:dms')
     ->withoutOverlapping(30)
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.live_sync'));
+
+// Days a rider still has to hand in, once a morning. Late enough that the
+// office has yesterday's money in, and that riders are on the road with the app on.
+Schedule::command('riders:remind-missed')
+    ->timezone('Asia/Kathmandu')
+    ->dailyAt('10:00')
+    ->withoutOverlapping(30)
+    ->runInBackground();
