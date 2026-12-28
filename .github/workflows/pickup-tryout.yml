@@ -1,0 +1,19 @@
+# Temporary, on this branch only: builds the made-up pickup test page and tries it.
+name: Pickup tryout
+on: { push: { branches: [ "check/pickup-tryout" ] } }
+permissions: { contents: read }
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-node@v4
+      with: { node-version: '22', cache: npm, cache-dependency-path: frontend/package-lock.json }
+    - run: npm ci
+    - run: npx vite build --config tryout/vite.config.ts && cp tryout/index.html tryout/dist/ && ls -la tryout/dist
+    - run: npm i --no-save playwright-core@1.49.1
+    - run: (cd tryout/dist && python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 &) ; sleep 2; cd tryout && node check.mjs
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with: { name: tryout, path: "frontend/tryout/dist\nfrontend/tryout/shots" }
