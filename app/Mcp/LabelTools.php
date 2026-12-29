@@ -42,7 +42,7 @@ final class LabelTools extends ScopedTools
                     .' "ask_the_chats" is filled shortly before a check: labels to find in the clients\' messages, for add_chat_notes.'
                     .' "read_problems" is filled a few times a day, also when "on" is false: from when to read the groups, for add_group_problems.',
                 inputSchema: ['type' => 'object', 'properties' => new \stdClass, 'additionalProperties' => false],
-                module: 'dms_sync',
+                module: 'whatsapp_labels',
                 action: 'view',
                 permission: null,
                 handler: fn () => $this->intake->next($s = $this->setting(), $now = CarbonImmutable::now()) + ['read_problems' => $this->problems->due($s, $now)],
@@ -56,7 +56,7 @@ final class LabelTools extends ScopedTools
                     .' phone and amount lines alone, as large as they go. Put the second reading in "second_look" as you read'
                     .' it, even where it differs. Handing in the same photo twice does no harm.',
                 inputSchema: $this->schema(),
-                module: 'dms_sync',
+                module: 'whatsapp_labels',
                 action: 'edit',
                 permission: null,
                 handler: function (array $args) {
@@ -98,7 +98,7 @@ final class LabelTools extends ScopedTools
                     ],
                     'required' => ['label', 'cod', 'phone', 'new_parcel'],
                 ]]], 'required' => ['notes'], 'additionalProperties' => false],
-                module: 'dms_sync',
+                module: 'whatsapp_labels',
                 action: 'edit',
                 permission: null,
                 handler: function (array $args) {
@@ -125,7 +125,7 @@ final class LabelTools extends ScopedTools
                     'check' => ['type' => 'integer'],
                     'read_to' => ['type' => ['integer', 'null'], 'description' => 'As the script gave it, with the last page. Otherwise null.'],
                 ], 'required' => ['lines', 'check', 'read_to'], 'additionalProperties' => false],
-                module: 'dms_sync',
+                module: 'whatsapp_labels',
                 action: 'edit',
                 permission: null,
                 handler: function (array $args) {

@@ -147,6 +147,9 @@ interface CompanyUserRow {
   modules: Record<string, ModuleAction[]>;
 }
 
+/** Pages with a grant of their own, listed under the module they belong to. */
+type ModulePages = Record<string, { under: string; actions: ModuleAction[] }>;
+
 interface PermissionsData {
   data: CompanyUserRow[];
   available_roles: string[];
@@ -156,6 +159,7 @@ interface PermissionsData {
   available_actions: ModuleAction[];
   /** Actions that exist on one module only, keyed by module. */
   module_extra_actions?: Record<string, ModuleAction[]>;
+  module_pages?: ModulePages;
   role_actions?: Record<string, ModuleAction[]>;
 }
 
@@ -1748,6 +1752,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
   ]);
   const [roleActions, setRoleActions] = useState<Record<string, ModuleAction[]>>({});
   const [moduleExtraActions, setModuleExtraActions] = useState<Record<string, ModuleAction[]>>({});
+  const [modulePages, setModulePages] = useState<ModulePages>({});
   const [addOpen, setAddOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<CompanyUserRow | null>(null);
 
@@ -1773,6 +1778,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
       }
       setRoleActions(res.data.role_actions ?? {});
       setModuleExtraActions(res.data.module_extra_actions ?? {});
+      setModulePages(res.data.module_pages ?? {});
     } catch (err: any) {
       toast.error(err?.response?.data?.message || 'Failed to load permissions');
     } finally {
@@ -1889,7 +1895,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
                         <div className="flex flex-wrap gap-1">
                           {Object.entries(r.modules).map(([m, acts]) => (
                             <Badge key={m} variant="outline" className="text-[10px]">
-                              {MODULE_LABELS[m] ?? m} · {acts.length}/6
+                              {MODULE_LABELS[m] ?? m} · {acts.length}/{modulePages[m]?.actions.length ?? 6}
                             </Badge>
                           ))}
                         </div>
@@ -1949,7 +1955,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
                   ) : (
                     Object.entries(r.modules).map(([m, acts]) => (
                       <Badge key={m} variant="outline" className="text-[10px]">
-                        {MODULE_LABELS[m] ?? m} · {acts.length}/6
+                        {MODULE_LABELS[m] ?? m} · {acts.length}/{modulePages[m]?.actions.length ?? 6}
                       </Badge>
                     ))
                   )}
@@ -1998,6 +2004,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
         coreModules={coreModules}
         availableActions={availableActions}
         moduleExtraActions={moduleExtraActions}
+        modulePages={modulePages}
         roleActions={roleActions}
         onSaved={load}
       />
@@ -2012,6 +2019,7 @@ function PermissionsTab({ companyId }: { companyId: string }) {
         coreModules={coreModules}
         availableActions={availableActions}
         moduleExtraActions={moduleExtraActions}
+        modulePages={modulePages}
         roleActions={roleActions}
         onSaved={load}
       />
@@ -2202,6 +2210,7 @@ function AddUserDialog({
   coreModules,
   availableActions,
   moduleExtraActions,
+  modulePages,
   roleActions,
   onSaved,
 }: {
@@ -2214,6 +2223,7 @@ function AddUserDialog({
   coreModules: string[];
   availableActions: ModuleAction[];
   moduleExtraActions: Record<string, ModuleAction[]>;
+  modulePages: ModulePages;
   roleActions: Record<string, ModuleAction[]>;
   onSaved: () => void;
 }) {
@@ -2315,6 +2325,7 @@ function AddUserDialog({
             coreModules={coreModules}
             availableActions={availableActions}
             moduleExtraActions={moduleExtraActions}
+            modulePages={modulePages}
             roleActions={roleActions}
             role={role}
             grants={grants}
@@ -2344,6 +2355,7 @@ function EditUserDialog({
   coreModules,
   availableActions,
   moduleExtraActions,
+  modulePages,
   roleActions,
   onSaved,
 }: {
@@ -2356,6 +2368,7 @@ function EditUserDialog({
   coreModules: string[];
   availableActions: ModuleAction[];
   moduleExtraActions: Record<string, ModuleAction[]>;
+  modulePages: ModulePages;
   roleActions: Record<string, ModuleAction[]>;
   onSaved: () => void;
 }) {
@@ -2423,6 +2436,7 @@ function EditUserDialog({
             coreModules={coreModules}
             availableActions={availableActions}
             moduleExtraActions={moduleExtraActions}
+            modulePages={modulePages}
             roleActions={roleActions}
             role={role}
             grants={grants}
@@ -2447,6 +2461,7 @@ function ModulePicker({
   coreModules,
   availableActions,
   moduleExtraActions,
+  modulePages,
   roleActions,
   role,
   grants,
@@ -2456,6 +2471,7 @@ function ModulePicker({
   coreModules: string[];
   availableActions: ModuleAction[];
   moduleExtraActions: Record<string, ModuleAction[]>;
+  modulePages: ModulePages;
   roleActions: Record<string, ModuleAction[]>;
   role: string;
   grants: Record<string, ModuleAction[]>;
@@ -2479,7 +2495,14 @@ function ModulePicker({
 
   /** Does this action exist on this module at all? */
   const appliesTo = (module: string, action: ModuleAction) =>
-    availableActions.includes(action) || (moduleExtraActions[module] ?? []).includes(action);
+    modulePages[module]
+      ? modulePages[module].actions.includes(action)
+      : availableActions.includes(action) || (moduleExtraActions[module] ?? []).includes(action);
+
+  // Each page right after the module it belongs to.
+  const rows = availableModules
+    .filter((key) => !modulePages[key])
+    .flatMap((key) => [key, ...availableModules.filter((k) => modulePages[k]?.under === key)]);
 
   // Drop any grants that exceed the role's allowed actions when the role
   // changes — keeps the UI honest with what the backend will persist.
@@ -2532,6 +2555,9 @@ function ModulePicker({
           Other actions are disabled.
         </p>
       )}
+      <p className="text-[11px] text-muted-foreground">
+        An indented page needs a tick of its own. The module above it does not open it.
+      </p>
       <div className="max-h-[55vh] overflow-auto rounded-md border">
         <table className="w-full text-xs">
           <thead>
@@ -2551,7 +2577,7 @@ function ModulePicker({
             </tr>
           </thead>
           <tbody>
-            {availableModules.map((key) => {
+            {rows.map((key) => {
               const isCore = coreModules.includes(key);
               const current = grants[key] ?? [];
               // "All" means every column is granted, not just the role-allowed
@@ -2564,7 +2590,7 @@ function ModulePicker({
               return (
                 <tr key={key} className="border-b last:border-0 hover:bg-muted/30">
                   <td className="py-2 px-3">
-                    <div className="flex items-center gap-2">
+                    <div className={`flex items-center gap-2 ${modulePages[key] ? 'border-l-2 pl-3 ml-1' : ''}`}>
                       <span>{MODULE_LABELS[key] ?? key}</span>
                       {isCore && (
                         <Badge variant="outline" className="text-[9px]">

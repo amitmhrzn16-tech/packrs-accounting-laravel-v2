@@ -26,7 +26,7 @@ const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'nume
 export default function MoneyCheckPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can, isSuperAdmin, companyRole } = useCompanyFeatures(companyId);
-  const canEdit = can('bank_recon', 'edit');
+  const canEdit = can('money_check', 'edit');
   const canSwitch = canEdit && (isSuperAdmin || companyRole === 'company_admin');
   const [data, setData] = useState<MoneyCheck | null>(null);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);

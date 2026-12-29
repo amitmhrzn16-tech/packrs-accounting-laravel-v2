@@ -144,7 +144,7 @@ export default function HrOnboardingPage() {
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [linksError, setLinksError] = useState('');
   const [open, setOpen] = useState<Form | null>(null);
-  const mayAdd = can('staff', 'add');
+  const mayAdd = can('hr_onboarding', 'add');
 
   const loadLinks = useCallback(async () => {
     setLinksError('');

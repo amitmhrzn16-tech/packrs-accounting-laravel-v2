@@ -59,7 +59,7 @@ const RESULT_STYLE: Record<SortResult, 'default' | 'secondary' | 'outline' | 'de
 export default function ParcelSortingPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can } = useCompanyFeatures(companyId);
-  const canEdit = can('dms_sync', 'edit');
+  const canEdit = can('parcel_sorting', 'edit');
 
   const [data, setData] = useState<Payload | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -274,7 +274,7 @@ export default function ParcelSortingPage() {
         </Card>
       )}
 
-      {can('staff', 'edit') && data && <FillAreas companyId={companyId} none={data.areas === 0} onFilled={load} />}
+      {can('delivery_areas', 'edit') && data && <FillAreas companyId={companyId} none={data.areas === 0} onFilled={load} />}
 
       <div className="grid gap-4 md:grid-cols-3">
         <Card className="md:col-span-2">

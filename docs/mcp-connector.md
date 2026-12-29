@@ -125,7 +125,7 @@ to every access log between Claude and here.
 | `vat_return` | `general_ledger` + `tax.return.view` |
 | `profit_and_loss` | `reports` (the same gate as the Profit & Loss page) |
 | `cod_cashouts` | `cod_cashout` |
-| `cod_report` | `dms_sync` |
+| `cod_report` | `dms_cod_report` |
 | `expense_vouchers`, `pending_expense_vouchers` | `expense_vouchers` |
 | `staff_directory` | `staff` (pay only with `salary`) |
 | `income_entries` | `income` |

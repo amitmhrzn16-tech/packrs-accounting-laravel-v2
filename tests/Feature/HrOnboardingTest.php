@@ -61,7 +61,7 @@ class HrOnboardingTest extends TestCase
 
         $this->viewer = $this->person('Viewer');
         CompanyUser::create(['company_id' => $this->company->id, 'user_id' => $this->viewer->id, 'role' => 'hr_manager']);
-        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $this->viewer->id, 'module_key' => 'staff', 'action' => 'view']);
+        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $this->viewer->id, 'module_key' => 'hr_onboarding', 'action' => 'view']);
     }
 
     private function person(string $name, string $role = 'viewer', string $pin = '4821'): User
@@ -267,7 +267,7 @@ class HrOnboardingTest extends TestCase
     public function test_connecting_takes_an_admin_their_pin_and_a_public_https_address(): void
     {
         $url = "{$this->base}/hr/onboarding/connect";
-        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $this->viewer->id, 'module_key' => 'staff', 'action' => 'add']);
+        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $this->viewer->id, 'module_key' => 'hr_onboarding', 'action' => 'add']);
         $this->actingAs($this->viewer)->postJson($url, ['site_url' => 'https://jobs.example.test', 'pin' => '4821'])->assertForbidden();
 
         $this->actingAs($this->admin);

@@ -25,7 +25,7 @@ const ORDER = Object.keys(PLACES) as CheckName[];
 export interface PageLink { to: string; label: string; feature: string }
 
 const PAGES = {
-  riders: { to: 'rider-cod-check', label: 'Rider COD Check', feature: 'dms_sync' },
+  riders: { to: 'rider-cod-check', label: 'Rider COD Check', feature: 'rider_cod_check' },
   daily: { to: 'daily-cash', label: 'Daily Cash', feature: 'daily_cash' },
   bank: { to: 'bank-recon', label: 'Bank Reconciliation', feature: 'bank_recon' },
   contra: { to: 'contra', label: 'Contra Entries', feature: 'contra' },

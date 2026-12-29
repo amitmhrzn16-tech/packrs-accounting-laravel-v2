@@ -61,7 +61,7 @@ function ago(iso: string | null): string {
 export default function FingerprintPunchesPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can } = useCompanyFeatures(companyId);
-  const canManage = can('attendance', 'approve');
+  const canManage = can('fingerprint_punches', 'approve');
   const base = `/companies/${companyId}/biometric`;
 
   const [devices, setDevices] = useState<Device[]>([]);

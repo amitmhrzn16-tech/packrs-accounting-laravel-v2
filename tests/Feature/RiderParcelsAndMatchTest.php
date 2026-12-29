@@ -434,8 +434,8 @@ class RiderParcelsAndMatchTest extends TestCase
 
     public function test_only_an_admin_switches_the_check_on_and_it_starts_today(): void
     {
-        $manager = $this->member('Manager', 'hr_manager', 'dms_sync');
-        $admin = $this->member('Admin', 'company_admin', 'dms_sync');
+        $manager = $this->member('Manager', 'hr_manager', 'rider_cod_check');
+        $admin = $this->member('Admin', 'company_admin', 'rider_cod_check');
         $url = "/api/companies/{$this->company->id}/dms-sync/collection-match";
 
         Sanctum::actingAs($manager);

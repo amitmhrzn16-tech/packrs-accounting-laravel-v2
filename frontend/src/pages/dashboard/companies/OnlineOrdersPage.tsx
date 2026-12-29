@@ -28,7 +28,7 @@ const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'nume
 export default function OnlineOrdersPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can, isSuperAdmin, companyRole } = useCompanyFeatures(companyId);
-  const canEdit = can('income', 'edit');
+  const canEdit = can('online_orders', 'edit');
   const isAdmin = canEdit && (isSuperAdmin || companyRole === 'company_admin');
   const [data, setData] = useState<OnlineOrders | null>(null);
   const [busy, setBusy] = useState(false);

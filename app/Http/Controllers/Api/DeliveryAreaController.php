@@ -6,10 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Models\DeliveryArea;
 use App\Models\ParcelSortingSetting;
+use App\Models\RiderAreaPeriod;
+use App\Models\Staff;
 use App\Services\Dms\Sorting\AreaFigures;
 use App\Services\Dms\Sorting\AreaHistory;
 use App\Services\Dms\Sorting\PlaceFinder;
 use App\Services\Dms\Sorting\StarterAreas;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,6 +51,30 @@ class DeliveryAreaController extends Controller
         return response()->json(AreaFigures::forCompany($companyId, $company->now()->toDateString()) + [
             'counting' => $setting->count_year, 'count_note' => $setting->count_note,
         ]);
+    }
+
+    /** GET …/delivery-areas/riders: who can be given an area. Names and areas, nothing else from Staff. */
+    public function riders(string $companyId): JsonResponse
+    {
+        return response()->json(['data' => $this->riderQuery($companyId)
+            ->with('areas:delivery_areas.id,delivery_areas.name')->orderBy('name')->get()
+            ->map(fn (Staff $r) => $this->rider($r))]);
+    }
+
+    /** PUT …/delivery-areas/riders/{staffId}: the areas one rider delivers. */
+    public function setRider(Request $request, string $companyId, string $staffId): JsonResponse
+    {
+        $rider = $this->riderQuery($companyId)->findOrFail($staffId);
+        $data = $request->validate([
+            'area_ids' => ['present', 'array', 'max:20'],
+            'area_ids.*' => ['string', 'distinct', Rule::exists('delivery_areas', 'id')->where('company_id', $companyId)],
+        ]);
+
+        // Somebody with areas of their own is no longer the relief rider.
+        $rider->update(['is_relief_rider' => false]);
+        RiderAreaPeriod::change($rider, $data['area_ids'], $rider->company->now()->toDateString());
+
+        return response()->json($this->rider($rider->load('areas:delivery_areas.id,delivery_areas.name')));
     }
 
     /** PUT …/delivery-areas/year: count the parcels of the last year, at night, or stop. */
@@ -108,6 +135,20 @@ class DeliveryAreaController extends Controller
         });
 
         return response()->json(null, 204);
+    }
+
+    private function riderQuery(string $companyId): Builder
+    {
+        return Staff::where('company_id', $companyId)->where('is_active', true)
+            ->whereRaw('LOWER(position) LIKE ?', ['%rider%']);
+    }
+
+    private function rider(Staff $r): array
+    {
+        return [
+            'id' => $r->id, 'name' => $r->name, 'is_relief_rider' => $r->is_relief_rider,
+            'areas' => $r->areas->map(fn (DeliveryArea $a) => ['id' => $a->id, 'name' => $a->name])->values(),
+        ];
     }
 
     /** A place is in one area. Added to this one, it leaves the one it was in. */

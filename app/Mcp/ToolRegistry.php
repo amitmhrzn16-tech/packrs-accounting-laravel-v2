@@ -563,7 +563,7 @@ class ToolRegistry
                 'required' => ['from', 'to'],
                 'additionalProperties' => false,
             ],
-            module: 'dms_sync',
+            module: 'dms_cod_report',
             action: 'view',
             permission: null,
             handler: function (array $args) {

@@ -42,7 +42,7 @@ const FIRST_DAYS = 14;
 export default function ParcelForecastPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can } = useCompanyFeatures(companyId);
-  const canEdit = can('dms_sync', 'edit');
+  const canEdit = can('busy_days', 'edit');
   const [data, setData] = useState<Forecast | null>(null);
   const [hours, setHours] = useState<Hours | null>(null);
   const [all, setAll] = useState(false);

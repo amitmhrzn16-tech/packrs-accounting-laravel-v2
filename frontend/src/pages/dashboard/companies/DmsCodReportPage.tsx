@@ -90,7 +90,7 @@ function count(value?: number | string | null) {
 export default function DmsCodReportPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can, loading: featuresLoading } = useCompanyFeatures(companyId!);
-  const canEdit = can('dms_sync', 'edit');
+  const canEdit = can('dms_cod_report', 'edit');
 
   const [rows, setRows] = useState<Row[]>([]);
   const [totals, setTotals] = useState<Totals | null>(null);

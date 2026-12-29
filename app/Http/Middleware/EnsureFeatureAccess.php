@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\CompanyModule;
+use App\Support\CompanyFeature;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -18,6 +19,9 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * Must run AFTER `company.access` so the current user and companyId are known.
  * If no explicit action is supplied, it is inferred from the HTTP method:
  * GET→view, POST→add, PUT/PATCH→edit, DELETE→delete.
+ *
+ * A route two pages share names both, `feature:staff|delivery_areas,view`, and
+ * opens to somebody holding either one that is switched on.
  *
  * Two independent gates, checked in this order:
  *
@@ -42,25 +46,29 @@ class EnsureFeatureAccess
             throw new AccessDeniedHttpException('Company context missing.');
         }
 
-        if (! self::moduleEnabledForCompany($moduleKey)) {
+        $on = array_filter(explode('|', $moduleKey), self::moduleEnabledForCompany(...));
+        if ($on === []) {
             throw new NotFoundHttpException("The '{$moduleKey}' module is not enabled for this company.");
         }
 
         $action ??= self::inferAction($request->getMethod());
 
-        if (! $user->hasFeatureAccess($companyId, $moduleKey, $action)) {
-            throw new AccessDeniedHttpException(
-                "You do not have permission to {$action} in the {$moduleKey} module."
-            );
+        foreach ($on as $module) {
+            if ($user->hasFeatureAccess($companyId, $module, $action)) {
+                return $next($request);
+            }
         }
 
-        return $next($request);
+        throw new AccessDeniedHttpException(
+            "You do not have permission to {$action} in the {$moduleKey} module."
+        );
     }
 
     /**
      * Features with no company-level toggle (dashboard, settings, and anything
      * not in the module registry) are always considered on — only keys that
-     * appear in Settings → Modules can be switched off.
+     * appear in Settings → Modules can be switched off. A page that lives under
+     * another module (CompanyFeature::PAGES) follows that module's switch.
      *
      * Public because the MCP connector asks the same question outside the HTTP
      * middleware stack, and a second copy of this rule would drift from it the
@@ -68,6 +76,8 @@ class EnsureFeatureAccess
      */
     public static function moduleEnabledForCompany(string $moduleKey): bool
     {
+        $moduleKey = CompanyFeature::switchFor($moduleKey);
+
         if (! in_array($moduleKey, CompanyModule::OPT_OUT_MODULES, true)) {
             return true;
         }

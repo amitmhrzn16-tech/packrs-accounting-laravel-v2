@@ -51,7 +51,7 @@ const time = (iso: string | null) =>
 export default function LabelEntryPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can } = useCompanyFeatures(companyId);
-  const canEdit = can('dms_sync', 'edit');
+  const canEdit = can('whatsapp_labels', 'edit');
 
   const [data, setData] = useState<Payload | null>(null);
   const [saving, setSaving] = useState(false);

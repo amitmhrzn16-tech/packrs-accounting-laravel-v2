@@ -148,7 +148,8 @@ class CompanyModuleAccessTest extends TestCase
      */
     public function test_every_grantable_feature_has_a_company_toggle(): void
     {
-        $missing = array_diff(CompanyFeature::GRANTABLE, CompanyModule::allKeys());
+        // A page under another module follows that module's toggle.
+        $missing = array_diff(array_map(CompanyFeature::switchFor(...), CompanyFeature::GRANTABLE), CompanyModule::allKeys());
         $this->assertSame([], array_values($missing),
             'Sidebar features with no company-level toggle: '.implode(', ', $missing));
 
@@ -300,7 +301,7 @@ class CompanyModuleAccessTest extends TestCase
     public function test_no_sidebar_entry_lacks_a_toggle(): void
     {
         $sidebarKeys = array_merge(CompanyFeature::GRANTABLE, CompanyModule::ADMIN_MODULES);
-        $missing = array_diff($sidebarKeys, CompanyModule::allKeys());
+        $missing = array_diff(array_map(CompanyFeature::switchFor(...), $sidebarKeys), CompanyModule::allKeys());
 
         $this->assertSame([], array_values($missing),
             'Sidebar entries with no company toggle: '.implode(', ', $missing));

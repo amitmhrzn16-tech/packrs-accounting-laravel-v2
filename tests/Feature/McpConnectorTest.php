@@ -79,7 +79,7 @@ class McpConnectorTest extends TestCase
             );
         }
 
-        $this->grant($this->owner, ['staff', 'expense_vouchers', 'general_ledger', 'dms_sync']);
+        $this->grant($this->owner, ['staff', 'expense_vouchers', 'general_ledger', 'dms_sync', 'dms_cod_report']);
         $this->owner->givePermissionTo(['reports.financial.view', 'tax.return.view']);
 
         $this->token = McpConnection::issue(

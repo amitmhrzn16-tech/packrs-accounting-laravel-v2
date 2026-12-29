@@ -49,6 +49,48 @@ class CompanyFeature
         'complaints',
         'audit_log',
         'deleted_entries',
+        // Pages that used to open with another module's grant. See PAGES.
+        'online_orders',
+        'money_check',
+        'hr_analytics',
+        'hr_onboarding',
+        'live_locations',
+        'fingerprint_punches',
+        'delivery_areas',
+        'busy_days',
+        'parcel_sorting',
+        'pickups',
+        'whatsapp_labels',
+        'new_vendors',
+        'dms_cod_report',
+        'rider_cod_check',
+    ];
+
+    /**
+     * Pages with a grant of their own that live under an older module.
+     *
+     * `under`: the module whose company switch covers the page. Turning DMS Sync
+     * off in Settings → Modules still takes all of its pages away; only the
+     * grant is separate, so one person can be given Pickups without DMS Sync.
+     *
+     * `actions`: what the page's routes ask for. Only these are offered, for
+     * the same reason Verify is not offered everywhere.
+     */
+    public const PAGES = [
+        'online_orders' => ['under' => 'income', 'actions' => ['view', 'edit']],
+        'money_check' => ['under' => 'bank_recon', 'actions' => ['view', 'edit']],
+        'hr_analytics' => ['under' => 'hr', 'actions' => ['view']],
+        'hr_onboarding' => ['under' => 'staff', 'actions' => ['view', 'add']],
+        'live_locations' => ['under' => 'attendance', 'actions' => ['view']],
+        'fingerprint_punches' => ['under' => 'attendance', 'actions' => ['view', 'approve']],
+        'delivery_areas' => ['under' => 'staff', 'actions' => ['view', 'edit']],
+        'busy_days' => ['under' => 'dms_sync', 'actions' => ['view', 'edit']],
+        'parcel_sorting' => ['under' => 'dms_sync', 'actions' => ['view', 'edit']],
+        'pickups' => ['under' => 'dms_sync', 'actions' => ['view', 'edit']],
+        'whatsapp_labels' => ['under' => 'dms_sync', 'actions' => ['view', 'edit']],
+        'new_vendors' => ['under' => 'dms_sync', 'actions' => ['view', 'edit']],
+        'dms_cod_report' => ['under' => 'dms_sync', 'actions' => ['view', 'edit']],
+        'rider_cod_check' => ['under' => 'dms_sync', 'actions' => ['view', 'edit']],
     ];
 
     public const LABELS = [
@@ -83,6 +125,20 @@ class CompanyFeature
         'complaints' => 'Complaints',
         'audit_log' => 'Audit Log',
         'deleted_entries' => 'Deleted Entries',
+        'online_orders' => 'Online Orders',
+        'money_check' => 'Money Check',
+        'hr_analytics' => 'HR Analytics',
+        'hr_onboarding' => 'Onboarding',
+        'live_locations' => 'Live Locations',
+        'fingerprint_punches' => 'Fingerprint Punches',
+        'delivery_areas' => 'Delivery Areas',
+        'busy_days' => 'Busy Days',
+        'parcel_sorting' => 'Parcel Sorting',
+        'pickups' => 'Pickups',
+        'whatsapp_labels' => 'WhatsApp Labels',
+        'new_vendors' => 'New Vendors',
+        'dms_cod_report' => 'DMS COD Report',
+        'rider_cod_check' => 'Rider COD Check',
         'settings' => 'Settings',
     ];
 
@@ -105,7 +161,14 @@ class CompanyFeature
     /** Every action that means something on a given module. */
     public static function actionsFor(string $module): array
     {
-        return array_merge(self::ACTIONS, self::MODULE_EXTRA_ACTIONS[$module] ?? []);
+        return self::PAGES[$module]['actions']
+            ?? array_merge(self::ACTIONS, self::MODULE_EXTRA_ACTIONS[$module] ?? []);
+    }
+
+    /** The module whose company switch covers this one: its own, or its parent's. */
+    public static function switchFor(string $module): string
+    {
+        return self::PAGES[$module]['under'] ?? $module;
     }
 
     /** What a role may hold on a given module — the two caps, intersected. */
@@ -145,6 +208,7 @@ class CompanyFeature
         'cod_cashout',
         'complaints',
         'reports',
+        'fingerprint_punches',
     ];
 
     /**
@@ -170,7 +234,10 @@ class CompanyFeature
      * pre-fill HR-related grants when an HR Manager is assigned to a company.
      */
     public const ROLE_DEFAULT_MODULES = [
-        'hr_manager' => ['staff', 'hr', 'attendance', 'salary', 'advances', 'daily_cash', 'reports'],
+        'hr_manager' => [
+            'staff', 'hr', 'attendance', 'salary', 'advances', 'daily_cash', 'reports',
+            'hr_analytics', 'hr_onboarding', 'live_locations', 'fingerprint_punches', 'delivery_areas',
+        ],
     ];
 
     public static function all(): array

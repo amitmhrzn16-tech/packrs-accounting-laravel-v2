@@ -351,7 +351,7 @@ class ParcelForecastTest extends TestCase
         // Someone who sees Busy Days but not Live Locations gets the circles without names.
         $viewer = User::create(['name' => 'Viewer', 'email' => 'viewer@example.test', 'password_hash' => Hash::make('StrongPass!234'), 'role' => 'viewer', 'password_changed_at' => now()]);
         CompanyUser::create(['company_id' => $this->company->id, 'user_id' => $viewer->id, 'role' => 'viewer']);
-        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $viewer->id, 'module_key' => 'dms_sync', 'action' => 'view']);
+        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $viewer->id, 'module_key' => 'busy_days', 'action' => 'view']);
         Sanctum::actingAs($viewer);
         $hours = $this->getJson("{$this->url}/hours")->assertOk()->json();
         $this->assertFalse($hours['locations']['named']);

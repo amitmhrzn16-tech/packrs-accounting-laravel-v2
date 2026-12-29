@@ -73,6 +73,8 @@ class CompanyUserController extends Controller
             // Actions that exist on one module only, so the screen can offer
             // Verify against Expense Vouchers and nowhere else.
             'module_extra_actions' => CompanyFeature::MODULE_EXTRA_ACTIONS,
+            // Pages listed under the module they belong to, with fewer actions.
+            'module_pages' => CompanyFeature::PAGES,
             'role_actions' => CompanyFeature::ROLE_ACTIONS,
         ]);
     }
@@ -168,7 +170,10 @@ class CompanyUserController extends Controller
      */
     private function stripDisabledModules(array $modules, string $companyId): array
     {
-        $toggleable = array_intersect(array_keys($modules), CompanyModule::OPTIONAL_MODULES);
+        $toggleable = array_filter(
+            array_keys($modules),
+            fn (string $key) => in_array(CompanyFeature::switchFor($key), CompanyModule::OPTIONAL_MODULES, true),
+        );
         if (empty($toggleable)) {
             return $modules;
         }
@@ -182,7 +187,7 @@ class CompanyUserController extends Controller
         }
 
         foreach ($toggleable as $key) {
-            if (! $company->hasModule($key)) {
+            if (! $company->hasModule(CompanyFeature::switchFor($key))) {
                 unset($modules[$key]);
             }
         }
@@ -286,13 +291,12 @@ class CompanyUserController extends Controller
             ], 422);
         }
 
-        $allowedActions = CompanyFeature::actionsForRole($cu->role);
         $modules = [];
         foreach ($defaults as $key) {
             if (! in_array($key, CompanyFeature::GRANTABLE, true)) {
                 continue;
             }
-            $modules[$key] = $allowedActions;
+            $modules[$key] = CompanyFeature::actionsForRoleOnModule($cu->role, $key);
         }
 
         $granted = 0;

@@ -152,7 +152,7 @@ class HrAnalyticsTest extends TestCase
         CompanyUser::create(['company_id' => $this->company->id, 'user_id' => $hr->id, 'role' => 'hr_manager']);
         $this->actingAs($hr)->getJson($this->url)->assertForbidden();
 
-        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $hr->id, 'module_key' => 'hr', 'action' => 'view']);
+        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $hr->id, 'module_key' => 'hr_analytics', 'action' => 'view']);
         $got = $this->actingAs($hr->fresh())->getJson($this->url)->assertOk()->json();
         $this->assertNull($got['pay']);
         $this->assertArrayNotHasKey('no_salary_this_month', $got['gaps']);

@@ -188,7 +188,7 @@ class OnlineOrdersTest extends TestCase
         Sanctum::actingAs($clerk);
         $this->getJson("{$this->base}/online-orders")->assertForbidden();
         foreach (['view', 'edit'] as $action) {
-            CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $clerk->id, 'module_key' => 'income', 'action' => $action]);
+            CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $clerk->id, 'module_key' => 'online_orders', 'action' => $action]);
         }
         Sanctum::actingAs($clerk->fresh());
         $this->getJson("{$this->base}/online-orders")->assertOk()->assertJsonMissingPath('settings.token_hash');
@@ -554,7 +554,7 @@ class OnlineOrdersTest extends TestCase
         $this->hand([$this->refunded('Asha', '9801234567', 500, 'refund')], [$this->mail('2026-12-08 11:00', 500, 'A1', '980****567')]);
         $clerk = $this->user('Clerk');
         CompanyUser::create(['company_id' => $this->company->id, 'user_id' => $clerk->id, 'role' => 'viewer']);
-        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $clerk->id, 'module_key' => 'income', 'action' => 'view']);
+        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $clerk->id, 'module_key' => 'online_orders', 'action' => 'view']);
         Sanctum::actingAs($clerk->fresh());
         $this->refund('A1', 100)->assertForbidden();
         $this->paidBack('A1', '2026-12-09')->assertForbidden();

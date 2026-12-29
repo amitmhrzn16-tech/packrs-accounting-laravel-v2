@@ -82,6 +82,7 @@ class McpBooksByStatusTest extends TestCase
                 'action' => 'view',
             ]);
         }
+        CompanyUserModule::create(['company_id' => $this->company->id, 'user_id' => $this->owner->id, 'module_key' => 'dms_cod_report', 'action' => 'view']);
         $this->owner->givePermissionTo(['reports.financial.view']);
 
         $this->token = McpConnection::issue(

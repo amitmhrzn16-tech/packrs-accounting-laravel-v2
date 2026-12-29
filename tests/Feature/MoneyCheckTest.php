@@ -72,7 +72,7 @@ class MoneyCheckTest extends MoneyCheckCase
 
         foreach (['view', 'edit'] as $action) {
             CompanyUserModule::create([
-                'company_id' => $this->company->id, 'user_id' => $clerk->id, 'module_key' => 'bank_recon', 'action' => $action,
+                'company_id' => $this->company->id, 'user_id' => $clerk->id, 'module_key' => 'money_check', 'action' => $action,
             ]);
         }
         Sanctum::actingAs($clerk->fresh());

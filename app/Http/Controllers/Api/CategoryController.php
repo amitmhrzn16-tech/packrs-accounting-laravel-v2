@@ -22,7 +22,8 @@ class CategoryController extends Controller
     {
         return array_values(array_unique(array_merge(
             ['income', 'expense'],
-            CompanyFeature::GRANTABLE,
+            // A page under another module files its categories with that module.
+            array_diff(CompanyFeature::GRANTABLE, array_keys(CompanyFeature::PAGES)),
         )));
     }
 

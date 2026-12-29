@@ -102,6 +102,16 @@ final class ScreenView
 
     private static function askFeature(User $user, string $companyId, string $module, string $action): ?string
     {
+        // A route two pages share, "staff|delivery_areas": either one opens it.
+        if (str_contains($module, '|')) {
+            $reasons = array_map(
+                fn (string $one) => self::featureDenied($user, $companyId, $one, $action),
+                explode('|', $module),
+            );
+
+            return in_array(null, $reasons, true) ? null : $reasons[0];
+        }
+
         if (! ToolRegistry::moduleEnabledForCompany($module)) {
             return "the \"{$module}\" module is switched off for this company";
         }

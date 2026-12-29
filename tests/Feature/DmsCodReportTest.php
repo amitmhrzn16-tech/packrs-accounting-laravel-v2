@@ -532,7 +532,7 @@ class DmsCodReportTest extends TestCase
         CompanyUserModule::create([
             'company_id' => $this->company->id,
             'user_id' => $viewer->id,
-            'module_key' => 'dms_sync',
+            'module_key' => 'dms_cod_report',
             'action' => 'view',
         ]);
 

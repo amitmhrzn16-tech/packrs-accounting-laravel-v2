@@ -65,7 +65,7 @@ extra. They only hide lines on the page: the totals on top count everything.
 - One seen again keeps the night it was first seen. One that agrees now goes away.
 - **Explain** writes a reason and moves the line under Explained. It comes back
   if its amounts change. The entry itself is not touched.
-- Seeing the list needs Bank Reconciliation, view. Explaining needs edit, and
+- Seeing the list needs Money Check, view. Explaining needs edit, and
   the switch needs a company admin.
 - The connector reads it as `cash_and_bank`, view `money_check`.
 

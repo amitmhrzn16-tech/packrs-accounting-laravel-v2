@@ -19,8 +19,6 @@ import { Label } from '@/components/ui/label';
 interface Rider {
   id: string;
   name: string;
-  position: string | null;
-  is_active: boolean;
   is_relief_rider?: boolean;
   areas?: { id: string; name: string }[];
 }
@@ -41,7 +39,7 @@ function Figure({ label, children }: { label: string; children: ReactNode }) {
 export default function DeliveryAreasPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can } = useCompanyFeatures(companyId);
-  const canEdit = can('staff', 'edit');
+  const canEdit = can('delivery_areas', 'edit');
 
   const [year, setYear] = useState<YearFigures | null>(null);
   const [areas, setAreas] = useState<DeliveryArea[]>([]);
@@ -54,27 +52,17 @@ export default function DeliveryAreasPage() {
 
   async function load() {
     try {
-      const [y, a, all] = await Promise.all([
+      const [y, a, r] = await Promise.all([
         api.get(`/companies/${companyId}/delivery-areas/year`),
         api.get(`/companies/${companyId}/delivery-areas`),
-        everyRider(),
+        api.get(`/companies/${companyId}/delivery-areas/riders`),
       ]);
       setYear(y.data);
       setAreas(a.data.data);
-      setRiders(all);
+      setRiders(r.data.data);
     } catch {
       toast.error('Failed to load the delivery areas');
     }
-  }
-
-  async function everyRider(): Promise<Rider[]> {
-    const all: Rider[] = [];
-    for (let page = 1; ; page += 1) {
-      const { data } = await api.get(`/companies/${companyId}/staff`, { params: { per_page: 100, page } });
-      all.push(...data.data);
-      if (page >= Number(data.last_page ?? 1)) break;
-    }
-    return all.filter((s) => (s.position ?? '').toLowerCase().includes('rider'));
   }
 
   /** Every change is saved at once, then read back, so the counts move with it. */
@@ -94,7 +82,7 @@ export default function DeliveryAreasPage() {
     save(() => api.put(`/companies/${companyId}/delivery-areas/${id}`, change), 'Failed to save the area');
 
   const putRider = (rider: Rider, areaIds: string[]) =>
-    save(() => api.put(`/companies/${companyId}/staff/${rider.id}`, { area_ids: areaIds, is_relief_rider: false }),
+    save(() => api.put(`/companies/${companyId}/delivery-areas/riders/${rider.id}`, { area_ids: areaIds }),
       'Failed to save the rider');
 
   function addRider(area: AreaYear, riderId: string) {

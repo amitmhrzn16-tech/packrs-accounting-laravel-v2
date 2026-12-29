@@ -123,7 +123,7 @@ export default function RiderCodCheckPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can, canApproveAdvancesHere, loading: featuresLoading } = useCompanyFeatures(companyId!);
   const isAdmin = canApproveAdvancesHere();
-  const canEdit = can('dms_sync', 'edit');
+  const canEdit = can('rider_cod_check', 'edit');
 
   const [date, setDate] = useState(today());
   const [rows, setRows] = useState<RiderSettlement[]>([]);

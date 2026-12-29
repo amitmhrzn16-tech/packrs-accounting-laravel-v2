@@ -29,8 +29,8 @@ class ParcelForecastController extends Controller
     /** GET …/parcel-forecast/hours. Riders are named only to those who may open Live Locations. */
     public function hours(Request $request, string $companyId): JsonResponse
     {
-        $nameRiders = EnsureFeatureAccess::moduleEnabledForCompany('attendance')
-            && $request->user()->hasFeatureAccess($companyId, 'attendance', 'view');
+        $nameRiders = EnsureFeatureAccess::moduleEnabledForCompany('live_locations')
+            && $request->user()->hasFeatureAccess($companyId, 'live_locations', 'view');
 
         return response()->json(DispatchHours::forCompany(Company::findOrFail($companyId), $nameRiders));
     }

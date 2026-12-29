@@ -564,12 +564,12 @@ class VendorPortalService
         $now = now();
 
         foreach (CompanyFeature::GRANTABLE as $module) {
-            if (! in_array($module, $enabled, true)) {
+            if (! in_array(CompanyFeature::switchFor($module), $enabled, true)) {
                 continue;
             }
             $withheld = self::PORTAL_WITHHELD[$module] ?? [];
 
-            foreach (array_diff($allowed, $withheld) as $action) {
+            foreach (array_diff(array_intersect($allowed, CompanyFeature::actionsFor($module)), $withheld) as $action) {
                 $rows[] = [
                     'company_id' => $portal->id,
                     'user_id' => $user->id,

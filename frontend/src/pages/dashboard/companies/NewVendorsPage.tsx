@@ -18,7 +18,7 @@ const day = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numer
 export default function NewVendorsPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can } = useCompanyFeatures(companyId);
-  const canEdit = can('dms_sync', 'edit');
+  const canEdit = can('new_vendors', 'edit');
   const [settings, setSettings] = useState<Settings | null>(null);
   const [vendors, setVendors] = useState<NewVendor[]>([]);
   const [saving, setSaving] = useState(false);

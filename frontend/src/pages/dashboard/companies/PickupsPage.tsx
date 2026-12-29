@@ -69,7 +69,7 @@ const failed = (err: any, words: string) => toast.error(err?.response?.data?.mes
 export default function PickupsPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { can } = useCompanyFeatures(companyId);
-  const canEdit = can('dms_sync', 'edit');
+  const canEdit = can('pickups', 'edit');
   const url = `/companies/${companyId}/pickups`;
   const [day, setDay] = useState<Day | null>(null);
 
