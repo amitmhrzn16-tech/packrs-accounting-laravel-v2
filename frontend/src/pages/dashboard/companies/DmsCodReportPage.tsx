@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Banknote, Download, Loader2, Receipt, RefreshCcw, ScanSearch, Truck, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { formatCurrency } from '@/lib/utils';
+import { needsPull, wholeRange } from '@/lib/codDates';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -83,7 +84,8 @@ function count(value?: number | string | null) {
  * The DMS panel's COD report: one line per vendor for a date range.
  *
  * Read from what has been pulled, not fetched live. Each pull is kept for its
- * own date range, so the dates here pick which pull to show.
+ * own date range, so the dates here pick which pull to show. Dates nothing is
+ * kept for are pulled once by themselves, for anybody who may pull.
  */
 export default function DmsCodReportPage() {
   const { companyId } = useParams<{ companyId: string }>();
@@ -119,6 +121,16 @@ export default function DmsCodReportPage() {
   const [zeroOnly, setZeroOnly] = useState(false);
   const [zeroCount, setZeroCount] = useState(0);
 
+  // Which load is the newest, so a slow answer for the dates before can't land on top of it.
+  const loadNumber = useRef(0);
+  // Goes up after a pull. The dates may have changed while it ran, and the list is for the ones picked now.
+  const [reload, setReload] = useState(0);
+  const asked = useRef(new Set<string>());
+  // The dates whose answer is on the page, so an empty list is known to be theirs.
+  const [answered, setAnswered] = useState('');
+  const readAt = rows.reduce((last, r) => (r.fetched_at && r.fetched_at > last ? r.fetched_at : last), '');
+  const datesReady = wholeRange(from, to);
+
   const params = useMemo(
     () => ({
       ...(from ? { from } : {}),
@@ -133,7 +145,17 @@ export default function DmsCodReportPage() {
     if (!companyId || featuresLoading) return;
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companyId, featuresLoading, from, to, search, zeroOnly]);
+  }, [companyId, featuresLoading, from, to, search, zeroOnly, reload]);
+
+  // Nothing kept for these dates: ask the panel, once the typing has stopped.
+  useEffect(() => {
+    if (!companyId || featuresLoading || isLoading || pulling || answered !== `${from}:${to}`) return;
+    const filtered = Boolean(search || zeroOnly || vendor);
+    if (!needsPull({ from, to, kept: rows.length, filtered, canPull: canEdit, asked: asked.current })) return;
+    const timer = setTimeout(() => handlePull(), 1200);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companyId, featuresLoading, isLoading, pulling, answered, from, to, search, zeroOnly, vendor, rows.length, canEdit]);
 
   useEffect(() => {
     if (!companyId || featuresLoading) return;
@@ -144,12 +166,23 @@ export default function DmsCodReportPage() {
   }, [companyId, featuresLoading]);
 
   async function loadData() {
+    const mine = ++loadNumber.current;
+    // Each pull is for its own two dates. With one missing, overlapping pulls would be added
+    // together, and with From after To the list for the dates before would stay on the page.
+    if (!datesReady) {
+      setRows([]);
+      setTotals(null);
+      setIsLoading(false);
+      return;
+    }
     try {
       setIsLoading(true);
       const res = await api.get(`/companies/${companyId}/dms-sync/cod-report`, {
         params: { ...params, per_page: 500 },
       });
+      if (mine !== loadNumber.current) return;
       const body = res.data ?? {};
+      setAnswered(`${from}:${to}`);
       setRows(body.data ?? []);
       setTotals(body.totals ?? null);
       setZeroCount(body.zero_cod ?? 0);
@@ -157,9 +190,12 @@ export default function DmsCodReportPage() {
       setLastError(body.last_error ?? null);
       setLastAttemptedAt(body.last_attempted_at ?? null);
     } catch (err: any) {
+      if (mine !== loadNumber.current) return;
+      setRows([]);
+      setTotals(null);
       toast.error(err?.response?.data?.message || 'Could not load the COD report');
     } finally {
-      setIsLoading(false);
+      if (mine === loadNumber.current) setIsLoading(false);
     }
   }
 
@@ -170,19 +206,19 @@ export default function DmsCodReportPage() {
     }
     try {
       setPulling(true);
+      if (!vendor) asked.current.add(`${from}:${to}`);
       const res = await api.post(`/companies/${companyId}/dms-sync/cod-report/refresh`, {
         from,
         to,
         ...(vendor ? { vendor } : {}),
       });
       toast.success(`${res.data?.stored ?? 0} vendor line(s) pulled from the panel.`);
-      await loadData();
     } catch (err: any) {
       const d = err?.response?.data;
       toast.error(d?.error || d?.message || 'The pull failed', { duration: 12_000 });
-      await loadData();
     } finally {
       setPulling(false);
+      setReload((n) => n + 1);
     }
   }
 
@@ -380,6 +416,11 @@ export default function DmsCodReportPage() {
               Zero COD, still to bill ({zeroCount})
             </Button>
           </div>
+          {readAt && (
+            <p className="text-sm text-muted-foreground">
+              {from} to {to}, read from the DMS on {new Date(readAt).toLocaleString()}.
+            </p>
+          )}
           {zeroOnly && (
             <p className="text-sm text-muted-foreground">
               No COD to pay these vendors, but delivered parcels without an invoice, or charges not paid yet. Make their bills on COD Cashout, under Delivery bills.
@@ -391,7 +432,7 @@ export default function DmsCodReportPage() {
             <LoadingRows />
           ) : rows.length === 0 ? (
             <div className="space-y-2 py-8 text-center text-sm text-muted-foreground">
-              {zeroOnly && ranges.some((r) => r.from === from && r.to === to) ? <p>No vendor with zero COD has anything left to bill for these dates.</p> : <p>
+              {!datesReady ? <p>Pick both dates, with From on or before To.</p> : pulling ? <p>Getting these dates from the DMS. This can take a minute.</p> : zeroOnly && ranges.some((r) => r.from === from && r.to === to) ? <p>No vendor with zero COD has anything left to bill for these dates.</p> : <p>
                 Nothing has been pulled for {from || '…'} to {to || '…'}.
                 {canEdit ? ' Press “Pull from panel” to get it.' : ' Somebody with edit access needs to pull it.'}
               </p>}

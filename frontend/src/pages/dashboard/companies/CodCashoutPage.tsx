@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { FileText, Plus, Trash2, Truck, AlertCircle, X, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight } from 'lucide-react';
 import EntryActionsSheet from '@/components/EntryActionsSheet';
@@ -6,6 +6,7 @@ import AttachmentsInput, { uploadPendingAttachments } from '@/components/Attachm
 import { toast } from 'sonner';
 import api, { fetchAllPages } from '@/lib/api';
 import { pendingNetParams } from '@/lib/pendingNet';
+import { listForDates, localDay, localDaysAgo, thisMonth } from '@/lib/codDates';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { chargeLines, chargeTotal, dueChoices, dueKind, figures, heldOn, invoiceNumbers, readyLines, warning, type ChargeLine, type DmsInvoice, type DueKind, type PaymentSchedule } from '@/lib/cashoutInvoices';
 import { ExtraCharges } from '@/components/cashouts/ExtraCharges';
@@ -79,7 +80,7 @@ interface CodCashout {
 
 type PaymentLine = { payment_method: string; amount: string };
 
-const today = () => new Date().toISOString().split('T')[0];
+const today = () => localDay();
 
 const emptyForm = {
   vendor_name: '',
@@ -210,12 +211,6 @@ function InvoiceLink({ cashout, onOpen }: { cashout: CodCashout; onOpen: () => v
 /** How far back these screens open on. Widen with the date filter. */
 const DEFAULT_WINDOW_DAYS = 90;
 
-function daysAgo(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toISOString().split('T')[0];
-}
-
 export default function CodCashoutPage() {
   const { companyId } = useParams<{ companyId: string }>();
   const { labelFor: pmLabel } = usePaymentMethods(companyId);
@@ -296,9 +291,15 @@ export default function CodCashoutPage() {
    * Nothing is lost by it: anything still awaiting approval is fetched
    * separately with no date bound (see loadData), so a cashout left pending
    * since last year still shows up on the screen whose job is to approve it.
+   * Once somebody picks dates, only those days are listed, and what waits on
+   * other days is counted in a line above the list.
    */
-  const [startDate, setStartDate] = useState<string>(daysAgo(DEFAULT_WINDOW_DAYS));
+  const [openingDate] = useState<string>(() => localDaysAgo(DEFAULT_WINDOW_DAYS));
+  const [startDate, setStartDate] = useState<string>(openingDate);
   const [endDate, setEndDate] = useState<string>('');
+  const [waitingElsewhere, setWaitingElsewhere] = useState(0);
+  // Which load is the newest. A slow answer for the dates before must not land on top of it.
+  const loadNumber = useRef(0);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
@@ -409,6 +410,7 @@ export default function CodCashoutPage() {
   }
 
   async function loadData() {
+    const mine = ++loadNumber.current;
     try {
       setIsLoading(true);
       const params: Record<string, string> = {};
@@ -464,12 +466,12 @@ export default function CodCashoutPage() {
           : Promise.resolve([] as any[]),
       ]);
 
-      // Merge on id so a pending row inside the window is not listed twice.
-      const seen = new Set(allCashouts.map((c: any) => String(c.id)));
-      setCashouts([
-        ...allCashouts,
-        ...pendingAnyDate.filter((c: any) => !seen.has(String(c.id))),
-      ]);
+      if (mine !== loadNumber.current) return;
+
+      const pickedByHand = startDate !== openingDate || endDate !== '';
+      const { rows, elsewhere } = listForDates<any>(allCashouts, pendingAnyDate, pickedByHand);
+      setCashouts(rows);
+      setWaitingElsewhere(elsewhere);
       setVendors(
         allVendors.map((v: any) => ({ id: String(v.id), name: v.name })),
       );
@@ -479,6 +481,7 @@ export default function CodCashoutPage() {
           .map((s: any) => ({ id: String(s.id), name: s.name })),
       );
     } catch (err: any) {
+      if (mine !== loadNumber.current) return;
       // Laravel puts the useful sentence in `message`, and names the offending
       // field in `errors` — "the end date must be after or equal to start
       // date" is worth reading, and is what a backwards range produces.
@@ -491,7 +494,7 @@ export default function CodCashoutPage() {
           || 'Failed to load COD cashouts',
       );
     } finally {
-      setIsLoading(false);
+      if (mine === loadNumber.current) setIsLoading(false);
     }
   }
 
@@ -1376,9 +1379,9 @@ export default function CodCashoutPage() {
               variant="outline"
               size="sm"
               onClick={() => {
-                const now = new Date();
-                setStartDate(new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]);
-                setEndDate(now.toISOString().split('T')[0]);
+                const month = thisMonth();
+                setStartDate(month.from);
+                setEndDate(month.to);
               }}
             >
               This month
@@ -1416,6 +1419,22 @@ export default function CodCashoutPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
+          {!isLoading && waitingElsewhere > 0 && (
+            <p className="mb-3 text-sm text-muted-foreground">
+              {waitingElsewhere} more wait{waitingElsewhere === 1 ? 's' : ''} for approval on other dates, not counted here.{' '}
+              <button
+                type="button"
+                className="tap-text text-primary hover:underline"
+                onClick={() => {
+                  setStatusFilter('pending');
+                  setStartDate('');
+                  setEndDate('');
+                }}
+              >
+                Show all waiting
+              </button>
+            </p>
+          )}
           {isLoading ? (
             <div className="space-y-2">
               {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded bg-muted animate-pulse" />)}
