@@ -26,10 +26,13 @@ class ComplaintController extends Controller
             return response()->json(['message' => 'Unauthenticated.'], 401);
         }
 
-        $rows = Complaint::with('reviewer:id,name')
-            ->where('staff_id', $staff->id)
+        $rows = Complaint::where('staff_id', $staff->id)
             ->orderBy('created_at', 'desc')
             ->paginate((int) $request->query('per_page', 20));
+
+        // A rider sees their own complaint and its status, never the internal
+        // review note (review_comment) or who reviewed it.
+        $rows->getCollection()->transform(fn (Complaint $c) => $this->riderView($c));
 
         return response()->json($rows);
     }
@@ -61,7 +64,27 @@ class ComplaintController extends Controller
             'status' => 'open',
         ]);
 
-        return response()->json($complaint, 201);
+        return response()->json($this->riderView($complaint), 201);
+    }
+
+    /**
+     * What a rider is allowed to see of their own complaint: never the internal
+     * review note or the reviewer's identity.
+     *
+     * @return array<string, mixed>
+     */
+    private function riderView(Complaint $complaint): array
+    {
+        return [
+            'id' => $complaint->id,
+            'subject' => $complaint->subject,
+            'category' => $complaint->category,
+            'priority' => $complaint->priority,
+            'body' => $complaint->body,
+            'status' => $complaint->status,
+            'created_at' => $complaint->created_at?->toIso8601String(),
+            'updated_at' => $complaint->updated_at?->toIso8601String(),
+        ];
     }
 
     /**

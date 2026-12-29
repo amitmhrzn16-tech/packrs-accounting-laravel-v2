@@ -209,6 +209,18 @@ class IntegrationConnectionTest extends TestCase
         $this->assertDatabaseMissing('vendors', ['name' => 'Forged']);
     }
 
+    public function test_a_webhook_is_refused_when_the_connection_has_no_signing_key(): void
+    {
+        // Fail closed: with no signing key the URL secret alone is not proof.
+        $connection = $this->connection(['signing_secret' => null]);
+
+        $this->postJson("/api/integrations/{$connection->inbound_secret}/webhook", [
+            'module' => 'vendors', 'record' => ['name' => 'Unsigned', 'phone_normalized' => '9819999999'],
+        ])->assertStatus(401);
+
+        $this->assertDatabaseMissing('vendors', ['name' => 'Unsigned']);
+    }
+
     public function test_an_unknown_secret_is_a_404(): void
     {
         $this->postJson('/api/integrations/'.str_repeat('a', 64).'/webhook', ['module' => 'vendors'])
@@ -226,11 +238,14 @@ class IntegrationConnectionTest extends TestCase
 
     public function test_a_module_not_enabled_on_the_connection_is_refused(): void
     {
-        $connection = $this->connection(['modules' => ['customers'], 'signing_secret' => null]);
+        $connection = $this->connection(['modules' => ['customers']]);
+        $body = ['module' => 'vendors', 'record' => ['name' => 'Wrong Module', 'phone_normalized' => '9814444444']];
 
-        $this->postJson("/api/integrations/{$connection->inbound_secret}/webhook", [
-            'module' => 'vendors', 'record' => ['name' => 'Wrong Module', 'phone_normalized' => '9814444444'],
-        ])->assertStatus(422);
+        $this->postJson(
+            "/api/integrations/{$connection->inbound_secret}/webhook",
+            $body,
+            [IntegrationSync::SIGNATURE_HEADER => hash_hmac('sha256', json_encode($body), 'shared-key')]
+        )->assertStatus(422);
 
         $this->assertDatabaseMissing('vendors', ['name' => 'Wrong Module']);
     }
@@ -242,12 +257,15 @@ class IntegrationConnectionTest extends TestCase
     public function test_an_inbound_record_is_not_pushed_back_to_the_sender(): void
     {
         Http::fake(['partner.example/*' => Http::response([], 200)]);
-        $connection = $this->connection(['signing_secret' => null]);
+        $connection = $this->connection();
+        $body = ['module' => 'vendors', 'action' => 'upsert',
+            'record' => ['name' => 'Echo Test', 'phone_normalized' => '9815555555']];
 
-        $this->postJson("/api/integrations/{$connection->inbound_secret}/webhook", [
-            'module' => 'vendors', 'action' => 'upsert',
-            'record' => ['name' => 'Echo Test', 'phone_normalized' => '9815555555'],
-        ])->assertOk();
+        $this->postJson(
+            "/api/integrations/{$connection->inbound_secret}/webhook",
+            $body,
+            [IntegrationSync::SIGNATURE_HEADER => hash_hmac('sha256', json_encode($body), 'shared-key')]
+        )->assertOk();
 
         Http::assertNothingSent();
     }

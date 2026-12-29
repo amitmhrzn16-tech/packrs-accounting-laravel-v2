@@ -748,6 +748,21 @@ class VendorShopApiController extends Controller
             ], 403);
         }
 
+        // Several of these endpoints match a vendor by name, because CodCashout
+        // and DmsPackage hold vendor_name, not an id. If another vendor in the
+        // same company shares this name, a name match could hand one vendor's
+        // money to the other's token, so refuse rather than guess.
+        $sharedName = Vendor::where('company_id', $connection->company_id)
+            ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower(trim((string) $vendor->name))])
+            ->count();
+
+        if ($sharedName > 1) {
+            return response()->json([
+                'status' => false,
+                'message' => 'This vendor name is shared by more than one vendor, so figures cannot be matched safely. Ask the courier to make the vendor name unique.',
+            ], 409);
+        }
+
         $connection->forceFill(['last_pull_at' => now()])->saveQuietly();
 
         return [$connection, $vendor];
