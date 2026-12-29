@@ -46,6 +46,8 @@ class VendorMessagesTest extends TestCase
 
     private const SECRET = 'abcdefghijabcdefghijabcdefghijabcdefghij';
 
+    private const NEW_KEY = 'wc_live_made-up-for-tests';
+
     private const RECEIVER = '9811111111';
 
     private Company $company;
@@ -641,6 +643,122 @@ class VendorMessagesTest extends TestCase
         $this->assertSame('odd.thing', $this->settings->fresh()->webhook_unread);
     }
 
+    // ── WhatChimp's newer keys ──────────────────────────────────────────────
+
+    private function newKey(): void
+    {
+        $this->settings->update(['whatchimp_token' => self::NEW_KEY, 'whatchimp_phone_number_id' => null]);
+    }
+
+    public function test_a_newer_key_goes_to_the_newer_address_without_a_phone_number_id(): void
+    {
+        $this->newKey();
+        $this->countedBusyDay();
+        $this->run1();
+
+        $this->assertCount(2, $this->whatsApp);
+        $this->assertSame('9779841000001', $this->whatsApp[0]['to']);
+        $this->assertSame(Notices::DAY_TEMPLATE, $this->whatsApp[0]['template']);
+        $this->assertSame(['Sample shoes', '23 Dec', '22 Dec', '1', '2', 'Rs 3,000', '1', 'not known yet'], $this->whatsApp[0]['blanks']);
+        $this->assertSame(['msg_0', 'msg_1'], VendorMessage::orderBy('provider_id')->pluck('provider_id')->all());
+        Http::assertNotSent(fn (Request $r) => parse_url($r->url(), PHP_URL_HOST) === 'app.whatchimp.com');
+
+        $this->travel(50)->minutes();
+        $this->run1();
+        $this->assertSame([], $this->sms);
+        $this->assertSame(2, VendorMessage::where('status', VendorMessage::DELIVERED)->count());
+    }
+
+    public function test_a_newer_message_that_failed_is_followed_by_an_sms(): void
+    {
+        $this->newKey();
+        $this->countedBusyDay();
+        $this->run1();
+        $this->whatsAppStatus = 'failed';
+        $this->travel(50)->minutes();
+        $this->run1();
+        $this->assertCount(2, $this->sms);
+        $this->assertSame('No WhatsApp here', VendorMessage::where('channel', 'whatsapp')->first()->note);
+    }
+
+    public function test_a_revoked_newer_key_says_so_sends_by_sms_and_is_not_shown(): void
+    {
+        $this->newKey();
+        $this->countedBusyDay();
+        $this->whatChimpError = 'This API key was revoked: '.self::NEW_KEY;
+        $this->run1();
+        $this->assertCount(2, $this->sms);
+        $this->assertSame('WhatChimp said: This API key was revoked: [hidden] Create a new one.', $this->settings->fresh()->last_problem);
+
+        Sanctum::actingAs($this->admin);
+        $problems = $this->postJson($this->url('check'))->assertOk()->json('problems');
+        $this->assertStringContainsString('revoked', $problems[0]);
+        $this->assertStringNotContainsString(self::NEW_KEY, $this->getJson($this->url())->getContent());
+    }
+
+    public function test_the_check_reads_the_templates_with_a_newer_key(): void
+    {
+        $this->newKey();
+        Sanctum::actingAs($this->admin);
+        $this->postJson($this->url('check'))->assertOk()->assertJson(['problems' => [], 'templates' => [
+            Notices::DAY_TEMPLATE => 'approved', Notices::PAID_TEMPLATE => 'pending in en_US, but it has to be in en',
+        ]]);
+        $this->assertSame([], $this->whatsApp);
+        // The key alone is enough to go live with.
+        $this->putJson($this->url(), ['mode' => 'practice'])->assertOk();
+        $this->settings->fresh()->update(['day_on' => false]);
+        $this->putJson($this->url(), ['mode' => 'live'])->assertOk();
+    }
+
+    /** What WhatChimp's newer webhooks post, as its documentation has it. */
+    private function event(string $type, string $id, string $text, array $over = []): array
+    {
+        return array_replace_recursive([
+            'id' => 'evt_'.$id, 'type' => $type, 'test' => false, 'data_test' => false,
+            'channel' => ['id' => 'ch_1', 'type' => 'whatsapp', 'name' => 'Packrs', 'phone' => '+9779800000001'],
+            'contact' => ['id' => 'ct_1', 'name' => 'Somebody', 'phone' => '+9779841000001', 'channel_user_id' => 'NP.13491208655302741918'],
+            'actor' => ['type' => $type === 'message.incoming' ? 'customer' : 'person', 'id' => 'x'],
+            'data' => ['message' => ['id' => 'msg_'.$id, 'channel' => ['phone' => '+9779800000001'], 'type' => 'text', 'text' => $text]],
+        ], $over);
+    }
+
+    public function test_the_newer_webhooks_are_read_from_one_address(): void
+    {
+        $url = '/api/vendor-messages/whatchimp/'.self::SECRET.'/in';
+        $this->settings->update(['webhook_last_at' => null, 'facts' => ['whatsapp' => '']]);
+
+        // A test event, a receipt and Instagram are no message.
+        $this->postJson($url, $this->event('message.incoming', 'a', 'x', ['test' => true]))->assertOk();
+        $this->postJson($url, ['id' => 'evt_t', 'type' => 'webhook.test', 'data' => []])->assertOk();
+        $this->postJson($url, $this->event('message.delivered', 'b', 'x'))->assertOk();
+        $this->postJson($url, $this->event('message.incoming', 'c', 'x', ['channel' => ['type' => 'instagram']]))->assertOk();
+        $this->assertSame(0, VendorMessage::count());
+        $this->assertNull($this->settings->fresh()->webhook_last_at);
+
+        $this->postJson($url, $this->event('message.incoming', 'd', 'hisab'))->assertOk();
+        $this->postJson($url, $this->event('message.incoming', 'd', 'hisab'))->assertOk();
+        $message = VendorMessage::sole();
+        $this->assertSame(['9841000001', 'hisab', 'msg_d', VendorMessage::WAITING], [$message->phone, $message->body, $message->provider_id, $message->status]);
+
+        // Our own answer and a bot's leave it waiting. The team's settles it.
+        foreach (['api_key', 'bot'] as $who) {
+            $this->postJson($url, $this->event('message.outgoing', $who, 'auto', ['actor' => ['type' => $who]]))->assertOk();
+        }
+        $this->assertSame(VendorMessage::WAITING, $message->fresh()->status);
+        $this->postJson($url, $this->event('message.outgoing', 'e', 'I will check'))->assertOk();
+        $this->assertSame(VendorMessage::LEFT, $message->fresh()->status);
+    }
+
+    public function test_a_newer_message_without_a_number_is_noted_by_its_names_only(): void
+    {
+        $post = $this->event('message.incoming', 'f', 'private words');
+        $post['contact']['phone'] = null;
+        $this->postJson('/api/vendor-messages/whatchimp/'.self::SECRET.'/in', $post)->assertOk();
+        $this->assertSame(0, VendorMessage::count());
+        $this->assertStringContainsString('contact.phone', $this->settings->fresh()->webhook_unread);
+        $this->assertStringNotContainsString('private', $this->settings->fresh()->webhook_unread);
+    }
+
     // ── The settings card ───────────────────────────────────────────────────
 
     public function test_only_a_company_admin_sees_the_card_and_no_key_ever_comes_back(): void
@@ -856,6 +974,23 @@ class VendorMessagesTest extends TestCase
                 '/api/v1/whatsapp/template/list' => Http::response(['status' => '1', 'message' => ['template_name' => Notices::DAY_TEMPLATE, 'status' => 'Approved']]),
             };
         }
+        if ($host === 'api.whatchimp.com') {
+            $this->assertSame(['Bearer '.self::NEW_KEY], $r->header('Authorization'));
+            $this->assertStringNotContainsString(self::NEW_KEY, $r->url().$r->body());
+            if ($this->whatChimpError !== null) {
+                return Http::response(['error' => 'api_key_revoked', 'message' => $this->whatChimpError, 'fix' => 'Create a new one.', 'retryable' => false], 401);
+            }
+
+            return match (true) {
+                $path === '/v1/messages' => $this->takeNewWhatsApp($r),
+                str_starts_with($path, '/v1/messages/msg_') => Http::response(['id' => basename($path), 'status' => $this->whatsAppStatus,
+                    'error' => $this->whatsAppStatus === 'failed' ? ['code' => 'not_on_whatsapp', 'message' => 'No WhatsApp here'] : null]),
+                $path === '/v1/templates' && ! isset($r['cursor']) => Http::response(['data' => [['name' => Notices::DAY_TEMPLATE, 'language' => 'en', 'status' => 'approved']], 'has_more' => true, 'next_cursor' => 'two']),
+                $path === '/v1/templates' => Http::response(['data' => [
+                    ['name' => Notices::DAY_TEMPLATE, 'language' => 'ne', 'status' => 'rejected'], ['name' => Notices::PAID_TEMPLATE, 'language' => 'en_US', 'status' => 'pending'],
+                ], 'has_more' => false, 'next_cursor' => null]),
+            };
+        }
         if ($host === 'sms.aakashsms.com') {
             if ($this->aakashError !== null) {
                 return Http::response(['error' => true, 'message' => $this->aakashError]);
@@ -885,6 +1020,16 @@ class VendorMessagesTest extends TestCase
         $this->whatsApp[] = ['to' => $r['phone_number'], 'text' => $r['message'] ?? '', 'template' => $r['template_name'] ?? null, 'blanks' => $blanks];
 
         return Http::response(['status' => '1', 'wa_message_id' => 'wamid.'.(count($this->whatsApp) - 1), 'message' => 'Message sent successfully.']);
+    }
+
+    private function takeNewWhatsApp(Request $r)
+    {
+        $this->assertNotEmpty($r->header('Idempotency-Key')[0] ?? '');
+        $this->assertSame('+9779800000001', $r['from']);
+        $this->assertStringStartsWith('+977', $r['to']);
+        $this->whatsApp[] = ['to' => ltrim($r['to'], '+'), 'text' => $r['text'] ?? '', 'template' => $r['template']['name'] ?? null, 'blanks' => $r['template']['values'] ?? []];
+
+        return Http::response(['id' => 'msg_'.(count($this->whatsApp) - 1), 'status' => 'accepted'], 201);
     }
 
     /** All Packages, with the filters the evening count uses. */

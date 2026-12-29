@@ -83,6 +83,9 @@ class Outbox
         if (! $s->hasWhatChimp()) {
             throw new MessageRefused('The WhatChimp key or phone number ID is not saved.', everybody: true);
         }
+        if (NewWhatChimp::takes($s->whatchimp_token)) {
+            return new NewWhatChimp($s->whatchimp_token, $s->fact('whatsapp'));
+        }
 
         return new WhatChimp($s->whatchimp_token, $s->whatchimp_phone_number_id);
     }

@@ -220,9 +220,9 @@ class VendorMessageController extends Controller
 
         return array_values(array_filter([
             ($s->replies_on || ($notices && $s->send_by === VendorMessageSettings::BOTH)) && ! $s->hasWhatChimp()
-                ? 'Save the WhatChimp key and the phone number ID first.' : null,
+                ? 'Save the WhatChimp key first. An older key needs the phone number ID too.' : null,
             $s->replies_on && $s->webhook_last_at === null
-                ? 'No message has come in from WhatChimp yet. Put the two web addresses into WhatChimp, then write to the number once.' : null,
+                ? 'No message has come in from WhatChimp yet. Put the web address into WhatChimp, then write to the number once.' : null,
             // Two counts: the first only says what there was already.
             $s->day_on ? $this->uncounted($s) : null,
             $notices && blank($s->aakash_token) ? 'Save the Aakash key first.' : null,

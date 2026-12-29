@@ -54,13 +54,17 @@ A number that is not on a vendor's record is neither answered nor stored.
 
 Everything is under Settings > Integrations > WhatsApp and SMS to vendors.
 
-1. WhatChimp: Settings > API Developer Console. Copy the API key and the phone
-   number ID into the card.
+1. WhatChimp: Settings > Integrations > API keys > Create API key. Under *What
+   it's for* choose "Send order updates and alerts", which may send messages and
+   read templates. Copy the key, which begins with `wc_live_`, into the card.
+   It needs no phone number ID. (An older key, from the API Developer Console,
+   still works and does need it.)
 2. Aakash SMS: copy the auth token from the dashboard into the card.
 3. Fill in the WhatsApp number that is on WhatChimp and your own number, then
    press **Save and check connection**. Nothing is sent.
-4. WhatChimp: Bot Manager > the number > Configuration > Webhook URL. Paste the
-   card's Incoming and Outgoing addresses, switch both on and save.
+4. WhatChimp: Settings > Integrations > Webhooks. Add the card's Incoming address
+   and choose `message.incoming` and `message.outgoing`. (With an older key: Bot
+   Manager > the number > Configuration > Webhook URL, both addresses.)
 5. WhatChimp: make the two templates below and submit them.
 6. Press **Read vendor numbers from the DMS**. It takes a few minutes.
 7. Switch on the messages you want. In **Practice** the card lists what would
@@ -84,8 +88,15 @@ Samples: Sample shoes, 23 Dec, 22 Dec, 12, 20, Rs 25,000, 3, AB12CD34 (at our of
 
 Samples: Sample shoes, Rs 12,500, 23 Dec, CO-1024
 
+## Two kinds of WhatChimp key
+
+A key that begins with `wc_live_` goes to `api.whatchimp.com/v1` in a header
+(`NewWhatChimp`). Any other goes to `app.whatchimp.com/api/v1` as before
+(`WhatChimp`). Each address turns the other's keys away as unauthenticated. With
+a newer key the message goes out from the WhatsApp number on the card.
+
 ## Not confirmed yet
 
-- What WhatChimp's posts look like: it doesn't document them. If one can't be
-  read, the card shows its field names, never what was in them.
+- What the older webhooks look like: WhatChimp doesn't document them. If one
+  can't be read, the card shows its field names, never what was in them.
 - Whether Aakash's Rs 0.67 includes tax.

@@ -6,7 +6,8 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 
 /**
- * WhatsApp through WhatChimp's API (help.whatchimp.com, "WhatChimp APIs").
+ * WhatsApp through WhatChimp's older API (help.whatchimp.com, "WhatChimp APIs").
+ * Its newer keys go to another address: {@see NewWhatChimp}.
  *
  * Every call is a POST so that the key stays out of web addresses and logs.
  */

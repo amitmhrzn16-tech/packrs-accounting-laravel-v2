@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Casts\EncryptedLegacyString;
+use App\Services\VendorMessages\NewWhatChimp;
 use App\Support\PhoneNormalizer;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -80,7 +81,8 @@ class VendorMessageSettings extends Model
 
     public function hasWhatChimp(): bool
     {
-        return filled($this->whatchimp_token) && filled($this->whatchimp_phone_number_id);
+        // A newer key knows its own number.
+        return filled($this->whatchimp_token) && (NewWhatChimp::takes($this->whatchimp_token) || filled($this->whatchimp_phone_number_id));
     }
 
     /** May a message leave the server for this phone? */

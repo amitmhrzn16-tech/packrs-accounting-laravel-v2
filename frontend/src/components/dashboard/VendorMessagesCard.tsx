@@ -179,7 +179,9 @@ export default function VendorMessagesCard({ companyId }: { companyId: string })
           type: 'password',
           placeholder: settings.has_whatchimp_token ? 'Saved. Paste a new one to replace it' : '',
         })}
-        {field('whatchimp_phone_number_id', 'WhatChimp phone number ID')}
+        {field('whatchimp_phone_number_id', 'WhatChimp phone number ID (older keys only)', {
+          placeholder: 'Leave empty if the key starts with wc_live_',
+        })}
         {field('aakash_token', 'Aakash SMS auth token', {
           type: 'password',
           placeholder: settings.has_aakash_token ? 'Saved. Paste a new one to replace it' : '',
@@ -198,7 +200,7 @@ export default function VendorMessagesCard({ companyId }: { companyId: string })
           Outgoing: <code>{settings.webhook_out}</code>
         </p>
         <p className="text-muted-foreground">
-          Treat them like a password.{' '}
+          With a key that starts with wc_live_, WhatChimp needs only the incoming one, for message.incoming and message.outgoing. Treat them like a password.{' '}
           {settings.webhook_last_at ? `Last message ${time(settings.webhook_last_at)}.` : 'No message has come in yet.'}
           {settings.webhook_unread ? ` One could not be read. Its fields: ${settings.webhook_unread}` : ''}
         </p>

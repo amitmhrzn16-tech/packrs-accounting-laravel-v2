@@ -48,7 +48,16 @@ class Inbox
     /** @param array<string, mixed> $post */
     public function received(VendorMessageSettings $s, array $post, bool $fromTeam): void
     {
-        $read = $this->read($s, $post);
+        if ($this->isEvent($post)) {
+            // One address gets both ways there, so the event says which it is.
+            $fromTeam = $post['type'] === 'message.outgoing';
+            if (! $this->isMessage($post)) {
+                return;
+            }
+            $read = $this->readEvent($post);
+        } else {
+            $read = $this->read($s, $post);
+        }
         $s->update(['webhook_last_at' => now()] + ($read === null
             ? ['webhook_unread' => mb_substr(implode(', ', $this->names($post)), 0, 1000)]
             : []));
@@ -206,6 +215,35 @@ class Inbox
         return DmsVendorAccount::where('company_id', $s->company_id)->where('is_active', true)->where('phone', $phone)
             ->orderBy('vendor_name')->get()
             ->filter(fn (DmsVendorAccount $v) => $this->outbox->phone($s, $v) !== null)->values();
+    }
+
+    /** WhatChimp's newer webhooks name what happened, and are documented. */
+    private function isEvent(array $post): bool
+    {
+        return is_string($post['type'] ?? null) && is_string($post['id'] ?? null) && str_starts_with($post['id'], 'evt_') && is_array($post['data'] ?? null);
+    }
+
+    /** A WhatsApp message a vendor wrote, or one a person of the team did. Not a test, a receipt, a bot's or our own. */
+    private function isMessage(array $post): bool
+    {
+        if (($post['test'] ?? false) || ($post['data_test'] ?? false) || data_get($post, 'channel.type') !== 'whatsapp') {
+            return false;
+        }
+
+        return $post['type'] === 'message.incoming'
+            || ($post['type'] === 'message.outgoing' && in_array(data_get($post, 'actor.type'), ['person', 'business_app'], true));
+    }
+
+    /** @return array{phone: string, text: string, id: ?string}|null null when WhatsApp gave no number */
+    private function readEvent(array $post): ?array
+    {
+        $phone = PhoneNormalizer::canonical((string) (data_get($post, 'contact.phone') ?? ''));
+        $id = data_get($post, 'data.message.id');
+
+        return $phone === null ? null : [
+            'phone' => $phone, 'text' => trim((string) (data_get($post, 'data.message.text') ?? '')),
+            'id' => is_string($id) && $id !== '' ? mb_substr($id, 0, 250) : null,
+        ];
     }
 
     /** @return array{phone: string, text: string, id: ?string}|null */
