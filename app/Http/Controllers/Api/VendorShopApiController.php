@@ -724,10 +724,16 @@ class VendorShopApiController extends Controller
             return response()->json(['status' => false, 'message' => 'Missing access token.'], 401);
         }
 
-        $connection = IntegrationConnection::where('inbound_secret', $token)
+        $connection = IntegrationConnection::where('inbound_secret_hash', hash('sha256', $token))
             ->where('is_active', true)
             ->with('company')
             ->first();
+
+        // The hashed column is the index lookup; this is the constant-time
+        // confirm against the decrypted value.
+        if ($connection && ! hash_equals((string) $connection->inbound_secret, $token)) {
+            $connection = null;
+        }
 
         // One answer for an unknown token and a switched-off connection, so the
         // endpoint can't be used to enumerate live ones.

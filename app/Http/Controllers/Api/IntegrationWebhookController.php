@@ -28,9 +28,13 @@ class IntegrationWebhookController extends Controller
     public function handle(Request $request, string $secret): JsonResponse
     {
         $connection = IntegrationConnection::query()
-            ->where('inbound_secret', $secret)
+            ->where('inbound_secret_hash', hash('sha256', $secret))
             ->where('is_active', true)
             ->first();
+
+        if ($connection && ! hash_equals((string) $connection->inbound_secret, $secret)) {
+            $connection = null;
+        }
 
         // Same response for "no such secret" and "connection switched off", so
         // the endpoint can't be used to enumerate live connections.

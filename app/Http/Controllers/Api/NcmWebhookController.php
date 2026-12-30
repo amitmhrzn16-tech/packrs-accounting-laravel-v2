@@ -177,7 +177,7 @@ class NcmWebhookController extends Controller
             return null;
         }
 
-        $config = NcmConfig::where('webhook_secret', $secret)->first();
+        $config = NcmConfig::where('webhook_secret_hash', hash('sha256', $secret))->first();
 
         if (! $config || ! hash_equals((string) $config->webhook_secret, $secret)) {
             return null;

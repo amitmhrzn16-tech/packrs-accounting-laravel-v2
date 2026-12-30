@@ -340,6 +340,22 @@ class IntegrationConnectionTest extends TestCase
         $this->postJson("/api/integrations/{$before}/webhook", ['module' => 'vendors'])->assertNotFound();
     }
 
+    public function test_the_inbound_secret_is_encrypted_at_rest_and_found_by_hash(): void
+    {
+        $connection = $this->connection();
+        $plain = $connection->inbound_secret;
+
+        // The stored value is not the plaintext the partner holds.
+        $raw = \DB::table('integration_connections')->where('id', $connection->id)->value('inbound_secret');
+        $this->assertNotSame($plain, $raw);
+
+        // And the webhook still resolves it, now by the hash of that plaintext.
+        $this->assertSame(
+            $connection->id,
+            IntegrationConnection::where('inbound_secret_hash', hash('sha256', $plain))->value('id'),
+        );
+    }
+
     public function test_the_signing_secret_is_encrypted_at_rest(): void
     {
         $connection = $this->connection();
