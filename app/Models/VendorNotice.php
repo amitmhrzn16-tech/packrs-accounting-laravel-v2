@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/** One thing one vendor was told: a day's summary, or a COD payment. */
+/** One thing one vendor was told: a day's summary, a COD payment, or a follow-up the marketing site asked for. */
 class VendorNotice extends Model
 {
     use HasUuids;
@@ -14,6 +14,9 @@ class VendorNotice extends Model
     public const DAY = 'day';
 
     public const PAID = 'paid';
+
+    /** About the marketing site's own reference. Never followed by an SMS. */
+    public const FOLLOW_UP = 'follow_up';
 
     public const SENT = 'sent';
 
