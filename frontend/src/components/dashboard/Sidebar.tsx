@@ -179,6 +179,7 @@ export function Sidebar({ companyId, companyName, vendorLabel, isVendorPortal = 
         },
         { kind: 'link', to: `/dashboard/companies/${companyId}/vendors`, label: vendorsLabel, icon: Store, feature: 'vendors' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/cod-cashout`, label: 'COD Cashout', icon: Truck, feature: 'cod_cashout' },
+        { kind: 'link', to: `/dashboard/companies/${companyId}/vendor-rebates`, label: 'Vendor Rebates', icon: HandCoins, feature: 'vendor_rebates' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/exchange-orders`, label: 'Exchange Orders', icon: RefreshCcw, feature: 'exchange_orders' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/assets`, label: 'Assets', icon: Box, feature: 'fixed_assets' },
         { kind: 'link', to: `/dashboard/companies/${companyId}/inventory`, label: 'Inventory', icon: Boxes, feature: 'inventory' },
