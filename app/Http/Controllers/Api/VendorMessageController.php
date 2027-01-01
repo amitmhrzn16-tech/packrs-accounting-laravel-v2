@@ -190,8 +190,8 @@ class VendorMessageController extends Controller
      */
     public function webhook(Request $request, string $secret, string $way, Inbox $inbox): JsonResponse
     {
-        $s = strlen($secret) === 40 ? VendorMessageSettings::where('webhook_secret', $secret)->first() : null;
-        if ($s === null || ! hash_equals($s->webhook_secret, $secret)) {
+        $s = strlen($secret) === 40 ? VendorMessageSettings::where('webhook_secret_hash', hash('sha256', $secret))->first() : null;
+        if ($s === null || ! hash_equals((string) $s->webhook_secret, $secret)) {
             return response()->json(['message' => 'Unknown address.'], 401);
         }
         $inbox->received($s, $request->all(), fromTeam: $way === 'out');

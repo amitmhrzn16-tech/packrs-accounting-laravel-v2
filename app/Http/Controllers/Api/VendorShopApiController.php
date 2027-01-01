@@ -724,10 +724,16 @@ class VendorShopApiController extends Controller
             return response()->json(['status' => false, 'message' => 'Missing access token.'], 401);
         }
 
-        $connection = IntegrationConnection::where('inbound_secret', $token)
+        $connection = IntegrationConnection::where('inbound_secret_hash', hash('sha256', $token))
             ->where('is_active', true)
             ->with('company')
             ->first();
+
+        // The hashed column is the index lookup; this is the constant-time
+        // confirm against the decrypted value.
+        if ($connection && ! hash_equals((string) $connection->inbound_secret, $token)) {
+            $connection = null;
+        }
 
         // One answer for an unknown token and a switched-off connection, so the
         // endpoint can't be used to enumerate live ones.
@@ -746,6 +752,21 @@ class VendorShopApiController extends Controller
                 'status' => false,
                 'message' => 'This token is not scoped to a vendor.',
             ], 403);
+        }
+
+        // Several of these endpoints match a vendor by name, because CodCashout
+        // and DmsPackage hold vendor_name, not an id. If another vendor in the
+        // same company shares this name, a name match could hand one vendor's
+        // money to the other's token, so refuse rather than guess.
+        $sharedName = Vendor::where('company_id', $connection->company_id)
+            ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower(trim((string) $vendor->name))])
+            ->count();
+
+        if ($sharedName > 1) {
+            return response()->json([
+                'status' => false,
+                'message' => 'This vendor name is shared by more than one vendor, so figures cannot be matched safely. Ask the courier to make the vendor name unique.',
+            ], 409);
         }
 
         $connection->forceFill(['last_pull_at' => now()])->saveQuietly();

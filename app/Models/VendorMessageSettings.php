@@ -63,10 +63,22 @@ class VendorMessageSettings extends Model
         'counted_at' => 'datetime',
         'whatchimp_token' => EncryptedLegacyString::class,
         'aakash_token' => EncryptedLegacyString::class,
+        'webhook_secret' => EncryptedLegacyString::class,
     ];
 
     /** Never serialise these, whatever route returns this. */
     protected $hidden = ['whatchimp_token', 'aakash_token', 'webhook_secret'];
+
+    protected static function booted(): void
+    {
+        // webhook_secret is encrypted at rest; the inbound WhatChimp route finds
+        // a company by a SHA-256 of it, kept in step on every save.
+        static::saving(function (self $settings) {
+            $settings->webhook_secret_hash = $settings->webhook_secret
+                ? hash('sha256', (string) $settings->webhook_secret)
+                : null;
+        });
+    }
 
     public function fact(string $name): string
     {

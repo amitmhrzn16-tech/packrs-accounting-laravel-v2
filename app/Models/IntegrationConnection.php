@@ -76,6 +76,7 @@ class IntegrationConnection extends Model
         'setup_claimed_at' => 'datetime',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
+        'inbound_secret' => EncryptedLegacyString::class,
         'signing_secret' => EncryptedLegacyString::class,
         'shop_token' => EncryptedLegacyString::class,
     ];
@@ -89,8 +90,12 @@ class IntegrationConnection extends Model
 
     protected static function booted(): void
     {
-        static::creating(function (IntegrationConnection $connection) {
+        // inbound_secret is encrypted at rest, so it cannot be looked up by a
+        // plain WHERE. Keep a deterministic SHA-256 of it for the lookup, set
+        // here so every save (and the created default) keeps it in step.
+        static::saving(function (IntegrationConnection $connection) {
             $connection->inbound_secret ??= self::newSecret();
+            $connection->inbound_secret_hash = hash('sha256', (string) $connection->inbound_secret);
         });
     }
 

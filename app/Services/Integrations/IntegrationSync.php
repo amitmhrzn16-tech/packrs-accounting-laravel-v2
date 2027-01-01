@@ -296,8 +296,12 @@ class IntegrationSync
     public function signatureIsValid(IntegrationConnection $connection, string $rawBody, ?string $provided): bool
     {
         $secret = (string) ($connection->signing_secret ?? '');
+        // Fail closed: a connection with no signing key cannot prove an inbound
+        // webhook is genuine, so refuse it rather than trust the URL secret
+        // alone. Pairing (claimSetup) always mints a signing key, so a properly
+        // paired connection has one; this rejects only a misconfigured one.
         if ($secret === '') {
-            return true;
+            return false;
         }
 
         if ($provided === null || $provided === '') {

@@ -128,6 +128,7 @@ class NcmConfig extends Model
         'updated_at' => 'datetime',
         'api_token' => EncryptedLegacyString::class,
         'portal_password' => EncryptedLegacyString::class,
+        'webhook_secret' => EncryptedLegacyString::class,
     ];
 
     /** The token must never reach the client, whatever route returns a config. */
@@ -147,8 +148,14 @@ class NcmConfig extends Model
     {
         // Every config gets a callback secret up front, so the URL is ready to
         // hand to NCM without a separate "generate" step.
-        static::creating(function (self $config) {
+        // webhook_secret is encrypted at rest; a SHA-256 kept alongside is what
+        // the callback route looks it up by. Set on every save so it stays in
+        // step, and still minted up front so the URL is ready to hand to NCM.
+        static::saving(function (self $config) {
             $config->webhook_secret ??= Str::random(48);
+            $config->webhook_secret_hash = $config->webhook_secret
+                ? hash('sha256', (string) $config->webhook_secret)
+                : null;
         });
     }
 
