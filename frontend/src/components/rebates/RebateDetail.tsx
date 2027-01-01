@@ -1,34 +1,24 @@
 import { useState } from 'react';
 import { Download } from 'lucide-react';
-import { KINDS, amountsOf, draftOf, emptyDraft, nextWords, notesOf, ownWords, type Draft, type Own, type RebateRow, type Unit } from '@/lib/vendorRebates';
-import { RateInputs } from '@/components/rebates/RateInputs';
+import { KINDS, nextWords, notesOf, type RebateRow } from '@/lib/vendorRebates';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
 const today = () => new Date().toLocaleDateString('en-CA');
 
-/** What is behind one vendor's rebate, its own amounts, and writing down that it was given. */
-export function RebateDetail({ row, canEdit, canApprove, busy, onOwn, onGiven, onUndo, onDownload }: {
+/** What is behind one vendor's rebate, and writing down that it was given. */
+export function RebateDetail({ row, canEdit, canApprove, busy, onGiven, onUndo, onDownload }: {
   row: RebateRow;
   canEdit: boolean;
   canApprove: boolean;
   busy: boolean;
-  onOwn: (own: Own | null) => void;
   onGiven: (day: string | null, note: string) => void;
   onUndo: () => void;
   onDownload: () => void;
 }) {
-  const [unit, setUnit] = useState<Unit>(row.own?.unit ?? row.unit);
-  const [draft, setDraft] = useState<Draft>(row.own ? { ...draftOf([{ ...row.own, from: 1 }])[0], from: row.own.from ? String(row.own.from) : '' } : emptyDraft());
   const [day, setDay] = useState(row.given_on ?? today());
   const [note, setNote] = useState(row.given_note ?? '');
-  const { rates, wrong } = amountsOf(draft, unit);
-  const from = draft.from.trim();
-  const fromFine = from === '' || (/^\d+$/.test(from) && Number(from) >= 1);
-  const typed = KINDS.some(([k]) => draft[k].trim() !== '');
-  const edit = (d: Partial<Draft>) => setDraft({ ...draft, ...d });
-
   return (
     <div className="grid gap-5 py-1 text-sm lg:grid-cols-2">
       <div className="space-y-2">
@@ -61,27 +51,7 @@ export function RebateDetail({ row, canEdit, canApprove, busy, onOwn, onGiven, o
       </div>
 
       <div className="space-y-4">
-        {canEdit && row.state === 'open' && (
-          <div className="space-y-2">
-            <p className="font-medium">This vendor's own amounts</p>
-            <p className="text-muted-foreground">{row.own ? `${ownWords(row.own)}, instead of the amounts above.` : 'It gets the amounts above. Type some here to give it its own.'}</p>
-            <select aria-label="Of what" value={unit} onChange={(e) => setUnit(e.target.value as Unit)} disabled={busy} className="h-11 rounded-md border border-input bg-card px-2 text-base sm:h-9 sm:text-sm">
-              <option value="parcel">Rs a parcel</option><option value="percent">% of charges</option>
-            </select>
-            <div className="grid max-w-md grid-cols-4 items-end gap-2 text-xs text-muted-foreground">
-              <span>Parcels to activate</span>{KINDS.map(([k, name]) => <span key={k}>{name}</span>)}
-            </div>
-            <div className="grid max-w-md grid-cols-4 gap-2">
-              <Input aria-label="Parcels a month to activate its rebate" inputMode="numeric" placeholder={row.own?.from ? '' : String(row.minimum ?? 1)} value={draft.from} disabled={busy} onChange={(e) => edit({ from: e.target.value })} className="min-w-0 px-2 tabular-nums sm:px-3" />
-              <RateInputs draft={draft} of="its own" disabled={busy} onEdit={edit} />
-            </div>
-            {typed && (wrong || !fromFine) && <p role="alert" className="text-red-700">{wrong ?? 'The number of parcels has to be 1 or more, or empty for the same as the others.'}</p>}
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="outline" disabled={busy || !rates || !fromFine} onClick={() => rates && onOwn({ unit, from: from === '' ? null : Number(from), ...rates })}>Save</Button>
-              {row.own && <Button size="sm" variant="ghost" disabled={busy} onClick={() => onOwn(null)}>Use the amounts above</Button>}
-            </div>
-          </div>
-        )}
+        {row.state === 'open' && <p className="text-muted-foreground">{row.own ? 'It has its own rates.' : 'It has the standard rates.'} They are set in the list of vendors above.</p>}
 
         {row.state !== 'open' && (
           <div className="space-y-2">

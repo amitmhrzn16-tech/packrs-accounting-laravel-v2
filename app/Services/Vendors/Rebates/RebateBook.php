@@ -168,13 +168,13 @@ class RebateBook
     }
 
     /**
-     * The amounts for every vendor. The first step's number of parcels is what a month needs for a rebate at all.
+     * The standard amounts, for every chosen vendor without its own. The first step's number of parcels is what a month needs for a rebate at all.
      *
      * @param  list<array{from: int|string, inside: float|string, branch: float|string, home: float|string}>  $steps
      */
     public function set(Company $company, int $version, string $unit, array $steps, string $by, string $in): void
     {
-        $steps = collect($steps)->map(fn (array $s) => ['from' => (int) $s['from']] + RebateRule::rates($s))->sortBy('from')->values()->all();
+        $steps = $this->inOrder($steps);
         $this->change($company, $version, function (VendorRebateSetting $s) use ($company, $unit, $steps, $by, $in) {
             [$was, $now] = [RebateRule::words($s->unit, $s->steps ?? []), RebateRule::words($unit, $steps)];
             $s->fill(['unit' => $unit, 'steps' => $steps]);
@@ -209,21 +209,25 @@ class RebateBook
     }
 
     /**
-     * A chosen vendor's own amounts, or null for those of the list.
+     * A chosen vendor's own amounts, or null for the standard ones.
      *
-     * @param  ?array{unit: string, from?: ?int, inside: float|string, branch: float|string, home: float|string}  $own
+     * @param  ?array{unit: string, steps: list<array{from: int|string, inside: float|string, branch: float|string, home: float|string}>}  $own
      */
     public function setFor(Company $company, int $version, string $vendor, ?array $own, string $by, string $in): void
     {
         $this->change($company, $version, function () use ($company, $vendor, $own, $by, $in) {
             $row = VendorRebateRate::where('company_id', $company->id)->where('vendor_key', VendorName::key($vendor))->first()
                 ?? throw new RuntimeException('Add this vendor to the rebate list first.');
-            $say = fn (?array $o) => $o === null ? 'the same as the list' : RebateRule::amounts($o['unit'], $o).($o['from'] ? ', from '.number_format($o['from']).' parcels a month' : '');
+            $say = fn (?array $o) => $o === null ? 'the standard rates' : RebateRule::words($o['unit'], $o['steps']);
             $was = $say($row->own());
-            $row->update($own === null ? array_fill_keys(['unit', 'from_parcels', 'inside', 'branch', 'home'], null)
-                : ['unit' => $own['unit'], 'from_parcels' => $own['from'] ?? null] + RebateRule::rates($own));
+            $row->update(['unit' => $own['unit'] ?? null, 'steps' => $own === null ? null : $this->inOrder($own['steps'])]);
             $this->log($company, $row->vendor_name, $was, $say($row->own()), $by, $in);
         });
+    }
+
+    private function inOrder(array $steps): array
+    {
+        return collect($steps)->map(fn (array $s) => ['from' => (int) $s['from']] + RebateRule::rates($s))->sortBy('from')->values()->all();
     }
 
     /** Only on what the person saw: with a newer version somebody else was first. */

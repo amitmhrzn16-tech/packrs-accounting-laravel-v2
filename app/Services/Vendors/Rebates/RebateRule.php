@@ -24,17 +24,17 @@ final class RebateRule
 
     /**
      * @param  iterable<array{kind: string, charge: float, parcels: int}>  $parcels  the delivered ones, by kind and charge
-     * @param  ?array{unit: string, from: ?int, inside: float, branch: float, home: float}  $own  the vendor's own amounts
+     * @param  ?array{unit: string, steps: list<array{from: int, inside: float, branch: float, home: float}>}  $own  the vendor's own amounts
      * @return array<string, mixed>
      */
     public function of(iterable $parcels, ?array $own = null): array
     {
         $groups = collect($parcels);
         $count = (int) $groups->sum('parcels');
-        $minimum = $own['from'] ?? $this->steps[0]['from'] ?? null;
         $unit = $own['unit'] ?? $this->unit;
+        $steps = $own['steps'] ?? $this->steps;
         $step = $next = null;
-        foreach ($own ? [['from' => $minimum ?? 1] + $own] : $this->steps as $s) {
+        foreach ($steps as $s) {
             if ($count >= $s['from']) {
                 $step = $s;
             } else {
@@ -51,7 +51,7 @@ final class RebateRule
                 'rebate' => round($of->sum(fn ($g) => self::each($unit, $rates[$kind], $g['charge']) * $g['parcels']), 2)];
         }
 
-        return ['unit' => $unit, 'minimum' => $minimum, 'active' => $step !== null, 'from' => $step['from'] ?? null, 'split' => $split, 'next' => $next,
+        return ['unit' => $unit, 'minimum' => $steps[0]['from'] ?? null, 'active' => $step !== null, 'from' => $step['from'] ?? null, 'split' => $split, 'next' => $next,
             'amount' => round(array_sum(array_column($split, 'rebate')), 2),
             'capped' => $unit === self::PARCEL && $groups->contains(fn ($g) => $rates[$g['kind']] > $g['charge'])];
     }

@@ -5,8 +5,8 @@ export type Kind = 'inside' | 'branch' | 'home';
 export type Rates = Record<Kind, number>;
 /** From this many delivered parcels in the month, these amounts for all of them. */
 export type Step = Rates & { from: number };
-/** A vendor's own amounts. Without a number of parcels it needs as many as the others. */
-export type Own = Rates & { unit: Unit; from: number | null };
+/** A set of amounts: the standard ones, or a vendor's own. The first step has the minimum for a month. */
+export interface Amounts { unit: Unit; steps: Step[] }
 
 export const KINDS: [Kind, string][] = [['inside', 'Inside valley'], ['branch', 'NCM branch'], ['home', 'NCM home']];
 
@@ -22,7 +22,7 @@ export interface RebateRow {
   minimum: number | null;
   active: boolean;
   next: (Step & { more: number }) | null;
-  own: Own | null;
+  own: Amounts | null;
   capped: boolean;
   rebate: number;
   kept: number;
@@ -37,12 +37,12 @@ export interface RebateRow {
   since: { parcels: number; was: number } | null;
 }
 
-export interface Chosen { key: string; vendor: string; own: Own | null }
+export interface Chosen { key: string; vendor: string; own: Amounts | null }
 export interface Other { vendor: string; parcels: number }
 
 export interface RebateBook {
   on: boolean;
-  setting: { unit: Unit; minimum: number | null; steps: Step[]; version: number };
+  setting: Amounts & { minimum: number | null; version: number };
   month: string;
   over: boolean;
   whole: boolean;
@@ -72,7 +72,8 @@ export function rateWords(unit: Unit, r: Rates): string {
 }
 
 export const ratesOf = (r: RebateRow): Rates => ({ inside: r.split.inside.rate, branch: r.split.branch.rate, home: r.split.home.rate });
-export const ownWords = (o: Own) => rateWords(o.unit, o) + (o.from ? `, from ${parcels(o.from)} a month` : '');
+/** "From 300 parcels a month: Inside valley Rs 5, NCM branch Rs 10, NCM home Rs 20", a line for each step */
+export const stepWords = (a: Amounts) => a.steps.map((s) => `From ${parcels(s.from)} a month: ${rateWords(a.unit, s)}`);
 
 export type Draft = Record<Kind | 'from', string>;
 export const emptyDraft = (from = ''): Draft => ({ from, inside: '', branch: '', home: '' });
@@ -83,7 +84,7 @@ const isCount = (t: string) => /^\s*\d+\s*$/.test(t) && Number(t) >= 1;
 /** The three amounts as numbers, or why they can't be saved. */
 export function amountsOf(d: Draft, unit: Unit): { rates: Rates | null; wrong: string | null } {
   const n = KINDS.map(([k]) => (d[k].trim() === '' ? NaN : Number(d[k])));
-  if (n.some((x) => !(x >= 0))) return { rates: null, wrong: 'Type all three amounts, and 0 where there is none.' };
+  if (n.some((x) => !(x >= 0))) return { rates: null, wrong: 'Type all three rates, and 0 where there is none.' };
   if (unit === 'percent' && n.some((x) => x > 100)) return { rates: null, wrong: 'A percentage can be 100 at most.' };
   if (unit === 'parcel' && n.some((x) => x > 1000)) return { rates: null, wrong: 'That is more than a parcel costs to deliver.' };
   return { rates: { inside: n[0], branch: n[1], home: n[2] }, wrong: null };
@@ -140,7 +141,7 @@ export function nextWords(r: RebateRow): string | null {
 /** The line under a vendor in the list: how far its reading is, what it lacks, or its amounts. */
 export function rowWords(r: RebateRow): string {
   if (!r.ready) return `Reading its parcels, ${count(r.reading.read)} of ${count(r.reading.of)} so far`;
-  return r.active ? rateWords(r.unit, ratesOf(r)) : nextWords(r) ?? 'No amount set';
+  return r.active ? rateWords(r.unit, ratesOf(r)) : nextWords(r) ?? 'No rates set';
 }
 
 /** What somebody should know about the parcels behind the figures. */

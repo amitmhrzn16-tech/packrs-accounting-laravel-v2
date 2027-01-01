@@ -58,12 +58,9 @@ return new class extends Migration
             $table->foreignUuid('company_id')->constrained('companies')->cascadeOnDelete();
             $table->string('vendor_key');
             $table->string('vendor_name');
-            // No unit: it gets the amounts of the list. No number of parcels: it needs as many as the others.
+            // Its own amounts, in the same form as the settings'. Both empty: it gets those of the settings.
             $table->string('unit', 10)->nullable();
-            $table->unsignedInteger('from_parcels')->nullable();
-            $table->decimal('inside', 10, 2)->nullable();
-            $table->decimal('branch', 10, 2)->nullable();
-            $table->decimal('home', 10, 2)->nullable();
+            $table->json('steps')->nullable();
             $table->timestamps();
 
             $table->unique(['company_id', 'vendor_key']);

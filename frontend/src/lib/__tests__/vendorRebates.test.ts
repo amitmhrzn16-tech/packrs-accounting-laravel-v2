@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountsOf, matches, nextWords, notYet, notesOf, ownWords, rateWords, rowWords, shown, stepsOf, type Draft, type RebateRow } from '../vendorRebates';
+import { amountsOf, matches, nextWords, notYet, notesOf, rateWords, rowWords, shown, stepWords, stepsOf, type Draft, type RebateRow } from '../vendorRebates';
 
 const none = { of: 10, read: 10, back: 0, missing: 0, failed: 0 };
 const line = (rate: number) => ({ parcels: 1, charges: 100, rate, rebate: rate });
@@ -11,7 +11,7 @@ describe('vendor rebates', () => {
     expect(rateWords('parcel', { inside: 5, branch: 10, home: 20 })).toBe('Inside valley Rs 5, NCM branch Rs 10, NCM home Rs 20');
     expect(rateWords('percent', { inside: 7.5, branch: 7.5, home: 7.5 })).toBe('7.5% of charges');
     expect(rateWords('percent', { inside: 0, branch: 0, home: 0 })).toBe('No rebate');
-    expect(ownWords({ unit: 'parcel', from: 300, inside: 5, branch: 5, home: 5 })).toBe('Rs 5 a parcel, from 300 parcels a month');
+    expect(stepWords({ unit: 'parcel', steps: [{ from: 1, inside: 5, branch: 5, home: 5 }, { from: 300, inside: 0, branch: 0, home: 0 }] })).toEqual(['From 1 parcel a month: Rs 5 a parcel', 'From 300 parcels a month: No rebate']);
   });
 
   it('says what a vendor lacks, and never shows a half-read month as a small one', () => {
@@ -19,7 +19,7 @@ describe('vendor rebates', () => {
     expect(nextWords(row({ next }))).toBe('1 more parcel for Rs 5 a parcel');
     expect(rowWords(row({ active: false, next: { ...next, more: 40 } }))).toBe('40 more parcels to activate the rebate');
     expect(rowWords(row({ ready: false, reading: { ...none, of: 1100, read: 340 } }))).toBe('Reading its parcels, 340 of 1,100 so far');
-    expect(rowWords(row({ active: false }))).toBe('No amount set');
+    expect(rowWords(row({ active: false }))).toBe('No rates set');
     expect(notesOf(row({ reading: { ...none, back: 1, missing: 2, failed: 3 } })).map((n) => n.split('.')[0])).toEqual([
       "1 parcel on the invoices came back, so it doesn't count", "2 parcels of the invoices aren't in the DMS's list, so they don't count", '3 parcels could not be read']);
   });

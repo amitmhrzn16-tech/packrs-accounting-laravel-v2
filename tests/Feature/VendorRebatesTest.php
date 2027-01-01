@@ -188,9 +188,9 @@ class VendorRebatesTest extends TestCase
         return ['version' => $version, 'unit' => $unit, 'steps' => array_map(fn ($s) => array_combine(['from', 'inside', 'branch', 'home'], $s), $steps)];
     }
 
-    private function own(string $unit, float $inside, float $branch, float $home, ?int $from = null): array
+    private function own(string $unit, float $inside, float $branch, float $home, int $from = 1): array
     {
-        return ['own' => ['unit' => $unit, 'from' => $from, 'inside' => $inside, 'branch' => $branch, 'home' => $home]];
+        return ['own' => ['unit' => $unit, 'steps' => [['from' => $from, 'inside' => $inside, 'branch' => $branch, 'home' => $home]]]];
     }
 
     private function marketing(string $method, string $path, array $data = [])
@@ -220,9 +220,9 @@ class VendorRebatesTest extends TestCase
         $this->assertSame([30.0, true], [$cheap['amount'], $cheap['capped']]);
         $this->assertSame(10 * 10.0 + 5 * 34.0, (new RebateRule('percent', [['from' => 1, 'inside' => 10.0, 'branch' => 20.0, 'home' => 0.0]]))->of($of(10, 5, 4))['amount']);
         $this->assertSame([0.0, null], [(new RebateRule('parcel', []))->of($of(50))['amount'], (new RebateRule('parcel', []))->of($of(50))['minimum']]);
-        // Its own amounts, with the minimum of the others or its own.
-        $own = ['unit' => 'parcel', 'inside' => 1.0, 'branch' => 2.0, 'home' => 3.0];
-        $this->assertSame([0.0, 6.0], [$rule->of($of(1, 1, 1), $own + ['from' => null])['amount'], $rule->of($of(1, 1, 1), $own + ['from' => 3])['amount']]);
+        // A vendor's own amounts, minimum and bigger months count instead.
+        $own = ['unit' => 'parcel', 'steps' => [['from' => 3, 'inside' => 1.0, 'branch' => 2.0, 'home' => 3.0], ['from' => 20, 'inside' => 9.0, 'branch' => 9.0, 'home' => 9.0]]];
+        $this->assertSame([0.0, 3, 6.0, 180.0], [$rule->of($of(1, 1), $own)['amount'], $rule->of($of(1, 1), $own)['minimum'], $rule->of($of(1, 1, 1), $own)['amount'], $rule->of($of(20), $own)['amount']]);
     }
 
     public function test_it_is_off_and_without_an_amount_until_somebody_sets_one(): void
@@ -317,11 +317,12 @@ class VendorRebatesTest extends TestCase
 
         $this->marketing('PUT', 'rebates/vendor?month=2026-12', ['version' => 3, 'vendor' => 'PAPER moon', 'by' => 'Sita'] + $this->own('parcel', 15, 20, 30, 2))->assertOk();
         $moon = $this->row($this->getJson($this->url())->json(), 'Paper Moon');
-        $this->assertEquals([30, 2, ['unit' => 'parcel', 'from' => 2, 'inside' => 15, 'branch' => 20, 'home' => 30]], [$moon['rebate'], $moon['minimum'], $moon['own']]);
+        $this->assertEquals([30, 2, ['unit' => 'parcel', 'steps' => [['from' => 2, 'inside' => 15, 'branch' => 20, 'home' => 30]]]], [$moon['rebate'], $moon['minimum'], $moon['own']]);
         $this->putJson($this->url('/vendor'), ['version' => 4, 'vendor' => 'Paper Moon', 'own' => null])->assertOk();
         $this->assertEquals(20, $this->row($this->getJson($this->url())->json(), 'Paper Moon')['rebate']);
         $this->putJson($this->url('/vendor'), ['version' => 5, 'vendor' => 'Nobody'] + $this->own('parcel', 3, 3, 3))->assertStatus(422);
         $this->putJson($this->url('/vendor'), ['version' => 5, 'vendor' => 'Paper Moon'])->assertStatus(422);
+        $this->putJson($this->url('/vendor'), ['version' => 5, 'vendor' => 'Paper Moon', 'own' => ['unit' => 'parcel', 'steps' => []]])->assertStatus(422);
         $this->putJson($this->url('/vendor'), ['version' => 5, 'vendor' => 'Paper Moon'] + $this->own('percent', 3, 101, 3))->assertStatus(422);
     }
 

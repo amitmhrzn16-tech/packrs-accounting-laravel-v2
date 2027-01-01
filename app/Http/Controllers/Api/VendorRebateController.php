@@ -48,7 +48,7 @@ class VendorRebateController extends Controller
         return $this->try($company, $request, fn () => $this->book->set($company, $data['version'], $data['unit'], $data['steps'], $request->user()->name, 'accounting'));
     }
 
-    /** PUT …/vendor-rebates/vendor: one chosen vendor's own amounts, or null for the list's */
+    /** PUT …/vendor-rebates/vendor: one chosen vendor's own amounts, or null for the standard ones */
     public function vendor(Request $request, string $companyId): JsonResponse
     {
         $company = Company::findOrFail($companyId);
@@ -130,7 +130,8 @@ class VendorRebateController extends Controller
     public static function vendorRules(): array
     {
         return ['version' => ['required', 'integer'], 'vendor' => ['required', 'string', 'max:255'], 'own' => ['present', 'nullable', 'array'],
-            'own.unit' => ['exclude_if:own,null', ...self::unit()], 'own.from' => ['nullable', 'integer', 'min:1', 'max:1000000']] + self::rateRules('own.', 'own.unit', ['exclude_if:own,null']);
+            'own.unit' => ['exclude_if:own,null', ...self::unit()], 'own.steps' => ['exclude_if:own,null', 'required', 'array', 'max:8'],
+            'own.steps.*.from' => ['required', 'integer', 'min:1', 'max:1000000', 'distinct']] + self::rateRules('own.steps.*.', 'own.unit');
     }
 
     private static function unit(): array
@@ -138,11 +139,11 @@ class VendorRebateController extends Controller
         return ['required', Rule::in([RebateRule::PARCEL, RebateRule::PERCENT])];
     }
 
-    private static function rateRules(string $at, string $unit, array $first = []): array
+    private static function rateRules(string $at, string $unit): array
     {
         $rules = [];
         foreach (array_keys(RebateRule::KINDS) as $kind) {
-            $rules[$at.$kind] = [...$first, 'required', 'numeric', 'min:0', self::most($unit)];
+            $rules[$at.$kind] = ['required', 'numeric', 'min:0', self::most($unit)];
         }
 
         return $rules;

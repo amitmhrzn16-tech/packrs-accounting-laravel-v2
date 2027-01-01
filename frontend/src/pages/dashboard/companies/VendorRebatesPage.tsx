@@ -4,7 +4,7 @@ import { ChevronDown, Download, HandCoins, Loader2, Receipt, RefreshCcw, Truck, 
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { cn, formatCurrency } from '@/lib/utils';
-import { monthName, notYet, rowWords, shown, type Own, type RebateBook, type RebateRow, type Show } from '@/lib/vendorRebates';
+import { monthName, notYet, rowWords, shown, type RebateBook, type RebateRow, type Show } from '@/lib/vendorRebates';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { RebateAmounts } from '@/components/rebates/RebateAmounts';
 import { RebateVendors } from '@/components/rebates/RebateVendors';
@@ -74,10 +74,12 @@ export default function VendorRebatesPage() {
       setBook(res.data);
       setPicked([]);
       toast.success(done);
+      return true;
     } catch (err: any) {
       // Somebody was first: their amounts come with the refusal.
       if (err?.response?.status === 409) setBook(err.response.data);
       toast.error(err?.response?.data?.message || 'That did not work');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -111,8 +113,7 @@ export default function VendorRebatesPage() {
   const pick = (key: string) => setPicked(picked.includes(key) ? picked.filter((k) => k !== key) : [...picked, key]);
 
   const detail = (r: RebateRow) => (
-    <RebateDetail key={`${r.key}${r.state}${JSON.stringify(r.own)}`} row={r} canEdit={canEdit} canApprove={canApprove} busy={busy}
-      onOwn={(own: Own | null) => send('put', '/vendor', { version: book.setting.version, vendor: r.vendor, own }, own ? `${r.vendor} has its own amounts` : `${r.vendor} gets the amounts of the others`)}
+    <RebateDetail key={`${r.key}${r.state}`} row={r} canEdit={canEdit} canApprove={canApprove} busy={busy}
       onGiven={(day, note) => send('put', `/${r.id}/given`, { given_on: day, note }, day ? 'Written down as given' : 'Back to approved')}
       onUndo={() => send('delete', `/${r.id}`, {}, 'The approval is taken back')}
       onDownload={() => download(r)} />
@@ -172,10 +173,11 @@ export default function VendorRebatesPage() {
           </p>
 
           <RebateVendors book={book} canEdit={canEdit} busy={busy}
-            onChoose={(vendor, on) => send('put', '/vendors', { version: book.setting.version, vendors: [vendor], on }, on ? `${vendor} gets a rebate now` : `${vendor} gets no rebate any more`)} />
+            onChoose={(vendor, on) => send('put', '/vendors', { version: book.setting.version, vendors: [vendor], on }, on ? `${vendor} gets a rebate now` : `${vendor} gets no rebate any more`)}
+            onOwn={(vendor, own) => send('put', '/vendor', { version: book.setting.version, vendor, own }, own ? `${vendor} has its own rates, and the same in marketing` : `${vendor} gets the standard rates`)} />
 
           <RebateAmounts book={book} canEdit={canEdit} busy={busy}
-            onSave={(unit, steps) => send('put', '/amounts', { version: book.setting.version, unit, steps }, 'Saved, and the same in marketing')} />
+            onSave={(amounts) => send('put', '/amounts', { version: book.setting.version, ...amounts }, 'Saved, and the same in marketing')} />
 
           <Card>
             <CardHeader className="gap-3 pb-3">
@@ -215,7 +217,7 @@ export default function VendorRebatesPage() {
                           <button type="button" aria-expanded={open === r.key} onClick={() => setOpen(open === r.key ? null : r.key)} className="min-h-10 min-w-0 flex-1 text-left">
                             <span className="flex justify-between gap-3"><span className="min-w-0 break-words font-medium">{r.vendor}</span><span className="shrink-0 font-semibold tabular-nums">{formatCurrency(r.rebate)}</span></span>
                             <span className="flex justify-between gap-3 text-muted-foreground"><span>{r.parcels.toLocaleString('en-IN')} parcels, {formatCurrency(r.charges)}</span>{state(r)}</span>
-                            <span className="block text-muted-foreground">{rowWords(r)}{r.own && ', its own'}</span>
+                            <span className="block text-muted-foreground">{rowWords(r)}{r.own && ', its own rates'}</span>
                           </button>
                         </div>
                         {open === r.key && <div className="mt-3 border-t pt-3">{detail(r)}</div>}
@@ -239,7 +241,7 @@ export default function VendorRebatesPage() {
                               <td className="max-w-[16rem] break-words py-2 pr-4 font-medium">{r.vendor}</td>
                               <td className="px-3 py-2 text-right tabular-nums">{r.parcels.toLocaleString('en-IN')}</td>
                               <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatCurrency(r.charges)}</td>
-                              <td className="px-3 py-2">{rowWords(r)}{r.own && <span className="text-muted-foreground">, its own</span>}</td>
+                              <td className="px-3 py-2">{rowWords(r)}{r.own && <span className="text-muted-foreground">, its own rates</span>}</td>
                               <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums">{formatCurrency(r.rebate)}</td>
                               <td className="px-3 py-2">{state(r)}{(r.capped || r.since || r.reading.failed > 0) && <span className="text-amber-800">Look</span>}</td>
                               <td><Button size="icon" variant="ghost" aria-expanded={open === r.key} aria-label={`Details of ${r.vendor}`} onClick={() => setOpen(open === r.key ? null : r.key)}><ChevronDown className={cn('h-4 w-4', open === r.key && 'rotate-180')} /></Button></td>
