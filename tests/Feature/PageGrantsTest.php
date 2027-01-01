@@ -87,6 +87,7 @@ class PageGrantsTest extends TestCase
             'new_vendors' => ['new_vendors', ['/new-vendors'], ['PUT', '/new-vendors/settings', 'edit']],
             'dms_cod_report' => ['dms_cod_report', ['/dms-sync/cod-report', '/dms-sync/vendors'], ['POST', '/dms-sync/cod-report/refresh', 'edit']],
             'rider_cod_check' => ['rider_cod_check', ['/dms-sync/rider-settlements', '/dms-sync/rider-assignments'], ['PUT', '/dms-sync/collection-match', 'edit']],
+            'vendor_rebates' => ['vendor_rebates', ['/vendor-rebates'], ['PUT', '/vendor-rebates/amounts', 'edit']],
         ];
     }
 
@@ -210,7 +211,9 @@ class PageGrantsTest extends TestCase
         $migration = require database_path('migrations/2026_12_29_000100_give_new_pages_their_own_grants.php');
         $pages = (new \ReflectionClass($migration))->getConstant('PAGES');
 
-        $this->assertSame(array_map(fn ($p) => [$p['under'], $p['actions']], CompanyFeature::PAGES), $pages);
+        // Made later, so nobody held an older grant for it.
+        $since = ['vendor_rebates' => true];
+        $this->assertSame(array_map(fn ($p) => [$p['under'], $p['actions']], array_diff_key(CompanyFeature::PAGES, $since)), $pages);
     }
 
     public function test_delivery_areas_gives_names_and_areas_and_nothing_else_about_staff(): void
