@@ -47,6 +47,7 @@ export function RebateDetail({ row, canEdit, canApprove, busy, onGiven, onUndo, 
           ))}
         </ul>
         {canEdit && <Button size="sm" variant="outline" disabled={busy} onClick={onDownload}><Download className="mr-2 h-4 w-4" /> Download its parcels</Button>}
+        {canEdit && !row.ready && <p className="text-muted-foreground">The file is not complete yet. Parcels still to be read say "Not read yet", and rebates come once all are read.</p>}
         {row.since && <p className="text-amber-800">The DMS changed after the approval: its invoices had {row.since.was} parcels and now have {row.since.parcels}. Take the approval back to work it out again.</p>}
       </div>
 
