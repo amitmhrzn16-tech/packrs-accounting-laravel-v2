@@ -70,6 +70,8 @@ class ParcelReader
             return 0;
         }
 
+        // Inside the valley a charge needs no parcel's page, so it shows from the start.
+        $open->each(fn (VendorChargeMonth $m) => $this->share($m));
         $read = 0;
         $failed = [];
         foreach ($open as $m) {
@@ -208,14 +210,15 @@ class ParcelReader
         foreach ($m->invoices as $invoice) {
             $all = $this->of($m)->where('invoice', $invoice['number'])->get(['id', 'kind', 'charge', 'charge_shared', 'read_at']);
             foreach ([$all->where('kind', 'inside'), $all->where('kind', '!=', 'inside')] as $n => $some) {
-                // One that is still to be read may have its own.
-                if ($some->contains(fn ($p) => $p->read_at === null)) {
+                // One that is still to be read may have its own. Inside the valley none has, so there it is enough to know them all.
+                if ($some->contains(fn ($p) => $p->read_at === null) && ! ($n === 0 && $all->count() === (int) $invoice['parcels'])) {
                     continue;
                 }
                 $without = $some->filter(fn ($p) => $p->charge === null || $p->charge_shared);
                 if ($without->isNotEmpty()) {
                     $left = ($n === 0 ? $invoice['inside'] : $invoice['outside']) - $some->diff($without)->sum('charge');
-                    VendorRebateParcel::whereIn('id', $without->pluck('id'))->update(['charge' => round(max(0, $left) / $without->count(), 2), 'charge_shared' => true]);
+                    $each = round(max(0, $left) / $without->count(), 2);
+                    VendorRebateParcel::whereIn('id', $without->filter(fn ($p) => $p->charge !== $each)->pluck('id'))->update(['charge' => $each, 'charge_shared' => true]);
                 }
             }
         }

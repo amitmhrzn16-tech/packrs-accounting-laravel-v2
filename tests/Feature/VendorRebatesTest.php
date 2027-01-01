@@ -367,31 +367,72 @@ class VendorRebatesTest extends TestCase
         $this->invoices['40003'][4] = 400;
         $this->on();
         $this->putJson($this->url('/amounts'), $this->amounts(1))->assertOk();
-        $open = function (string $query) {
-            $path = tempnam(sys_get_temp_dir(), 'test').'.xlsx';
-            file_put_contents($path, $this->get($this->url("/download?{$query}"))->assertOk()->streamedContent());
-            $book = IOFactory::load($path);
-            unlink($path);
-
-            return fn (string $sheet) => array_map(fn (array $row) => array_combine($book->getSheetByName($sheet)->toArray(null, false, false)[0], $row), array_slice($book->getSheetByName($sheet)->toArray(null, false, false), 1));
-        };
+        $open = $this->file(...);
         $file = $open('month=2026-12');
         $parcels = collect($file('Parcels'))->keyBy('Parcel');
         $this->assertCount(15, $parcels);
         $this->assertEqualsWithDelta(119, $parcels->sum('Rebate'), 0.001);
         $this->assertSame([110.0, 6.0], [(float) collect($file('Vendors'))->firstWhere('Vendor', 'Mint Leaf')['Rebate'], (float) collect($file('Vendors'))->firstWhere('Vendor', 'Paper Moon')['Rebate']]);
-        $this->assertEquals(['Vendor' => 'Mint Leaf', 'Parcel' => 'AAAA0006', 'Delivery' => 'NCM home', 'Town' => 'DHARAN', 'Counts for the rebate' => 'Yes', 'Charge invoiced' => 220, 'Charge from' => 'The parcel itself', 'Rebate rate' => 20,
-            'Rate is' => 'Rs a parcel', 'Rebate' => 20, 'Customer' => '=SUM(1)', 'Phone' => '9800000001', 'Address' => 'Made up 1', 'COD' => 1500, 'Weight kg' => 1, 'Made on' => '2026-12-01', 'Delivered on' => '2026-12-11 11:30',
+        $this->assertEquals(['Vendor' => 'Mint Leaf', 'Parcel' => 'AAAA0006', 'Delivery' => 'NCM home', 'Town' => 'DHARAN', 'Counts for the rebate' => 'Yes', 'Charge rate invoiced' => 220, 'Charge from' => 'The parcel itself', 'Rebate rate' => 20,
+            'Rebate rate is' => 'Rs a parcel', 'Rebate' => 20, 'About the rebate' => 'Counted', 'Customer' => '=SUM(1)', 'Phone' => '9800000001', 'Address' => 'Made up 1', 'COD' => 1500, 'Weight kg' => 1, 'Made on' => '2026-12-01', 'Delivered on' => '2026-12-11 11:30',
             'Invoice' => '40001', 'Invoice date' => '2026-12-03', 'Paid in the DMS' => 'Yes'], $parcels['AAAA0006']);
         // One without a charge of its own has what its invoice has left, and one that came back gets nothing.
-        $this->assertEquals([210, 'Equal part of invoice', 'NCM home'], [$parcels['BBBB0005']['Charge invoiced'], $parcels['BBBB0005']['Charge from'], $parcels['BBBB0005']['Delivery']]);
-        $this->assertEquals(['No', 0], [$parcels['CCCC0003']['Counts for the rebate'], $parcels['CCCC0003']['Rebate']]);
+        $this->assertEquals([210, 'Equal part of invoice', 'NCM home'], [$parcels['BBBB0005']['Charge rate invoiced'], $parcels['BBBB0005']['Charge from'], $parcels['BBBB0005']['Delivery']]);
+        $this->assertEquals(['No', 3, 0, 'Came back, so no rebate'], [$parcels['CCCC0003']['Counts for the rebate'], $parcels['CCCC0003']['Rebate rate'], $parcels['CCCC0003']['Rebate'], $parcels['CCCC0003']['About the rebate']]);
         $this->assertSame(['Yes'], collect($file('Invoices'))->pluck('Adds up')->unique()->all());
 
         $this->assertSame(['Cheap Chips'], array_column($open('month=2026-12&vendor=cheap%20chips')('Parcels'), 'Vendor'));
         $this->getJson($this->url('/download'))->assertStatus(422);
         $this->app['auth']->forgetGuards();
         $this->assertContains($this->marketing('GET', 'rebates/download?month=2026-12')->status(), [404, 405], 'Customers stay in accounting.');
+    }
+
+    /** @return \Closure(string): list<array<string, mixed>> a sheet's rows by their headings */
+    private function file(string $query, string $name = 'vendor-rebates-'): \Closure
+    {
+        $path = tempnam(sys_get_temp_dir(), 'test').'.xlsx';
+        $res = $this->get($this->url("/download?{$query}"))->assertOk();
+        $this->assertStringContainsString($name, $res->headers->get('Content-Disposition'));
+        file_put_contents($path, $res->streamedContent());
+        $book = IOFactory::load($path);
+        unlink($path);
+
+        return fn (string $sheet) => array_map(fn (array $row) => array_combine($book->getSheetByName($sheet)->toArray(null, false, false)[0], $row), array_slice($book->getSheetByName($sheet)->toArray(null, false, false), 1));
+    }
+
+    public function test_a_download_made_while_parcels_are_read_leaves_no_rate_empty(): void
+    {
+        $this->broken = [102, 105];
+        $this->on();
+        $this->assertSame([2, 0], [VendorRebateParcel::whereNull('read_at')->count(), VendorRebateParcel::where('kind', 'inside')->whereNull('charge')->count()]);
+        $about = fn (array $p) => [$p['Charge rate invoiced'], $p['Rebate rate'], $p['Rebate'], $p['About the rebate'], $p['Counts for the rebate']];
+        $this->assertEquals([100, 'None set', 'Not yet', 'No rebate rate is set', 'Yes'], $about(collect($this->file('month=2026-12')('Parcels'))->keyBy('Parcel')['AAAA0001']));
+
+        // Its invoices have 11 parcels, so the rates from 10 are shown.
+        $this->putJson($this->url('/amounts'), $this->amounts(1))->assertOk();
+        $file = $this->file('month=2026-12', 'vendor-rebates-2026-12-so-far.xlsx');
+        $parcels = collect($file('Parcels'))->keyBy('Parcel');
+        $this->assertEquals([100, 5, 'Not yet', 'Waits until all parcels are read', 'Yes'], $about($parcels['AAAA0001']));
+        $this->assertEquals([100, 5, 'Not yet', 'Not read from the DMS yet', 'Not read yet'], $about($parcels['AAAA0002']));
+        $this->assertEquals(['Not read yet', 'Not read yet', 'Not yet', 'Not read from the DMS yet', 'Not read yet'], $about($parcels['AAAA0005']));
+        $this->assertEquals([220, 20, 'Not yet', 'Waits until all parcels are read', 'Yes'], $about($parcels['AAAA0006']));
+        foreach (['Charge rate invoiced', 'Rebate rate', 'Rebate rate is', 'Rebate', 'About the rebate'] as $column) {
+            $this->assertCount(15, $parcels->pluck($column)->filter(fn ($v) => $v !== null && $v !== ''), "{$column} is never empty.");
+        }
+        $mint = collect($file('Vendors'))->firstWhere('Vendor', 'Mint Leaf');
+        $this->assertEquals(['Not read yet', 5, 10, 20, 'Not read yet', 'Read 9 of 11 parcels so far'], [$mint['Delivered parcels'], $mint['Inside valley rate'], $mint['NCM branch rate'], $mint['NCM home rate'], $mint['Rebate'], $mint['State']]);
+        $this->assertSame(['40001' => 'Not read yet', '40002' => 'Yes', '40003' => 'Yes', '40004' => 'Yes'], collect($file('Invoices'))->sortBy('Invoice')->pluck('Adds up', 'Invoice')->all());
+
+        // With one rate for both ways outside, it is known before the parcel is read.
+        $this->putJson($this->url('/amounts'), $this->amounts(2, [[1000, 10, 10, 10]]))->assertOk();
+        $this->assertEquals(10, collect($this->file('month=2026-12')('Parcels'))->firstWhere('Parcel', 'AAAA0005')['Rebate rate']);
+
+        // All read and too few: the rate it would have had, and why there is none.
+        $this->broken = [];
+        $this->artisan('vendors:rebates');
+        $file = $this->file('month=2026-12', 'vendor-rebates-2026-12.xlsx');
+        $this->assertEquals([170, 10, 0, 'Too few parcels this month', 'Yes'], $about(collect($file('Parcels'))->firstWhere('Parcel', 'AAAA0005')));
+        $this->assertSame(['Yes'], collect($file('Invoices'))->pluck('Adds up')->unique()->all());
     }
 
     public function test_marketing_needs_the_secret_and_can_only_look_and_set_amounts(): void

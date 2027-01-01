@@ -10,7 +10,7 @@ A vendor gets part of a month's delivery charges back, by how many parcels it se
 - The first line's number of parcels is the minimum for a month. Below it there is no rebate; from it on all parcels count. More lines give bigger months other amounts. These are the standard amounts. Each vendor can have its own set instead, with its own minimum and bigger months.
 - The charge outside the valley is in the parcel's log ("1 170" is 1 kg, Rs 170). Inside the valley the DMS keeps it for the invoice only, so its parcels share it equally. The file says which one it was, and whether an invoice's parcels add up to it.
 - Approving is possible once the month is over, has been read since, and all the vendor's parcels are read. An approved month keeps its figures; "given" is a note of the day.
-- `GET …/vendor-rebates/download?month=` makes the Excel file: vendors, invoices, and every parcel with its rate, charge, rebate, customer and invoice. It needs the edit grant, because customers' phones are in it, and marketing can't ask for it.
+- `GET …/vendor-rebates/download?month=` makes the Excel file: vendors, invoices, and every parcel with its charge, rebate rate, rebate, customer and invoice. Made while parcels are still being read, it has "so-far" in its name, the rates that are set, and "Not read yet" in place of what isn't known; no cell about charge, rate or rebate is ever empty. It needs the edit grant, because customers' phones are in it, and marketing can't ask for it.
 - Nothing here makes an entry, changes a cashout, pays anybody or tells a vendor.
 
 ## Marketing
