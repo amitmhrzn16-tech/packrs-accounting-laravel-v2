@@ -9,11 +9,13 @@ use App\Models\VendorRebateSetting;
 use App\Services\Dms\Invoices\CashoutsFromInvoices;
 use App\Services\Vendors\Rebates\ChangedMeanwhile;
 use App\Services\Vendors\Rebates\RebateBook;
+use App\Services\Vendors\Rebates\RebateFile;
 use App\Services\Vendors\Rebates\RebateRule;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /** Vendors' monthly rebates: the amounts, the month worked out, and approving it. Pays nobody and books nothing. */
 class VendorRebateController extends Controller
@@ -46,13 +48,22 @@ class VendorRebateController extends Controller
         return $this->try($company, $request, fn () => $this->book->set($company, $data['version'], $data['unit'], $data['steps'], $request->user()->name, 'accounting'));
     }
 
-    /** PUT …/vendor-rebates/vendor: one vendor's own amount, or null for the same as everybody */
+    /** PUT …/vendor-rebates/vendor: one chosen vendor's own amounts, or null for the list's */
     public function vendor(Request $request, string $companyId): JsonResponse
     {
         $company = Company::findOrFail($companyId);
         $data = $request->validate(self::vendorRules());
 
-        return $this->try($company, $request, fn () => $this->book->setFor($company, $data['version'], $data['vendor'], $data['unit'] ?? null, $data['rate'] ?? null, $request->user()->name, 'accounting'));
+        return $this->try($company, $request, fn () => $this->book->setFor($company, $data['version'], $data['vendor'], $data['own'], $request->user()->name, 'accounting'));
+    }
+
+    /** PUT …/vendor-rebates/vendors: which vendors get a rebate, by name */
+    public function vendors(Request $request, string $companyId): JsonResponse
+    {
+        $company = Company::findOrFail($companyId);
+        $data = $request->validate(self::chooseRules());
+
+        return $this->try($company, $request, fn () => $this->book->choose($company, $data['version'], $data['vendors'], $data['on'], $request->user()->name, 'accounting'));
     }
 
     /** POST …/vendor-rebates/read: this month again, from the DMS */
@@ -65,6 +76,19 @@ class VendorRebateController extends Controller
         $s->note($month, ['wanted_at' => now()->toIso8601String(), 'problem' => null]);
 
         return $this->show($company, $month);
+    }
+
+    /** GET …/vendor-rebates/download?month=2026-12&vendor=mint leaf: every parcel, with its rebate, customer and invoice */
+    public function download(Request $request, string $companyId, RebateFile $file): StreamedResponse
+    {
+        $company = Company::findOrFail($companyId);
+        $data = $request->validate(['month' => ['required', 'date_format:Y-m'], 'vendor' => ['nullable', 'string', 'max:255']]);
+        $path = $file->make($company, $data['month'], $data['vendor'] ?? null);
+
+        return response()->streamDownload(function () use ($path) {
+            readfile($path);
+            unlink($path);
+        }, $file->name($data['month'], $data['vendor'] ?? null), ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
     }
 
     /** POST …/vendor-rebates/approve */
@@ -99,22 +123,41 @@ class VendorRebateController extends Controller
 
     public static function amountRules(): array
     {
-        return ['version' => ['required', 'integer'], 'unit' => ['required', Rule::in([RebateRule::PARCEL, RebateRule::PERCENT])],
-            'steps' => ['present', 'array', 'max:8'], 'steps.*.from' => ['required', 'integer', 'min:1', 'max:1000000', 'distinct'],
-            'steps.*.rate' => ['required', 'numeric', 'min:0', self::most()]];
+        return ['version' => ['required', 'integer'], 'unit' => self::unit(), 'steps' => ['present', 'array', 'max:8'],
+            'steps.*.from' => ['required', 'integer', 'min:1', 'max:1000000', 'distinct']] + self::rateRules('steps.*.', 'unit');
     }
 
     public static function vendorRules(): array
     {
-        return ['version' => ['required', 'integer'], 'vendor' => ['required', 'string', 'max:255'], 'unit' => ['nullable', 'required_with:rate', Rule::in([RebateRule::PARCEL, RebateRule::PERCENT])],
-            'rate' => ['nullable', 'numeric', 'min:0', self::most()]];
+        return ['version' => ['required', 'integer'], 'vendor' => ['required', 'string', 'max:255'], 'own' => ['present', 'nullable', 'array'],
+            'own.unit' => ['exclude_if:own,null', ...self::unit()], 'own.from' => ['nullable', 'integer', 'min:1', 'max:1000000']] + self::rateRules('own.', 'own.unit', ['exclude_if:own,null']);
+    }
+
+    private static function unit(): array
+    {
+        return ['required', Rule::in([RebateRule::PARCEL, RebateRule::PERCENT])];
+    }
+
+    private static function rateRules(string $at, string $unit, array $first = []): array
+    {
+        $rules = [];
+        foreach (array_keys(RebateRule::KINDS) as $kind) {
+            $rules[$at.$kind] = [...$first, 'required', 'numeric', 'min:0', self::most($unit)];
+        }
+
+        return $rules;
+    }
+
+    public static function chooseRules(): array
+    {
+        return ['version' => ['required', 'integer'], 'vendors' => ['required', 'array', 'max:500'], 'vendors.*' => ['required', 'string', 'max:255'], 'on' => ['required', 'boolean']];
     }
 
     /** A percentage ends at 100, and no parcel costs Rs 1,000 to deliver. */
-    private static function most(): \Closure
+    private static function most(string $unit): \Closure
     {
-        return function (string $field, mixed $value, \Closure $fail) {
-            $most = request('unit') === RebateRule::PERCENT ? 100 : 1000;
+        return function (string $field, mixed $value, \Closure $fail) use ($unit) {
+            $most = request($unit) === RebateRule::PERCENT ? 100 : 1000;
             if ((float) $value > $most) {
                 $fail($most === 100 ? 'A percentage can be 100 at most.' : 'That is more than a parcel costs to deliver.');
             }

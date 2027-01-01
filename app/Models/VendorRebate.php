@@ -11,10 +11,10 @@ class VendorRebate extends Model
 {
     use HasUuids;
 
-    protected $fillable = ['company_id', 'month', 'vendor_key', 'vendor_name', 'parcels', 'charges', 'unit', 'rate', 'amount',
+    protected $fillable = ['company_id', 'month', 'vendor_key', 'vendor_name', 'parcels', 'charges', 'unit', 'minimum', 'split', 'amount', 'invoiced', 'invoiced_charges',
         'approved_by', 'approved_at', 'given_on', 'given_note', 'given_by'];
 
-    protected $casts = ['month' => 'date:Y-m-d', 'parcels' => 'integer', 'charges' => 'float', 'rate' => 'float', 'amount' => 'float',
+    protected $casts = ['month' => 'date:Y-m-d', 'parcels' => 'integer', 'charges' => 'float', 'minimum' => 'integer', 'split' => 'array', 'amount' => 'float', 'invoiced' => 'integer', 'invoiced_charges' => 'float',
         'approved_at' => 'datetime', 'given_on' => 'date:Y-m-d'];
 
     public function approver(): BelongsTo

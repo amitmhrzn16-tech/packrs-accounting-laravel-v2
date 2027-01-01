@@ -1,12 +1,13 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { ChevronDown, HandCoins, Loader2, Receipt, RefreshCcw, Truck, Wallet } from 'lucide-react';
+import { ChevronDown, Download, HandCoins, Loader2, Receipt, RefreshCcw, Truck, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 import { cn, formatCurrency } from '@/lib/utils';
-import { monthName, notYet, rateWords, shown, type Rate, type RebateBook, type RebateRow, type Show } from '@/lib/vendorRebates';
+import { monthName, notYet, rowWords, shown, type Own, type RebateBook, type RebateRow, type Show } from '@/lib/vendorRebates';
 import { useCompanyFeatures } from '@/hooks/use-company-features';
 import { RebateAmounts } from '@/components/rebates/RebateAmounts';
+import { RebateVendors } from '@/components/rebates/RebateVendors';
 import { RebateDetail } from '@/components/rebates/RebateDetail';
 import { StatCard } from '@/components/dashboard/StatCard';
 import { Badge } from '@/components/ui/badge';
@@ -50,6 +51,13 @@ export default function VendorRebatesPage() {
     const timer = setInterval(() => load(month), 8000);
     return () => clearInterval(timer);
   }, [waiting, month, load]);
+  // The parcels take longer: each is opened once.
+  const reading = (book?.totals.reading ?? 0) > 0;
+  useEffect(() => {
+    if (!reading || waiting) return;
+    const timer = setInterval(() => load(month), 30000);
+    return () => clearInterval(timer);
+  }, [reading, waiting, month, load]);
 
   // Marketing may have set an amount meanwhile, so it looks again when the page is come back to.
   useEffect(() => {
@@ -75,23 +83,41 @@ export default function VendorRebatesPage() {
     }
   }
 
+  async function download(vendor?: RebateRow) {
+    try {
+      setBusy(true);
+      const res = await api.get(`${base}/download`, { params: { month, vendor: vendor?.key }, responseType: 'blob' });
+      const url = URL.createObjectURL(res.data as Blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vendor-rebates-${vendor ? `${vendor.key.replace(/[^a-z0-9]+/gi, '-')}-` : ''}${month}.xlsx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch {
+      toast.error('The file could not be made');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!book) return <LoadingRows />;
   const rows = shown(book.rows, show, q);
   const stop = notYet(book);
   const open_ = book.rows.filter((r) => r.state === 'open' && r.rebate > 0);
   const ticks = canApprove && !stop;
-  const visible = rows.filter((r) => r.state === 'open' && r.rebate > 0).map((r) => r.key);
+  const visible = rows.filter((r) => r.state === 'open' && r.rebate > 0 && r.reading.failed === 0).map((r) => r.key);
   const allPicked = visible.length > 0 && visible.every((k) => picked.includes(k));
   const sum = book.rows.filter((r) => picked.includes(r.key)).reduce((n, r) => n + r.rebate, 0);
   const pick = (key: string) => setPicked(picked.includes(key) ? picked.filter((k) => k !== key) : [...picked, key]);
 
   const detail = (r: RebateRow) => (
-    <RebateDetail key={`${r.key}${r.state}${r.own?.rate}`} row={r} canEdit={canEdit} canApprove={canApprove} busy={busy}
-      onOwn={(rate: Rate | null) => send('put', '/vendor', { version: book.setting.version, vendor: r.vendor, unit: rate?.unit ?? null, rate: rate?.rate ?? null }, rate ? `${r.vendor} has its own amount` : `${r.vendor} follows the list`)}
+    <RebateDetail key={`${r.key}${r.state}${JSON.stringify(r.own)}`} row={r} canEdit={canEdit} canApprove={canApprove} busy={busy}
+      onOwn={(own: Own | null) => send('put', '/vendor', { version: book.setting.version, vendor: r.vendor, own }, own ? `${r.vendor} has its own amounts` : `${r.vendor} gets the amounts of the others`)}
       onGiven={(day, note) => send('put', `/${r.id}/given`, { given_on: day, note }, day ? 'Written down as given' : 'Back to approved')}
-      onUndo={() => send('delete', `/${r.id}`, {}, 'The approval is taken back')} />
+      onUndo={() => send('delete', `/${r.id}`, {}, 'The approval is taken back')}
+      onDownload={() => download(r)} />
   );
-  const tick = (r: RebateRow) => ticks && r.state === 'open' && r.rebate > 0
+  const tick = (r: RebateRow) => ticks && visible.includes(r.key)
     ? <label className="flex h-10 w-10 items-center justify-center"><input type="checkbox" className="h-4 w-4" aria-label={`Pick ${r.vendor}`} checked={picked.includes(r.key)} onChange={() => pick(r.key)} /></label> : null;
   const state = (r: RebateRow) => (r.state === 'open' ? null : <Badge variant="outline">{r.state}</Badge>);
 
@@ -100,7 +126,7 @@ export default function VendorRebatesPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Vendor Rebates</h1>
-          <p className="text-sm text-muted-foreground">What each vendor gets back for a month, from its parcels and delivery charges</p>
+          <p className="text-sm text-muted-foreground">What each vendor gets back for a month, from its delivered parcels</p>
         </div>
         {book.on && (
           <div className="flex flex-wrap gap-2">
@@ -108,6 +134,9 @@ export default function VendorRebatesPage() {
               className="h-11 rounded-md border border-input bg-card px-3 text-base sm:h-9 sm:text-sm">
               {book.months.map((m) => <option key={m.month} value={m.month}>{monthName(m.month)}</option>)}
             </select>
+            {canEdit && book.rows.length > 0 && (
+              <Button variant="outline" disabled={busy} onClick={() => download()}><Download className="mr-2 h-4 w-4" />Download parcels</Button>
+            )}
             {canEdit && (
               <Button variant="outline" disabled={busy || waiting} onClick={() => send('post', '/read', { month: book.month }, 'The DMS is read within a minute or two')}>
                 {waiting ? <Loader2 className="mr-2 h-4 w-4 animate-spin motion-reduce:animate-none" /> : <RefreshCcw className="mr-2 h-4 w-4" />}{waiting ? 'Reading the DMS' : 'Read now'}
@@ -130,7 +159,7 @@ export default function VendorRebatesPage() {
       ) : (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4">
-            <StatCard title="Parcels invoiced" value={book.totals.parcels.toLocaleString('en-IN')} icon={<Truck />} subtitle={`${book.totals.vendors} vendors`} />
+            <StatCard title="Delivered parcels" value={book.totals.parcels.toLocaleString('en-IN')} icon={<Truck />} subtitle={book.totals.reading > 0 ? `${book.totals.reading} of ${book.totals.vendors} vendors still being read` : `${book.totals.vendors} vendors`} />
             <StatCard title="Delivery charges" value={formatCurrency(book.totals.charges)} icon={<Receipt />} />
             <StatCard title="Rebate" value={formatCurrency(book.totals.rebate)} icon={<HandCoins />}
               subtitle={`${book.totals.with_rebate} vendors${book.totals.charges > 0 ? `, ${((book.totals.rebate / book.totals.charges) * 100).toFixed(1)}% of charges` : ''}`} />
@@ -139,8 +168,11 @@ export default function VendorRebatesPage() {
 
           {book.reading.problem && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900">{book.reading.problem}</p>}
           <p className="text-sm text-muted-foreground">
-            {book.reading.read_at ? `From the DMS's invoices of ${monthName(book.month)}, read ${when(book.reading.read_at)}. Cancelled and returned parcels and pickup charges are left out. ` : ''}{stop}
+            {book.reading.read_at ? `From the DMS's invoices of ${monthName(book.month)}, read ${when(book.reading.read_at)}. Cancelled and returned parcels don't count. ` : ''}{stop}
           </p>
+
+          <RebateVendors book={book} canEdit={canEdit} busy={busy}
+            onChoose={(vendor, on) => send('put', '/vendors', { version: book.setting.version, vendors: [vendor], on }, on ? `${vendor} gets a rebate now` : `${vendor} gets no rebate any more`)} />
 
           <RebateAmounts book={book} canEdit={canEdit} busy={busy}
             onSave={(unit, steps) => send('put', '/amounts', { version: book.setting.version, unit, steps }, 'Saved, and the same in marketing')} />
@@ -170,8 +202,8 @@ export default function VendorRebatesPage() {
             </CardHeader>
             <CardContent>
               {rows.length === 0 ? (
-                <EmptyState title={book.rows.length ? 'No vendor fits this' : waiting ? 'Reading the DMS' : 'No invoices read for this month'}>
-                  {book.rows.length ? 'Pick another list or clear the search.' : waiting ? 'The vendors show here in a minute or two.' : 'Press Read now, and the vendors invoiced in this month show here.'}
+                <EmptyState title={book.rows.length ? 'No vendor fits this' : book.chosen.length === 0 ? 'No vendor is picked yet' : waiting ? 'Reading the DMS' : 'No invoices read for this month'}>
+                  {book.rows.length ? 'Pick another list or clear the search.' : book.chosen.length === 0 ? 'Add the vendors who get a rebate above, and their month shows here.' : waiting ? 'The vendors show here in a minute or two.' : 'Press Read now, and the picked vendors invoiced in this month show here.'}
                 </EmptyState>
               ) : (
                 <>
@@ -183,7 +215,7 @@ export default function VendorRebatesPage() {
                           <button type="button" aria-expanded={open === r.key} onClick={() => setOpen(open === r.key ? null : r.key)} className="min-h-10 min-w-0 flex-1 text-left">
                             <span className="flex justify-between gap-3"><span className="min-w-0 break-words font-medium">{r.vendor}</span><span className="shrink-0 font-semibold tabular-nums">{formatCurrency(r.rebate)}</span></span>
                             <span className="flex justify-between gap-3 text-muted-foreground"><span>{r.parcels.toLocaleString('en-IN')} parcels, {formatCurrency(r.charges)}</span>{state(r)}</span>
-                            <span className="block text-muted-foreground">{rateWords(r)}{r.own && ', its own'}</span>
+                            <span className="block text-muted-foreground">{rowWords(r)}{r.own && ', its own'}</span>
                           </button>
                         </div>
                         {open === r.key && <div className="mt-3 border-t pt-3">{detail(r)}</div>}
@@ -196,7 +228,7 @@ export default function VendorRebatesPage() {
                         <tr className="border-b">
                           {ticks && <th className="w-10" />}
                           <th className="py-2 pr-4 font-medium">Vendor</th><th className="px-3 py-2 text-right font-medium">Parcels</th><th className="px-3 py-2 text-right font-medium">Delivery charges</th>
-                          <th className="px-3 py-2 text-right font-medium">Average</th><th className="px-3 py-2 font-medium">Amount</th><th className="px-3 py-2 text-right font-medium">Rebate</th><th className="px-3 py-2 font-medium" /><th className="w-10" />
+                          <th className="px-3 py-2 font-medium">Amounts</th><th className="px-3 py-2 text-right font-medium">Rebate</th><th className="px-3 py-2 font-medium" /><th className="w-10" />
                         </tr>
                       </thead>
                       <tbody>
@@ -207,13 +239,12 @@ export default function VendorRebatesPage() {
                               <td className="max-w-[16rem] break-words py-2 pr-4 font-medium">{r.vendor}</td>
                               <td className="px-3 py-2 text-right tabular-nums">{r.parcels.toLocaleString('en-IN')}</td>
                               <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{formatCurrency(r.charges)}</td>
-                              <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-muted-foreground">{formatCurrency(r.average)}</td>
-                              <td className="px-3 py-2">{rateWords(r)}{r.own && <span className="text-muted-foreground">, its own</span>}</td>
+                              <td className="px-3 py-2">{rowWords(r)}{r.own && <span className="text-muted-foreground">, its own</span>}</td>
                               <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums">{formatCurrency(r.rebate)}</td>
-                              <td className="px-3 py-2">{state(r)}{(r.capped || r.since) && <span className="text-amber-800">Look</span>}</td>
+                              <td className="px-3 py-2">{state(r)}{(r.capped || r.since || r.reading.failed > 0) && <span className="text-amber-800">Look</span>}</td>
                               <td><Button size="icon" variant="ghost" aria-expanded={open === r.key} aria-label={`Details of ${r.vendor}`} onClick={() => setOpen(open === r.key ? null : r.key)}><ChevronDown className={cn('h-4 w-4', open === r.key && 'rotate-180')} /></Button></td>
                             </tr>
-                            {open === r.key && <tr className="border-b bg-muted/40"><td colSpan={ticks ? 9 : 8} className="px-4 py-3">{detail(r)}</td></tr>}
+                            {open === r.key && <tr className="border-b bg-muted/40"><td colSpan={ticks ? 8 : 7} className="px-4 py-3">{detail(r)}</td></tr>}
                           </Fragment>
                         ))}
                       </tbody>

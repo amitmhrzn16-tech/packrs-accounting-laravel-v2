@@ -1,23 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { nextWords, notYet, rateWords, shown, stepsOf, type RebateRow } from '../vendorRebates';
+import { amountsOf, matches, nextWords, notYet, notesOf, ownWords, rateWords, rowWords, shown, stepsOf, type Draft, type RebateRow } from '../vendorRebates';
 
-const row = (r: Partial<RebateRow>) => ({ vendor: 'Mint Leaf', state: 'open', rebate: 100, unit: 'parcel', next: null, ...r }) as RebateRow;
+const none = { of: 10, read: 10, back: 0, missing: 0, failed: 0 };
+const line = (rate: number) => ({ parcels: 1, charges: 100, rate, rebate: rate });
+const row = (r: Partial<RebateRow>) => ({ vendor: 'Mint Leaf', state: 'open', rebate: 100, unit: 'parcel', next: null, active: true, ready: true, reading: none, split: { inside: line(5), branch: line(10), home: line(20) }, ...r }) as RebateRow;
+const d = (from: string, inside: string, branch: string, home: string): Draft => ({ from, inside, branch, home });
 
 describe('vendor rebates', () => {
-  it('says an amount in words', () => {
-    expect(rateWords({ unit: 'parcel', rate: 10 })).toBe('Rs 10 a parcel');
-    expect(rateWords({ unit: 'percent', rate: 7.5 })).toBe('7.5% of charges');
-    expect(rateWords({ unit: 'percent', rate: 0 })).toBe('No rebate');
-    expect(nextWords(row({ next: { from: 1000, rate: 10, more: 1 } }))).toBe('1 more parcel for Rs 10 a parcel');
+  it('says the amounts in words, each kind of delivery with its own', () => {
+    expect(rateWords('parcel', { inside: 5, branch: 10, home: 20 })).toBe('Inside valley Rs 5, NCM branch Rs 10, NCM home Rs 20');
+    expect(rateWords('percent', { inside: 7.5, branch: 7.5, home: 7.5 })).toBe('7.5% of charges');
+    expect(rateWords('percent', { inside: 0, branch: 0, home: 0 })).toBe('No rebate');
+    expect(ownWords({ unit: 'parcel', from: 300, inside: 5, branch: 5, home: 5 })).toBe('Rs 5 a parcel, from 300 parcels a month');
   });
 
-  it('saves the steps in order and refuses what makes no sense', () => {
-    expect(stepsOf([{ from: '1000', rate: '10' }, { from: '', rate: ' ' }, { from: '1', rate: '5' }], 'parcel')).toEqual({ steps: [{ from: 1, rate: 5 }, { from: 1000, rate: 10 }], wrong: null });
-    expect(stepsOf([], 'parcel')).toEqual({ steps: [], wrong: null });
+  it('says what a vendor lacks, and never shows a half-read month as a small one', () => {
+    const next = { from: 500, inside: 5, branch: 5, home: 5, more: 1 };
+    expect(nextWords(row({ next }))).toBe('1 more parcel for Rs 5 a parcel');
+    expect(rowWords(row({ active: false, next: { ...next, more: 40 } }))).toBe('40 more parcels to activate the rebate');
+    expect(rowWords(row({ ready: false, reading: { ...none, of: 1100, read: 340 } }))).toBe('Reading its parcels, 340 of 1,100 so far');
+    expect(rowWords(row({ active: false }))).toBe('No amount set');
+    expect(notesOf(row({ reading: { ...none, back: 1, missing: 2, failed: 3 } })).map((n) => n.split('.')[0])).toEqual([
+      "1 parcel on the invoices came back, so it doesn't count", "2 parcels of the invoices aren't in the DMS's list, so they don't count", '3 parcels could not be read']);
+  });
+
+  it('saves the minimum and the bigger months in order and refuses what makes no sense', () => {
+    expect(stepsOf([d('500', '5', '10', '20'), d('3000', '9', '9', '9'), d('', ' ', '', ''), d('1000', '7', '0', '2.5')], 'parcel')).toEqual({ steps: [
+      { from: 500, inside: 5, branch: 10, home: 20 }, { from: 1000, inside: 7, branch: 0, home: 2.5 }, { from: 3000, inside: 9, branch: 9, home: 9 }], wrong: null });
     for (const [lines, unit, word] of [
-      [[{ from: '1', rate: '' }], 'parcel', 'needs'], [[{ from: '0', rate: '5' }], 'parcel', 'needs'], [[{ from: '1.5', rate: '5' }], 'parcel', 'needs'], [[{ from: '1', rate: '-5' }], 'parcel', 'needs'],
-      [[{ from: '1', rate: '5' }, { from: '1', rate: '6' }], 'parcel', 'same number'], [[{ from: '1', rate: '101' }], 'percent', '100'], [[{ from: '1', rate: '1001' }], 'parcel', 'more than'],
+      [[d('', '5', '5', '5')], 'parcel', 'how many parcels'], [[d('0', '5', '5', '5')], 'parcel', 'how many parcels'], [[d('1.5', '5', '5', '5')], 'parcel', 'how many parcels'],
+      [[d('1', '5', '', '5')], 'parcel', 'all three'], [[d('1', '-5', '1', '1')], 'parcel', 'all three'], [[d('1', '1', '1', '1'), d('', '2', '2', '2')], 'parcel', 'bigger months needs'],
+      [[d('500', '5', '5', '5'), d('400', '6', '6', '6')], 'parcel', 'above the minimum'], [[d('1', '1', '1', '1'), d('9', '2', '2', '2'), d('9', '3', '3', '3')], 'parcel', 'same number'],
+      [[d('1', '0', '101', '0')], 'percent', '100'], [[d('1', '0', '0', '1001')], 'parcel', 'more than'],
     ] as const) expect(stepsOf([...lines], unit).wrong).toContain(word);
+    expect(amountsOf(d('', '0', '0', '0'), 'parcel')).toEqual({ rates: { inside: 0, branch: 0, home: 0 }, wrong: null });
   });
 
   it('lists under "to approve" only who gets something', () => {
@@ -30,5 +46,11 @@ describe('vendor rebates', () => {
     expect(notYet({ month: '2027-01', over: false, whole: false })).toContain('January 2027 is still running');
     expect(notYet({ month: '2026-12', over: true, whole: false })).toContain('Read now');
     expect(notYet({ month: '2026-12', over: true, whole: true })).toBeNull();
+  });
+
+  it('finds a vendor by part of its name, those that begin with it first', () => {
+    const others = [{ vendor: 'Old Mint', parcels: 90 }, { vendor: 'Mint Leaf', parcels: 40 }, { vendor: 'Kite', parcels: 5 }];
+    expect(matches(others, ' MINT ').map((o) => o.vendor)).toEqual(['Mint Leaf', 'Old Mint']);
+    expect(matches(others, '')).toEqual([]);
   });
 });

@@ -243,6 +243,7 @@ Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-read'])->prefix
 Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-write'])->prefix('marketing/rebates')->group(function () {
     Route::put('/amounts', [MarketingRebateController::class, 'amounts']);
     Route::put('/vendor', [MarketingRebateController::class, 'vendor']);
+    Route::put('/vendors', [MarketingRebateController::class, 'vendors']);
 });
 
 // The support system reads each vendor's parcels, COD and WhatsApp problems, and
@@ -1042,6 +1043,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/cod-cashouts', [CodCashoutController::class, 'index'])->middleware('feature:cod_cashout,view');
                     // What each vendor gets back for a month. Stored rows only.
                     Route::get('/vendor-rebates', [VendorRebateController::class, 'index'])->middleware('feature:vendor_rebates,view');
+                    // Customers' names and phones are in it, so looking at the page is not enough.
+                    Route::get('/vendor-rebates/download', [VendorRebateController::class, 'download'])->middleware('feature:vendor_rebates,edit');
                     Route::get('/cod-flow', [CodCashoutController::class, 'flow'])->middleware('feature:cod_cashout,view');
                     // Who is due to be paid on a given day — weekly vendor
                     // arrangements and dated scheduled payments in one list.
@@ -1091,6 +1094,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::put('/vendor-rebates/settings', [VendorRebateController::class, 'updateSettings'])->middleware('feature:vendor_rebates,approve');
                     Route::put('/vendor-rebates/amounts', [VendorRebateController::class, 'amounts'])->middleware('feature:vendor_rebates,edit');
                     Route::put('/vendor-rebates/vendor', [VendorRebateController::class, 'vendor'])->middleware('feature:vendor_rebates,edit');
+                    Route::put('/vendor-rebates/vendors', [VendorRebateController::class, 'vendors'])->middleware('feature:vendor_rebates,edit');
                     Route::post('/vendor-rebates/read', [VendorRebateController::class, 'read'])->middleware('feature:vendor_rebates,edit');
                     Route::post('/vendor-rebates/approve', [VendorRebateController::class, 'approve'])->middleware('feature:vendor_rebates,approve');
                     Route::put('/vendor-rebates/{id}/given', [VendorRebateController::class, 'given'])->middleware('feature:vendor_rebates,approve');

@@ -14,7 +14,7 @@ use RuntimeException;
 
 /**
  * The marketing site's side of vendor rebates and vendor activity, behind
- * MarketingSiteMiddleware. It sets the same amounts accounting's page sets.
+ * MarketingSiteMiddleware. It sets the same amounts and vendors accounting's page sets.
  * Switching rebates on, approving a month and giving it stay in accounting.
  */
 class MarketingRebateController extends Controller
@@ -46,7 +46,15 @@ class MarketingRebateController extends Controller
     {
         $data = $request->validate(VendorRebateController::vendorRules() + ['by' => ['required', 'string', 'max:160']]);
 
-        return $this->try($request, fn () => $this->book->setFor($this->company(), $data['version'], $data['vendor'], $data['unit'] ?? null, $data['rate'] ?? null, $data['by'], 'marketing'));
+        return $this->try($request, fn () => $this->book->setFor($this->company(), $data['version'], $data['vendor'], $data['own'], $data['by'], 'marketing'));
+    }
+
+    /** PUT /api/marketing/rebates/vendors */
+    public function vendors(Request $request): JsonResponse
+    {
+        $data = $request->validate(VendorRebateController::chooseRules() + ['by' => ['required', 'string', 'max:160']]);
+
+        return $this->try($request, fn () => $this->book->choose($this->company(), $data['version'], $data['vendors'], $data['on'], $data['by'], 'marketing'));
     }
 
     private function try(Request $request, \Closure $do): JsonResponse

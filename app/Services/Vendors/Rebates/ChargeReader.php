@@ -3,6 +3,8 @@
 namespace App\Services\Vendors\Rebates;
 
 use App\Models\VendorChargeMonth;
+use App\Models\VendorRebate;
+use App\Models\VendorRebateParcel;
 use App\Models\VendorRebateSetting;
 use App\Services\Dms\Invoices\CashoutsFromInvoices;
 use App\Services\Dms\Invoices\InvoiceReader;
@@ -73,10 +75,21 @@ class ChargeReader
                 continue;
             }
             VendorChargeMonth::create([
-                'company_id' => $companyId, 'month' => $month->toDateString(), 'vendor_key' => $key, 'vendor_name' => VendorName::withoutBranch($all->last()['vendor_name']),
+                'company_id' => $companyId, 'month' => $month->toDateString(), 'vendor_key' => (string) $key, 'vendor_name' => VendorName::withoutBranch($all->last()['vendor_name']),
                 'parcels' => $all->sum('parcels'), 'inside_charge' => round($all->sum('inside_charge'), 2), 'outside_charge' => round($all->sum('outside_charge'), 2),
-                'invoices' => $all->sortBy('issued_on')->map(fn (array $i) => ['number' => $i['number'], 'issued_on' => $i['issued_on'], 'parcels' => $i['parcels'], 'charges' => round($i['inside_charge'] + $i['outside_charge'], 2)])->values()->all(),
+                'invoices' => $all->sortBy('issued_on')->map(fn (array $i) => ['number' => $i['number'], 'issued_on' => $i['issued_on'], 'parcels' => $i['parcels'],
+                    'inside' => $i['inside_charge'], 'outside' => $i['outside_charge'], 'paid' => $i['paid_in_dms']])->values()->all(),
             ]);
         }
+        $this->parcels($companyId, $month, $found);
+    }
+
+    /** Parcels whose invoice is gone go too, and a page that could not be read gets another chance. An approved month stays as it is. */
+    private function parcels(string $companyId, CarbonImmutable $month, array $found): void
+    {
+        $kept = VendorRebate::where('company_id', $companyId)->whereDateOn('month', $month->toDateString())->pluck('vendor_key');
+        $open = fn () => VendorRebateParcel::where('company_id', $companyId)->whereDateOn('month', $month->toDateString())->whereNotIn('vendor_key', $kept);
+        $open()->whereNotIn('invoice', array_column($found, 'number'))->delete();
+        $open()->whereNull('read_at')->update(['tries' => 0]);
     }
 }

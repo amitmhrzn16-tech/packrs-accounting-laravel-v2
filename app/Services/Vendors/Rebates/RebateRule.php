@@ -3,11 +3,12 @@
 namespace App\Services\Vendors\Rebates;
 
 /**
- * What a month of parcels is worth to a vendor.
+ * What a month of delivered parcels is worth to a vendor.
  *
- * The month's number of parcels picks the step, and the step's amount then
- * counts for all of the month's parcels, not only for those above it. It is
- * never more than the delivery charges themselves.
+ * The month's number of parcels picks the step: below the first one there is no
+ * rebate, and from there its amounts count for all of the month's parcels, one
+ * for inside the valley and two for outside, to NCM's branch or to the door.
+ * No parcel gives back more than its own delivery charge.
  */
 final class RebateRule
 {
@@ -15,42 +16,72 @@ final class RebateRule
 
     public const PERCENT = 'percent';
 
-    /** @param  list<array{from: int, rate: float}>  $steps  the lowest first */
+    /** kind of delivery => in words */
+    public const KINDS = ['inside' => 'inside valley', 'branch' => 'NCM branch', 'home' => 'NCM home'];
+
+    /** @param  list<array{from: int, inside: float, branch: float, home: float}>  $steps  the lowest first */
     public function __construct(private readonly string $unit, private readonly array $steps) {}
 
     /**
-     * @param  ?array{unit: string, rate: float}  $own  the vendor's own amount
-     * @return array{unit: string, rate: float, from: ?int, own: bool, amount: float, capped: bool, next: ?array{from: int, rate: float, more: int}}
+     * @param  iterable<array{kind: string, charge: float, parcels: int}>  $parcels  the delivered ones, by kind and charge
+     * @param  ?array{unit: string, from: ?int, inside: float, branch: float, home: float}  $own  the vendor's own amounts
+     * @return array<string, mixed>
      */
-    public function of(int $parcels, float $charges, ?array $own = null): array
+    public function of(iterable $parcels, ?array $own = null): array
     {
+        $groups = collect($parcels);
+        $count = (int) $groups->sum('parcels');
+        $minimum = $own['from'] ?? $this->steps[0]['from'] ?? null;
+        $unit = $own['unit'] ?? $this->unit;
         $step = $next = null;
-        foreach ($own ? [] : $this->steps as $s) {
-            if ($parcels >= $s['from']) {
+        foreach ($own ? [['from' => $minimum ?? 1] + $own] : $this->steps as $s) {
+            if ($count >= $s['from']) {
                 $step = $s;
             } else {
-                $next = $s + ['more' => $s['from'] - $parcels];
+                $next = ['from' => $s['from'], 'more' => $s['from'] - $count] + self::rates($s);
                 break;
             }
         }
-        $unit = $own['unit'] ?? $this->unit;
-        $rate = (float) ($own['rate'] ?? $step['rate'] ?? 0);
-        $full = round($unit === self::PERCENT ? $charges * $rate / 100 : $parcels * $rate, 2);
+        $rates = self::rates($step ?? []);
 
-        return ['unit' => $unit, 'rate' => $rate, 'from' => $step['from'] ?? null, 'own' => $own !== null,
-            'amount' => min($full, max(0, $charges)), 'capped' => $full > $charges, 'next' => $next];
+        $split = [];
+        foreach (array_keys(self::KINDS) as $kind) {
+            $of = $groups->where('kind', $kind);
+            $split[$kind] = ['parcels' => (int) $of->sum('parcels'), 'charges' => round($of->sum(fn ($g) => $g['charge'] * $g['parcels']), 2), 'rate' => $rates[$kind],
+                'rebate' => round($of->sum(fn ($g) => self::each($unit, $rates[$kind], $g['charge']) * $g['parcels']), 2)];
+        }
+
+        return ['unit' => $unit, 'minimum' => $minimum, 'active' => $step !== null, 'from' => $step['from'] ?? null, 'split' => $split, 'next' => $next,
+            'amount' => round(array_sum(array_column($split, 'rebate')), 2),
+            'capped' => $unit === self::PARCEL && $groups->contains(fn ($g) => $rates[$g['kind']] > $g['charge'])];
     }
 
-    /** In words, for the list of changes: "1 to 999 parcels: Rs 5 a parcel, from 1,000: Rs 10 a parcel". */
+    /** One parcel's rebate. */
+    public static function each(string $unit, float $rate, float $charge): float
+    {
+        return min(round($unit === self::PERCENT ? $charge * $rate / 100 : $rate, 2), max(0, $charge));
+    }
+
+    /** @return array{inside: float, branch: float, home: float} */
+    public static function rates(array $of): array
+    {
+        return array_map(fn (string $kind) => round((float) ($of[$kind] ?? 0), 2), array_combine($k = array_keys(self::KINDS), $k));
+    }
+
+    /** In words, for the list of changes: "from 500 parcels a month: inside valley Rs 5, NCM branch Rs 10, NCM home Rs 20". */
     public static function words(string $unit, array $steps): string
     {
-        return $steps === [] ? 'No amount' : implode(', ', array_map(fn (array $s) => 'from '.number_format($s['from']).($s['from'] === 1 ? ' parcel: ' : ' parcels: ').self::amount($unit, (float) $s['rate']), $steps));
+        return $steps === [] ? 'No amount' : implode('; ', array_map(fn (array $s) => 'from '.number_format($s['from']).($s['from'] == 1 ? ' parcel' : ' parcels').' a month: '.self::amounts($unit, $s), $steps));
     }
 
-    public static function amount(string $unit, float $rate): string
+    public static function amounts(string $unit, array $of): string
     {
-        $n = rtrim(rtrim(number_format($rate, 2), '0'), '.');
+        $rates = self::rates($of);
+        if (array_filter($rates) === []) {
+            return 'no rebate';
+        }
+        $n = fn (float $rate) => rtrim(rtrim(number_format($rate, 2), '0'), '.');
 
-        return $rate == 0 ? 'no rebate' : ($unit === self::PERCENT ? "{$n}% of the delivery charges" : "Rs {$n} a parcel");
+        return implode(', ', array_map(fn (string $kind) => self::KINDS[$kind].' '.($unit === self::PERCENT ? $n($rates[$kind]).'%' : 'Rs '.$n($rates[$kind])), array_keys($rates)));
     }
 }

@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Plus, X } from 'lucide-react';
-import { draftOf, stepsOf, type Draft, type RebateBook, type Step, type Unit } from '@/lib/vendorRebates';
+import { KINDS, draftOf, emptyDraft, sameSteps, stepsOf, type Draft, type RebateBook, type Step, type Unit } from '@/lib/vendorRebates';
+import { RateInputs } from '@/components/rebates/RateInputs';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
 
-/** The amounts for every vendor: one list, set here or in marketing. */
+/** The amounts for the picked vendors: one list, set here or in marketing. */
 export function RebateAmounts({ book, canEdit, busy, onSave }: {
   book: RebateBook;
   canEdit: boolean;
@@ -15,17 +16,19 @@ export function RebateAmounts({ book, canEdit, busy, onSave }: {
   onSave: (unit: Unit, steps: Step[]) => void;
 }) {
   const [unit, setUnit] = useState<Unit>(book.setting.unit);
-  const [draft, setDraft] = useState<Draft[]>([]);
+  const [draft, setDraft] = useState<Draft[]>([emptyDraft('1')]);
   const [all, setAll] = useState(false);
   // A new version is somebody's saved amounts, here or in marketing. What was being typed gives way to it.
   useEffect(() => {
     setUnit(book.setting.unit);
-    setDraft(book.setting.steps.length ? draftOf(book.setting.steps) : [{ from: '1', rate: '' }]);
+    setDraft(book.setting.steps.length ? draftOf(book.setting.steps) : [emptyDraft('1')]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book.setting.version]);
 
-  const { steps, wrong } = stepsOf(draft.filter((d, i) => !(draft.length === 1 && i === 0 && d.rate.trim() === '')), unit);
-  const same = unit === book.setting.unit && JSON.stringify(steps) === JSON.stringify(book.setting.steps.map((s) => ({ from: s.from, rate: s.rate })));
+  const { steps, wrong } = stepsOf(draft, unit);
+  const same = unit === book.setting.unit && sameSteps(steps, book.setting.steps);
+  // Nothing typed yet is not a mistake.
+  const fresh = draft.length === 1 && KINDS.every(([k]) => draft[0][k].trim() === '');
   const edit = (i: number, d: Partial<Draft>) => setDraft(draft.map((x, n) => (n === i ? { ...x, ...d } : x)));
   const changes = all ? book.changes : book.changes.slice(0, 1);
 
@@ -34,7 +37,7 @@ export function RebateAmounts({ book, canEdit, busy, onSave }: {
       <CardHeader className="pb-3">
         <CardTitle className="text-base">Rebate amount</CardTitle>
         <p className="text-sm text-muted-foreground">
-          The month's number of parcels picks the line, and its amount counts for all of that month's parcels. Marketing sets this same list.
+          One amount for each kind of delivery, for delivered parcels only. Marketing sets this same list.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -44,23 +47,31 @@ export function RebateAmounts({ book, canEdit, busy, onSave }: {
           ))}
         </div>
 
-        <div className="max-w-md space-y-2">
-          <div className="grid grid-cols-[1fr_1fr_2.75rem] gap-2 text-xs text-muted-foreground">
-            <span id="rebate-from">From this many parcels</span><span id="rebate-rate">{unit === 'percent' ? 'Percent' : 'Rupees a parcel'}</span><span />
+        <div className="max-w-xl space-y-4">
+          <div>
+            <label htmlFor="rebate-minimum" className="text-sm font-medium">Parcels a month to activate the rebate</label>
+            <p id="rebate-minimum-about" className="text-sm text-muted-foreground">With fewer delivered parcels in the month, a vendor gets no rebate. From this number on, all of its parcels count.</p>
+            <Input id="rebate-minimum" aria-describedby="rebate-minimum-about" inputMode="numeric" value={draft[0].from} disabled={!canEdit || busy} onChange={(e) => edit(0, { from: e.target.value })} className="mt-1.5 w-32 tabular-nums" />
           </div>
-          {draft.map((d, i) => (
-            <div key={i} className="grid grid-cols-[1fr_1fr_2.75rem] items-center gap-2">
-              <Input aria-labelledby="rebate-from" inputMode="numeric" value={d.from} disabled={!canEdit || busy} onChange={(e) => edit(i, { from: e.target.value })} className="tabular-nums" />
-              <Input aria-labelledby="rebate-rate" inputMode="decimal" value={d.rate} disabled={!canEdit || busy} onChange={(e) => edit(i, { rate: e.target.value })} className="tabular-nums" />
-              {canEdit && draft.length > 1 && (
-                <Button variant="ghost" size="icon" aria-label={`Take out line ${i + 1}`} disabled={busy} onClick={() => setDraft(draft.filter((_, n) => n !== i))}><X className="h-4 w-4" /></Button>
-              )}
+          <div className="space-y-2">
+            <div className="grid grid-cols-[1fr_1fr_1fr_1fr_2.5rem] items-end gap-2 text-xs text-muted-foreground">
+              <span>Parcels a month</span>{KINDS.map(([k, name]) => <span key={k}>{name}, {unit === 'percent' ? '%' : 'Rs'}</span>)}
             </div>
-          ))}
-          {wrong && <p role="alert" className="text-sm text-red-700">{wrong}</p>}
+            {draft.map((d, i) => (
+              <div key={i} className="grid grid-cols-[1fr_1fr_1fr_1fr_2.5rem] items-center gap-2">
+                {i === 0 ? <span className="text-sm tabular-nums">From {d.from.trim() || '…'}</span>
+                  : <Input aria-label={`From this many parcels, line ${i + 1}`} inputMode="numeric" value={d.from} disabled={!canEdit || busy} onChange={(e) => edit(i, { from: e.target.value })} className="min-w-0 px-2 tabular-nums sm:px-3" />}
+                <RateInputs draft={d} of={`line ${i + 1}`} disabled={!canEdit || busy} onEdit={(x) => edit(i, x)} />
+                {canEdit && i > 0 && (
+                  <Button variant="ghost" size="icon" aria-label={`Take out line ${i + 1}`} disabled={busy} onClick={() => setDraft(draft.filter((_, n) => n !== i))}><X className="h-4 w-4" /></Button>
+                )}
+              </div>
+            ))}
+          </div>
+          {wrong && !fresh && <p role="alert" className="text-sm text-red-700">{wrong}</p>}
           {canEdit && (
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Button size="sm" variant="ghost" disabled={busy || draft.length >= 8} onClick={() => setDraft([...draft, { from: '', rate: '' }])}><Plus className="mr-1 h-4 w-4" /> Add a line</Button>
+              <Button size="sm" variant="ghost" disabled={busy || draft.length >= 8} onClick={() => setDraft([...draft, emptyDraft()])}><Plus className="mr-1 h-4 w-4" /> Add amounts for bigger months</Button>
               <Button size="sm" disabled={busy || same || wrong !== null} onClick={() => onSave(unit, steps)}>Save amounts</Button>
             </div>
           )}

@@ -82,9 +82,9 @@ class DmsForm
     }
 
     /** @return StatusReportPackage[] one client's parcels made between two days */
-    public function parcelsOf(string $vendorId, DateTimeImmutable $from, DateTimeImmutable $to): array
+    public function parcelsOf(string $vendorId, DateTimeImmutable $from, DateTimeImmutable $to, int $pages = 10): array
     {
-        return $this->search(['vendor' => $vendorId], $from, $to, 10);
+        return $this->search(['vendor' => $vendorId], $from, $to, $pages);
     }
 
     /** @return StatusReportPackage[] everybody's parcels made between two days */
@@ -140,7 +140,7 @@ class DmsForm
     /**
      * How a parcel outside the valley was entered: its town and delivery type.
      *
-     * @return array{town_id: string, delivery_type: string}|null
+     * @return array{town_id: string, town: string, delivery_type: string}|null
      */
     public function howItGoes(StatusReportPackage $parcel): ?array
     {
@@ -152,8 +152,18 @@ class DmsForm
         $type = $xpath->query('//select[@name="delivery_type"]')->item(0);
 
         return $town instanceof \DOMElement && $type instanceof \DOMElement
-            ? ['town_id' => $town->getAttribute('value'), 'delivery_type' => $type->getAttribute('data-default')]
+            ? ['town_id' => $town->getAttribute('value'), 'town' => trim($town->textContent), 'delivery_type' => $type->getAttribute('data-default')]
             : null;
+    }
+
+    /** A parcel's own page, with its log. */
+    public function pageOf(StatusReportPackage $parcel): string
+    {
+        if (! preg_match('#/dmsadmin/package/view/(\d+)$#', $parcel->url, $m)) {
+            throw new RuntimeException('This parcel has no page in the DMS.');
+        }
+
+        return $this->ask(fn (PendingRequest $s) => $s->get($this->base.self::PATH.'/view/'.$m[1]))->body();
     }
 
     /** Whether the DMS sends this way to this town at all. "Normal branch" goes to a few. */

@@ -2,10 +2,15 @@
 
 A vendor gets part of a month's delivery charges back, by how many parcels it sent. Page: Vendor Rebates, grant `vendor_rebates`. Off until somebody with Approve switches it on.
 
+- Only vendors picked by name get one. Accounting and marketing pick from the same list.
 - `vendors:rebates` runs every minute and reads the DMS's invoices only when due: this month and the last one every 12 hours, and a month when somebody presses Read now. It only reads.
-- A parcel counts in the month its invoice was made. Delivery charge = inside plus outside charge. Pickup charges and cancelled and returned parcels are left out. The DMS keeps charges per invoice, so the charge of a parcel is an average.
-- The month's number of parcels picks the line of the list, and its amount (Rs a parcel, or percent of the charges) counts for all of that month's parcels. Never more than the charges. A vendor can have its own amount, or 0 for none.
-- Approving is possible once the month is over and has been read since. An approved month keeps its figures; "given" is a note of the day.
+- Then it reads the picked vendors' parcels, 50 seconds at a time and one page after another, because the DMS takes no more. Each parcel is opened once: its own page for the log, and outside the valley the edit page (never sent) for the town and for branch or home. A vendor shows no rebate until all its parcels of the month are read.
+- A parcel counts in the month its invoice was made, when it was delivered. One whose last step is a return or a cancellation doesn't count, also when it is on a normal invoice.
+- There are three amounts: inside the valley, outside to NCM's branch ("Express Branch" and "Normal"), and outside to the door. Each is Rs a parcel or percent of the charge, and never more than the parcel's own charge.
+- The first line's number of parcels is the minimum for a month. Below it there is no rebate; from it on all parcels count. More lines give bigger months other amounts. A vendor can have its own amounts and its own minimum.
+- The charge outside the valley is in the parcel's log ("1 170" is 1 kg, Rs 170). Inside the valley the DMS keeps it for the invoice only, so its parcels share it equally. The file says which one it was, and whether an invoice's parcels add up to it.
+- Approving is possible once the month is over, has been read since, and all the vendor's parcels are read. An approved month keeps its figures; "given" is a note of the day.
+- `GET …/vendor-rebates/download?month=` makes the Excel file: vendors, invoices, and every parcel with its rate, charge, rebate, customer and invoice. It needs the edit grant, because customers' phones are in it, and marketing can't ask for it.
 - Nothing here makes an entry, changes a cashout, pays anybody or tells a vendor.
 
 ## Marketing
