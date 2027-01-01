@@ -56,6 +56,8 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderDayClient, 
      */
     private const PAGE_SIZE = 100;
 
+    private const LARGE_PAGE_TIMEOUT_SECONDS = 180;
+
     /** Hard stop so a pagination bug can't loop forever. */
     private const MAX_PAGES = 50;
 
@@ -2381,6 +2383,7 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderDayClient, 
         string $fromDate,
         string $toDate,
         ?string $vendorRef = null,
+        int $pageSize = self::PAGE_SIZE,
     ): array {
         $this->startBudget();
 
@@ -2390,6 +2393,11 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderDayClient, 
         $dataPath = $this->codReportDataPath($reportPath);
 
         $vendor = $this->codReportVendorRef($config, $client, $reportPath, $vendorRef);
+        if ($pageSize > self::PAGE_SIZE) {
+            // The panel adds up every vendor for each page it gives. One large page asks for that
+            // once, and may take longer than an ordinary one.
+            $client->timeout(self::LARGE_PAGE_TIMEOUT_SECONDS);
+        }
 
         $rows = [];
         $totals = [];
@@ -2405,7 +2413,7 @@ class ScrapingDmsClient implements DmsRiderAssignmentClient, DmsRiderDayClient, 
                     'from_date' => $fromDate,
                     'to_date' => $toDate,
                     'vendor' => $vendor ?? '',
-                    'limit' => self::PAGE_SIZE,
+                    'limit' => $pageSize,
                     'page' => $page,
                 ]);
 

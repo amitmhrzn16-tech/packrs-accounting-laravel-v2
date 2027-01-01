@@ -113,7 +113,7 @@ class FiguresForMarketing
     }
 
     /** @return array<string, string> a name two numbers share is left out: a guess would show one shop's money under another */
-    private function phones(string $companyId): array
+    public function phones(string $companyId): array
     {
         $dms = DmsVendorAccount::where('company_id', $companyId)->whereNotNull('phone')->get(['vendor_name', 'phone'])->map(fn ($v) => [$v->vendor_name, $v->phone]);
         $books = Vendor::where('company_id', $companyId)->whereNotNull('phone')->get(['name', 'phone'])->map(fn ($v) => [$v->name, $v->phone]);

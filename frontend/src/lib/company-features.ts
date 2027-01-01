@@ -48,6 +48,7 @@ export const GRANTABLE_FEATURES = [
   'new_vendors',
   'dms_cod_report',
   'rider_cod_check',
+  'vendor_rebates',
 ] as const;
 
 export const FEATURE_LABELS: Record<string, string> = {
@@ -96,5 +97,6 @@ export const FEATURE_LABELS: Record<string, string> = {
   new_vendors: 'New Vendors',
   dms_cod_report: 'DMS COD Report',
   rider_cod_check: 'Rider COD Check',
+  vendor_rebates: 'Vendor Rebates',
   settings: 'Settings',
 };

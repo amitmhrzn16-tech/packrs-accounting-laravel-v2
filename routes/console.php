@@ -335,6 +335,22 @@ Schedule::command('vendors:figures')
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.live_sync'));
 
+// Who stopped sending and who sends less, for the marketing site. Like the line above,
+// nothing is read until it asks. The last week is read hourly in the day, the rest less often.
+Schedule::command('vendors:activity')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
+
+// Vendors' parcels and delivery charges by month, for their rebates. Off until an admin
+// switches it on. Every minute because Read now waits for it; it reads only what is due.
+Schedule::command('vendors:rebates')
+    ->everyMinute()
+    ->withoutOverlapping(15)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
+
 // The morning question to vendors, the second one, and each yes made a pickup
 // with a rider. Off until an admin switches it on under DMS > Pickups.
 Schedule::command('pickups:run')
