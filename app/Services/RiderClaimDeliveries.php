@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\DmsRiderAssignment;
+use App\Models\DmsRiderSettlement;
 use App\Models\ExpenseVoucher;
 use App\Models\Staff;
 use App\Services\Dms\RiderCodGroup;
@@ -46,7 +47,17 @@ class RiderClaimDeliveries
         $counts = $linked ? $this->counts($staff, $from, $date) : collect();
         $read = $linked ? $this->daysRead((string) $staff->company_id, $from, $date) : [];
 
-        $row = function (string $day, float $claimed) use ($counts, $read) {
+        // Rider COD Check's own figures, for whoever may open that page.
+        $cod = $withParcels ? DmsRiderSettlement::where('company_id', $staff->company_id)->where('staff_id', $staff->id)
+            ->whereDateFrom('date', $from)->whereDateUpTo('date', $date)->get()->toBase()
+            ->groupBy(fn ($s) => $s->date->toDateString())
+            ->map(fn ($of) => [
+                'delivered' => round((float) $of->sum('delivered_cod'), 2),
+                'handed_in' => round((float) $of->sum('handed_total'), 2),
+                'difference' => round((float) $of->sum('difference'), 2),
+            ]) : collect();
+
+        $row = function (string $day, float $claimed) use ($counts, $read, $cod) {
             $of = $counts->get($day) ?? (isset($read[$day]) ? ['delivered' => 0, 'back' => 0, 'out' => 0] : null);
 
             return [
@@ -56,6 +67,7 @@ class RiderClaimDeliveries
                 'returned' => $of['back'] ?? null,
                 'still_out' => $of['out'] ?? null,
                 'per_parcel' => ($of['delivered'] ?? 0) > 0 && $claimed > 0 ? round($claimed / $of['delivered'], 2) : null,
+                'cod' => $cod->get($day),
             ];
         };
 

@@ -700,6 +700,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // Which rider has which parcel, and each rider's day against
                 // what they handed in. Stored rows only.
                 Route::get('/dms-sync/rider-settlements', [DmsRiderController::class, 'settlements'])->middleware('feature:rider_cod_check,view');
+                Route::get('/dms-sync/rider-settlements/month', [DmsRiderController::class, 'month'])->middleware('feature:rider_cod_check,view');
                 // New parcels sorted to riders by area. Stored rows only.
                 Route::get('/parcel-sorting', [ParcelSortingController::class, 'index'])->middleware('feature:parcel_sorting,view');
                 // Vendor pickups: today's answers and riders, and who goes where.
@@ -794,6 +795,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/riders/run', [DmsRiderController::class, 'run'])->middleware('feature:rider_cod_check,edit');
+                Route::post('/dms-sync/riders/run-month', [DmsRiderController::class, 'runMonth'])->middleware('feature:rider_cod_check,edit');
                 Route::put('/parcel-forecast', [ParcelForecastController::class, 'update'])->middleware('feature:busy_days,edit');
                 Route::put('/parcel-sorting/settings', [ParcelSortingController::class, 'updateSettings'])->middleware('feature:parcel_sorting,edit');
                 Route::put('/parcel-sorting/learn', [ParcelSortingController::class, 'learn'])->middleware('feature:parcel_sorting,edit');

@@ -9,6 +9,7 @@ use App\Models\CompanyUser;
 use App\Models\CompanyUserModule;
 use App\Models\Currency;
 use App\Models\DmsRiderAssignment;
+use App\Models\DmsRiderSettlement;
 use App\Models\EntryLog;
 use App\Models\ExpenseVoucher;
 use App\Models\PaymentMethod;
@@ -456,13 +457,26 @@ class RiderUsualExpenseTest extends TestCase
         $this->parcels('2026-12-01', 2, RiderCodGroup::POSTPONED);
         $this->parcels('2026-12-01', 3, RiderCodGroup::MOVED_ON);
 
-        $beside = $this->deliveries($this->claim('2026-12-01', ['Petrol' => 700, 'Parking' => 20]))->assertOk()->json();
+        DmsRiderSettlement::create([
+            'company_id' => $this->company->id, 'date' => '2026-12-01', 'rider_name' => 'Ram', 'rider_key' => 'ram', 'staff_id' => $this->rider->id,
+            'delivered_cod' => 4000, 'handed_total' => 3500, 'difference' => -500, 'status' => 'short',
+        ]);
+
+        $voucher = $this->claim('2026-12-01', ['Petrol' => 700, 'Parking' => 20]);
+        $beside = $this->deliveries($voucher)->assertOk()->json();
 
         // Petrol is above usual and parking has no usual, so petrol alone is compared.
         $this->assertSame('Petrol', $beside['label']);
         $this->assertEquals([
             'date' => '2026-12-01', 'claimed' => 700, 'delivered' => 4, 'returned' => 1, 'still_out' => 2, 'per_parcel' => 175,
+            // COD is Rider COD Check's, and this person may not open it.
+            'cod' => null,
         ], $beside['day']);
+        CompanyUserModule::create([
+            'company_id' => $this->company->id, 'user_id' => $this->manager->id,
+            'module_key' => 'rider_cod_check', 'action' => 'view',
+        ]);
+        $this->assertEquals(-500, $this->deliveries($voucher)->json('day.cod.difference'));
         $this->assertEquals(['claimed' => 350, 'delivered' => 2, 'per_parcel' => 175, 'days' => 6], $beside['usual']);
         $this->assertSame('2026-11-30', $beside['earlier'][0]['date']);
         $this->assertSame('2026-11-25', $beside['earlier'][5]['date']);

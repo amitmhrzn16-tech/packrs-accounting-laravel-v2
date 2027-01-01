@@ -349,17 +349,18 @@ class BackfillService
      */
     private function ridersSettleThroughDmsFrom(Company $company): ?string
     {
-        $on = DmsSyncConfig::where('company_id', $company->id)
+        $config = DmsSyncConfig::where('company_id', $company->id)
             ->where('post_rider_settlements', true)
-            ->exists();
+            ->first();
 
-        if (! $on) {
+        if (! $config) {
             return null;
         }
 
         $first = DmsRiderSettlement::where('company_id', $company->id)->min('date');
 
-        return $first ? substr((string) $first, 0, 10) : null;
+        // Days before riders_counted_from were read to be looked at. Nothing was drafted for them.
+        return $first ? max(substr((string) $first, 0, 10), (string) $config->riders_counted_from?->toDateString()) : null;
     }
 
     /**

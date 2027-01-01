@@ -77,6 +77,27 @@ For the month picked, all for the signed-in rider:
 - **Missed submissions**: the DMS amount of the missed days. A rejected day that
   was not sent again is in this one too, so the two are not added together.
 
+## Rider COD Check
+
+**Day** and **Month** show the same figures, one day or the month added up.
+
+- **Parcels submitted**: what the rider entered, out of the parcels the DMS has as
+  Delivered, Online Pay, Online Pay (Vendor), Cancelled or paid before delivery.
+  Parcels still out are in neither number.
+- **Check again**: the DMS lowered a parcel's amount after it was counted as the
+  rider's cash, or now calls it paid. The new amount is stored as always, so a
+  day can turn to Matched only because an amount went away. The amount before is
+  kept beside it (`earlier_amount`, `later_amount`, `amount_changed_at`).
+  Nothing is corrected by itself. Changes from before this was added can be seen
+  only where the package list still held the old amount.
+- The seven days before yesterday are read again each night (`--recheck`), or a
+  later change would never be seen.
+- **Fetch whole month** reads a month day by day in the background, one day per
+  run of `dms:sync-riders --requested`. Days older than the first one riders are
+  counted from are only shown (`riders_counted_from`): riders are not asked to
+  hand them in, no entry is drafted and the ledger starts where it did. A single
+  older day fetched from the Day view still moves that day back.
+
 ## Vouchers
 
 A ready-made particular (Settings > Expense Voucher Particulars) can have an

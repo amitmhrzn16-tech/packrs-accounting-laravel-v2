@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayText, roughAnswer, wantsDeliveries, type ClaimDeliveries } from '@/lib/riderDeliveries';
+import { codText, dayText, roughAnswer, wantsDeliveries, type ClaimDeliveries } from '@/lib/riderDeliveries';
 import { formatCurrency } from '@/lib/utils';
 
 const found = (
@@ -49,5 +49,13 @@ describe('deliveries beside a claim', () => {
     expect(roughAnswer(found({ delivered: 25, per_parcel: 28 }))).toContain('do not explain');
     expect(roughAnswer(found({ delivered: 0, per_parcel: null }))).toContain('do not explain');
     expect(roughAnswer(found({}, { delivered: null, per_parcel: null }))).toContain('too few');
+  });
+
+  it('gives the COD of the day only when it was sent', () => {
+    expect(codText(found())).toBeNull();
+    expect(codText(found({ cod: { delivered: 5000, handed_in: 4500, difference: -500 } }))).toBe(
+      `COD delivered ${formatCurrency(5000)}, handed in ${formatCurrency(4500)}: ${formatCurrency(500)} short.`,
+    );
+    expect(codText(found({ cod: { delivered: 5000, handed_in: 5000, difference: 0 } }))).toContain('matched');
   });
 });

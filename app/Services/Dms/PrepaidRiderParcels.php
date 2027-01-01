@@ -37,6 +37,12 @@ class PrepaidRiderParcels
             // first met as paperwork went out on a day nobody can say now.
             if (($was && in_array($was->cod_group, [null, RiderCodGroup::CASH], true))
                 || (! $was && ($group === null || $paperwork))) {
+                // Counted as cash, and the DMS now has it as paid already, with
+                // no cash to collect. The count stays, and somebody should look.
+                if ($was && $was->later_amount === null && (float) $was->cod_amount > 0) {
+                    $was->update(['earlier_amount' => $was->cod_amount, 'later_amount' => 0, 'amount_changed_at' => now()]);
+                }
+
                 continue;
             }
 

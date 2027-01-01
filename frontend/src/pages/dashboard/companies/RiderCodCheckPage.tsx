@@ -17,10 +17,15 @@ import {
   type RiderSettlement,
   type TakenBack,
   groupsWithParcels,
+  needsRecheck,
   sortForChecking,
+  statusCounts,
   statusLabel,
   statusTone,
+  submittedText,
 } from '@/lib/riderCod';
+import LoweredNote from '@/components/LoweredNote';
+import RiderCodMonth from '@/components/RiderCodMonth';
 
 interface Totals {
   riders: number;
@@ -32,6 +37,9 @@ interface Totals {
   not_handed_in: number;
   unknown_rider: number;
   riders_without_row?: number;
+  submitted?: number;
+  parcels_total?: number;
+  lowered?: number;
   groups?: Record<string, GroupSum>;
 }
 
@@ -126,6 +134,7 @@ export default function RiderCodCheckPage() {
   const canEdit = can('rider_cod_check', 'edit');
 
   const [date, setDate] = useState(today());
+  const [view, setView] = useState<'day' | 'month'>('day');
   const [rows, setRows] = useState<RiderSettlement[]>([]);
   const [totals, setTotals] = useState<Totals | null>(null);
   const [matchFrom, setMatchFrom] = useState<string | null>(null);
@@ -239,7 +248,7 @@ export default function RiderCodCheckPage() {
 
   const shown = useMemo(() => {
     const sorted = sortForChecking(rows);
-    return onlyProblems ? sorted.filter((r) => r.status !== 'matched') : sorted;
+    return onlyProblems ? sorted.filter((r) => r.status !== 'matched' || needsRecheck(r)) : sorted;
   }, [rows, onlyProblems]);
 
   return (
@@ -251,14 +260,31 @@ export default function RiderCodCheckPage() {
             Parcels each rider delivered, from the DMS, against the cash and Fonepay they handed in.
           </p>
         </div>
-        {canEdit && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant={view === 'day' ? 'default' : 'outline'} onClick={() => setView('day')}>Day</Button>
+          <Button variant={view === 'month' ? 'default' : 'outline'} onClick={() => setView('month')}>Month</Button>
+        {view === 'day' && canEdit && (
           <Button variant="outline" onClick={handleFetch} disabled={fetching}>
             {fetching ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCcw className="mr-2 h-4 w-4" />}
             {fetching ? 'Asking…' : 'Fetch from DMS'}
           </Button>
         )}
+        </div>
       </div>
 
+      {view === 'month' && (
+        <RiderCodMonth
+          companyId={companyId!}
+          canEdit={canEdit}
+          onDay={(d) => {
+            setDate(d);
+            setView('day');
+          }}
+        />
+      )}
+
+      {view === 'day' && (
+      <>
       <Card>
         <CardContent className="flex flex-wrap items-end gap-4 py-4">
           <div className="space-y-1">
@@ -300,7 +326,7 @@ export default function RiderCodCheckPage() {
           icon={<Users className="h-4 w-4 text-blue-500" />}
         />
         <StatCard
-          title={`COD delivered (${totals?.delivered_count ?? 0} parcels)`}
+          title={`COD delivered (${totals?.submitted ?? 0} of ${totals?.parcels_total ?? 0} parcels submitted)`}
           value={amount(totals?.delivered_cod ?? 0)}
           icon={<Banknote className="h-4 w-4 text-emerald-500" />}
         />
@@ -360,7 +386,7 @@ export default function RiderCodCheckPage() {
                   <tr className="border-b bg-muted/40">
                     <th className="w-8 px-2 py-2" />
                     <th className="px-3 py-2 text-left font-semibold">Rider</th>
-                    <th className="px-3 py-2 text-right font-semibold">Parcels</th>
+                    <th className="px-3 py-2 text-left font-semibold">Parcels submitted</th>
                     <th className="px-3 py-2 text-right font-semibold">Delivered</th>
                     <th className="px-3 py-2 text-right font-semibold">COD delivered</th>
                     <th className="px-3 py-2 text-right font-semibold">Cash</th>
@@ -438,7 +464,16 @@ export default function RiderCodCheckPage() {
                               </select>
                             )}
                           </td>
-                          <td className="px-3 py-2 text-right tabular-nums">{r.assigned_count}</td>
+                          <td className="px-3 py-2">
+                            <div
+                              className={`whitespace-nowrap ${
+                                r.submitted && r.submitted.total !== r.parcels_total ? 'font-medium text-amber-700' : ''
+                              }`}
+                            >
+                              {submittedText(r.submitted?.total, r.parcels_total ?? 0)}
+                            </div>
+                            <div className="text-xs text-muted-foreground">{statusCounts(r.by_status)}</div>
+                          </td>
                           <td className="px-3 py-2 text-right tabular-nums">{r.delivered_count}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{amount(r.delivered_cod)}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{amount(r.handed_cash)}</td>
@@ -452,6 +487,7 @@ export default function RiderCodCheckPage() {
                           </td>
                           <td className="px-3 py-2">
                             <Badge variant={statusTone(r.status)}>{statusLabel(r.status)}</Badge>
+                            <LoweredNote row={r} />
                           </td>
                           <td className="px-3 py-2">
                             <GroupLines groups={r.groups} order={DAY_GROUPS} />
@@ -534,7 +570,10 @@ export default function RiderCodCheckPage() {
                 </tbody>
               </table>
               <p className="px-3 py-2 text-xs text-muted-foreground">
-                Delivered parcels count as COD the rider holds, also once the office has verified or
+                “Submitted” is the number of parcels the rider entered, out of the parcels the DMS has as
+                Delivered, Online Pay, Online Pay (Vendor), Cancelled or paid before. Parcels still out
+                are not in it. “Check again” means the DMS lowered a parcel’s amount after it was counted
+                as the rider’s cash. Delivered parcels count as COD the rider holds, also once the office has verified or
                 invoiced them. Cancelled, Online Pay and Online Pay (Vendor) are shown apart and are not
                 cash the rider owes. Cash and Fonepay come from the
                 rider’s daily collection for the day. “No staff match” means the DMS name fits no
@@ -591,6 +630,8 @@ export default function RiderCodCheckPage() {
           )}
         </CardContent>
       </Card>
+      </>
+      )}
     </div>
   );
 }

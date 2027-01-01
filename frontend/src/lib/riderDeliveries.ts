@@ -9,6 +9,8 @@ export interface ClaimDay {
   returned: number | null;
   still_out: number | null;
   per_parcel: number | null;
+  /** Rider COD Check's figures for the day. Null without that permission, or when the day has none. */
+  cod?: { delivered: number; handed_in: number; difference: number } | null;
 }
 
 export interface ClaimParcel {
@@ -49,6 +51,14 @@ interface Claim {
 /** Above the rider's usual, or over what the app allows for the day and sent with a reason. */
 export function wantsDeliveries(voucher?: Claim | null): boolean {
   return !!voucher?.usual_check && (voucher.usual_check.above_usual || !!voucher.above_usual_reason);
+}
+
+/** "COD delivered रू 5,000.00, handed in रू 4,500.00: रू 500.00 short." */
+export function codText({ day }: ClaimDeliveries): string | null {
+  if (!day.cod) return null;
+  const { delivered, handed_in, difference } = day.cod;
+  const end = Math.abs(difference) < 0.01 ? 'matched' : `${formatCurrency(Math.abs(difference))} ${difference < 0 ? 'short' : 'over'}`;
+  return `COD delivered ${formatCurrency(delivered)}, handed in ${formatCurrency(handed_in)}: ${end}.`;
 }
 
 const parcels = (n: number) => `${Math.round(n * 10) / 10} parcel${n === 1 ? '' : 's'}`;

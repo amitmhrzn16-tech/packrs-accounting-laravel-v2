@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
-import { dayText, PARCEL_STATE, roughAnswer, type ClaimDay, type ClaimDeliveries } from '@/lib/riderDeliveries';
+import { codText, dayText, PARCEL_STATE, roughAnswer, type ClaimDay, type ClaimDeliveries } from '@/lib/riderDeliveries';
 import { LoadingRows } from '@/components/ui/loading-rows';
 
 interface Props {
@@ -11,7 +11,7 @@ interface Props {
   reason?: string | null;
 }
 
-function DayRow({ d, now }: { d: ClaimDay; now?: boolean }) {
+function DayRow({ d, now, withCod }: { d: ClaimDay; now?: boolean; withCod?: boolean }) {
   return (
     <tr className={now ? 'border-b bg-amber-50 font-medium text-amber-900' : 'border-b last:border-0'}>
       <td className="whitespace-nowrap px-2 py-1.5">{formatDate(d.date)}</td>
@@ -30,6 +30,11 @@ function DayRow({ d, now }: { d: ClaimDay; now?: boolean }) {
             {d.per_parcel === null ? '—' : formatCurrency(d.per_parcel)}
           </td>
         </>
+      )}
+      {withCod && (
+        <td className={`px-2 py-1.5 text-right tabular-nums ${(d.cod?.difference ?? 0) < 0 ? 'text-red-600' : ''}`}>
+          {d.cod ? formatCurrency(d.cod.difference) : '—'}
+        </td>
       )}
     </tr>
   );
@@ -59,6 +64,7 @@ export default function RiderClaimDeliveries({ companyId, voucherId, reason }: P
     };
   }, [companyId, voucherId]);
 
+  const withCod = !!found?.parcels;
   const answer = found?.linked ? roughAnswer(found) : null;
 
   return (
@@ -85,6 +91,7 @@ export default function RiderClaimDeliveries({ companyId, voucherId, reason }: P
               The DMS has no parcels under this rider&apos;s name. Only the claims are shown.
             </p>
           )}
+          {codText(found) && <p className="mt-1 text-xs text-muted-foreground">{codText(found)}</p>}
           {answer && <p className="mt-1 text-xs font-medium">{answer}</p>}
 
           <div className="mt-2 overflow-x-auto">
@@ -96,12 +103,13 @@ export default function RiderClaimDeliveries({ companyId, voucherId, reason }: P
                   <th className="px-2 py-1.5 text-right font-medium">Delivered</th>
                   <th className="px-2 py-1.5 text-right font-medium">Returned</th>
                   <th className="px-2 py-1.5 text-right font-medium">Per parcel</th>
+                  {withCod && <th className="px-2 py-1.5 text-right font-medium">COD difference</th>}
                 </tr>
               </thead>
               <tbody>
-                <DayRow d={found.day} now />
+                <DayRow d={found.day} now withCod={withCod} />
                 {found.earlier.map((d) => (
-                  <DayRow key={d.date} d={d} />
+                  <DayRow key={d.date} d={d} withCod={withCod} />
                 ))}
               </tbody>
             </table>

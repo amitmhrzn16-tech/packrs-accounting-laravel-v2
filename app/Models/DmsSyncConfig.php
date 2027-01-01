@@ -80,6 +80,9 @@ class DmsSyncConfig extends Model
         'riders_requested_from',
         'riders_requested_to',
         'riders_requested_at',
+        'riders_history_next',
+        'riders_history_to',
+        'riders_counted_from',
         'collection_match_from',
     ];
 
@@ -93,6 +96,9 @@ class DmsSyncConfig extends Model
         'riders_requested_from' => 'date:Y-m-d',
         'riders_requested_to' => 'date:Y-m-d',
         'riders_requested_at' => 'datetime',
+        'riders_history_next' => 'date:Y-m-d',
+        'riders_history_to' => 'date:Y-m-d',
+        'riders_counted_from' => 'date:Y-m-d',
         'collection_match_from' => 'date:Y-m-d',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
