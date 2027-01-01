@@ -19,6 +19,7 @@ import api, { fetchAllPages } from '@/lib/api';
 import { actorLabel } from '@/lib/entryLogActor';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { aboveUsualText, type UsualCheck } from '@/lib/riderUsual';
+import { wantsDeliveries } from '@/lib/riderDeliveries';
 import { approvalBlock, blockedSummary, BULK_APPROVE_LIMIT } from '@/lib/voucherApproval';
 import { useAuth } from '@/contexts/AuthContext';
 import { StatCard } from '@/components/dashboard/StatCard';
@@ -46,6 +47,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import RiderClaimDeliveries from '@/components/RiderClaimDeliveries';
 import RiderUsualAnalysis from '@/components/RiderUsualAnalysis';
 import AttachmentManager from '@/components/AttachmentManager';
 import ExpenseVoucherPrint, { type PrintableVoucher } from '@/components/ExpenseVoucherPrint';
@@ -110,14 +112,25 @@ const LOG_LABELS: Record<string, string> = {
   deleted: 'Deleted',
 };
 
-/** Shown to whoever checks or decides a voucher above the rider's usual. */
-function AboveUsualNotice({ voucher }: { voucher: Voucher | null }) {
+/** Shown to whoever checks or decides a voucher above the rider's usual, or reads its history. */
+function AboveUsualNotice({ voucher, companyId }: { voucher: Voucher | null; companyId?: string }) {
   const text = aboveUsualText(voucher?.usual_check);
-  if (!text) return null;
   return (
-    <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-      Above what this rider usually claims: {text}. An admin has to approve it.
-    </div>
+    <>
+      {text && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          Above what this rider usually claims: {text}.
+          {voucher?.status === 'pending' ? ' An admin has to approve it.' : ''}
+        </div>
+      )}
+      {voucher && wantsDeliveries(voucher) && (
+        <RiderClaimDeliveries
+          companyId={companyId}
+          voucherId={voucher.id}
+          reason={voucher.above_usual_reason}
+        />
+      )}
+    </>
   );
 }
 
@@ -1008,7 +1021,7 @@ export default function ExpenseVouchersPage() {
 
       {/* Approve (posts the expense) or reject. */}
       <Dialog open={!!decideFor} onOpenChange={(open) => !open && setDecideFor(null)}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Decide {decideFor?.voucher_no}</DialogTitle>
             <DialogDescription>
@@ -1031,7 +1044,7 @@ export default function ExpenseVouchersPage() {
               {decideFor?.notes && <p className="mt-2 text-xs italic">{decideFor.notes}</p>}
             </div>
 
-            <AboveUsualNotice voucher={decideFor} />
+            <AboveUsualNotice voucher={decideFor} companyId={companyId} />
 
             <div className="space-y-2">
               <Label>Category</Label>
@@ -1198,7 +1211,7 @@ export default function ExpenseVouchersPage() {
           would be an accounting question in front of somebody reading a
           receipt. */}
       <Dialog open={!!verifyFor} onOpenChange={(open) => !open && setVerifyFor(null)}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Check {verifyFor?.voucher_no}</DialogTitle>
             <DialogDescription>
@@ -1225,7 +1238,7 @@ export default function ExpenseVouchersPage() {
               {verifyFor?.notes && <p className="mt-2 text-xs italic">{verifyFor.notes}</p>}
             </div>
 
-            <AboveUsualNotice voucher={verifyFor} />
+            <AboveUsualNotice voucher={verifyFor} companyId={companyId} />
 
             {verifyFor && (
               <AttachmentManager entityType="expense_vouchers" entityId={verifyFor.id} />
@@ -1264,7 +1277,7 @@ export default function ExpenseVouchersPage() {
 
       {/* Who did what, and when. */}
       <Dialog open={!!logFor} onOpenChange={(open) => !open && setLogFor(null)}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
           <DialogHeader>
             <DialogTitle>History of {logFor?.voucher_no}</DialogTitle>
             <DialogDescription>
@@ -1272,6 +1285,8 @@ export default function ExpenseVouchersPage() {
               deleted.
             </DialogDescription>
           </DialogHeader>
+
+          <AboveUsualNotice voucher={logFor} companyId={companyId} />
 
           {logRows === null ? (
             <LoadingRows />

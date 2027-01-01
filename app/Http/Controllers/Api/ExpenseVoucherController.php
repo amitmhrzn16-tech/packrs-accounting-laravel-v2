@@ -11,6 +11,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Dms\RiderDay;
 use App\Services\PaymentBalanceService;
+use App\Services\RiderClaimDeliveries;
 use App\Services\RiderUsualExpense;
 use App\Services\SlackNotifier;
 use App\Support\ExpenseVoucherNumber;
@@ -331,6 +332,31 @@ class ExpenseVoucherController extends Controller
         self::withUsual($companyId, [$voucher]);
 
         return response()->json($voucher);
+    }
+
+    /**
+     * What the rider delivered on the voucher's day and on the days before it,
+     * beside what they claimed. Read before deciding a claim above usual.
+     *
+     * The counts are open to whoever may see the voucher. The parcels
+     * themselves, with customers' addresses and COD, are Rider COD Check's, and
+     * come only to somebody who may open that page.
+     */
+    public function deliveries(Request $request, string $companyId, string $id): JsonResponse
+    {
+        if (! $request->user()->hasCompanyAccess($companyId)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $voucher = ExpenseVoucher::where('company_id', $companyId)->with('staff')->findOrFail($id);
+        $beside = app(RiderClaimDeliveries::class)->for(
+            $voucher,
+            $request->user()->hasFeatureAccess($companyId, 'rider_cod_check', 'view'),
+        );
+
+        return $beside === null
+            ? response()->json(['message' => 'There is no rider to compare on this voucher.'], 422)
+            : response()->json($beside);
     }
 
     /** Admin — raise a voucher, for a rider or for themselves to approve. */

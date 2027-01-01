@@ -8,6 +8,7 @@ use App\Models\CompanyModule;
 use App\Models\CompanyUser;
 use App\Models\CompanyUserModule;
 use App\Models\Currency;
+use App\Models\DmsRiderAssignment;
 use App\Models\EntryLog;
 use App\Models\ExpenseVoucher;
 use App\Models\PaymentMethod;
@@ -15,6 +16,7 @@ use App\Models\Staff;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Accounting\CompanyProvisioningService;
+use App\Services\Dms\RiderCodGroup;
 use Carbon\CarbonImmutable;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
@@ -412,5 +414,122 @@ class RiderUsualExpenseTest extends TestCase
             'Above usual, approved by an admin',
             EntryLog::where('entry_id', $above->id)->where('action', 'approved')->sole()->notes,
         );
+    }
+
+    // ── What the rider delivered, beside the claim ──────────────────────────
+
+    /** Parcels the DMS shows for a rider on a day. */
+    private function parcels(string $date, int $count, string $group = RiderCodGroup::CASH, ?Staff $rider = null): void
+    {
+        $rider ??= $this->rider;
+        $status = RiderCodGroup::LABELS[$group] ?? 'Delivered';
+
+        for ($i = 1; $i <= $count; $i++) {
+            DmsRiderAssignment::create([
+                'company_id' => $this->company->id, 'staff_id' => $rider->id,
+                'package_number' => "T-{$rider->id}-{$date}-{$group}-{$i}",
+                'rider_name' => $rider->name, 'rider_key' => mb_strtolower($rider->name),
+                'vendor_name' => 'Test Shop', 'customer_name' => 'Test Customer',
+                'customer_address' => 'Test Street', 'customer_phone' => '0000000000',
+                'status' => $status, 'cod_amount' => 1000, 'cod_group' => $group,
+                'assigned_date' => $date, 'is_delivered' => $group === RiderCodGroup::CASH,
+                'first_seen_at' => now(), 'last_seen_at' => now(),
+            ]);
+        }
+    }
+
+    private function deliveries(ExpenseVoucher $voucher, ?User $as = null)
+    {
+        Sanctum::actingAs($as ?? $this->manager, ['*']);
+
+        return $this->getJson("{$this->base}/{$voucher->id}/deliveries");
+    }
+
+    public function test_a_claim_is_shown_beside_what_the_rider_delivered_that_day_and_before(): void
+    {
+        $this->history(350);
+        foreach (range(1, 6) as $i) {
+            $this->parcels(CarbonImmutable::parse('2026-12-01')->subDays($i)->toDateString(), 2);
+        }
+        $this->parcels('2026-12-01', 4);
+        $this->parcels('2026-12-01', 1, RiderCodGroup::CANCELLED);
+        $this->parcels('2026-12-01', 2, RiderCodGroup::POSTPONED);
+        $this->parcels('2026-12-01', 3, RiderCodGroup::MOVED_ON);
+
+        $beside = $this->deliveries($this->claim('2026-12-01', ['Petrol' => 700, 'Parking' => 20]))->assertOk()->json();
+
+        // Petrol is above usual and parking has no usual, so petrol alone is compared.
+        $this->assertSame('Petrol', $beside['label']);
+        $this->assertEquals([
+            'date' => '2026-12-01', 'claimed' => 700, 'delivered' => 4, 'returned' => 1, 'still_out' => 2, 'per_parcel' => 175,
+        ], $beside['day']);
+        $this->assertEquals(['claimed' => 350, 'delivered' => 2, 'per_parcel' => 175, 'days' => 6], $beside['usual']);
+        $this->assertSame('2026-11-30', $beside['earlier'][0]['date']);
+        $this->assertSame('2026-11-25', $beside['earlier'][5]['date']);
+        $this->assertCount(6, $beside['earlier']);
+    }
+
+    public function test_a_day_the_dms_was_not_read_is_not_a_day_without_parcels(): void
+    {
+        $this->history(350);
+        $other = $this->staff('Shyam', 'Rider');
+        $this->parcels('2026-12-01', 1);
+        // Read that day, and this rider had nothing. 29 November was never read.
+        $this->parcels('2026-11-30', 1, RiderCodGroup::CASH, $other);
+
+        $beside = $this->deliveries($this->claim('2026-12-01', ['Petrol' => 700]))->assertOk()->json();
+
+        $this->assertSame(0, $beside['earlier'][0]['delivered']);
+        $this->assertNull($beside['earlier'][1]['delivered']);
+        // One day is too few to call usual.
+        $this->assertNull($beside['usual']['delivered']);
+        $this->assertSame(1, $beside['usual']['days']);
+    }
+
+    public function test_a_rider_the_dms_does_not_know_has_claims_and_no_counts(): void
+    {
+        $this->history(350);
+        $this->claim('2026-11-30', ['Petrol' => 900], ['status' => 'rejected']);
+        $this->parcels('2026-12-01', 2, RiderCodGroup::CASH, $this->staff('Shyam', 'Rider'));
+
+        $beside = $this->deliveries($this->claim('2026-12-01', ['Petrol' => 700]))->assertOk()->json();
+
+        $this->assertFalse($beside['linked']);
+        $this->assertNull($beside['day']['delivered']);
+        $this->assertEquals(350, $beside['earlier'][0]['claimed']);
+    }
+
+    public function test_the_parcels_themselves_need_rider_cod_check(): void
+    {
+        $this->history(350);
+        $this->parcels('2026-12-01', 2);
+        $voucher = $this->claim('2026-12-01', ['Petrol' => 700]);
+
+        $closed = $this->deliveries($voucher)->assertOk();
+        $this->assertNull($closed->json('parcels'));
+        $this->assertStringNotContainsString('Test Street', $closed->getContent());
+
+        CompanyUserModule::create([
+            'company_id' => $this->company->id, 'user_id' => $this->manager->id,
+            'module_key' => 'rider_cod_check', 'action' => 'view',
+        ]);
+        $open = $this->deliveries($voucher)->assertOk();
+        $this->assertCount(2, $open->json('parcels'));
+        $this->assertSame('Test Street', $open->json('parcels.0.address'));
+        // A customer's name and phone are never needed to judge a claim.
+        $this->assertStringNotContainsString('Test Customer', $open->getContent());
+        $this->assertStringNotContainsString('0000000000', $open->getContent());
+    }
+
+    public function test_deliveries_are_closed_to_others_and_need_a_rider(): void
+    {
+        $this->history(350);
+        $voucher = $this->claim('2026-12-01', ['Petrol' => 700]);
+
+        $this->deliveries($voucher, $this->user('Stranger', 'user'))->assertStatus(403);
+
+        $office = $this->staff('Sita', 'Accountant');
+        $this->deliveries($this->claim('2026-12-01', ['Petrol' => 700], ['staff_id' => $office->id]))->assertStatus(422);
+        $this->deliveries($this->claim('2026-12-01', ['Petrol' => 700], ['staff_id' => null]))->assertStatus(422);
     }
 }

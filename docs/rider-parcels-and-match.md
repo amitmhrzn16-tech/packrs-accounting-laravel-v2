@@ -84,6 +84,15 @@ amount **per parcel**. It then comes to that times the parcels the DMS shows
 delivered on the voucher's date. More than that, or more than the rider usually
 claims in a day, needs a reason and an admin.
 
+On Expense Vouchers, a voucher above usual (or sent over its limit with a
+reason) shows the rider's deliveries under the notice when it is checked,
+decided or its history is opened: the parcels delivered and returned on that day
+and on the ten days before with a claim or parcels, the claim for each, and the
+usual parcels and amount per parcel. The usual is the middle value of the days
+in the last 90 that have both, from five such days on. It is a rough guide and
+decides nothing. A day the DMS was not read for says so. The list of that day's
+parcels, with addresses and COD, needs the **Rider COD Check** permission.
+
 ## Telling riders about a change
 
 Riders get a popup once, when they open the portal, with what changed. "What's

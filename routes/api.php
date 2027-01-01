@@ -1132,6 +1132,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/expense-vouchers/people', [ExpenseVoucherController::class, 'people'])->middleware('feature:expense_vouchers,view');
                 Route::get('/expense-vouchers/rider-usual', [ExpenseVoucherController::class, 'riderUsual'])->middleware('feature:expense_vouchers,view');
                 Route::get('/expense-vouchers/{id}', [ExpenseVoucherController::class, 'show'])->middleware('feature:expense_vouchers,view');
+                // Counts for everybody who sees the voucher; the parcels only with Rider COD Check.
+                Route::get('/expense-vouchers/{id}/deliveries', [ExpenseVoucherController::class, 'deliveries'])->middleware('feature:expense_vouchers,view');
                 Route::get('/expense-vouchers/{id}/log', [ExpenseVoucherController::class, 'log'])->middleware('feature:expense_vouchers,view');
             });
             Route::middleware('throttle:api-write')->group(function () {

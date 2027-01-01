@@ -92,6 +92,46 @@ class RiderUsualExpense
         return $this->check((string) $voucher->company_id, [$voucher])[(string) $voucher->id];
     }
 
+    /**
+     * A voucher's day beside the rider's earlier days, for the same expense.
+     *
+     * Only the kinds that are above usual, or every kind on the voucher when
+     * none is: one over its amount per parcel can still be a usual one.
+     *
+     * @return array{label: string, claimed: float, usual: ?float, earlier: array<string, float>}|null  earlier by date, oldest first
+     */
+    public function daysBeside(ExpenseVoucher $voucher): ?array
+    {
+        $check = $this->checkOne($voucher);
+        if ($check === null || $check['lines'] === []) {
+            return null;
+        }
+
+        $lines = collect($check['lines']);
+        $lines = $lines->contains('above', true) ? $lines->where('above', true) : $lines;
+        $types = array_flip($lines->pluck('type')->all());
+
+        $date = CarbonImmutable::parse($voucher->date->toDateString());
+        $earlier = $this->claims(
+            (string) $voucher->company_id,
+            [(string) $voucher->staff_id],
+            $date->subDays(self::WINDOW_DAYS)->toDateString(),
+            $date->subDay()->toDateString(),
+        )->get((string) $voucher->staff_id, collect())
+            ->filter(fn ($claim) => array_intersect_key($claim['types'], $types) !== [])
+            ->groupBy('date')
+            ->map(fn ($day) => round($day->sum(fn ($claim) => array_sum(array_intersect_key($claim['types'], $types))), 2))
+            ->sortKeys()
+            ->all();
+
+        return [
+            'label' => $lines->pluck('label')->implode(' and '),
+            'claimed' => round($lines->sum('day_total'), 2),
+            'usual' => $lines->whereNull('usual')->isNotEmpty() ? null : round($lines->sum('usual'), 2),
+            'earlier' => $earlier,
+        ];
+    }
+
     /** "Petrol Rs 700 against the usual Rs 350", for a message or the log. */
     public static function describe(?array $check): ?string
     {
@@ -251,6 +291,12 @@ class RiderUsualExpense
             'order' => [$voucher->created_at?->getTimestamp() ?? 0, (string) $voucher->id],
             'types' => $types,
         ];
+    }
+
+    /** @param  non-empty-list<float>  $values */
+    public static function median(array $values): float
+    {
+        return self::percentile($values, 0.5);
     }
 
     /** @param  non-empty-list<float>  $values */
