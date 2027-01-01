@@ -107,6 +107,15 @@ Schedule::command('dms:sync-riders', ['--requested'])
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.live_sync'));
 
+// The seven days before yesterday, read again. An amount lowered after the rider
+// handed in, or a status changed late, is otherwise never seen: nothing else
+// reads a day once it is two days old. Rider COD Check marks what it finds.
+Schedule::command('dms:sync-riders', ['--recheck'])
+    ->dailyAt('04:30')
+    ->withoutOverlapping(120)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.schedule_enabled') || ! config('services.dms.live_sync'));
+
 // A rider who asked for their own day again while handing in their collection.
 // Nothing waiting, nothing read.
 Schedule::command('dms:check-riders')
@@ -323,6 +332,22 @@ Schedule::command('vendors:messages', ['--phones'])
 Schedule::command('vendors:figures')
     ->everyFifteenMinutes()
     ->withoutOverlapping(30)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
+
+// Who stopped sending and who sends less, for the marketing site. Like the line above,
+// nothing is read until it asks. The last week is read hourly in the day, the rest less often.
+Schedule::command('vendors:activity')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->skip(fn () => ! config('services.dms.live_sync'));
+
+// Vendors' parcels and delivery charges by month, for their rebates. Off until an admin
+// switches it on. Every minute because Read now waits for it; it reads only what is due.
+Schedule::command('vendors:rebates')
+    ->everyMinute()
+    ->withoutOverlapping(15)
     ->runInBackground()
     ->skip(fn () => ! config('services.dms.live_sync'));
 

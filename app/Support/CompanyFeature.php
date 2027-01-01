@@ -64,6 +64,7 @@ class CompanyFeature
         'new_vendors',
         'dms_cod_report',
         'rider_cod_check',
+        'vendor_rebates',
     ];
 
     /**
@@ -91,6 +92,7 @@ class CompanyFeature
         'new_vendors' => ['under' => 'dms_sync', 'actions' => ['view', 'edit']],
         'dms_cod_report' => ['under' => 'dms_sync', 'actions' => ['view', 'edit']],
         'rider_cod_check' => ['under' => 'dms_sync', 'actions' => ['view', 'edit']],
+        'vendor_rebates' => ['under' => 'cod_cashout', 'actions' => ['view', 'edit', 'approve']],
     ];
 
     public const LABELS = [
@@ -139,6 +141,7 @@ class CompanyFeature
         'new_vendors' => 'New Vendors',
         'dms_cod_report' => 'DMS COD Report',
         'rider_cod_check' => 'Rider COD Check',
+        'vendor_rebates' => 'Vendor Rebates',
         'settings' => 'Settings',
     ];
 

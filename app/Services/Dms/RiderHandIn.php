@@ -7,6 +7,7 @@ use App\Models\DailyCashPayment;
 use App\Models\DailyCollection;
 use App\Models\DmsRiderAssignment;
 use App\Models\DmsRiderSettlement;
+use App\Models\DmsSyncConfig;
 use App\Models\RiderDmsCheck;
 use App\Models\Staff;
 use App\Services\MoneyCheck\RiderHandovers;
@@ -65,10 +66,16 @@ final class RiderHandIn
     {
         if ($this->firstRead === false) {
             $first = DmsRiderSettlement::where('company_id', $this->staff->company_id)->where('delivered_count', '>', 0)->min('date');
-            $this->firstRead = $first ? substr((string) $first, 0, 10) : null;
+            $this->firstRead = $first ? max(substr((string) $first, 0, 10), (string) $this->heldFrom()) : null;
         }
 
         return $this->firstRead;
+    }
+
+    /** Older days were read only for the office to look at, and riders are not asked for them. */
+    private function heldFrom(): ?string
+    {
+        return DmsSyncConfig::where('company_id', $this->staff->company_id)->first()?->riders_counted_from?->toDateString();
     }
 
     /**
@@ -165,7 +172,7 @@ final class RiderHandIn
     {
         $entries = $this->entries($from, $to);
         $rejected = $this->rejected($from, $to);
-        $delivered = $this->parcels($from, $to);
+        $delivered = $this->parcels(max($from, (string) $this->heldFrom()), $to);
         $days = collect($this->days($from, $to));
         $missed = $days->where('status', self::MISSED);
         $start = $this->countedFrom();

@@ -293,8 +293,9 @@ class RiderSettlementService
             return;
         }
 
-        if (! $config->post_rider_settlements) {
-            // Switched off. A draft made while it was on is left for a person
+        $onlyLooked = $config->riders_counted_from !== null && $settlement->date->lt($config->riders_counted_from);
+        if (! $config->post_rider_settlements || $onlyLooked) {
+            // Switched off, or a past day read only to be looked at. A draft made while it was on is left for a person
             // to post or delete; nothing new is drafted.
             if (! $entry) {
                 $settlement->forceFill([

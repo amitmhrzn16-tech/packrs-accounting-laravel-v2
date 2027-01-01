@@ -1,6 +1,7 @@
 import { type ClassValue, clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { ADToBS } from 'bikram-sambat-js';
+import { nepaliDate } from '@/lib/nepaliDate';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -107,8 +108,7 @@ export function formatDateBS(dateStr: string | Date | null | undefined): string 
       typeof dateStr === 'string'
         ? dateStr.slice(0, 10)
         : new Date(dateStr).toISOString().slice(0, 10);
-    const bs = ADToBS(iso); // "2083-04-07"
-    const [y, m, d] = bs.split('-').map(Number);
+    const [y, m, d] = nepaliDate(iso) ?? ADToBS(iso).split('-').map(Number); // "2083-04-07"
     if (!y || !m || !d) return '';
     return `${NEPALI_MONTHS[m - 1]} ${d}, ${y}`;
   } catch {

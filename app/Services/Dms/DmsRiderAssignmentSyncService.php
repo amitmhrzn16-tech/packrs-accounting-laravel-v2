@@ -32,9 +32,11 @@ class DmsRiderAssignmentSyncService
     ) {}
 
     /**
+     * @param  bool  $withOpen  read the parcels still out as well. They are read as they stand now and not
+     *                          by day, so a past day read again can leave them to the hourly run.
      * @return array{assignments: int, reassigned: int, packages_filled: int, taken_back: int, settlements: int, dates: string[], open_parcels: ?int, open_error: ?string}
      */
-    public function sync(DmsSyncConfig $config, string $from, string $to, ?string $syncLogId = null): array
+    public function sync(DmsSyncConfig $config, string $from, string $to, ?string $syncLogId = null, bool $withOpen = true): array
     {
         $records = $this->fetch($config, $from, $to);
 
@@ -48,7 +50,7 @@ class DmsRiderAssignmentSyncService
         $open = null;
         $openError = null;
         $client = $this->clients->for($config);
-        if ($client instanceof DmsRiderOpenParcelsClient) {
+        if ($withOpen && $client instanceof DmsRiderOpenParcelsClient) {
             try {
                 $openRecords = $client->fetchRiderOpenParcels($config);
                 $stored = DB::transaction(fn () => $this->store($config, $openRecords, $syncLogId, true));
@@ -209,12 +211,14 @@ class DmsRiderAssignmentSyncService
                 ?? $existing?->assigned_date?->toDateString()
                 ?? $record->createdDate;
 
+            $lowered = $this->lowered($config, $record, $existing, $wasCash);
+
             DmsRiderAssignment::updateOrCreate(
                 [
                     'company_id' => $config->company_id,
                     'package_number' => $record->packageNumber,
                 ],
-                [
+                $lowered + [
                     'sync_log_id' => $syncLogId,
                     'rider_name' => $riderName,
                     'rider_key' => $key,
@@ -281,6 +285,39 @@ class DmsRiderAssignmentSyncService
             'packages_filled' => $filled,
             'taken_back' => $takenBack,
             'rebuild' => array_values(array_unique($rebuild)),
+        ];
+    }
+
+    /**
+     * An amount the DMS has lowered since the parcel counted as the rider's
+     * cash, often to 0. The new amount is stored as always; the one before it
+     * is kept beside it, so Rider COD Check can show the day to be looked at
+     * again. An amount put back clears it.
+     *
+     * A parcel met here for the first time is compared with the package sync's
+     * own copy, which may have been read while the amount was still there.
+     *
+     * @return array{earlier_amount: ?float, later_amount: ?float, amount_changed_at: mixed}
+     */
+    private function lowered(DmsSyncConfig $config, DmsPackageRecord $record, ?DmsRiderAssignment $existing, bool $wasCash): array
+    {
+        $before = match (true) {
+            $existing?->earlier_amount !== null => (float) $existing->earlier_amount,
+            (bool) $wasCash => (float) $existing->cod_amount,
+            $existing === null && $record->isDelivered() => (float) DmsPackage::where('company_id', $config->company_id)
+                ->where('package_number', $record->packageNumber)->whereNotNull('delivery_date')->value('cod_amount'),
+            default => 0.0,
+        };
+        $now = (float) $record->codAmount;
+        if ($now >= $before - 0.005) {
+            return ['earlier_amount' => null, 'later_amount' => null, 'amount_changed_at' => null];
+        }
+
+        return [
+            'earlier_amount' => $before,
+            'later_amount' => $now,
+            'amount_changed_at' => $existing?->later_amount !== null && abs((float) $existing->later_amount - $now) < 0.005
+                ? $existing->amount_changed_at : now(),
         ];
     }
 

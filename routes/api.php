@@ -66,6 +66,7 @@ use App\Http\Controllers\Api\LiveLocationController;
 use App\Http\Controllers\Api\LogisticsReportController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
 use App\Http\Controllers\Api\MarketingNewVendorController;
+use App\Http\Controllers\Api\MarketingRebateController;
 use App\Http\Controllers\Api\MarketingVendorController;
 use App\Http\Controllers\Api\MarketingVendorFiguresController;
 use App\Http\Controllers\Api\McpConnectionController;
@@ -113,6 +114,7 @@ use App\Http\Controllers\Api\VendorController;
 use App\Http\Controllers\Api\VendorHoldController;
 use App\Http\Controllers\Api\VendorMessageController;
 use App\Http\Controllers\Api\VendorPaymentController;
+use App\Http\Controllers\Api\VendorRebateController;
 use App\Http\Controllers\Api\VendorShopApiController;
 use App\Http\Controllers\Api\VendorShopDataController;
 use App\Http\Controllers\Api\WarehouseController;
@@ -231,6 +233,18 @@ Route::middleware([MarketingApiTokenMiddleware::class, 'throttle:api-read'])
 Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-read'])
     ->get('/marketing/vendor-figures', MarketingVendorFiguresController::class)
     ->name('marketing.vendor-figures');
+
+// Who stopped sending and who sends less, and the vendors' monthly rebates. Marketing
+// sets the same rebate amounts that accounting's own page sets; approving stays here.
+Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-read'])->prefix('marketing')->group(function () {
+    Route::get('/vendor-activity', [MarketingRebateController::class, 'activity'])->name('marketing.vendor-activity');
+    Route::get('/rebates', [MarketingRebateController::class, 'index'])->name('marketing.rebates');
+});
+Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-write'])->prefix('marketing/rebates')->group(function () {
+    Route::put('/amounts', [MarketingRebateController::class, 'amounts']);
+    Route::put('/vendor', [MarketingRebateController::class, 'vendor']);
+    Route::put('/vendors', [MarketingRebateController::class, 'vendors']);
+});
 
 // The support system reads each vendor's parcels, COD and WhatsApp problems, and
 // where a parcel is, with a key an admin makes under Settings, Claude. Reads only.
@@ -700,6 +714,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 // Which rider has which parcel, and each rider's day against
                 // what they handed in. Stored rows only.
                 Route::get('/dms-sync/rider-settlements', [DmsRiderController::class, 'settlements'])->middleware('feature:rider_cod_check,view');
+                Route::get('/dms-sync/rider-settlements/month', [DmsRiderController::class, 'month'])->middleware('feature:rider_cod_check,view');
                 // New parcels sorted to riders by area. Stored rows only.
                 Route::get('/parcel-sorting', [ParcelSortingController::class, 'index'])->middleware('feature:parcel_sorting,view');
                 // Vendor pickups: today's answers and riders, and who goes where.
@@ -794,6 +809,7 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::put('/dms-sync/config', [DmsSyncController::class, 'updateConfig'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/run', [DmsSyncController::class, 'runSync'])->middleware('feature:dms_sync,edit');
                 Route::post('/dms-sync/riders/run', [DmsRiderController::class, 'run'])->middleware('feature:rider_cod_check,edit');
+                Route::post('/dms-sync/riders/run-month', [DmsRiderController::class, 'runMonth'])->middleware('feature:rider_cod_check,edit');
                 Route::put('/parcel-forecast', [ParcelForecastController::class, 'update'])->middleware('feature:busy_days,edit');
                 Route::put('/parcel-sorting/settings', [ParcelSortingController::class, 'updateSettings'])->middleware('feature:parcel_sorting,edit');
                 Route::put('/parcel-sorting/learn', [ParcelSortingController::class, 'learn'])->middleware('feature:parcel_sorting,edit');
@@ -1025,6 +1041,10 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::get('/bank-reconciliation/review', [BankMatchController::class, 'review'])->middleware('feature:bank_recon,view');
                     Route::get('/bank-reconciliation/sort-preview', [BankSortController::class, 'preview'])->middleware('feature:bank_recon,view');
                     Route::get('/cod-cashouts', [CodCashoutController::class, 'index'])->middleware('feature:cod_cashout,view');
+                    // What each vendor gets back for a month. Stored rows only.
+                    Route::get('/vendor-rebates', [VendorRebateController::class, 'index'])->middleware('feature:vendor_rebates,view');
+                    // Customers' names and phones are in it, so looking at the page is not enough.
+                    Route::get('/vendor-rebates/download', [VendorRebateController::class, 'download'])->middleware('feature:vendor_rebates,edit');
                     Route::get('/cod-flow', [CodCashoutController::class, 'flow'])->middleware('feature:cod_cashout,view');
                     // Who is due to be paid on a given day — weekly vendor
                     // arrangements and dated scheduled payments in one list.
@@ -1071,6 +1091,14 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                     Route::delete('/cod-cashouts/{id}', [CodCashoutController::class, 'destroy'])->middleware('feature:cod_cashout,delete');
                     Route::post('/cod-cashouts/{id}/approve', [CodCashoutController::class, 'approve'])->middleware('feature:cod_cashout,approve');
                     Route::post('/cod-cashouts/{id}/reject', [CodCashoutController::class, 'reject'])->middleware('feature:cod_cashout,approve');
+                    Route::put('/vendor-rebates/settings', [VendorRebateController::class, 'updateSettings'])->middleware('feature:vendor_rebates,approve');
+                    Route::put('/vendor-rebates/amounts', [VendorRebateController::class, 'amounts'])->middleware('feature:vendor_rebates,edit');
+                    Route::put('/vendor-rebates/vendor', [VendorRebateController::class, 'vendor'])->middleware('feature:vendor_rebates,edit');
+                    Route::put('/vendor-rebates/vendors', [VendorRebateController::class, 'vendors'])->middleware('feature:vendor_rebates,edit');
+                    Route::post('/vendor-rebates/read', [VendorRebateController::class, 'read'])->middleware('feature:vendor_rebates,edit');
+                    Route::post('/vendor-rebates/approve', [VendorRebateController::class, 'approve'])->middleware('feature:vendor_rebates,approve');
+                    Route::put('/vendor-rebates/{id}/given', [VendorRebateController::class, 'given'])->middleware('feature:vendor_rebates,approve');
+                    Route::delete('/vendor-rebates/{id}', [VendorRebateController::class, 'undo'])->middleware('feature:vendor_rebates,approve');
                     Route::put('/cashout-invoices/settings', [CashoutInvoiceController::class, 'updateSettings'])->middleware('feature:cod_cashout,approve');
                     Route::post('/cashout-invoices/read', [CashoutInvoiceController::class, 'read'])->middleware('feature:cod_cashout,edit');
                     Route::post('/cashout-invoices/{id}/cashout', [CashoutInvoiceController::class, 'make'])->middleware('feature:cod_cashout,add');
@@ -1132,6 +1160,8 @@ Route::middleware(['auth:sanctum', 'sanctum.user'])->group(function () {
                 Route::get('/expense-vouchers/people', [ExpenseVoucherController::class, 'people'])->middleware('feature:expense_vouchers,view');
                 Route::get('/expense-vouchers/rider-usual', [ExpenseVoucherController::class, 'riderUsual'])->middleware('feature:expense_vouchers,view');
                 Route::get('/expense-vouchers/{id}', [ExpenseVoucherController::class, 'show'])->middleware('feature:expense_vouchers,view');
+                // Counts for everybody who sees the voucher; the parcels only with Rider COD Check.
+                Route::get('/expense-vouchers/{id}/deliveries', [ExpenseVoucherController::class, 'deliveries'])->middleware('feature:expense_vouchers,view');
                 Route::get('/expense-vouchers/{id}/log', [ExpenseVoucherController::class, 'log'])->middleware('feature:expense_vouchers,view');
             });
             Route::middleware('throttle:api-write')->group(function () {

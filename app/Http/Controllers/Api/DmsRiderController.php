@@ -11,7 +11,9 @@ use App\Models\DmsSyncConfig;
 use App\Models\Staff;
 use App\Services\Dms\DmsRiderAssignmentSyncService;
 use App\Services\Dms\RiderCodGroup;
+use App\Services\Dms\RiderCodMonth;
 use App\Services\Dms\RiderDay;
+use App\Services\Dms\RiderParcelTally;
 use App\Services\Dms\RiderSettlementService;
 use App\Services\Dms\RiderStaffMatcher;
 use Carbon\CarbonImmutable;
@@ -67,7 +69,11 @@ class DmsRiderController extends Controller
             ->whereIn('id', $rows->pluck('staff_id')->filter()->unique()->values())
             ->pluck('name', 'id');
 
-        $rows->each(function (DmsRiderSettlement $row) use ($matcher, $links, $staffNames) {
+        $tally = new RiderParcelTally((string) $companyId, $from, $to, $matcher);
+        $rows->each(function (DmsRiderSettlement $row) use ($matcher, $links, $staffNames, $tally) {
+            foreach ($tally->of($row->staff_id, $row->rider_key, $row->date->toDateString()) as $name => $value) {
+                $row->setAttribute($name, $value);
+            }
             $match = $matcher->match($row->rider_name);
             $row->setAttribute('staff_name', $row->staff_id ? ($staffNames[$row->staff_id] ?? null) : null);
             $row->setAttribute('linked', $links->has($row->rider_key));
@@ -119,6 +125,9 @@ class DmsRiderController extends Controller
                 'not_handed_in' => $rows->where('status', DmsRiderSettlement::STATUS_NOT_HANDED_IN)->count(),
                 'unknown_rider' => $rows->where('status', DmsRiderSettlement::STATUS_UNKNOWN_RIDER)->count(),
                 'riders_without_row' => $ridersWithoutRow->count(),
+                'submitted' => (int) $rows->sum(fn ($r) => $r->submitted['total'] ?? 0),
+                'parcels_total' => (int) $rows->sum('parcels_total'),
+                'lowered' => $rows->filter(fn ($r) => $r->lowered !== [])->count(),
                 'drafts_waiting' => $rows->where('posting_status', DmsRiderSettlement::POSTING_DRAFT)->count(),
                 'needs_review' => $rows->where('posting_status', DmsRiderSettlement::POSTING_NEEDS_REVIEW)->count(),
                 'groups' => $groupTotals,
@@ -405,6 +414,9 @@ class DmsRiderController extends Controller
         }
 
         $config->forceFill([
+            // Asked for by name, so these days count like any other again.
+            'riders_counted_from' => $config->riders_counted_from === null ? null
+                : min($config->riders_counted_from->toDateString(), $from->toDateString()),
             'riders_requested_from' => $from->toDateString(),
             'riders_requested_to' => $to->toDateString(),
             'riders_requested_at' => now(),
@@ -415,6 +427,67 @@ class DmsRiderController extends Controller
             'from' => $from->toDateString(),
             'to' => $to->toDateString(),
             'message' => 'Asked the DMS for these days. It takes a few minutes; refresh the page then.',
+        ], 202);
+    }
+
+    /** GET …/dms-sync/rider-settlements/month?month= : each rider's month, from stored rows. */
+    public function month(Request $request, $companyId, RiderCodMonth $month)
+    {
+        $company = Company::findOrFail($companyId);
+        $asked = $request->validate(['month' => ['required', 'date_format:Y-m']])['month'];
+
+        return response()->json($month->for($company, $asked));
+    }
+
+    /**
+     * POST …/dms-sync/riders/run-month: have every day of a month read.
+     *
+     * The scheduler's every-minute run takes one day at a time, so a month is
+     * read over an hour or more with no long request and no lost place. The
+     * days are for looking at: see riders_counted_from.
+     */
+    public function runMonth(Request $request, $companyId)
+    {
+        $company = Company::findOrFail($companyId);
+        $asked = $request->validate(['month' => ['required', 'date_format:Y-m']])['month'];
+
+        $config = DmsSyncConfig::where('company_id', $companyId)->first();
+        if (! $config || $config->isVendorSide()) {
+            return response()->json(['message' => 'DMS sync is not configured for this company\'s riders.'], 422);
+        }
+        if (! config('services.dms.live_sync')) {
+            return response()->json([
+                'message' => 'DMS live sync is switched off (DMS_LIVE_SYNC_ENABLED). Nothing was fetched.',
+            ], 422);
+        }
+        if ($config->riders_history_next !== null) {
+            return response()->json([
+                'message' => 'A month is being read already. It is at '.$config->riders_history_next->format('j M Y').'.',
+            ], 422);
+        }
+
+        $start = CarbonImmutable::createFromFormat('!Y-m', $asked);
+        $today = $company->today()->toDateString();
+        $from = $start->toDateString();
+        if ($from > $today || $start->lt(CarbonImmutable::parse($today)->startOfMonth()->subMonths(12))) {
+            return response()->json(['message' => 'Pick a month in the last year.'], 422);
+        }
+        $to = min($start->endOfMonth()->toDateString(), $today);
+
+        $first = DmsRiderSettlement::where('company_id', $companyId)->min('date');
+        $first = $first ? substr((string) $first, 0, 10) : $today;
+
+        $config->forceFill([
+            'riders_history_next' => $from,
+            'riders_history_to' => $to,
+            'riders_counted_from' => $config->riders_counted_from ?? ($from < $first ? $first : null),
+        ])->save();
+
+        $days = (int) CarbonImmutable::parse($from)->diffInDays(CarbonImmutable::parse($to)) + 1;
+
+        return response()->json([
+            'queued' => true, 'from' => $from, 'to' => $to,
+            'message' => "Asked the DMS for {$days} day(s). They are read one by one in the background, which can take an hour or more.",
         ], 202);
     }
 }
