@@ -44,7 +44,7 @@ final class RebateRule
     /** In words, for the list of changes: "1 to 999 parcels: Rs 5 a parcel, from 1,000: Rs 10 a parcel". */
     public static function words(string $unit, array $steps): string
     {
-        return $steps === [] ? 'No amount' : implode(', ', array_map(fn (array $s) => 'from '.number_format($s['from']).' parcels: '.self::amount($unit, (float) $s['rate']), $steps));
+        return $steps === [] ? 'No amount' : implode(', ', array_map(fn (array $s) => 'from '.number_format($s['from']).($s['from'] === 1 ? ' parcel: ' : ' parcels: ').self::amount($unit, (float) $s['rate']), $steps));
     }
 
     public static function amount(string $unit, float $rate): string

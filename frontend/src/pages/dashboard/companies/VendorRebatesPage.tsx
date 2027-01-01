@@ -51,6 +51,13 @@ export default function VendorRebatesPage() {
     return () => clearInterval(timer);
   }, [waiting, month, load]);
 
+  // Marketing may have set an amount meanwhile, so it looks again when the page is come back to.
+  useEffect(() => {
+    const look = () => { if (month) load(month); };
+    window.addEventListener('focus', look);
+    return () => window.removeEventListener('focus', look);
+  }, [month, load]);
+
   async function send(how: 'put' | 'post' | 'delete', path: string, data: object, done: string) {
     try {
       setBusy(true);
