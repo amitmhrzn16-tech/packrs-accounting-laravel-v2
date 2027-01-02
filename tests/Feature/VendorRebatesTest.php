@@ -222,6 +222,13 @@ class VendorRebatesTest extends TestCase
         $this->assertSame([30.0, true], [$cheap['amount'], $cheap['capped']]);
         $this->assertSame(10 * 10.0 + 5 * 34.0, (new RebateRule('percent', [['from' => 1, 'inside' => 10.0, 'branch' => 20.0, 'home' => 0.0]]))->of($of(10, 5, 4))['amount']);
         $this->assertSame([0.0, null], [(new RebateRule('parcel', []))->of($of(50))['amount'], (new RebateRule('parcel', []))->of($of(50))['minimum']]);
+        // A fixed delivery rate gives back what was charged above it. Below it nothing, and 0 is no fixed rate.
+        $fixed = new RebateRule('fixed', [['from' => 10, 'inside' => 100.0, 'branch' => 150.0, 'home' => 0.0], ['from' => 20, 'inside' => 90.0, 'branch' => 150.0, 'home' => 0.0]]);
+        $sent = [['kind' => 'inside', 'charge' => 120.0, 'parcels' => 7], ['kind' => 'inside', 'charge' => 80.0, 'parcels' => 2], ['kind' => 'branch', 'charge' => 170.0, 'parcels' => 3], ['kind' => 'home', 'charge' => 220.0, 'parcels' => 1]];
+        $this->assertSame([7 * 20.0 + 3 * 20.0, 2, false], [$fixed->of($sent)['amount'], $fixed->of($sent)['below'], $fixed->of($sent)['capped']]);
+        $this->assertSame([['parcels' => 9, 'charges' => 1000.0, 'rate' => 100.0, 'rebate' => 140.0], 0.0], [$fixed->of($sent)['split']['inside'], $fixed->of($sent)['split']['home']['rebate']]);
+        $this->assertSame([0.0, 0, 17 * 30.0], [$fixed->of($of(9))['amount'], $fixed->of($of(5, 5))['below'], $fixed->of([['kind' => 'inside', 'charge' => 120.0, 'parcels' => 17], ['kind' => 'home', 'charge' => 220.0, 'parcels' => 3]])['amount']]);
+        $this->assertSame('from 10 parcels a month: fixed delivery rate inside valley Rs 100, NCM branch Rs 150, NCM home none', RebateRule::words('fixed', [['from' => 10, 'inside' => 100, 'branch' => 150, 'home' => 0]]));
         // A vendor's own amounts, minimum and bigger months count instead.
         $own = ['unit' => 'parcel', 'steps' => [['from' => 3, 'inside' => 1.0, 'branch' => 2.0, 'home' => 3.0], ['from' => 20, 'inside' => 9.0, 'branch' => 9.0, 'home' => 9.0]]];
         $this->assertSame([0.0, 3, 6.0, 180.0], [$rule->of($of(1, 1), $own)['amount'], $rule->of($of(1, 1), $own)['minimum'], $rule->of($of(1, 1, 1), $own)['amount'], $rule->of($of(20), $own)['amount']]);
@@ -276,10 +283,10 @@ class VendorRebatesTest extends TestCase
         $approve = fn () => $this->postJson($this->url('/approve'), ['month' => '2026-12', 'version' => 2, 'vendors' => ['mint leaf']]);
         $approve()->assertStatus(422)->assertJsonPath('message', 'Not all parcels of this month have been read from the DMS yet, so wait for that first.');
 
-        // It gets three chances while the DMS answers. With nothing else to read, its failing says nothing about the page.
+        // It gets three chances while the DMS answers.
         $this->asked = [];
         $this->artisan('vendors:rebates');
-        $this->assertSame(1, VendorRebateParcel::where('number', 'AAAA0003')->value('tries'));
+        $this->assertSame(2, VendorRebateParcel::where('number', 'AAAA0003')->value('tries'));
         $this->assertNotContains('parcels /dmsadmin/package/view/101', $this->asked);
 
         $this->broken = [];
@@ -437,6 +444,27 @@ class VendorRebatesTest extends TestCase
         $this->assertSame(['Yes'], collect($file('Invoices'))->pluck('Adds up')->unique()->all());
     }
 
+    public function test_a_vendor_with_a_fixed_delivery_rate_gets_back_what_it_was_charged_above_it(): void
+    {
+        $this->on();
+        $book = $this->marketing('PUT', 'rebates/vendor', ['version' => 1, 'vendor' => 'Mint Leaf', 'by' => 'Mina'] + $this->own('fixed', 120, 150, 200))->assertOk()->json();
+        $mint = $this->row($book, 'mint leaf');
+        // Inside Rs 100 each is below 120. Two to the branch at 170, and two home at 220 and one at 210.
+        $this->assertEquals([90, 6, 'fixed', 1500], [$mint['rebate'], $mint['below'], $mint['unit'], $mint['kept']]);
+        $this->assertEquals([0, 40, 50], array_column($mint['split'], 'rebate'));
+        $this->assertSame('from 1 parcel a month: fixed delivery rate inside valley Rs 120, NCM branch Rs 150, NCM home Rs 200', $book['changes'][0]['now']);
+
+        $parcels = collect($this->file('month=2026-12&vendor=mint%20leaf')('Parcels'))->keyBy('Parcel');
+        $this->assertEqualsWithDelta(90, $parcels->sum('Rebate'), 0.001);
+        $this->assertEquals([170, 150, 'Fixed delivery rate', 20, 'Counted'], [$parcels['AAAA0005']['Charge rate invoiced'], $parcels['AAAA0005']['Rebate rate'], $parcels['AAAA0005']['Rebate rate is'], $parcels['AAAA0005']['Rebate'], $parcels['AAAA0005']['About the rebate']]);
+        $this->assertEquals([0, 'Not charged above the fixed rate'], [$parcels['AAAA0001']['Rebate'], $parcels['AAAA0001']['About the rebate']]);
+
+        $this->putJson($this->url('/vendor'), ['version' => 2, 'vendor' => 'Mint Leaf'] + $this->own('fixed', 1001, 0, 0))->assertStatus(422);
+        $this->postJson($this->url('/approve'), ['month' => '2026-12', 'version' => 2, 'vendors' => ['mint leaf']])->assertOk()->assertJsonPath('totals.approved', 90);
+        // An approved one keeps its rates when they change.
+        $this->assertEquals([90, 'fixed', 150], [($kept = $this->row($this->putJson($this->url('/vendor'), ['version' => 2, 'vendor' => 'Mint Leaf', 'own' => null])->json(), 'mint leaf'))['rebate'], $kept['unit'], $kept['split']['branch']['rate']]);
+    }
+
     public function test_a_parcel_without_a_town_in_the_dms_counts(): void
     {
         $this->parcels[204] = ['BBBB0004', '8', '40002', 'express_home_delivery_rate', 220, 'Delivered', false];
@@ -458,10 +486,12 @@ class VendorRebatesTest extends TestCase
         $this->parcels[206] = ['BBBB0006', '8', '40002', 'express_rate', null, 'Return Receive'];
         $this->on();
         $this->putJson($this->url('/amounts'), $this->amounts(1))->assertOk();
-        // Each run reads one again, so that its failing says something about the page.
         for ($n = 0; $n < 2; $n++) {
             $this->assertFalse($this->row($this->getJson($this->url())->json(), 'mint leaf')['ready']);
-            VendorRebateParcel::where('number', 'AAAA0001')->update(['read_at' => null]);
+            // The DMS being down is not the parcel's fault.
+            $this->down = true;
+            $this->artisan('vendors:rebates');
+            $this->down = false;
             $this->artisan('vendors:rebates');
         }
         $this->artisan('vendors:rebates');

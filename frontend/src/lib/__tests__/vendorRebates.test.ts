@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountsOf, matches, nextWords, notYet, notesOf, rateWords, rowWords, shown, stepWords, stepsOf, type Draft, type RebateRow } from '../vendorRebates';
+import { amountsOf, matches, nextWords, notYet, notesOf, rateOf, rateWords, rowWords, shown, stepWords, stepsOf, type Draft, type RebateRow } from '../vendorRebates';
 
 const none = { of: 10, read: 10, back: 0, missing: 0, failed: 0 };
 const line = (rate: number) => ({ parcels: 1, charges: 100, rate, rebate: rate });
@@ -11,6 +11,9 @@ describe('vendor rebates', () => {
     expect(rateWords('parcel', { inside: 5, branch: 10, home: 20 })).toBe('Inside valley Rs 5, NCM branch Rs 10, NCM home Rs 20');
     expect(rateWords('percent', { inside: 7.5, branch: 7.5, home: 7.5 })).toBe('7.5% of charges');
     expect(rateWords('percent', { inside: 0, branch: 0, home: 0 })).toBe('No rebate');
+    expect(rateWords('fixed', { inside: 100, branch: 100, home: 100 })).toBe('Fixed rate Rs 100');
+    expect(rateWords('fixed', { inside: 90, branch: 150, home: 0 })).toBe('Fixed rates: Inside valley Rs 90, NCM branch Rs 150, NCM home none');
+    expect([rateOf('fixed', 100), rateOf('fixed', 0), rateOf('percent', 5), rateOf('parcel', 0)]).toEqual(['Rs 100 fixed', 'None', '5%', 'Rs 0']);
     expect(stepWords({ unit: 'parcel', steps: [{ from: 1, inside: 5, branch: 5, home: 5 }, { from: 300, inside: 0, branch: 0, home: 0 }] })).toEqual(['From 1 parcel a month: Rs 5 a parcel', 'From 300 parcels a month: No rebate']);
   });
 
@@ -31,6 +34,7 @@ describe('vendor rebates', () => {
       [[d('', '5', '5', '5')], 'parcel', 'how many parcels'], [[d('0', '5', '5', '5')], 'parcel', 'how many parcels'], [[d('1.5', '5', '5', '5')], 'parcel', 'how many parcels'],
       [[d('1', '5', '', '5')], 'parcel', 'all three'], [[d('1', '-5', '1', '1')], 'parcel', 'all three'], [[d('1', '1', '1', '1'), d('', '2', '2', '2')], 'parcel', 'bigger months needs'],
       [[d('500', '5', '5', '5'), d('400', '6', '6', '6')], 'parcel', 'above the minimum'], [[d('1', '1', '1', '1'), d('9', '2', '2', '2'), d('9', '3', '3', '3')], 'parcel', 'same number'],
+      [[d('1', '100', '', '0')], 'fixed', 'fixed rates'], [[d('1', '1001', '0', '0')], 'fixed', 'more than'],
       [[d('1', '0', '101', '0')], 'percent', '100'], [[d('1', '0', '0', '1001')], 'parcel', 'more than'],
     ] as const) expect(stepsOf([...lines], unit).wrong).toContain(word);
     expect(amountsOf(d('', '0', '0', '0'), 'parcel')).toEqual({ rates: { inside: 0, branch: 0, home: 0 }, wrong: null });

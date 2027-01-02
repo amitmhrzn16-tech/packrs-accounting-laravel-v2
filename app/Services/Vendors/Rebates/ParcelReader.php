@@ -92,11 +92,20 @@ class ParcelReader
             $this->share($m);
         }
         // With the DMS itself down none was read, and that is no parcel's fault.
-        if ($read > 0) {
+        if ($failed !== [] && ($read > 0 || $this->answers())) {
             array_map(fn (VendorRebateParcel $p) => $p->increment('tries'), $failed);
         }
 
         return $read;
+    }
+
+    private function answers(): bool
+    {
+        try {
+            return $this->dms->lists()['vendors'] !== [];
+        } catch (RuntimeException) {
+            return false;
+        }
     }
 
     /** @return Collection<int, VendorChargeMonth> the chosen vendors' months with something left to read, the month to settle first */

@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from 'react';
 import { Plus, X } from 'lucide-react';
-import { KINDS, draftOf, emptyDraft, sameSteps, stepsOf, type Amounts, type Draft, type Unit } from '@/lib/vendorRebates';
+import { KINDS, UNITS, draftOf, emptyDraft, sameSteps, stepsOf, type Amounts, type Draft, type Unit } from '@/lib/vendorRebates';
 import { RateInputs } from '@/components/rebates/RateInputs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -25,17 +25,23 @@ export function AmountsForm({ start, saved, save, disabled, hidden = false, also
   const same = saved !== null && unit === saved.unit && sameSteps(steps, saved.steps);
   // Nothing typed yet is not a mistake.
   const fresh = draft.length === 1 && KINDS.every(([k]) => draft[0][k].trim() === '');
+  // Rs 10 back a parcel and a fixed rate of Rs 10 are far apart, so rates never move from one to the other.
+  const pick = (u: Unit) => {
+    setUnit(u);
+    if ((u === 'fixed') !== (unit === 'fixed')) setDraft(u === start.unit && start.steps.length ? draftOf(start.steps) : draft.map((d) => emptyDraft(d.from)));
+  };
   const edit = (i: number, d: Partial<Draft>) => setDraft(draft.map((x, n) => (n === i ? { ...x, ...d } : x)));
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-1" role="group" aria-label="How the rebate is worked out">
-        {([['parcel', 'Rs a parcel'], ['percent', '% of delivery charges']] as [Unit, string][]).map(([u, label]) => (
-          <Button key={u} size="sm" variant={unit === u ? 'secondary' : 'ghost'} aria-pressed={unit === u} disabled={disabled} onClick={() => setUnit(u)}>{label}</Button>
+      <div className="flex flex-wrap gap-1" role="group" aria-label="How the rebate is worked out">
+        {UNITS.map(([u, label]) => (
+          <Button key={u} size="sm" variant={unit === u ? 'secondary' : 'ghost'} aria-pressed={unit === u} disabled={disabled} onClick={() => pick(u)}>{label}</Button>
         ))}
       </div>
 
       <div className="max-w-xl space-y-4">
+        {unit === 'fixed' && <p className="text-sm text-muted-foreground">What a parcel costs the vendor in the end. What it was charged above this comes back: charged Rs 120 with a fixed rate of Rs 100, Rs 20 comes back. Type 0 where there is no fixed rate.</p>}
         <div>
           <label htmlFor={id} className="text-sm font-medium">Parcels a month to activate the rebate</label>
           <p id={`${id}-about`} className="text-sm text-muted-foreground">With fewer delivered parcels in the month there is no rebate. From this number on, all of them count.</p>

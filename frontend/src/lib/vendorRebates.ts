@@ -1,6 +1,8 @@
 /** Plain helpers for the Vendor Rebates page, kept out of it so the wording and the checks can be tested. */
 
-export type Unit = 'parcel' | 'percent';
+/** Rs a parcel, percent of its charge, or a fixed delivery rate: what a parcel costs the vendor in the end, and what it was charged above that comes back. */
+export type Unit = 'parcel' | 'percent' | 'fixed';
+export const UNITS: [Unit, string][] = [['parcel', 'Rs a parcel'], ['percent', '% of delivery charges'], ['fixed', 'Fixed delivery rate']];
 export type Kind = 'inside' | 'branch' | 'home';
 export type Rates = Record<Kind, number>;
 /** From this many delivered parcels in the month, these amounts for all of them. */
@@ -24,6 +26,8 @@ export interface RebateRow {
   next: (Step & { more: number }) | null;
   own: Amounts | null;
   capped: boolean;
+  /** Parcels charged less than the fixed rate. */
+  below: number;
   rebate: number;
   kept: number;
   /** Every parcel was looked at, so the figures are whole. */
@@ -67,9 +71,13 @@ const amount = (unit: Unit, n: number) => (unit === 'percent' ? `${plain(n)}%` :
 /** "Inside valley Rs 5, NCM branch Rs 10, NCM home Rs 20", or one amount when all three are the same */
 export function rateWords(unit: Unit, r: Rates): string {
   if (KINDS.every(([k]) => r[k] === 0)) return 'No rebate';
+  if (unit === 'fixed') return r.inside === r.branch && r.branch === r.home ? `Fixed rate Rs ${plain(r.inside)}` : `Fixed rates: ${KINDS.map(([k, name]) => `${name} ${r[k] > 0 ? amount(unit, r[k]) : 'none'}`).join(', ')}`;
   if (r.inside === r.branch && r.branch === r.home) return unit === 'percent' ? `${plain(r.inside)}% of charges` : `Rs ${plain(r.inside)} a parcel`;
   return KINDS.map(([k, name]) => `${name} ${amount(unit, r[k])}`).join(', ');
 }
+
+/** A rate beside its parcels: "Rs 10", "5%", or "Rs 100 fixed" */
+export const rateOf = (unit: Unit, n: number) => (unit !== 'fixed' ? amount(unit, n) : n > 0 ? `${amount(unit, n)} fixed` : 'None');
 
 export const ratesOf = (r: RebateRow): Rates => ({ inside: r.split.inside.rate, branch: r.split.branch.rate, home: r.split.home.rate });
 /** "From 300 parcels a month: Inside valley Rs 5, NCM branch Rs 10, NCM home Rs 20", a line for each step */
@@ -84,9 +92,9 @@ const isCount = (t: string) => /^\s*\d+\s*$/.test(t) && Number(t) >= 1;
 /** The three amounts as numbers, or why they can't be saved. */
 export function amountsOf(d: Draft, unit: Unit): { rates: Rates | null; wrong: string | null } {
   const n = KINDS.map(([k]) => (d[k].trim() === '' ? NaN : Number(d[k])));
-  if (n.some((x) => !(x >= 0))) return { rates: null, wrong: 'Type all three rates, and 0 where there is none.' };
+  if (n.some((x) => !(x >= 0))) return { rates: null, wrong: unit === 'fixed' ? 'Type all three fixed rates, and 0 where there is none.' : 'Type all three rates, and 0 where there is none.' };
   if (unit === 'percent' && n.some((x) => x > 100)) return { rates: null, wrong: 'A percentage can be 100 at most.' };
-  if (unit === 'parcel' && n.some((x) => x > 1000)) return { rates: null, wrong: 'That is more than a parcel costs to deliver.' };
+  if (unit !== 'percent' && n.some((x) => x > 1000)) return { rates: null, wrong: 'That is more than a parcel costs to deliver.' };
   return { rates: { inside: n[0], branch: n[1], home: n[2] }, wrong: null };
 }
 
@@ -151,6 +159,7 @@ export function notesOf(r: RebateRow): string[] {
   return r.state !== 'open' ? [] : [
     back > 0 && `${parcels(back)} on the invoices came back, so ${verb(back, "it doesn't", "they don't")} count.`,
     missing > 0 && r.ready && `${parcels(missing)} of the invoices ${verb(missing, "isn't", "aren't")} in the DMS's list, so ${verb(missing, "it doesn't", "they don't")} count.`,
+    r.below > 0 && `${parcels(r.below)} cost less than the fixed rate, so ${verb(r.below, 'it gives', 'they give')} nothing back.`,
     failed > 0 && `${parcels(failed)} could not be read. Press Read now to try again. It can't be approved before that.`,
   ].filter((x): x is string => x !== false);
 }

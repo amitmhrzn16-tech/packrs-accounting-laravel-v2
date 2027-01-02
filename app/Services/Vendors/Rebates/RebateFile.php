@@ -67,7 +67,7 @@ class RebateFile
                 return [$r['vendor'], (string) $i['number'], $i['issued_on'], $i['paid'], $i['parcels'], (int) ($of->found ?? 0), (int) ($of->delivered ?? 0), (float) $i['inside'], (float) $i['outside'], $total, $parcels, abs($parcels - $total) < 1 ?: (($of->unread ?? 0) > 0 ? self::UNREAD : false)];
             }, $r['invoices']))->all());
 
-        $file->add('Parcels', ['Vendor' => 28, 'Parcel' => 13, 'Delivery' => 15, 'Charge rate invoiced' => 13, 'Rebate rate' => 13, 'Rebate rate is' => 17, 'Rebate' => 13, 'About the rebate' => 36, 'Counts for the rebate' => 13,
+        $file->add('Parcels', ['Vendor' => 28, 'Parcel' => 13, 'Delivery' => 15, 'Charge rate invoiced' => 13, 'Rebate rate' => 13, 'Rebate rate is' => 19, 'Rebate' => 13, 'About the rebate' => 36, 'Counts for the rebate' => 13,
             'Charge from' => 20, 'Town' => 18, 'Customer' => 26, 'Phone' => 16, 'Address' => 38, 'COD' => 12, 'Weight kg' => 10, 'Made on' => 12, 'Delivered on' => 18, 'Invoice' => 12, 'Invoice date' => 13, 'Paid in the DMS' => 12],
             $this->parcels($company, $month, $rows));
 
@@ -104,6 +104,8 @@ class RebateFile
             $r['rates'] === [] => 'No rebate rate is set',
             ! $r['ready'] => 'Waits until all parcels are read',
             ! $r['active'] => 'Too few parcels this month',
+            $r['unit'] === RebateRule::FIXED && ! ($r['rates'][$p->kind] > 0) => 'No fixed rate for this delivery',
+            $r['unit'] === RebateRule::FIXED && $p->charge <= $r['rates'][$p->kind] => 'Not charged above the fixed rate',
             default => 'Counted',
         };
     }
@@ -139,7 +141,7 @@ class RebateFile
 
     private function unit(array $r): string
     {
-        return $r['unit'] === RebateRule::PERCENT ? '% of the charge' : 'Rs a parcel';
+        return [RebateRule::PARCEL => 'Rs a parcel', RebateRule::PERCENT => '% of the charge', RebateRule::FIXED => 'Fixed delivery rate'][$r['unit']];
     }
 
     private function state(array $r): string

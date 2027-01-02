@@ -136,7 +136,7 @@ class VendorRebateController extends Controller
 
     private static function unit(): array
     {
-        return ['required', Rule::in([RebateRule::PARCEL, RebateRule::PERCENT])];
+        return ['required', Rule::in(RebateRule::UNITS)];
     }
 
     private static function rateRules(string $at, string $unit): array
