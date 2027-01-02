@@ -160,7 +160,9 @@ class VendorRebatesTest extends TestCase
             return Http::response('broken', 500);
         }
         if (str_contains($path, '/edit/')) {
-            return Http::response("<form><select name=\"to_location\"><option value=\"5\" selected> DHARAN </option></select><select name=\"delivery_type\" data-default=\"{$p[3]}\"></select></form>");
+            $town = ($p[6] ?? true) ? ' selected' : '';
+
+            return Http::response("<form><select name=\"to_location\"><option value=\"5\"{$town}> DHARAN </option></select><select name=\"delivery_type\" data-default=\"{$p[3]}\"></select></form>");
         }
         $charge = isset($p[4]) ? "1 {$p[4]}" : '';
         $log = implode('', array_map(fn ($status, $at) => "<tr><td>Made Up</td><td>{$status}</td><td>{$charge}</td><td>December {$at}, 2026 11:30 AM</td></tr>", array_merge(['Invoiced', 'Verified'], isset($p[5]) ? [$p[5]] : [], ['Delivered']), isset($p[5]) ? [31, 30, 12, 11] : [31, 30, 11]));
@@ -433,6 +435,42 @@ class VendorRebatesTest extends TestCase
         $file = $this->file('month=2026-12', 'vendor-rebates-2026-12.xlsx');
         $this->assertEquals([170, 10, 0, 'Too few parcels this month', 'Yes'], $about(collect($file('Parcels'))->firstWhere('Parcel', 'AAAA0005')));
         $this->assertSame(['Yes'], collect($file('Invoices'))->pluck('Adds up')->unique()->all());
+    }
+
+    public function test_a_parcel_without_a_town_in_the_dms_counts(): void
+    {
+        $this->parcels[204] = ['BBBB0004', '8', '40002', 'express_home_delivery_rate', 220, 'Delivered', false];
+        $this->on();
+        $this->putJson($this->url('/amounts'), $this->amounts(1))->assertOk();
+        $mint = $this->row($this->getJson($this->url())->json(), 'mint leaf');
+        $this->assertEquals([true, 0, 11, 110], [$mint['ready'], $mint['reading']['failed'], $mint['parcels'], $mint['rebate']]);
+        $this->assertSame(['home', null], array_values(VendorRebateParcel::where('number', 'BBBB0004')->first()->only(['kind', 'town'])));
+    }
+
+    public function test_one_parcel_that_cannot_be_read_does_not_take_its_invoice_along(): void
+    {
+        // None of the three outside has a charge of its own, and the page of one always fails.
+        foreach ([203, 204, 205] as $page) {
+            unset($this->parcels[$page][4]);
+        }
+        $this->broken = [204];
+        // A parcel of a return invoice with the same number, above the five of the real one.
+        $this->parcels[206] = ['BBBB0006', '8', '40002', 'express_rate', null, 'Return Receive'];
+        $this->on();
+        $this->putJson($this->url('/amounts'), $this->amounts(1))->assertOk();
+        // Each run reads one again, so that its failing says something about the page.
+        for ($n = 0; $n < 2; $n++) {
+            $this->assertFalse($this->row($this->getJson($this->url())->json(), 'mint leaf')['ready']);
+            VendorRebateParcel::where('number', 'AAAA0001')->update(['read_at' => null]);
+            $this->artisan('vendors:rebates');
+        }
+        $this->artisan('vendors:rebates');
+
+        $mint = $this->row($this->getJson($this->url())->json(), 'mint leaf');
+        // 11 on the invoices, one unread: the other ten count, each with a third of the 600.
+        $this->assertEquals([true, 1, 1, 10], [$mint['ready'], $mint['reading']['failed'], $mint['reading']['back'], $mint['parcels']]);
+        $this->assertEquals([200, 200, 200], VendorRebateParcel::whereIn('number', ['BBBB0003', 'BBBB0004', 'BBBB0005'])->orderBy('number')->pluck('charge')->all());
+        $this->postJson($this->url('/approve'), ['month' => '2026-12', 'version' => 2, 'vendors' => ['mint leaf']])->assertStatus(422);
     }
 
     public function test_marketing_needs_the_secret_and_can_only_look_and_set_amounts(): void

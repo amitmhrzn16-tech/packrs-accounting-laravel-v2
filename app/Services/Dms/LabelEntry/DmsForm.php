@@ -138,7 +138,7 @@ class DmsForm
     }
 
     /**
-     * How a parcel outside the valley was entered: its town and delivery type.
+     * How a parcel outside the valley was entered: its town and delivery type. The DMS has some with no town, and it is empty then.
      *
      * @return array{town_id: string, town: string, delivery_type: string}|null
      */
@@ -151,8 +151,8 @@ class DmsForm
         $town = $xpath->query('//select[@name="to_location"]/option[@selected]')->item(0);
         $type = $xpath->query('//select[@name="delivery_type"]')->item(0);
 
-        return $town instanceof \DOMElement && $type instanceof \DOMElement
-            ? ['town_id' => $town->getAttribute('value'), 'town' => trim($town->textContent), 'delivery_type' => $type->getAttribute('data-default')]
+        return $type instanceof \DOMElement
+            ? ['town_id' => $town instanceof \DOMElement ? $town->getAttribute('value') : '', 'town' => trim($town->textContent ?? ''), 'delivery_type' => $type->getAttribute('data-default')]
             : null;
     }
 
