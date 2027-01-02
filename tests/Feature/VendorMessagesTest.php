@@ -802,6 +802,92 @@ class VendorMessagesTest extends TestCase
         $this->assertSame([], $this->whatsApp);
     }
 
+    // ── Follow-ups the marketing site asks for ──────────────────────────────
+
+    private function followUp(array $over = []): array
+    {
+        config(['app.marketing_sync_secret' => 'shared-already', 'app.marketing_api_token' => '']);
+
+        return $this->withToken('shared-already')->postJson('/api/marketing/follow-ups', $over + [
+            'ref' => '11111111-1111-4111-8111-111111111111', 'vendor' => 'SAMPLE  shoes (Head Office)', 'template' => 'packrs_vendor_back', 'agreed_on' => '2026-12-20', 'agreed_how' => 'phone',
+        ])->assertOk()->json();
+    }
+
+    public function test_a_follow_up_goes_once_to_the_vendors_own_number_and_no_sms_follows(): void
+    {
+        $this->settings->update(['day_on' => false, 'paid_on' => false]);
+        $this->at('2026-12-23 12:00');
+        $this->assertSame('sent', $this->followUp()['status']);
+        $this->assertSame('sent', $this->followUp()['status']);
+        $this->assertSame([['to' => '9779841000001', 'text' => '', 'template' => 'packrs_vendor_back', 'blanks' => ['Sample shoes']]], $this->whatsApp);
+        $this->assertStringStartsWith('Namaste Sample shoes, this is Packrs Courier.', VendorMessage::sole()->body);
+        $this->assertSame('Agreed by phone, 2026-12-20.', VendorNotice::sole()->note);
+
+        $this->whatsAppStatus = 'failed';
+        $this->travel(50)->minutes();
+        $this->run1();
+        $this->assertSame([], $this->sms);
+        $ask = ['refs' => ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']];
+        $r = $this->withToken('shared-already')->postJson('/api/marketing/follow-ups/results', $ask)->assertOk()->json('results');
+        $this->assertSame(['failed'], array_column($r, 'status'));
+    }
+
+    public function test_a_follow_up_holds_to_stop_practice_and_the_clock(): void
+    {
+        $this->settings->update(['day_on' => false, 'paid_on' => false]);
+        $this->at('2026-12-23 20:00');
+        $this->assertSame('later', $this->followUp()['status']);
+        $this->assertSame(0, VendorNotice::count());
+
+        $this->at('2026-12-24 12:00');
+        $chat = VendorChat::create(['company_id' => $this->company->id, 'phone' => '9841000001', 'vendor_name' => 'Sample shoes', 'stopped_at' => now()]);
+        $this->assertSame(['status' => 'failed', 'note' => 'They asked for no more messages.'], $this->followUp());
+        $this->assertSame(['Sample shoes'], $this->withToken('shared-already')->getJson('/api/marketing/follow-ups')->json('stopped'));
+
+        $chat->delete();
+        $this->settings->update(['mode' => 'practice']);
+        $this->assertSame('held', $this->followUp(['ref' => '33333333-3333-4333-8333-333333333333'])['status']);
+        $this->assertSame([], $this->whatsApp);
+    }
+
+    public function test_a_follow_up_for_a_name_that_is_not_one_vendor_goes_to_nobody(): void
+    {
+        $this->at('2026-12-23 12:00');
+        $this->vendor('Twin shop', '9841000005');
+        $this->vendor('twin shop', '9841000006');
+        $this->assertSame('skipped', $this->followUp(['vendor' => 'Twin shop'])['status']);
+        $this->assertSame('skipped', $this->followUp(['vendor' => 'Nobody', 'ref' => '33333333-3333-4333-8333-333333333333'])['status']);
+        // Two DMS accounts with one number are one shop.
+        $this->vendor('Sample shoes', '9841000001');
+        $this->assertSame('sent', $this->followUp(['ref' => '44444444-4444-4444-8444-444444444444'])['status']);
+        $this->assertCount(1, $this->whatsApp);
+    }
+
+    public function test_follow_ups_need_the_secret_an_agreement_and_our_own_words(): void
+    {
+        $this->at('2026-12-23 12:00');
+        $this->postJson('/api/marketing/follow-ups')->assertUnauthorized();
+        $this->followUp();
+        $ok = ['ref' => '55555555-5555-4555-8555-555555555555', 'vendor' => 'second shop', 'template' => 'packrs_vendor_back', 'agreed_on' => '2026-12-20', 'agreed_how' => 'phone'];
+        foreach ([['agreed_on' => null], ['agreed_how' => 'guess'], ['template' => Notices::DAY_TEMPLATE], ['ref' => 'x']] as $wrong) {
+            $this->withToken('shared-already')->postJson('/api/marketing/follow-ups', $wrong + $ok)->assertUnprocessable();
+        }
+        $this->withToken('wrong')->postJson('/api/marketing/follow-ups', $ok)->assertUnauthorized();
+        $this->assertCount(1, $this->whatsApp);
+    }
+
+    public function test_marketing_hears_what_still_has_to_be_done_and_no_key_or_number(): void
+    {
+        $this->newKey();
+        config(['app.marketing_sync_secret' => 'shared-already', 'app.marketing_api_token' => '']);
+        $r = $this->withToken('shared-already')->getJson('/api/marketing/follow-ups')->assertOk();
+        $this->assertSame(['live', ['WhatsApp has not approved all the follow-up messages yet.'], 'not made yet'], [$r->json('mode'), $r->json('problems'), $r->json('templates.packrs_vendor_back')]);
+        $this->assertStringNotContainsString(self::NEW_KEY, $r->getContent());
+        $this->assertStringNotContainsString('98410', $r->getContent());
+        $this->settings->delete();
+        $this->assertSame(['Messages to vendors are not set up in accounting yet.'], $this->getJson('/api/marketing/follow-ups')->json('problems'));
+    }
+
     // ── Setting the scene ───────────────────────────────────────────────────
 
     private function busyDay(): void
