@@ -14,6 +14,7 @@ use App\Models\VendorFigures;
 use App\Models\VendorMonth;
 use App\Services\Accounting\CompanyProvisioningService;
 use App\Services\Dms\Parcels\ParcelPage;
+use App\Services\Vendors\Parcels\CodStanding;
 use Carbon\CarbonImmutable;
 use Database\Seeders\CurrencySeeder;
 use Database\Seeders\PermissionSeeder;
@@ -179,6 +180,8 @@ class MarketingParcelsTest extends TestCase
         $this->assertFalse($r['more']);
         $cod = collect($r['parcels'])->mapWithKeys(fn ($p) => [$p['number'] => $p['cod']['state']])->all();
         $this->assertSame(['ABCD1234' => 'paid', 'ABCD0002' => 'unpaid', 'ABCD0003' => 'no_invoice', 'ABCD0004' => 'on_the_way', 'ABCD0005' => 'none', 'ABCD0006' => 'none', 'ABCD0007' => 'unknown'], $cod);
+        $free = app(CodStanding::class)->ofParcel($this->company, 'Invoiced # 501', 0, 'Mint Leaf');
+        $this->assertSame(['none', '501'], [$free['state'], $free['invoice']], 'One without COD is still found on its invoice.');
         $this->ask('parcels?vendors[]=Nobody&from=2026-12-04&to=2027-01-03')->assertStatus(503)->assertJsonPath('message', 'The DMS has no vendor with this name.');
         $this->ask('parcels?vendors[]=Mint%20Leaf&from=2024-12-04&to=2027-01-03')->assertUnprocessable();
         // The list of vendors is asked for once.

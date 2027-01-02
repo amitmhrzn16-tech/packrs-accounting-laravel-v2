@@ -80,7 +80,9 @@ final class CodStanding
      */
     public function ofParcel(Company $company, string $status, float $amount, string $vendor, ?bool $cameBack = null): array
     {
-        $none = ['state' => self::NONE, 'amount' => $amount, 'invoice' => null, 'paid_on' => null, 'note' => null];
+        $invoiced = preg_match('/^invoiced\s*#\s*(\d+)$/i', trim($status), $m) === 1;
+        // One without COD is on the shop's invoice too, for its delivery charge.
+        $none = ['state' => self::NONE, 'amount' => $amount, 'invoice' => $invoiced ? $m[1] : null, 'paid_on' => null, 'note' => null];
         $key = StatusReportParser::key($status);
         if ($amount <= 0) {
             return ['note' => 'Nothing to collect on it.'] + $none;
@@ -88,7 +90,7 @@ final class CodStanding
         if ($cameBack || preg_match('/return|cancel/', $key)) {
             return ['note' => 'It came back or was cancelled, so no COD was collected.'] + $none;
         }
-        if (! preg_match('/^invoiced\s*#\s*(\d+)$/i', trim($status), $m)) {
+        if (! $invoiced) {
             return ['state' => preg_match('/^(delivered|verified|invoiced|online pay)/', $key) ? self::NO_INVOICE : self::ON_THE_WAY] + $none;
         }
 
