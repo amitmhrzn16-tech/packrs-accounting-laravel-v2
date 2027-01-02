@@ -47,6 +47,7 @@ use App\Http\Controllers\Api\ExpenseVoucherController;
 use App\Http\Controllers\Api\FiscalPeriodController;
 use App\Http\Controllers\Api\FixedAssetCategoryController;
 use App\Http\Controllers\Api\FixedAssetController;
+use App\Http\Controllers\Api\GameParcelController;
 use App\Http\Controllers\Api\GlBankReconciliationController;
 use App\Http\Controllers\Api\GlReportController;
 use App\Http\Controllers\Api\HrAnalyticsController;
@@ -94,8 +95,8 @@ use App\Http\Controllers\Api\PickupController;
 use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\ReadyToInvoiceController;
 use App\Http\Controllers\Api\ReportController;
-use App\Http\Controllers\Api\RiderAttendanceController;
 use App\Http\Controllers\Api\RiderAlertController;
+use App\Http\Controllers\Api\RiderAttendanceController;
 use App\Http\Controllers\Api\RiderParcelController;
 use App\Http\Controllers\Api\RiderSelfController;
 use App\Http\Controllers\Api\SalaryPaymentController;
@@ -317,6 +318,13 @@ Route::middleware('throttle:30,1')
 Route::middleware('throttle:120,1')
     ->post('/parcel-tracking', [ParcelTrackingController::class, 'find'])
     ->name('parcel-tracking');
+
+// One real parcel for its own customer, inside the Valley Rush game. Asked by the
+// player's browser, so the parcel number and the full mobile number on it are the
+// whole proof. Off until config/game.php names a company and the game's address.
+Route::middleware('throttle:20,1')
+    ->post('/game/parcel', [GameParcelController::class, 'find'])
+    ->name('game.parcel');
 
 // The account balances for a phone widget, on the same terms, but the secret
 // comes in a header, out of the logs. It only reads, and it stops with its
