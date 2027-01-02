@@ -606,7 +606,7 @@ class LabelEntryRunner
         $outside = $row->side === PlaceAnswer::OUTSIDE;
         if ($parcel->area !== '' && str_contains(strtolower($parcel->area), 'inside') === $outside) {
             $wrong[] = 'inside or outside valley';
-        } elseif ($outside && ($how = $this->dms->howItGoes($parcel)) !== null) {
+        } elseif ($outside && ($how = $this->dms->howItGoes($parcel)) !== null && $how['town_id'] !== '') {
             if ($how['town_id'] !== $row->town_id) {
                 $wrong[] = 'town';
             }
