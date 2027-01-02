@@ -24,3 +24,12 @@ when and parcel numbers. What anybody wrote never leaves the Mac.
 - A group's vendor is the DMS client chosen for it on WhatsApp Labels. Groups
   without one are listed by name for marketing.
 - Kept 45 days (`group_problems`).
+
+## One parcel, a vendor's parcels, COD and months
+
+Behind the same key, and only read:
+
+- `GET /api/marketing/parcels/{number}`: what was entered, the log, the partner courier's steps and the comments, as the DMS's own page has them, with the COD from its list. `GET /api/marketing/parcels?vendors[]=&from=&to=&page=`: one page of 50. Both ask the DMS at that moment, one reading at a time, and nothing is kept, because customers are in them. Marketing decides who there sees customers and money.
+- When the DMS doesn't answer, one parcel comes back as 503 with `known`: what accounting had of it, without the customer.
+- `GET /api/marketing/vendor-cod?vendors[]=`: 180 days of cashouts, and the DMS invoices without one. **The cashout decides what is paid**: completed is paid. The DMS's Paid mark is set late or not at all, so where the two differ the line says so. Return invoices have numbers of their own that overlap, so an invoice is only matched with the vendor's name.
+- `GET /api/marketing/vendor-months?vendors[]=`: parcels made in each of the last 13 months (`vendor_months`). `vendors:activity` reads one month in a run where it had nothing else to read, past months once, and only while marketing asks. Null is a month not read yet, never none.

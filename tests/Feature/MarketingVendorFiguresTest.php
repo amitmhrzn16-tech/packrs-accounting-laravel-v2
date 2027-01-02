@@ -91,7 +91,7 @@ class MarketingVendorFiguresTest extends TestCase
 
         $this->ask()->assertOk()->assertJsonPath('problem', null)->assertJsonPath('vendors.0', [
             'name' => 'Mint Leaf', 'phone' => '9800000021', 'last_parcel_on' => '2026-12-21', 'parcels' => 40, 'cancelled' => 3, 'on_the_way' => 6, 'late' => null,
-            'cod_paid' => 50000, 'cod_on_the_way' => 9000, 'cod_delivered' => 15000, 'charges_due' => 1500,
+            'cod_paid' => 50000, 'cod_on_the_way' => 9000, 'cod_delivered' => 15000, 'cod_ready' => 2500, 'charges_due' => 1500,
         ])->assertJsonPath('vendors.1.name', 'Quiet Books')->assertJsonPath('vendors.1.phone', null)->assertJsonPath('vendors.1.last_parcel_on', null);
     }
 

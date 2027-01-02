@@ -67,6 +67,7 @@ use App\Http\Controllers\Api\LogisticsReportController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
 use App\Http\Controllers\Api\MarketingFollowUpController;
 use App\Http\Controllers\Api\MarketingNewVendorController;
+use App\Http\Controllers\Api\MarketingParcelController;
 use App\Http\Controllers\Api\MarketingRebateController;
 use App\Http\Controllers\Api\MarketingVendorController;
 use App\Http\Controllers\Api\MarketingVendorFiguresController;
@@ -94,8 +95,8 @@ use App\Http\Controllers\Api\PickupController;
 use App\Http\Controllers\Api\PinController;
 use App\Http\Controllers\Api\ReadyToInvoiceController;
 use App\Http\Controllers\Api\ReportController;
-use App\Http\Controllers\Api\RiderAttendanceController;
 use App\Http\Controllers\Api\RiderAlertController;
+use App\Http\Controllers\Api\RiderAttendanceController;
 use App\Http\Controllers\Api\RiderParcelController;
 use App\Http\Controllers\Api\RiderSelfController;
 use App\Http\Controllers\Api\SalaryPaymentController;
@@ -240,6 +241,12 @@ Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-read'])
 Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-read'])->prefix('marketing')->group(function () {
     Route::get('/vendor-activity', [MarketingRebateController::class, 'activity'])->name('marketing.vendor-activity');
     Route::get('/rebates', [MarketingRebateController::class, 'index'])->name('marketing.rebates');
+
+    // One parcel with its log and comments, a vendor's parcels, COD and months. The first two ask the DMS live.
+    Route::get('/parcels', [MarketingParcelController::class, 'index'])->name('marketing.parcels');
+    Route::get('/parcels/{number}', [MarketingParcelController::class, 'show'])->where('number', '[A-Za-z0-9]{4,20}')->name('marketing.parcels.show');
+    Route::get('/vendor-cod', [MarketingParcelController::class, 'cod'])->name('marketing.vendor-cod');
+    Route::get('/vendor-months', [MarketingParcelController::class, 'months'])->name('marketing.vendor-months');
 });
 Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-write'])->prefix('marketing/rebates')->group(function () {
     Route::put('/amounts', [MarketingRebateController::class, 'amounts']);
