@@ -121,10 +121,10 @@ class ParcelReader
         return $this->of($m)->whereNull('read_at')->where('tries', '<', VendorRebateParcel::TRIES);
     }
 
-    /** All read, and the run ended before their charges were worked out. */
+    /** Nothing is left to read, and the run ended before the charges were worked out. */
     private function unshared(VendorChargeMonth $m): bool
     {
-        return $this->of($m)->whereNull('charge')->exists() && ! $this->of($m)->whereNull('read_at')->exists();
+        return $this->of($m)->whereNotNull('read_at')->whereNull('charge')->exists() && ! $this->unread($m)->exists();
     }
 
     /** Not all of its invoices' parcels are known, and the list wasn't asked since the invoices were read. */
@@ -197,21 +197,31 @@ class ParcelReader
         }
         $also = [];
         if ($parcel->kind !== 'inside') {
-            $how = $this->dms->howItGoes($at) ?? throw new RuntimeException("The DMS doesn't say how parcel {$parcel->number} went.");
-            $also = ['town' => mb_substr($how['town'], 0, 255), 'kind' => $how['delivery_type'] === Verdict::DELIVERY['home'] ? 'home' : 'branch', 'charge' => $charge];
+            $how = $this->dms->howItGoes($at);
+            if (($how['delivery_type'] ?? '') === '') {
+                throw new RuntimeException("The DMS doesn't say how parcel {$parcel->number} went.");
+            }
+            $also = ['town' => mb_substr($how['town'], 0, 255) ?: null, 'kind' => $how['delivery_type'] === Verdict::DELIVERY['home'] ? 'home' : 'branch', 'charge' => $charge];
         }
         $weight ??= preg_match('/Package Weight:?\s*([\d.]+)/i', (string) preg_replace('/\s+/', ' ', strip_tags($html)), $n) ? (float) $n[1] : null;
         $parcel->update($also + ['delivered' => $delivered ?? true, 'delivered_at' => $day ? CarbonImmutable::instance($day)->setTimezone(config('app.timezone')) : null, 'weight' => $weight, 'read_at' => now()]);
     }
 
-    /** Parcels with no charge of their own share what their invoice has left, inside and outside the valley apart. */
+    /**
+     * Parcels with no charge of their own share what their invoice has left, inside and outside the valley apart.
+     * One whose page could not be read has its part too, so the others on its invoice still count.
+     */
     private function share(VendorChargeMonth $m): void
     {
         foreach ($m->invoices as $invoice) {
-            $all = $this->of($m)->where('invoice', $invoice['number'])->get(['id', 'kind', 'charge', 'charge_shared', 'read_at']);
+            $all = $this->of($m)->where('invoice', $invoice['number'])->get(['id', 'kind', 'charge', 'charge_shared', 'delivered', 'read_at', 'tries']);
+            // What came back is on a return invoice, which can have the same number and has charges of its own.
+            if ($all->count() > (int) $invoice['parcels']) {
+                $all = $all->reject(fn ($p) => $p->read_at !== null && ! $p->delivered);
+            }
             foreach ([$all->where('kind', 'inside'), $all->where('kind', '!=', 'inside')] as $n => $some) {
                 // One that is still to be read may have its own. Inside the valley none has, so there it is enough to know them all.
-                if ($some->contains(fn ($p) => $p->read_at === null) && ! ($n === 0 && $all->count() === (int) $invoice['parcels'])) {
+                if ($some->contains(fn ($p) => $p->read_at === null && $p->tries < VendorRebateParcel::TRIES) && ! ($n === 0 && $all->count() === (int) $invoice['parcels'])) {
                     continue;
                 }
                 $without = $some->filter(fn ($p) => $p->charge === null || $p->charge_shared);
