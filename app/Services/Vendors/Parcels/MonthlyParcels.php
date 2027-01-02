@@ -30,6 +30,9 @@ class MonthlyParcels
     /** A month that is running, or has just ended, still changes. */
     private const AGAIN_HOURS = 20;
 
+    /** The DMS is left alone at night. */
+    private const OPEN = [8, 22];
+
     private const SETTLES_DAYS = 10;
 
     private const TRY_AGAIN_MINUTES = 60;
@@ -63,6 +66,10 @@ class MonthlyParcels
             return false;
         }
         $company = $asked->company;
+        $hour = now($company->timezoneName())->hour;
+        if ($hour < self::OPEN[0] || $hour >= self::OPEN[1]) {
+            return false;
+        }
         $had = VendorMonth::where('company_id', $company->id)->get()->keyBy(fn (VendorMonth $m) => $m->month->format('Y-m'));
         foreach (array_reverse($this->months($company)) as $month) {
             if ($this->due($company, $month, $had->get($month))) {
