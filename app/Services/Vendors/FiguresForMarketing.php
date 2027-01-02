@@ -107,6 +107,8 @@ class FiguresForMarketing
                 'cod_on_the_way' => $n($r, 'total_ongoing_cod_amount'),
                 // Delivered, and not yet paid to the vendor: with an invoice or still without one.
                 'cod_delivered' => round($n($r, 'total_ready_to_bill_amount') + $n($r, 'total_invoiced_amount'), 2),
+                // Of those, the ones on no invoice yet.
+                'cod_ready' => $n($r, 'total_ready_to_bill_amount'),
                 'charges_due' => $n($r, 'total_pending_delivery_charges'),
             ];
         }, $rows);

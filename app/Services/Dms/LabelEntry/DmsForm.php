@@ -52,6 +52,11 @@ class DmsForm
 
     private string $base = '';
 
+    /** How long one answer may take, and how often it is asked for. */
+    private int $timeout = 180;
+
+    private int $tries = 2;
+
     /** @var array<string, array<string, float>> town id => delivery type => rate */
     private array $rates = [];
 
@@ -62,6 +67,14 @@ class DmsForm
         $this->base = rtrim((string) $config->dms_base_url, '/');
         $this->session = $this->panel->openSession($config);
         $this->rates = [];
+    }
+
+    /** Somebody waits at a screen: say soon that the DMS doesn't answer, and don't ask it twice. */
+    public function hurry(int $seconds): self
+    {
+        [$this->timeout, $this->tries] = [$seconds, 1];
+
+        return $this;
     }
 
     /**
@@ -87,6 +100,24 @@ class DmsForm
         return $this->search(['vendor' => $vendorId], $from, $to, $pages);
     }
 
+    /** @return StatusReportPackage[] one page of a client's parcels made between two days, the newest first. Past the end the DMS gives the last page again. */
+    public function somePage(string $vendorId, DateTimeImmutable $from, DateTimeImmutable $to, int $page, int $size): array
+    {
+        return $this->search(['vendor' => $vendorId], $from, $to, $page, $page, $size);
+    }
+
+    /** The parcel with this number, or null when the DMS has none. */
+    public function withNumber(string $number): ?StatusReportPackage
+    {
+        foreach ($this->search(['package_id' => $number], null, null, 1) as $parcel) {
+            if (strcasecmp($parcel->tracking, $number) === 0) {
+                return $parcel;
+            }
+        }
+
+        return null;
+    }
+
     /** @return StatusReportPackage[] everybody's parcels made between two days */
     public function parcels(DateTimeImmutable $from, DateTimeImmutable $to): array
     {
@@ -110,16 +141,16 @@ class DmsForm
     }
 
     /** @return StatusReportPackage[] */
-    private function search(array $also, ?DateTimeImmutable $from, ?DateTimeImmutable $to, int $pages): array
+    private function search(array $also, ?DateTimeImmutable $from, ?DateTimeImmutable $to, int $pages, int $first = 1, int $size = self::PAGE_SIZE): array
     {
         $parser = new StatusReportParser($from?->getTimezone() ?: new \DateTimeZone('Asia/Kathmandu'));
         $found = [];
 
-        for ($page = 1; $page <= $pages; $page++) {
+        for ($page = $first; $page <= $pages; $page++) {
             $res = $this->ask(fn (PendingRequest $s) => $s->get($this->base.self::PATH, [
                 'action' => 'search', ...$also,
                 ...($from !== null && $to !== null ? ['from_date' => $from->format('Y-m-d'), 'to_date' => $to->format('Y-m-d')] : []),
-                'limit' => self::PAGE_SIZE, 'page' => $page,
+                'limit' => $size, 'page' => $page,
             ]));
             $rows = $parser->packages($res->body())
                 ?? throw new RuntimeException('The DMS answered without its packages table, so the page may have changed.');
@@ -129,7 +160,7 @@ class DmsForm
                 $found[$row->tracking] = $row;
             }
             // Past the end the panel shows the last page again.
-            if (count($rows) < self::PAGE_SIZE || count($found) === $before) {
+            if (count($rows) < $size || count($found) === $before) {
                 break;
             }
         }
@@ -300,11 +331,11 @@ class DmsForm
     private function ask(callable $request): Response
     {
         $why = '';
-        for ($try = 1; $try <= 2; $try++) {
+        for ($try = 1; $try <= $this->tries; $try++) {
             Sleep::for($try === 1 ? self::PAUSE_MS : 5000)->milliseconds();
             try {
                 /** @var Response $res */
-                $res = $request($this->session()->timeout(180));
+                $res = $request($this->session()->timeout($this->timeout));
             } catch (ConnectionException) {
                 $why = 'The DMS did not answer in time.';
 
