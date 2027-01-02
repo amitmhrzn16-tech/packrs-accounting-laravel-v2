@@ -65,6 +65,7 @@ use App\Http\Controllers\Api\LiabilityController;
 use App\Http\Controllers\Api\LiveLocationController;
 use App\Http\Controllers\Api\LogisticsReportController;
 use App\Http\Controllers\Api\MarketingCodCashoutController;
+use App\Http\Controllers\Api\MarketingFollowUpController;
 use App\Http\Controllers\Api\MarketingNewVendorController;
 use App\Http\Controllers\Api\MarketingRebateController;
 use App\Http\Controllers\Api\MarketingVendorController;
@@ -251,6 +252,14 @@ Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-write'])->prefi
 Route::middleware([SupportSiteMiddleware::class, 'throttle:api-read'])->prefix('support')->group(function () {
     Route::get('/vendors', [SupportSiteController::class, 'vendors'])->name('support.vendors');
     Route::get('/parcels', [SupportSiteController::class, 'parcels'])->name('support.parcels');
+});
+
+// Follow-ups to vendors that stopped or send less. Marketing says who and when; the words,
+// the number, "stop" and Practice/Test/Live are decided here.
+Route::middleware([MarketingSiteMiddleware::class, 'throttle:api-write'])->prefix('marketing/follow-ups')->group(function () {
+    Route::get('/', [MarketingFollowUpController::class, 'setup']);
+    Route::post('/', [MarketingFollowUpController::class, 'send']);
+    Route::post('/results', [MarketingFollowUpController::class, 'results']);
 });
 
 // Inbound: upsert marketing clients into accounting as vendors (default

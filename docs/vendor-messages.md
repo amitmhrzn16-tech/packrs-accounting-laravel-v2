@@ -8,6 +8,7 @@ in the code takes a vendor, not a phone number.
 |---|---|---|
 | Evening report | 7 PM, one per vendor with news that day | one message |
 | COD paid | 10 minutes after a cash-out is completed | one message |
+| Follow-up from marketing | a vendor that agreed and stopped or sends less | one marketing message, about Rs 11 |
 | Answers on WhatsApp | after the team has had 2 minutes to answer | WhatsApp's 1,000 free replies a month come first |
 
 Pickups and parcels that need a decision are inside the evening report, not
@@ -87,6 +88,30 @@ Samples: Sample shoes, 23 Dec, 22 Dec, 12, 20, Rs 25,000, 3, AB12CD34 (at our of
 > Namaste {{1}}, Packrs Courier has paid your COD: {{2}} on {{3}}, settlement {{4}}. If anything looks wrong, reply here. Reply STOP to get no more reports.
 
 Samples: Sample shoes, Rs 12,500, 23 Dec, CO-1024
+
+## Follow-ups from marketing
+
+Marketing (Vendors > Follow-ups) decides which vendors that stopped or send less
+are written and when, and only ones whose agreement is noted there. It asks here
+for each message, and this side sends it once: with the words below, to the
+number on the vendor's DMS record, between 10 AM and 6 PM, and only when the card
+is on **Live**. No SMS follows. STOP ends these too, and marketing is told.
+
+They are offers in WhatsApp's eyes, so submit them in WhatChimp as category
+**Marketing**, language English (`en`), with the words of `FollowUps::WORDS`.
+Sample for {{1}}: Sample shoes
+
+`packrs_vendor_less`
+
+> Namaste {{1}}, this is Packrs Courier. You sent fewer parcels with us this month than the month before. If something is not right with pickup, delivery or COD, reply here and our team will look at it with you. Reply STOP to get no more of these.
+
+`packrs_vendor_back`
+
+> Namaste {{1}}, this is Packrs Courier. We have not had a parcel from you for a while. If something went wrong, reply here and our team will call you. To send again, reply PICKUP. Reply STOP to get no more of these.
+
+`packrs_vendor_last`
+
+> Namaste {{1}}, this is Packrs Courier. This is our last message about this. Whenever you need a delivery again, reply PICKUP and we will come. Reply STOP to get no more of these.
 
 ## Two kinds of WhatChimp key
 

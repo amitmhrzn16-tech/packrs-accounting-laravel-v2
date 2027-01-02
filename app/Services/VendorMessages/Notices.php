@@ -191,7 +191,7 @@ class Notices
             return;
         }
         $long = now()->subMinutes(self::GIVE_WHATSAPP_MINUTES);
-        $open = VendorNotice::where('company_id', $s->company_id)
+        $open = VendorNotice::where('company_id', $s->company_id)->whereIn('kind', [VendorNotice::DAY, VendorNotice::PAID])
             ->where('status', VendorNotice::SENT)->whereNull('sms_id')->where('created_at', '>=', now()->subHours(12))
             ->whereHas('message', fn ($q) => $q->where('status', VendorMessage::SENT)->whereNotNull('provider_id')
                 ->where('created_at', '<=', $long)
