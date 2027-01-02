@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Download } from 'lucide-react';
-import { KINDS, nextWords, notesOf, type RebateRow } from '@/lib/vendorRebates';
+import { KINDS, nextWords, notesOf, rateOf, type RebateRow } from '@/lib/vendorRebates';
 import { formatCurrency, formatDate } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -29,7 +29,7 @@ export function RebateDetail({ row, canEdit, canApprove, busy, onGiven, onUndo, 
             <tbody>
               {KINDS.map(([k, name]) => {
                 const s = row.split[k];
-                return <tr key={k} className="border-b"><td className="py-1.5 pr-2">{name}</td><td className="px-2 py-1.5 text-right">{s.parcels.toLocaleString('en-IN')}</td><td className="px-2 py-1.5 text-right">{formatCurrency(s.charges)}</td><td className="px-2 py-1.5 text-right">{row.unit === 'percent' ? `${s.rate}%` : `Rs ${s.rate}`}</td><td className="py-1.5 pl-2 text-right">{formatCurrency(s.rebate)}</td></tr>;
+                return <tr key={k} className="border-b"><td className="py-1.5 pr-2">{name}</td><td className="px-2 py-1.5 text-right">{s.parcels.toLocaleString('en-IN')}</td><td className="px-2 py-1.5 text-right">{formatCurrency(s.charges)}</td><td className="px-2 py-1.5 text-right">{rateOf(row.unit, s.rate)}</td><td className="py-1.5 pl-2 text-right">{formatCurrency(s.rebate)}</td></tr>;
               })}
             </tbody>
           </table>

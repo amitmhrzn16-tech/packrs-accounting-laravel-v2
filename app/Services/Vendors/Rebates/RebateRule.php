@@ -9,12 +9,20 @@ namespace App\Services\Vendors\Rebates;
  * rebate, and from there its amounts count for all of the month's parcels, one
  * for inside the valley and two for outside, to NCM's branch or to the door.
  * No parcel gives back more than its own delivery charge.
+ *
+ * The amounts are Rs a parcel, percent of its charge, or a fixed delivery rate:
+ * what a parcel costs the vendor in the end, so what it was charged above that
+ * comes back. One charged less gives nothing, and 0 is no fixed rate.
  */
 final class RebateRule
 {
     public const PARCEL = 'parcel';
 
     public const PERCENT = 'percent';
+
+    public const FIXED = 'fixed';
+
+    public const UNITS = [self::PARCEL, self::PERCENT, self::FIXED];
 
     /** kind of delivery => in words */
     public const KINDS = ['inside' => 'inside valley', 'branch' => 'NCM branch', 'home' => 'NCM home'];
@@ -53,13 +61,20 @@ final class RebateRule
 
         return ['unit' => $unit, 'minimum' => $steps[0]['from'] ?? null, 'active' => $step !== null, 'from' => $step['from'] ?? null, 'split' => $split, 'next' => $next,
             'amount' => round(array_sum(array_column($split, 'rebate')), 2),
+            'below' => $unit === self::FIXED ? (int) $groups->filter(fn ($g) => $g['charge'] < $rates[$g['kind']])->sum('parcels') : 0,
             'capped' => $unit === self::PARCEL && $groups->contains(fn ($g) => $rates[$g['kind']] > $g['charge'])];
     }
 
     /** One parcel's rebate. */
     public static function each(string $unit, float $rate, float $charge): float
     {
-        return min(round($unit === self::PERCENT ? $charge * $rate / 100 : $rate, 2), max(0, $charge));
+        $back = match ($unit) {
+            self::PERCENT => $charge * $rate / 100,
+            self::FIXED => $rate > 0 ? max(0, $charge - $rate) : 0,
+            default => $rate,
+        };
+
+        return min(round($back, 2), max(0, $charge));
     }
 
     /** @return array{inside: float, branch: float, home: float} */
@@ -81,6 +96,10 @@ final class RebateRule
             return 'no rebate';
         }
         $n = fn (float $rate) => rtrim(rtrim(number_format($rate, 2), '0'), '.');
+
+        if ($unit === self::FIXED) {
+            return 'fixed delivery rate '.implode(', ', array_map(fn (string $kind) => self::KINDS[$kind].' '.($rates[$kind] > 0 ? 'Rs '.$n($rates[$kind]) : 'none'), array_keys($rates)));
+        }
 
         return implode(', ', array_map(fn (string $kind) => self::KINDS[$kind].' '.($unit === self::PERCENT ? $n($rates[$kind]).'%' : 'Rs '.$n($rates[$kind])), array_keys($rates)));
     }

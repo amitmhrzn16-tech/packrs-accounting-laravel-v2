@@ -112,7 +112,7 @@ class RebateBook
             $k = $kept->get($key);
             $rate = $own->get($key)?->own();
             $p = $this->progress($c, $parcels->get($key, collect()));
-            $now = $k ? ['unit' => $k->unit, 'minimum' => $k->minimum, 'active' => true, 'split' => $k->split, 'amount' => $k->amount, 'capped' => false, 'next' => null]
+            $now = $k ? ['unit' => $k->unit, 'minimum' => $k->minimum, 'active' => true, 'split' => $k->split, 'amount' => $k->amount, 'capped' => false, 'below' => 0, 'next' => null]
                 // Until every parcel was looked at, half a month would show as a small one.
                 : $rule->of($p['ready'] ? $p['counted'] : [], $rate);
             $count = array_sum(array_column($now['split'], 'parcels'));
@@ -122,7 +122,7 @@ class RebateBook
                 'key' => (string) $key, 'vendor' => $k->vendor_name ?? $own->get($key)->vendor_name ?? $c->vendor_name,
                 'parcels' => $count, 'charges' => $charges, 'average' => $count > 0 ? round($charges / $count, 2) : 0,
                 'split' => $now['split'], 'unit' => $now['unit'], 'minimum' => $now['minimum'], 'active' => $now['active'], 'next' => $k || $p['ready'] ? $now['next'] : null,
-                'own' => $rate, 'capped' => $now['capped'], 'rebate' => $now['amount'], 'kept' => round($charges - $now['amount'], 2),
+                'own' => $rate, 'capped' => $now['capped'], 'below' => $now['below'], 'rebate' => $now['amount'], 'kept' => round($charges - $now['amount'], 2),
                 'ready' => $k !== null || $p['ready'], 'reading' => Arr::except($p, ['ready', 'counted']), 'invoices' => $c->invoices ?? [],
                 'state' => $k === null ? 'open' : ($k->given_on ? 'given' : 'approved'),
                 'id' => $k?->id, 'approved_by' => $k?->approver?->name, 'approved_at' => $k?->approved_at->toIso8601String(),
